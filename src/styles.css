@@ -3439,6 +3439,22 @@ body.ov-backdrop-moving {
     margin-bottom: 0;
 }
 
+/* A link takes the theme's accent, as the editor's formatted view draws it: the browser's own
+   blue is not the theme's, and in the dark mode it can hardly be read. */
+.markdown-enabled a,
+.markdown-enabled a:visited,
+.markdown-preview a,
+.markdown-preview a:visited {
+    color: var(--ov-accent);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+.markdown-enabled a:hover,
+.markdown-preview a:hover {
+    text-decoration-thickness: 2px;
+}
+
 /* Code, inline and fenced. A fenced block is a box of its own, tinted and bordered, and coloured
    by highlight.js (see renderer.js): the token colours are kept here, beside the page's own, so
    they follow its dark mode rather than bring a theme's background of their own. The editor's
