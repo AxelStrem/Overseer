@@ -3152,6 +3152,41 @@ body.ov-backdrop-moving {
     font-variant-numeric: tabular-nums;
 }
 
+/* The formatting buttons, icons alone, in groups, wrapping onto a second row on a narrow page. */
+.markdown-format-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: 4px 8px;
+    background: var(--ov-background);
+    border-bottom: 1px solid var(--ov-line);
+}
+
+.markdown-format-group {
+    display: flex;
+    gap: 2px;
+}
+
+.markdown-format-bar .format-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ov-text);
+    cursor: pointer;
+    font-size: 16px;
+}
+
+.markdown-format-bar .format-btn:hover {
+    background: var(--ov-surface);
+    border-color: var(--ov-line);
+}
+
 .mode-toggle-btn {
     background: var(--ov-muted) !important;
     color: white !important;

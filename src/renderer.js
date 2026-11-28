@@ -32,6 +32,7 @@ import xmlLanguage from 'highlight.js/lib/languages/xml'
 import yamlLanguage from 'highlight.js/lib/languages/yaml'
 import { invoke } from '@tauri-apps/api/core'
 import { runCall } from './calls.js'
+import { TEXT_COMMANDS } from './text_commands.js'
 
 // The sentence a press the document refused gave - see `refuse` - or null for anything else that
 // went wrong. The desktop app hands the error over as serde writes it, `{ Refused: "..." }`, and
@@ -1225,6 +1226,36 @@ export const vocabularyMatches = (vocabulary, query, limit = 20, every = false) 
 /// Where the caret of a textarea is, in pixels from the textarea's top left as it is scrolled:
 /// a copy of the textarea's text up to the caret, laid out as the textarea lays it out, and a
 /// marker at its end.
+/// Replaces `from` to `to` of what `textarea` holds with `insert`, and selects `selFrom` to
+/// `selTo` of the text it leaves: an edit as the commands of `text_commands.js` answer it.
+/// Through the browser's own typing where it has it, so that one undo takes the edit back; that
+/// says `input` itself, as the fallback has to, so a draft is kept either way.
+export const replaceInTextarea = (textarea, { from, to, insert, selFrom, selTo }) => {
+    const was = textarea.value
+    const wanted = was.slice(0, from) + insert + was.slice(to)
+    textarea.focus()
+    textarea.setSelectionRange(from, to)
+    let done = false
+    if (was.slice(from, to) !== insert) {
+        try {
+            done = typeof document.execCommand === 'function' &&
+                document.execCommand(insert ? 'insertText' : 'delete', false, insert)
+        } catch (_) { done = false }
+        if (!done || textarea.value !== wanted) {
+            if (textarea.value === was) textarea.setRangeText(insert, from, to, 'end')
+            else textarea.value = wanted
+            textarea.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+    }
+    textarea.setSelectionRange(selFrom, selTo)
+}
+
+/// Runs one of TEXT_COMMANDS on the selection of `textarea`.
+const runTextCommand = (textarea, command) => {
+    if (!textarea || textarea.readOnly || textarea.disabled) return
+    replaceInTextarea(textarea, command.run(textarea.value, textarea.selectionStart, textarea.selectionEnd))
+}
+
 const caretPlaceIn = (textarea) => {
     const mirror = document.createElement('div')
     const style = window.getComputedStyle(textarea)
@@ -14676,16 +14707,8 @@ export class OverseerRenderer {
             const written = `<${typed.mark}${key}>`
             const { start, end } = typed
             close()
-            textarea.focus()
-            textarea.setSelectionRange(start, end)
-            // Through the browser's own typing where it has it, so that one undo takes the pick
-            // back; it says `input` itself, as the fallback has to.
-            let done = false
-            try { done = typeof document.execCommand === 'function' && document.execCommand('insertText', false, written) } catch (_) { done = false }
-            if (!done || textarea.value.slice(start, start + written.length) !== written) {
-                textarea.setRangeText(written, start, end, 'end')
-                textarea.dispatchEvent(new Event('input', { bubbles: true }))
-            }
+            const at = start + written.length
+            replaceInTextarea(textarea, { from: start, to: end, insert: written, selFrom: at, selTo: at })
         }
         const place = () => {
             const box = textarea.getBoundingClientRect()
@@ -14797,6 +14820,8 @@ export class OverseerRenderer {
         toolbar.appendChild(cancelBtn)
         
         editorContainer.appendChild(toolbar)
+        const formatBar = this.createFormatBar(() => textarea)
+        editorContainer.appendChild(formatBar)
         
         // Create textarea for editing
         const textarea = document.createElement('textarea')
@@ -14831,6 +14856,7 @@ export class OverseerRenderer {
             if (isPreviewMode) {
                 // Switch to edit mode
                 textarea.style.display = 'block'
+                formatBar.style.display = ''
                 preview.style.display = 'none'
                 modeToggle.textContent = 'Preview'
                 isPreviewMode = false
@@ -14839,6 +14865,7 @@ export class OverseerRenderer {
                 // Switch to preview mode
                 preview.innerHTML = this.renderMarkdown(textarea.value, node)
                 textarea.style.display = 'none'
+                formatBar.style.display = 'none'
                 preview.style.display = 'block'
                 modeToggle.textContent = 'Edit'
                 isPreviewMode = true
@@ -14891,7 +14918,46 @@ export class OverseerRenderer {
             if (e.ctrlKey && e.key === 'Enter') {
                 finishEditing(true)
             }
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+                const command = TEXT_COMMANDS.find((c) => c.key && c.key === e.key.toLowerCase())
+                if (command) {
+                    e.preventDefault()
+                    runTextCommand(textarea, command)
+                }
+            }
         })
+    }
+
+    /// The row of formatting buttons above the text editor: one for each of TEXT_COMMANDS, drawn
+    /// with its library icon, each applied to the selection of the editor `editorOf` answers. A
+    /// press keeps the focus and the selection where they are.
+    createFormatBar(editorOf) {
+        const bar = document.createElement('div')
+        bar.className = 'markdown-format-bar'
+        bar.setAttribute('role', 'toolbar')
+        let group = null
+        for (const command of TEXT_COMMANDS) {
+            if (!group || command.group) {
+                group = document.createElement('div')
+                group.className = 'markdown-format-group'
+                bar.appendChild(group)
+            }
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.className = `format-btn format-${command.name}`
+            button.dataset.command = command.name
+            const title = command.key ? `${command.title} (Ctrl+${command.key.toUpperCase()})` : command.title
+            button.title = title
+            button.setAttribute('aria-label', command.title)
+            const icon = document.createElement('span')
+            icon.className = 'icon'
+            for (const [attr, value] of Object.entries(iconAttributes(command.icon))) icon.setAttribute(attr, value)
+            button.appendChild(icon)
+            button.addEventListener('mousedown', (e) => e.preventDefault())
+            button.addEventListener('click', () => runTextCommand(editorOf(), command))
+            group.appendChild(button)
+        }
+        return bar
     }
 
     /// A tick or an untick of the box on a sound in a text, `element`: that one reference's alt
