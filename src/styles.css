@@ -3994,6 +3994,16 @@ body.ov-backdrop-moving {
     outline-offset: 1px;
 }
 
+/* A picker raised to the top layer, above every stacking context of the page (`raisePicker`):
+ * placed by the page where it opened, rather than where the browser puts a popover - in the
+ * middle of the window, in the system's colours. */
+.tag-picker:popover-open {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    color: inherit;
+}
+
 /* The entries a chip mark typed in text can name, beside the caret. Fixed, since the editor
  * around the text clips what overflows it. */
 .mark-complete {
@@ -4011,6 +4021,13 @@ body.ov-backdrop-moving {
     border-radius: 6px;
     background-color: var(--ov-surface);
     box-shadow: var(--shadow);
+}
+
+/* Raised to the top layer, still placed beside the caret, in the text's colours. */
+.mark-complete:popover-open {
+    inset: auto;
+    margin: 0;
+    color: inherit;
 }
 
 .mark-complete .mark-option {

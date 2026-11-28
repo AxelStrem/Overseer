@@ -90,6 +90,24 @@ const PICKER_FINDS_FROM = 12
 /// How many chips a picker with a find box draws at once: the rest are found by typing. Every
 /// icon's name, a vocabulary of thousands, would freeze the page drawn whole.
 const PICKER_SHOWS = 100
+
+/// Raises a drop-down already on the page into the browser's top layer, where nothing on the
+/// page is drawn over it. A z-index counts only within the nearest stacking context, and any
+/// ancestor can make one - a row isolated by its moving backdrop, an opacity, a transform - which
+/// would hold the drop-down under whatever is drawn after that ancestor. It stays where it is in
+/// the document, so it inherits the theme around it all the same. Answers whether it was raised:
+/// a browser without popovers leaves it where it is.
+function raiseToTopLayer(popup) {
+    if (typeof popup.showPopover !== 'function') return false
+    popup.setAttribute('popover', 'manual')
+    try {
+        popup.showPopover()
+        return true
+    } catch (_) {
+        popup.removeAttribute('popover')
+        return false
+    }
+}
 /// The smallest a canvas card that says its own size is resized to, either way, in pixels.
 const CANVAS_MIN_SIZE = 40
 /// The opening of an inline span mark of markdown, `<color=red | ...>` or `<motion=wave | ...>`.
@@ -9220,7 +9238,12 @@ export class OverseerRenderer {
         if (available.length === 0 && empty === null) return
         const picker = document.createElement('span')
         picker.className = 'tag-picker'
-        const dismiss = () => { picker.remove(); document.removeEventListener('click', dismiss) }
+        let unfollow = null
+        const dismiss = () => {
+            picker.remove()
+            document.removeEventListener('click', dismiss)
+            if (unfollow) unfollow()
+        }
         const pick = (tag) => { dismiss(); chosen(tag) }
         if (empty !== null) {
             const none = document.createElement('span')
@@ -9251,7 +9274,45 @@ export class OverseerRenderer {
         } else {
             available.forEach((tag) => picker.appendChild(option(tag)))
         }
+        unfollow = this.raisePicker(picker, beside.parentElement)
         setTimeout(() => document.addEventListener('click', dismiss), 0)
+    }
+
+    /**
+     * Raises a picker just opened in `holder` to the top layer (see `raiseToTopLayer`), at the
+     * place it opened in, and keeps it there beside `holder` as the page scrolls or the window
+     * is resized - within the window, while the field is in it. Answers what stops it following,
+     * or null where it stays in the row as it was drawn.
+     */
+    raisePicker(picker, holder) {
+        const opened = picker.getBoundingClientRect()
+        const from = holder.getBoundingClientRect()
+        const dx = opened.left - from.left
+        const dy = opened.top - from.top
+        if (!raiseToTopLayer(picker)) return null
+        const place = () => {
+            if (!picker.isConnected) return stop()
+            const field = holder.getBoundingClientRect()
+            const width = picker.offsetWidth
+            const height = picker.offsetHeight
+            let top = field.top + dy
+            // Lifted to end at the window's bottom rather than run past it - but only while the
+            // field is still in sight, so that a field scrolled away takes its picker with it.
+            if (top + height > window.innerHeight && field.bottom <= window.innerHeight) {
+                top = Math.max(0, window.innerHeight - height - 4)
+            }
+            const left = Math.max(0, Math.min(field.left + dx, window.innerWidth - width - 4))
+            picker.style.left = `${left}px`
+            picker.style.top = `${top}px`
+        }
+        const stop = () => {
+            window.removeEventListener('scroll', place, true)
+            window.removeEventListener('resize', place)
+        }
+        place()
+        window.addEventListener('scroll', place, true)
+        window.addEventListener('resize', place)
+        return stop
     }
 
     /// The find box at the top of a long picker, and the chips that fit what is typed in it -
@@ -15335,6 +15396,7 @@ export class OverseerRenderer {
                 // text is.
                 const beside = textarea.parentNode?.parentNode || document.body
                 beside.appendChild(menu)
+                raiseToTopLayer(menu)
             }
             menu.textContent = ''
             for (const key of keys) {
