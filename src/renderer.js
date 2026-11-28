@@ -222,6 +222,21 @@ export function iconTurnOrigin(position, size, width = null) {
     }
     return `${origin(axes.x || { edge: 'center' }, wide)} ${origin(axes.y || { edge: 'center' }, high)}`
 }
+/// Where an `anchor=` puts a node lifted with `on_top=true`, in the words a backdrop icon's
+/// `position` takes, in either order: `top`/`bottom` for the vertical, `left`/`right` for the
+/// horizontal, `center` for either. An axis the anchor does not name is centred once it names
+/// anything, as CSS reads `top` alone as `top center`; an anchor that says nothing is the top left.
+export function anchorSides(anchor) {
+    const words = String(anchor ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (words.length === 0) return { x: 'left', y: 'top' }
+    let x = null
+    let y = null
+    for (const word of words) {
+        if (word === 'left' || word === 'right') x = word
+        else if (word === 'top' || word === 'bottom') y = word
+    }
+    return { x: x || 'center', y: y || 'center' }
+}
 /// The motions a node's `motion=` can name, each a class in the stylesheet: those played once, as
 /// the value changes to them, and `pulse`, which runs for as long as the value says it.
 const MOTIONS_ONCE = ['pop', 'shake', 'fade', 'burst']
@@ -3258,6 +3273,7 @@ export class OverseerRenderer {
             // Before the children, so it is the first thing in the div - see `drawFoldHeader`.
             try { this.drawFoldHeader(element, node, path) } catch (_) { /* it still shows, unfoldable */ }
             try { this.markFloating(element, node, path) } catch (_) { /* drawn in the flow */ }
+            try { this.applyPlacement(element, node) } catch (_) { /* drawn where its turn puts it */ }
 
             // After the fold header, so the header stays first - see `drawInheritError`.
             try { this.drawInheritError(element, node, container) } catch (_) { /* drawn as written */ }
@@ -5003,6 +5019,13 @@ export class OverseerRenderer {
                 if (cell.classList.contains('tree-gutter')) continue
                 if (cell.classList.contains('tree-lines')) {
                     cell.style.gridColumn = treeAt ? String(treeAt) : ''
+                    continue
+                }
+                // A node lifted with `on_top` is no cell: it lies over the row, which is its box.
+                // A lifted mark still counts among the row's marks, as the resolver counts it.
+                if (cell.classList.contains('overseer-on-top')) {
+                    if (cell.classList.contains('overseer-mark')) marks++
+                    cell.style.gridColumn = ''
                     continue
                 }
                 cell = this.tableCellFor(cell)
@@ -13792,6 +13815,57 @@ export class OverseerRenderer {
         this._floatOpeners.set(key, pressed ? { element: pressed, path: drawn ? drawn.dataset.path : null } : null)
     }
 
+    /// A node's `offset-x`/`offset-y` and `on_top`. An offset is drawn with the `translate`
+    /// property, which takes no room and moves nothing around the node, and which is apart from
+    /// the `transform` a `motion` plays, so a pop does not snap it back; a per cent of it is of the
+    /// node's own size. `on_top=true` lifts the node out of the flow and lays it over its parent at
+    /// its `anchor`: the parent is the box it is placed in, through a class whose rule yields to
+    /// any position the parent has already (a canvas card, a sticky heading). A centred axis is
+    /// placed at the middle and pulled back by half the node's size, which the offset adds to.
+    applyPlacement(element, node) {
+        if (!element || !element.style || !node?.parameters) return
+        const p = node.parameters
+        const lifted = p.on_top !== undefined && this.getParameterValue(node, 'on_top') === true
+        const hasOffset = p['offset-x'] !== undefined || p['offset-y'] !== undefined
+        if (!lifted && !hasOffset && !element.classList.contains('overseer-on-top') && !element.style.translate) return
+        const size = (name) => {
+            if (p[name] === undefined) return null
+            const v = this.getParameterValue(node, name)
+            if (v === null || v === undefined || v === '') return null
+            const css = this.convertCssSizeValue(v)
+            return typeof css === 'string' && css.trim() ? css.trim() : null
+        }
+        const shift = { x: [size('offset-x')], y: [size('offset-y')] }
+        element.classList.toggle('overseer-on-top', lifted)
+        for (const side of ['top', 'right', 'bottom', 'left']) element.style[side] = ''
+        if (lifted) {
+            const at = anchorSides(this.getParameterValue(node, 'anchor'))
+            if (at.x === 'center') { element.style.left = '50%'; shift.x.push('-50%') } else element.style[at.x] = '0'
+            if (at.y === 'center') { element.style.top = '50%'; shift.y.push('-50%') } else element.style[at.y] = '0'
+            const parent = element.parentElement
+            if (parent && parent.classList) parent.classList.add('overseer-holds-on-top')
+            // The margins a node is given by default space it from its neighbours in the flow;
+            // lifted out of it, they would only push it off its anchor. Margins it states stay.
+            const statesMargin = ['margin', 'margin-top', 'margin-bottom', 'margin-left', 'margin-right']
+                .some((name) => p[name] !== undefined)
+            if (!statesMargin && element.dataset.marginBeforeLift === undefined) {
+                element.dataset.marginBeforeLift = element.style.margin
+                element.style.margin = '0'
+            }
+        } else if (element.dataset.marginBeforeLift !== undefined) {
+            element.style.margin = element.dataset.marginBeforeLift
+            delete element.dataset.marginBeforeLift
+        }
+        const along = (parts) => {
+            const said = parts.filter(Boolean)
+            if (said.length === 0) return '0'
+            return said.length === 1 ? said[0] : `calc(${said.join(' + ')})`
+        }
+        const x = along(shift.x)
+        const y = along(shift.y)
+        element.style.translate = x === '0' && y === '0' ? '' : `${x} ${y}`
+    }
+
     /// An open floating div is drawn where it is in the document, and lifted out of the flow by
     /// its class - see `placeFloats`.
     markFloating(element, node, path) {
@@ -16774,6 +16848,7 @@ try {
             // A field patched in place rather than drawn again: its motion may have changed with it.
             try { this.applyMotion(element, newNode, pathArray) } catch (_) { /* never break a patch over a motion */ }
             try { this.applyEase(element, newNode, pathArray) } catch (_) { /* never break a patch over an easing */ }
+            try { this.applyPlacement(element, newNode) } catch (_) { /* drawn where it was */ }
 
             return true
         } catch (error) {

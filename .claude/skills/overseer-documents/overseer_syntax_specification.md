@@ -3086,6 +3086,32 @@ off.
 div Cell (background-color=$(alive ? "#4ade80" : "#0f2a1d"), ease=$(alive ? "120ms" : "900ms")) { }
 ```
 
+`offset-x` and `offset-y` draw a node shifted from where its turn puts it, without moving anything
+around it: right and down, or left and up when negative. A size without a unit is in pixels, and a
+per cent is of the node's own size, so `offset-x=-50%` moves it back half its width. Like any
+value, an offset can be a formula, and the node follows it as it changes.
+
+`on_top=true` lifts a node out of the flow and lays it over its parent: the parent takes no room
+for it, and is the box it is placed in. `anchor` says where in that box, in the words a backdrop
+icon's `position` takes, in either order - `"top right"`, `"bottom"`, `"left"`, `"center"`. An
+anchor naming one side centres the node along it, and one that says nothing is the top left. The
+offset then moves it from there, so a badge centred on its card's corner is anchored there and
+pulled back by half its size. Lifted nodes lie over their siblings, one lifted later in the
+document over one lifted before it, and under a floating div. In a list drawn as a table, a lifted
+field is no column: it lies over its row.
+
+```overseer
+div Card (padding=12, border-style="solid 1px #cbd5e1") {
+    string title = ""
+    int unread (hidden=true) = 0
+    string count (on_top=true, anchor="top right", offset-x=50%, offset-y=-50%, hidden=$(unread == 0)) = $(unread)
+}
+
+div bar (width=400px, height=12px) {
+    div marker (on_top=true, anchor="left", offset-x=$(done * 4), width=4px, height=24px) { }
+}
+```
+
 `view="table"` draws a list as a table, a column for each field of its entries, with `header=true`
 for a heading naming them and `sticky=true` to keep the heading in view while the rows scroll. A
 node of an entry that says `span="row"` is not a column but a line of its own across the row,
@@ -3572,7 +3598,7 @@ div Tasks {
 
 ## Reserved Keywords
 
-- **Layout**: `layout` (`vertical`, `horizontal`, `flow`, `inherit`, `opposite`), `spacing`, `margin`, `margin-top`, `margin-bottom`, `margin-left`, `margin-right`, `alignment`, `min-width`, `max-width`
+- **Layout**: `layout` (`vertical`, `horizontal`, `flow`, `inherit`, `opposite`), `spacing`, `margin`, `margin-top`, `margin-bottom`, `margin-left`, `margin-right`, `alignment`, `min-width`, `max-width`, `offset-x`, `offset-y`, `on_top`, `anchor`
 - **Styling**: `background-color`, `font-size`, `font-weight`, `font-color`, `hide-labels`, `hover-text`, `width`, `height`, `overflow`, `overflow-x`, `overflow-y`, `shadow`, `motion`, `ease`, `value-padding`
 - **Borders**: `border-style`, `border-top`, `border-bottom`, `border-left`, `border-right`, `border-radius`
 - **Marks**: `type` (on a `mark`: `grip`, `separator`)

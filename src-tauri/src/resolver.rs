@@ -2670,6 +2670,10 @@ fn table_columns(template: &OverseerNode) -> String {
         } else {
             child.name.clone()
         };
+        // A node lifted with `on_top` lies over the row rather than in a column of it.
+        if matches!(child.parameters.get("on_top"), Some(OverseerValue::Boolean(true))) {
+            continue;
+        }
         // Where a field says its value sits, its heading sits too, so the two line up.
         let align = match child.parameters.get("alignment") {
             Some(OverseerValue::String(s)) if child.node_type != "mark" => s.clone(),

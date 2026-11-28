@@ -350,3 +350,48 @@ tab t (label="T") {
     let align: Vec<&str> = columns.iter().map(|c| c["align"].as_str().unwrap_or("?")).collect();
     assert_eq!(align, vec!["", "center", "", "far"]);
 }
+
+#[test]
+fn a_node_lifted_over_its_row_takes_no_column() {
+    let _shared = shared();
+    let doc = r#"
+tab t (label="T") {
+    div (hidden=true) {
+        div Row (layout="horizontal") {
+            string handle (label="id") = ""
+            string flag (on_top=true, anchor="top right") = "!"
+            string title (label="title") = ""
+        }
+    }
+
+    list Rows (entry=<Row>, view="table", header=true) { }
+}
+"#;
+    assert_eq!(names(&resolved(doc), "Rows"), vec!["handle", "title"]);
+}
+
+#[test]
+fn a_negative_offset_is_written_back_as_it_was_given() {
+    let _shared = shared();
+    fn forget_source(nodes: &mut [OverseerNode]) {
+        for node in nodes {
+            node.source_snapshot = None;
+            node.source_fingerprint = None;
+            forget_source(&mut node.children);
+        }
+    }
+    let doc = r#"
+tab t (label="T") {
+    div badge (on_top=true, anchor="top right", offset-x=50%, offset-y=-50%) { }
+    div note (offset-x=-16, offset-y=8px) { }
+}
+"#;
+    let (_rest, mut nodes) = parser::parse_document(doc).expect("parse");
+    forget_source(&mut nodes);
+    let written = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes)
+        .expect("serialize");
+    assert!(written.contains("offset-x=50%"), "{}", written);
+    assert!(written.contains("offset-y=-50%"), "{}", written);
+    assert!(written.contains("offset-x=-16"), "{}", written);
+    assert!(written.contains("offset-y=8px"), "{}", written);
+}
