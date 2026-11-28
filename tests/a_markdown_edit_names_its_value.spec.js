@@ -111,6 +111,43 @@ describe('editing a note', () => {
     }
   })
 
+  it('saves a text written with \\r\\n as it was when nothing in it was touched', async () => {
+    // A textarea gives its value with every line break made `\n`, so an untouched Save sent the
+    // text back with other line breaks than it came with: a change nobody made.
+    const app = new OverseerApp()
+    window.app = app
+    app.currentFile = '/documents/day.os'
+    app._currentText = 'TEXT'
+    app._originalText = 'TEXT'
+    app._adoptDocumentPreserveRoot(aNote('a\r\nb'))
+    app.renderer.renderDocument(app.currentDocument)
+    const shown = document.querySelector('.text-content, .field-value')
+    shown.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }))
+    const textarea = document.querySelector('textarea.markdown-editor')
+    expect(textarea.value).toBe('a\nb')
+    document.querySelector('.markdown-editor-container .save-btn').click()
+    await settle()
+
+    const sent = callsTo('write_overseer_values').flatMap(([, args]) => args.values.map((v) => v.value))
+    expect(sent.every((v) => v.String === 'a\r\nb'), JSON.stringify(sent)).toBe(true)
+  })
+
+  it('sends an edited text with the textarea\'s line breaks', async () => {
+    const app = new OverseerApp()
+    window.app = app
+    app.currentFile = '/documents/day.os'
+    app._currentText = 'TEXT'
+    app._originalText = 'TEXT'
+    app._adoptDocumentPreserveRoot(aNote('a\r\nb'))
+    app.renderer.renderDocument(app.currentDocument)
+    rewriteTheNote('a\nbc')
+    await settle()
+
+    const sent = callsTo('write_overseer_values')
+    expect(sent).toHaveLength(1)
+    expect(sent[0][1].values[0].value).toEqual({ String: 'a\nbc' })
+  })
+
   it('goes with its change handler, as one instruction, when it has one', async () => {
     // Written first and the handler asked for after, the handler's write landed before the
     // text's and the text was lost: a comment edited in a project tracker came back empty.

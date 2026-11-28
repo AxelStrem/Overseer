@@ -1345,6 +1345,10 @@ fn parse_quoted_string_value(input: &str) -> IResult<&str, OverseerValue> {
                 }
                 None => break,
             },
+            // A line break written inside the quotes is a line break, whichever the file is
+            // saved with: the writer writes `\n` back as the document's own break, so reading
+            // `\r\n` as anything else made the value depend on the file's line endings.
+            '\r' if input[i + 1..].starts_with('\n') => {}
             _ => out.push(c),
         }
     }

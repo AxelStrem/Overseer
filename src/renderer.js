@@ -15528,7 +15528,10 @@ export class OverseerRenderer {
             dropMarks()
             dropRecording()
             draft.drop()
-            const newValue = editor.text
+            // A textarea gives its text with every line break made `\n`: a text that came with
+            // `\r\n` and was not touched is saved as it came, not as a change of its breaks.
+            const edited = editor.text
+            const newValue = edited === rawMarkdown.replace(/\r\n/g, '\n') ? rawMarkdown : edited
             editor.close()
             if (save) {
                 // Update the element with rendered markdown

@@ -3597,9 +3597,11 @@ impl FileOperations {
     /// that text nobody wrote by hand cannot spill over the lines around it, and a person who
     /// wrote a note over several lines wrote it to be read that way. The parser reads a line
     /// break inside quotes as itself, so only what would end the string or read as an escape -
-    /// `"`, `\\`, and the invisible `\r` and `\t` - is escaped.
+    /// `"`, `\\`, and the invisible `\r` and `\t` - is escaped. A `\r\n` in the value is a line
+    /// break too: escaping its `\r` would put a carriage return before the document's own break,
+    /// and the next read would hold one more of them each time.
     fn escape_string_keeping_lines(s: &str) -> String {
-        s.split('\n').map(Self::escape_string).collect::<Vec<_>>().join("\n")
+        s.replace("\r\n", "\n").split('\n').map(Self::escape_string).collect::<Vec<_>>().join("\n")
     }
 
     pub(crate) fn serialize_value(value: &OverseerValue) -> String {
