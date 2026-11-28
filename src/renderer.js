@@ -1223,9 +1223,6 @@ export const vocabularyMatches = (vocabulary, query, limit = 20, every = false) 
     return [...first, ...then].slice(0, limit)
 }
 
-/// Where the caret of a textarea is, in pixels from the textarea's top left as it is scrolled:
-/// a copy of the textarea's text up to the caret, laid out as the textarea lays it out, and a
-/// marker at its end.
 /// Replaces `from` to `to` of what `textarea` holds with `insert`, and selects `selFrom` to
 /// `selTo` of the text it leaves: an edit as the commands of `text_commands.js` answer it.
 /// Through the browser's own typing where it has it, so that one undo takes the edit back; that
@@ -1250,12 +1247,21 @@ export const replaceInTextarea = (textarea, { from, to, insert, selFrom, selTo }
     textarea.setSelectionRange(selFrom, selTo)
 }
 
-/// Runs one of TEXT_COMMANDS on the selection of `textarea`.
-const runTextCommand = (textarea, command) => {
-    if (!textarea || textarea.readOnly || textarea.disabled) return
-    replaceInTextarea(textarea, command.run(textarea.value, textarea.selectionStart, textarea.selectionEnd))
+/// Runs one of TEXT_COMMANDS on the selection of `editor`, a textarea or a `TextSurface`.
+const runTextCommand = (editor, command) => {
+    if (!editor || editor.readOnly || editor.disabled) return
+    replaceIn(editor, command.run(editor.value, editor.selectionStart, editor.selectionEnd))
 }
 
+/// An edit as `replaceInTextarea` takes it, made in a textarea or in a `TextSurface`.
+const replaceIn = (editor, edit) => {
+    if (typeof editor.replace === 'function') editor.replace(edit)
+    else replaceInTextarea(editor, edit)
+}
+
+/// Where the caret of a textarea is, in pixels from the textarea's top left as it is scrolled:
+/// a copy of the textarea's text up to the caret, laid out as the textarea lays it out, and a
+/// marker at its end.
 const caretPlaceIn = (textarea) => {
     const mirror = document.createElement('div')
     const style = window.getComputedStyle(textarea)
@@ -1279,6 +1285,236 @@ const caretPlaceIn = (textarea) => {
     }
     mirror.remove()
     return place
+}
+
+/// Where the text editor's view is kept in the browser: `formatted` or `source`.
+export const TEXT_VIEW_MEMORY = 'overseer.textEditor.view'
+
+/// Which view the text editor opens in: the one last used, else the formatted one.
+export const textViewWanted = () => {
+    try { return localStorage.getItem(TEXT_VIEW_MEMORY) === 'source' ? 'source' : 'formatted' } catch (_) { return 'formatted' }
+}
+
+let textViewModule = null
+/// The formatted view's code, loaded the first time it is wanted.
+const loadTextView = () => {
+    if (!textViewModule) textViewModule = import('./text_view.js').catch((e) => { textViewModule = null; throw e })
+    return textViewModule
+}
+
+// Where each kind of event a helper listens for is heard in the formatted view. Keys and what
+// lands in it are heard before CodeMirror's own handling, as a textarea's listeners are before
+// its default, so a listener that prevents the default keeps it from CodeMirror as well.
+const HEARD_BEFORE_THE_VIEW = new Set(['keydown', 'paste', 'drop', 'dragover'])
+const HEARD_ON_THE_TEXT = new Set(['keyup', 'mouseup', 'click', 'blur', 'focus'])
+
+/// The text being edited, whichever of the editor's two views shows it: the textarea of the
+/// source, or the formatted view over it. It answers what the editor's helpers - the drop-down
+/// of marks, the draft, files pasted or recorded, the toolbar - ask of a textarea: its value and
+/// selection, edits, focus, where the caret is, and its events. In the source it is the textarea
+/// itself; in the formatted view the textarea is hidden and left behind, and the text it had is
+/// given back to it when the view closes.
+export class TextSurface {
+    constructor(textarea, given = textarea.value) {
+        this.textarea = textarea
+        // The text as it was given, which a textarea holds with its line breaks made `\n`: the
+        // formatted view starts from it while the textarea still holds the same, so that a text
+        // written with `\r\n` is given back so.
+        this.given = String(given ?? '')
+        this.view = null
+        this.listeners = []
+        textarea.textSurface = this
+    }
+
+    get element() { return this.view ? this.view.dom : this.textarea }
+    get formatted() { return !!this.view }
+    // What the helpers read and count places in, with its line breaks as `\n`, as a textarea's.
+    get value() { return this.view ? this.view.state.doc.toString() : this.textarea.value }
+    /// The text to save: in the formatted view, with the line breaks it was given.
+    get text() { return this.view ? this.view.state.sliceDoc() : this.textarea.value }
+    set value(text) {
+        if (!this.view) { this.textarea.value = text; return }
+        this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: String(text) } })
+    }
+    get selectionStart() { return this.view ? this.view.state.selection.main.from : this.textarea.selectionStart }
+    get selectionEnd() { return this.view ? this.view.state.selection.main.to : this.textarea.selectionEnd }
+    get dataset() { return this.textarea.dataset }
+    get isConnected() { return this.textarea.isConnected }
+    get parentNode() { return this.textarea.parentNode }
+    get parentElement() { return this.textarea.parentElement }
+    get readOnly() { return this.textarea.readOnly }
+    get disabled() { return this.textarea.disabled }
+    closest(selector) { return this.textarea.closest(selector) }
+    insertAdjacentElement(where, element) { return this.element.insertAdjacentElement(where, element) }
+    getBoundingClientRect() { return this.element.getBoundingClientRect() }
+
+    focus() { (this.view || this.textarea).focus() }
+
+    setSelectionRange(from, to) {
+        if (!this.view) { this.textarea.setSelectionRange(from, to); return }
+        const length = this.view.state.doc.length
+        const at = (n) => Math.min(Math.max(n, 0), length)
+        this.view.dispatch({ selection: { anchor: at(from), head: at(to) } })
+    }
+
+    /// An edit as the toolbar's commands answer it, as one undo step of whichever view is open.
+    replace({ from, to, insert, selFrom, selTo }) {
+        if (!this.view) { replaceInTextarea(this.textarea, { from, to, insert, selFrom, selTo }); return }
+        this.view.focus()
+        this.view.dispatch({
+            changes: { from, to, insert },
+            selection: { anchor: selFrom, head: selTo },
+            scrollIntoView: true,
+            userEvent: 'input',
+        })
+    }
+
+    /// A textarea's `setRangeText`, as files kept into the text use it.
+    setRangeText(text, from, to, mode = 'preserve') {
+        if (!this.view) { this.textarea.setRangeText(text, from, to, mode); return }
+        const end = from + text.length
+        const sel = mode === 'end' ? [end, end] : mode === 'select' ? [from, end] : [this.selectionStart, this.selectionEnd]
+        this.view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: sel[0], head: sel[1] } })
+    }
+
+    /// Where the caret is, in pixels from the top left of the view that shows it.
+    caretRect() {
+        if (!this.view) return caretPlaceIn(this.textarea)
+        const box = this.view.dom.getBoundingClientRect()
+        const at = this.view.coordsAtPos(this.view.state.selection.main.head)
+        if (!at) throw new Error('no caret drawn')
+        return { left: at.left - box.left, top: at.top - box.top, height: at.bottom - at.top }
+    }
+
+    addEventListener(type, listener, options) {
+        const entry = { type, listener, options, attached: null }
+        this.listeners.push(entry)
+        this.textarea.addEventListener(type, listener, options)
+        if (this.view) this.hearInView(entry)
+    }
+
+    removeEventListener(type, listener, options) {
+        this.textarea.removeEventListener(type, listener, options)
+        const i = this.listeners.findIndex((e) => e.type === type && e.listener === listener)
+        if (i === -1) return
+        const [entry] = this.listeners.splice(i, 1)
+        if (entry.attached) entry.attached()
+    }
+
+    /// An event said to the text: to the textarea in the source, and in the formatted view to
+    /// whatever listens for it - an `input` after a change made from outside, as a textarea's
+    /// listeners hear one dispatched on it.
+    dispatchEvent(event) {
+        if (!this.view) return this.textarea.dispatchEvent(event)
+        this.say(event.type, event)
+        return !event.defaultPrevented
+    }
+
+    say(type, event = new Event(type, { bubbles: true })) {
+        for (const entry of this.listeners.slice()) {
+            if (entry.type === type) entry.listener.call(this, event)
+        }
+    }
+
+    hearInView(entry) {
+        const { type, listener } = entry
+        if (type === 'input' || type === 'select') return
+        if (type === 'scroll') {
+            const target = this.view.scrollDOM
+            target.addEventListener('scroll', listener)
+            entry.attached = () => target.removeEventListener('scroll', listener)
+            return
+        }
+        if (HEARD_BEFORE_THE_VIEW.has(type)) {
+            const target = this.view.dom
+            const heard = (e) => {
+                listener.call(this, e)
+                if (e.defaultPrevented) e.stopPropagation()
+            }
+            target.addEventListener(type, heard, true)
+            entry.attached = () => target.removeEventListener(type, heard, true)
+            return
+        }
+        if (HEARD_ON_THE_TEXT.has(type)) {
+            const target = this.view.contentDOM
+            target.addEventListener(type, listener)
+            entry.attached = () => target.removeEventListener(type, listener)
+        }
+    }
+
+    /// Opens the formatted view in place of the textarea, with its text and selection. Answers
+    /// whether it opened: its code may fail to load, and then the source stays.
+    async useFormatted() {
+        if (this.view) return true
+        const { createTextView } = await loadTextView()
+        if (this.view || !this.textarea.isConnected) return !!this.view
+        const holder = document.createElement('div')
+        holder.className = 'markdown-formatted'
+        // As wide as the textarea it takes the place of: the editor sizes itself to what is in
+        // it, and the view's long lines would widen it, its short ones narrow it.
+        if (this.textarea.offsetWidth) holder.style.width = `${this.textarea.offsetWidth}px`
+        this.textarea.insertAdjacentElement('afterend', holder)
+        const hadFocus = document.activeElement === this.textarea
+        // Hidden as the textarea was, should Preview have opened while the view was loading.
+        if (this.textarea.style.display === 'none') holder.style.display = 'none'
+        let text = this.textarea.value
+        const selFrom = this.textarea.selectionStart
+        const selTo = this.textarea.selectionEnd
+        // A line break is one place in the view as in the textarea, whichever it is written as,
+        // so the selection is the same in either.
+        if (text !== this.given && text === this.given.replace(/\r\n?/g, '\n')) text = this.given
+        this.view = createTextView({
+            parent: holder,
+            text,
+            selFrom,
+            selTo,
+            changed: () => this.say('input'),
+            selected: () => this.say('select'),
+        })
+        this.holder = holder
+        this.textarea.style.display = 'none'
+        for (const entry of this.listeners) this.hearInView(entry)
+        if (hadFocus) this.view.focus()
+        return true
+    }
+
+    /// Closes the formatted view and gives its text and selection back to the textarea.
+    useSource() {
+        if (!this.view) return
+        const { value, selectionStart, selectionEnd } = this
+        const hadFocus = this.view.hasFocus
+        for (const entry of this.listeners) {
+            if (entry.attached) entry.attached()
+            entry.attached = null
+        }
+        this.view.destroy()
+        this.view = null
+        this.holder.remove()
+        this.holder = null
+        this.textarea.style.display = ''
+        if (this.textarea.value !== value) this.textarea.value = value
+        this.textarea.setSelectionRange(selectionStart, selectionEnd)
+        if (hadFocus) this.textarea.focus()
+    }
+
+    /// Shows or hides whichever view is open, as Preview does.
+    show(shown) {
+        if (this.view) this.holder.style.display = shown ? '' : 'none'
+        else this.textarea.style.display = shown ? 'block' : 'none'
+    }
+
+    close() {
+        if (this.view) {
+            this.view.destroy()
+            this.view = null
+        }
+    }
+}
+
+/// The editor of a text opened in `container`: its `TextSurface`, else its textarea.
+export const textEditorIn = (container) => {
+    const textarea = container && container.querySelector('textarea')
+    return (textarea && textarea.textSurface) || textarea
 }
 
 // Import Chart.js for chart visualization
@@ -13193,7 +13429,7 @@ export class OverseerRenderer {
                 && (c.classList.contains('field-editor') || c.classList.contains('markdown-editor-container')))
             : null
         const markdown = !!(opened && opened.classList.contains('markdown-editor-container'))
-        const editor = markdown ? opened.querySelector('textarea') : opened
+        const editor = markdown ? textEditorIn(opened) : opened
         // Hidden by its declaration rather than by a formula: nothing written into it will show
         // it, and nothing that comes back will put it away either.
         const hidden = this.getParameterValue(node, 'hidden')
@@ -14708,14 +14944,14 @@ export class OverseerRenderer {
             const { start, end } = typed
             close()
             const at = start + written.length
-            replaceInTextarea(textarea, { from: start, to: end, insert: written, selFrom: at, selTo: at })
+            replaceIn(textarea, { from: start, to: end, insert: written, selFrom: at, selTo: at })
         }
         const place = () => {
             const box = textarea.getBoundingClientRect()
             let left = box.left
             let top = box.bottom
             try {
-                const caret = caretPlaceIn(textarea)
+                const caret = textarea.caretRect ? textarea.caretRect() : caretPlaceIn(textarea)
                 left = box.left + caret.left
                 top = box.top + Math.min(caret.top + caret.height, box.height)
             } catch (_) { /* below the textarea */ }
@@ -14806,6 +15042,12 @@ export class OverseerRenderer {
         modeToggle.textContent = 'Preview'
         modeToggle.className = 'mode-toggle-btn'
         toolbar.appendChild(modeToggle)
+
+        // The source or the formatted view, whichever is not open; the one used last is kept.
+        const viewToggle = document.createElement('button')
+        viewToggle.type = 'button'
+        viewToggle.className = 'view-toggle-btn'
+        toolbar.appendChild(viewToggle)
         
         // Save button
         const saveBtn = document.createElement('button')
@@ -14820,7 +15062,7 @@ export class OverseerRenderer {
         toolbar.appendChild(cancelBtn)
         
         editorContainer.appendChild(toolbar)
-        const formatBar = this.createFormatBar(() => textarea)
+        const formatBar = this.createFormatBar(() => editor)
         editorContainer.appendChild(formatBar)
         
         // Create textarea for editing
@@ -14830,9 +15072,11 @@ export class OverseerRenderer {
         textarea.rows = 10
         textarea.placeholder = 'Enter markdown text...'
         editorContainer.appendChild(textarea)
+        // The text, in whichever view shows it: everything below works on it, not on the textarea.
+        const editor = new TextSurface(textarea, rawMarkdown)
         // Before the editor's own keys, so that Enter and Escape reach the drop-down first.
-        const dropMarks = this.offerMarksTypedIn(textarea, node)
-        const dropRecording = this.addRecordButton(toolbar, textarea)
+        const dropMarks = this.offerMarksTypedIn(editor, node)
+        const dropRecording = this.addRecordButton(toolbar, editor)
         
         // Create preview div (initially hidden)
         const preview = document.createElement('div')
@@ -14846,8 +15090,34 @@ export class OverseerRenderer {
         element.style.display = 'none'
     element.parentNode.insertBefore(editorContainer, element.nextSibling)
         textarea.focus()
-        const draft = this.keepDraftOf(element, node, textarea, rawMarkdown)
-        this.takeFilesInto(textarea)
+        const draft = this.keepDraftOf(element, node, editor, rawMarkdown)
+        this.takeFilesInto(editor)
+
+        const nameView = () => {
+            viewToggle.textContent = editor.formatted ? 'Source' : 'Formatted'
+            viewToggle.title = editor.formatted ? 'Edit the markdown source' : 'Edit the text as it is drawn'
+        }
+        const useView = async (wanted) => {
+            if (wanted === 'source') editor.useSource()
+            else {
+                try {
+                    await editor.useFormatted()
+                } catch (_) {
+                    try { this.app && this.app.setStatus && this.app.setStatus('The formatted view could not be loaded; the source is shown', '', 'warning') } catch (_) { /* no status bar */ }
+                }
+            }
+            nameView()
+        }
+        nameView()
+        // Pressed without taking the focus from the text, which the view opened then takes.
+        viewToggle.addEventListener('mousedown', (e) => e.preventDefault())
+        viewToggle.addEventListener('click', () => {
+            const wanted = editor.formatted ? 'source' : 'formatted'
+            try { localStorage.setItem(TEXT_VIEW_MEMORY, wanted) } catch (_) { /* this time only */ }
+            useView(wanted)
+        })
+        // Opened in the view used last; settled once it is open, for whatever waits on it.
+        editor.ready = textViewWanted() === 'formatted' ? useView('formatted') : Promise.resolve()
 
         let isPreviewMode = false
         
@@ -14855,17 +15125,19 @@ export class OverseerRenderer {
         modeToggle.addEventListener('click', () => {
             if (isPreviewMode) {
                 // Switch to edit mode
-                textarea.style.display = 'block'
+                editor.show(true)
                 formatBar.style.display = ''
+                viewToggle.style.display = ''
                 preview.style.display = 'none'
                 modeToggle.textContent = 'Preview'
                 isPreviewMode = false
-                textarea.focus()
+                editor.focus()
             } else {
                 // Switch to preview mode
-                preview.innerHTML = this.renderMarkdown(textarea.value, node)
-                textarea.style.display = 'none'
+                preview.innerHTML = this.renderMarkdown(editor.text, node)
+                editor.show(false)
                 formatBar.style.display = 'none'
+                viewToggle.style.display = 'none'
                 preview.style.display = 'block'
                 modeToggle.textContent = 'Edit'
                 isPreviewMode = true
@@ -14889,8 +15161,9 @@ export class OverseerRenderer {
             dropMarks()
             dropRecording()
             draft.drop()
+            const newValue = editor.text
+            editor.close()
             if (save) {
-                const newValue = textarea.value
                 // Update the element with rendered markdown
                 element.innerHTML = this.renderMarkdown(newValue, node)
                 this.wakeControls(element, node)
@@ -14910,19 +15183,22 @@ export class OverseerRenderer {
         saveBtn.addEventListener('click', () => finishEditing(true))
         cancelBtn.addEventListener('click', () => finishEditing(false))
         
-        // Keyboard shortcuts
-        textarea.addEventListener('keydown', (e) => {
+        // Keyboard shortcuts. Each prevents the default, which keeps it from the formatted view's
+        // own keys as well: Ctrl+Enter there would add a line to the text being saved.
+        editor.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
+                e.preventDefault()
                 finishEditing(false)
             }
             if (e.ctrlKey && e.key === 'Enter') {
+                e.preventDefault()
                 finishEditing(true)
             }
             if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
                 const command = TEXT_COMMANDS.find((c) => c.key && c.key === e.key.toLowerCase())
                 if (command) {
                     e.preventDefault()
-                    runTextCommand(textarea, command)
+                    runTextCommand(editor, command)
                 }
             }
         })

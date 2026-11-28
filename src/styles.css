@@ -3217,6 +3217,79 @@ body.ov-backdrop-moving {
     outline: none;
 }
 
+/* The formatted view: the text in the page's own type, as tall as the source's ten rows to begin
+   with and growing with it, its formatting drawn as the preview draws it. */
+.markdown-formatted .cm-editor {
+    background: var(--field-bg-color);
+    color: var(--ov-text);
+    font-family: var(--ov-font);
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.markdown-formatted .cm-editor.cm-focused {
+    outline: none;
+}
+
+.markdown-formatted .cm-scroller {
+    font-family: inherit;
+    line-height: inherit;
+    min-height: 15em;
+    max-height: 70vh;
+}
+
+.markdown-formatted .cm-content {
+    padding: 12px;
+    caret-color: var(--ov-text);
+}
+
+.markdown-formatted .cm-line {
+    padding: 0;
+}
+
+.markdown-formatted .cm-cursor {
+    border-left-color: var(--ov-text);
+}
+
+.markdown-formatted .cm-ov-strong { font-weight: 700; }
+.markdown-formatted .cm-ov-em { font-style: italic; }
+.markdown-formatted .cm-ov-strike { text-decoration: line-through; }
+.markdown-formatted .cm-ov-link { color: var(--ov-accent); text-decoration: underline; }
+
+.markdown-formatted .cm-ov-code,
+.markdown-formatted .cm-ov-codeblock {
+    font-family: var(--ov-mono);
+    font-size: 0.9em;
+    background: var(--code-bg);
+    color: var(--code-text);
+}
+
+.markdown-formatted .cm-ov-code {
+    border-radius: 3px;
+    padding: 0 2px;
+}
+
+.markdown-formatted .cm-ov-codeblock {
+    padding: 0 8px;
+}
+
+.markdown-formatted .cm-ov-quote {
+    border-left: 4px solid var(--ov-accent);
+    padding-left: 12px;
+    color: var(--ov-muted);
+}
+
+.markdown-formatted .cm-ov-h1 { font-size: 1.6em; font-weight: 700; }
+.markdown-formatted .cm-ov-h2 { font-size: 1.35em; font-weight: 700; }
+.markdown-formatted .cm-ov-h3 { font-size: 1.15em; font-weight: 700; }
+.markdown-formatted .cm-ov-h4,
+.markdown-formatted .cm-ov-h5,
+.markdown-formatted .cm-ov-h6 { font-weight: 700; }
+
+.view-toggle-btn {
+    margin-left: auto;
+}
+
 .markdown-preview {
     padding: 12px;
     background: var(--ov-surface);
@@ -4292,4 +4365,8 @@ body.ov-backdrop-moving {
 .tag-chip.enum-shown:empty {
     min-width: 2em;
     min-height: 16px;
+}
+
+.markdown-formatted {
+    max-width: 100%;
 }

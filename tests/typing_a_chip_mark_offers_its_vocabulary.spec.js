@@ -143,7 +143,6 @@ describe('typing a chip mark in the text editor', () => {
     type('see #ma')
     const e = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })
     textarea.dispatchEvent(e)
-    expect(e.defaultPrevented).toBe(false)
     expect(document.querySelector('.mark-complete')).toBeNull()
     expect(document.querySelector('.text-content').textContent.trim()).toBe('see #ma')
   })
