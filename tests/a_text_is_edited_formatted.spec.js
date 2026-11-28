@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 import { OverseerApp } from '../src/main.js'
+import { withTextControlPressed } from '../src/renderer.js'
 import { undo } from '@codemirror/commands'
 
 function setupDOM() {
@@ -195,5 +196,83 @@ describe('the formatted view of the text editor', () => {
     document.querySelector('.mode-toggle-btn').click()
     expect(document.querySelector('.markdown-formatted').style.display).toBe('')
     expect(editor.formatted).toBe(true)
+  })
+
+  it('draws chips, icons and coloured spans off the lines the selection touches, and their source on them', async () => {
+    const editor = await open('see <#markdown-editor> and <icon=star>\n<color=red | warm> words\nend')
+    editor.setSelectionRange(editor.value.length, editor.value.length)
+    const chip = lineOf(0).querySelector('.cm-ov-mark .inline-chip')
+    expect(chip).not.toBeNull()
+    expect(chip.dataset.tag).toBe('markdown-editor')
+    expect(lineOf(0).querySelector('.cm-ov-mark .icon')).not.toBeNull()
+    expect(lineOf(0).textContent).not.toContain('<#')
+    const span = lineOf(1).querySelector('.cm-ov-mark .md-inline-color')
+    expect(span.textContent).toBe('warm')
+    expect(lineOf(1).textContent).toBe('warm words')
+
+    editor.setSelectionRange(1, 1)
+    expect(lineOf(0).textContent).toBe('see <#markdown-editor> and <icon=star>')
+    expect(lineOf(0).querySelector('.cm-ov-mark')).toBeNull()
+    expect(lineOf(1).querySelector('.md-inline-color')).not.toBeNull()
+  })
+
+  it('leaves as text a mark that draws nothing, and any mark written in code', async () => {
+    const editor = await open('<color=no such colour | x> `<#markdown-editor>`\nend')
+    editor.setSelectionRange(editor.value.length, editor.value.length)
+    expect(lineOf(0).querySelector('.cm-ov-mark')).toBeNull()
+    expect(lineOf(0).textContent).toBe('<color=no such colour | x> <#markdown-editor>')
+  })
+
+  it('draws a task, a selector and a vote as controls, and a click rewrites the line as one change', async () => {
+    const editor = await open('- [ ] milk\n\n- ( ) tea\n- (x) coffee\n\n- (+) cake\nend')
+    editor.setSelectionRange(editor.value.length, editor.value.length)
+    const box = lineOf(0).querySelector('input.ov-task')
+    expect(box.checked).toBe(false)
+    expect(lineOf(0).textContent).toBe('milk')
+    box.click()
+    expect(editor.value).toBe('- [x] milk\n\n- ( ) tea\n- (x) coffee\n\n- (+) cake\nend')
+    expect(lineOf(0).querySelector('input.ov-task').checked).toBe(true)
+    undo(editor.view)
+    expect(editor.value).toBe('- [ ] milk\n\n- ( ) tea\n- (x) coffee\n\n- (+) cake\nend')
+
+    lineOf(2).querySelector('input.ov-choice').click()
+    expect(editor.value).toBe('- [ ] milk\n\n- (x) tea\n- ( ) coffee\n\n- (+) cake\nend')
+    lineOf(5).querySelector('button.ov-vote').click()
+    expect(editor.value).toBe('- [ ] milk\n\n- (x) tea\n- ( ) coffee\n\n- (+1) cake\nend')
+    expect(lineOf(5).querySelector('.ov-vote-count').textContent).toBe('1')
+    undo(editor.view)
+    undo(editor.view)
+    expect(editor.value).toBe('- [ ] milk\n\n- ( ) tea\n- (x) coffee\n\n- (+) cake\nend')
+    // Nothing reaches the document before Save.
+    expect(document.querySelector('.text-content').textContent).toContain('milk')
+    expect(app.currentDocument[0].children[2].parameters.value.String).toBe('- [ ] milk\n\n- ( ) tea\n- (x) coffee\n\n- (+) cake\nend')
+  })
+
+  it('shows a control as its source on the line the selection touches', async () => {
+    const editor = await open('- [ ] milk\nend')
+    editor.setSelectionRange(3, 3)
+    expect(lineOf(0).querySelector('.ov-task')).toBeNull()
+    expect(lineOf(0).textContent).toBe('- [ ] milk')
+  })
+
+  it('gives back every kind of mark byte for byte, untouched or with a box ticked', async () => {
+    const text = '> - [x] done <@ap31>\r\n- ( ) one <#markdown-editor>\r\n- (+2) two\r\n\r\n<color=red motion=wave | hi> <icon=star> ![a](https://x.org/pic.png)\r\n'
+    const editor = await open(text)
+    editor.setSelectionRange(editor.value.length, editor.value.length)
+    expect(document.querySelectorAll('.markdown-formatted .cm-ov-mark').length).toBeGreaterThan(2)
+    expect(editor.text).toBe(text)
+    lineOf(0).querySelector('input.ov-task').click()
+    expect(editor.text).toBe(text.replace('[x]', '[ ]'))
+  })
+})
+
+describe('a control pressed by its line', () => {
+  it('ticks a task, makes a choice and gives a vote on the line named, signed when a signer is given', () => {
+    const text = '- [ ] a\n- [ ] b\n\n- ( ) x\n- (x) y\n\n- (+1) v <@bob>'
+    expect(withTextControlPressed(text, 'task', 1)).toBe('- [ ] a\n- [x] b\n\n- ( ) x\n- (x) y\n\n- (+1) v <@bob>')
+    expect(withTextControlPressed(text, 'choice', 3, 'ap31')).toBe('- [ ] a\n- [ ] b\n\n- (x) x <@ap31>\n- ( ) y\n\n- (+1) v <@bob>')
+    expect(withTextControlPressed(text, 'vote', 6, 'ap31')).toBe('- [ ] a\n- [ ] b\n\n- ( ) x\n- (x) y\n\n- (+2) v <@bob> <@ap31>')
+    expect(withTextControlPressed(text, 'task', 3)).toBeNull()
+    expect(withTextControlPressed(text, 'vote', 0)).toBeNull()
   })
 })

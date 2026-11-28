@@ -848,6 +848,26 @@ export const withVoteToggled = (text, index, signer) => {
     })
 }
 
+/// `text` with the control on its `line`-th line (counted from 0) pressed, as a click on it where
+/// the text is drawn presses it: a `task` ticked or unticked, a `choice` made, a `vote` given or,
+/// signed, taken back. Null if that line holds no such control. The formatted view of the text
+/// editor presses its controls through it, by the line it draws them on.
+export const withTextControlPressed = (text, kind, line, signer = null) => {
+    const source = String(text ?? '')
+    if (kind === 'task') {
+        const index = listItemLines(source).filter(({ item }) => item.task).findIndex((t) => t.line === line)
+        if (index < 0) return null
+        const box = TASK_BOX.exec(source.split(/\r\n|\r|\n/)[line] ?? '')
+        if (!box) return null
+        return withTaskTicked(source, index, !/\[[xX]\]$/.test(box[0]), signer)
+    }
+    const mark = kind === 'choice' ? CHOICE_MARK : kind === 'vote' ? VOTE_MARK : null
+    if (!mark) return null
+    const index = markedItems(source, mark).findIndex((o) => o.line === line)
+    if (index < 0) return null
+    return kind === 'choice' ? withChoiceMade(source, index, signer) : withVoteToggled(source, index, signer)
+}
+
 /// An option's mark at the start of its drawn words - after the `<p>` of a loose list's item.
 const DRAWN_CHOICE = /^(<p>)?\(([ xX])\)(?:[ \t]+|(?=<|\n|$))/
 const DRAWN_VOTE = /^(<p>)?\(\+(\d*)\)(?:[ \t]+|(?=<|\n|$))/
@@ -1332,8 +1352,10 @@ const HEARD_ON_THE_TEXT = new Set(['keyup', 'mouseup', 'click', 'blur', 'focus']
 /// itself; in the formatted view the textarea is hidden and left behind, and the text it had is
 /// given back to it when the view closes.
 export class TextSurface {
-    constructor(textarea, given = textarea.value) {
+    /// `drawing` is what the formatted view draws Overseer's marks with - see `createTextView`.
+    constructor(textarea, given = textarea.value, drawing = {}) {
         this.textarea = textarea
+        this.drawing = drawing || {}
         // The text as it was given, which a textarea holds with its line breaks made `\n`: the
         // formatted view starts from it while the textarea still holds the same, so that a text
         // written with `\r\n` is given back so.
@@ -1487,6 +1509,8 @@ export class TextSurface {
             selTo,
             changed: () => this.say('input'),
             selected: () => this.say('select'),
+            drawMark: this.drawing.drawMark || null,
+            pressControl: this.drawing.pressControl || null,
         })
         this.holder = holder
         this.textarea.style.display = 'none'
@@ -15408,7 +15432,15 @@ export class OverseerRenderer {
         textarea.placeholder = 'Enter markdown text...'
         editorContainer.appendChild(textarea)
         // The text, in whichever view shows it: everything below works on it, not on the textarea.
-        const editor = new TextSurface(textarea, rawMarkdown)
+        const editor = new TextSurface(textarea, rawMarkdown, {
+            drawMark: (source) => this.drawnMark(source, node),
+            // Signed as a click on the drawn text is - see `pressTextControl`.
+            pressControl: (text, kind, line) => {
+                const viewer = this.viewer || (typeof window !== 'undefined' && window.app && window.app.renderer && window.app.renderer.viewer) || ''
+                const signer = viewer && this.themeAt(element, 'markdown-sign') === 'me' ? viewer : null
+                return withTextControlPressed(text, kind, line, signer)
+            },
+        })
         // Before the editor's own keys, so that Enter and Escape reach the drop-down first.
         const dropMarks = this.offerMarksTypedIn(editor, node)
         const dropRecording = this.addRecordButton(toolbar, editor)
@@ -16405,6 +16437,21 @@ try {
     renderMarkdown(text, node = null) {
         const html = this.drawingHere(() => this._renderMarkdownAlone(text))
         return typeof text === 'string' && MAY_HOLD_A_CHIP.test(text) ? this.drawChipsInHtml(html, node) : html
+    }
+
+    /// One of Overseer's marks - a chip, an icon, a coloured or moving span, an image or a sound -
+    /// drawn from its source alone as the markdown of `node` draws it, for the text editor's
+    /// formatted view to show in its place. Null when what is drawn holds nothing but text: a
+    /// mark that does not parse stays the text it is.
+    drawnMark(source, node) {
+        const holder = document.createElement('div')
+        holder.innerHTML = this.renderMarkdown(source, node)
+        const drawn = holder.children.length === 1 && holder.firstElementChild.tagName === 'P' ? holder.firstElementChild : null
+        if (!drawn || !drawn.querySelector('*')) return null
+        const mark = document.createElement('span')
+        mark.className = 'markdown-enabled'
+        mark.append(...drawn.childNodes)
+        return mark
     }
 
     /// The `<#key>`s of drawn markdown, as chips - outside code, where `<#key>` is how the
