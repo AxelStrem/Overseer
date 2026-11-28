@@ -131,7 +131,7 @@
             - title = "Undo keeps every branch, not only the last"
             - synergies = "HISTORY-VIEW"
             - x = 24
-            - y = 24
+            - y = 56
             div Detail {
                 - description = "An undo after a new edit keeps the edits it replaced, as a branch to go back to."
                 - pros = "Nothing typed is ever lost."
@@ -146,7 +146,7 @@
             - requires = "UNDO-TREE"
             - synergies = "UNDO-TREE"
             - x = 320
-            - y = 40
+            - y = 64
             div Talk {
                 list Comments {
                     - {
@@ -178,6 +178,27 @@
             - added = "2026-09-02T10:20:00+04:00"
             - handle = "SPELLCHECK"
             - title = "Underline misspelled words as they are typed"
+            - x = 720
+            - y = 24
+        }
+    }
+    - Areas {
+        - {
+            - added = "2026-09-02T11:00:00+04:00"
+            - title = "history"
+            - colour = "#2563eb"
+            - x = 8
+            - y = 8
+            - w = 660
+            - h = 320
+        }
+        - {
+            - added = "2026-09-02T11:05:00+04:00"
+            - title = "extending"
+            - colour = "#be123c"
+            - x = 24
+            - y = 336
+            - w = 640
         }
     }
     - Discussion {

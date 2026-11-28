@@ -1057,6 +1057,60 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     outline-offset: 1px;
 }
 
+/* A list drawn under a canvas, `under=`: its own element lies over the canvas's area, behind the
+   cards and the lines, as a layer of its own that takes no pointer but on its entries - the rest
+   of it is the canvas's bare area. */
+.canvas-area > .canvas-under {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+}
+
+.canvas-under > .overseer-list.canvas-beneath {
+    position: absolute;
+    inset: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    background: none !important;
+    box-shadow: none !important;
+}
+
+.canvas-under > .canvas-beneath > .overseer-canvas,
+.canvas-under > .canvas-beneath > .overseer-canvas > .canvas-scroll,
+.canvas-under > .canvas-beneath > .overseer-canvas > .canvas-scroll > .canvas-area {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    max-height: none;
+    min-height: 0;
+    min-width: 0;
+    border: none;
+    background: none;
+}
+
+.canvas-under .canvas-area > [data-uid] {
+    pointer-events: auto;
+}
+
+/* A card that says its own size, `w=` and `h=`, is that size, and is resized by its corner. */
+.canvas-area > [data-uid].canvas-sized {
+    overflow: hidden;
+}
+
+.canvas-resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+    touch-action: none;
+    background: linear-gradient(135deg, transparent 0 55%, var(--ov-line, rgba(127, 127, 127, 0.6)) 55% 62%, transparent 62% 72%, var(--ov-line, rgba(127, 127, 127, 0.6)) 72% 79%, transparent 79%);
+    z-index: 1;
+}
+
 .overseer-mark {
     display: inline-flex;
     align-items: center;

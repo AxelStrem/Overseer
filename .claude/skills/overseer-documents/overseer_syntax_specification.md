@@ -661,6 +661,33 @@ div Idea (layout="vertical") {
 list Ideas (entry=<Idea>, key="name", view="canvas", x="x", y="y", lines="needs, clashes") { }
 ```
 
+`w=` and `h=` name two more number fields, which size each card in pixels, whatever its template's
+width says. A card of such a canvas has a grip at its bottom right corner: dragging it resizes the
+card, no smaller than 40px either way, and letting go writes both fields as one change, as a drop
+writes its place, with `mutable` respected. Without them a card sizes itself.
+
+`under=` names other lists, by their addresses and separated by commas, each drawn as a canvas of
+its own, to be drawn on this canvas's area behind its cards and their lines - areas marking which
+cards belong together, swimlanes, a picture to place cards over. Each is placed and sized by its
+own fields, and is drawn there instead of at its own place in the document. An entry drawn under
+another canvas is dragged by its first node shown - its title, or a row holding it - or by a grip
+anywhere in it; the rest of it is the bare area of the canvas it lies under, where a band starts
+and a click lets go of the picked cards. Dragged with Alt or Shift held, it carries the cards whose
+top left corner stands inside it, and the drop writes them all as one change.
+
+```overseer
+div Zone (layout="vertical", background-color="#2563eb14") {
+    string title (font-weight="bold") = "zone"
+    float x (hidden=true) = 0
+    float y (hidden=true) = 0
+    float w (hidden=true) = 400
+    float h (hidden=true) = 300
+}
+
+list Notes (entry=<Card>, view="canvas", x="x", y="y", under="/Zones") { }
+list Zones (entry=<Zone>, key="title", view="canvas", x="x", y="y", w="w", h="h") { }
+```
+
 #### Drawing a list as a tree
 
 `tree=` draws a list as an outline: each entry under its parent, indented by its depth, with lines
@@ -3606,7 +3633,7 @@ div Tasks {
 - **Values**: `precision`, `format`, `prefix`, `suffix`, `shown`, `mode` (`elapsed`, `remaining`, on a `timestamp`), `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`), `limit`, `color`
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `keyField`, `keyValue`, `field`, `by`, `order`, `at`, `position`, `mode`, `clock`, `offset`, `cond`
 - **Charts**: `kind` (`line`, `pie`, `bar`), `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
-- **Lists**: `entry`, `key`, `window`, `parts`, `sort_by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
+- **Lists**: `entry`, `key`, `window`, `parts`, `sort_by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`
 - **Arrays**: `entry`, `length`, `header`, `layout`
 - **Mounts**: `source`, `lazy`, `mutable`, `hidden`

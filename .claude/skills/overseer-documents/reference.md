@@ -37,7 +37,8 @@ is right. The section names below are the specification's, for reading further.
 - **Lists**: `entry`, `key`, `view` (`table`, `board`, `canvas`), `sort_by`, `window`, `parts`,
   `tree`, `movable`, `sortable`, `copyable`, `header`, `sticky`; a canvas's `x`, `y` and `lines`
   (fields naming other entries by key, each styled by its own `line-color`, `line-style`,
-  `line-arrow`).
+  `line-arrow`), `w` and `h` (size fields, resized by a corner grip) and `under` (other canvas
+  lists drawn behind its cards).
 - **Top-level nodes**: `tick` (how often `on tick` runs).
 
 Any parameter can be a formula: `background-color=$(late ? "#fee2e2" : "#ffffff")`.

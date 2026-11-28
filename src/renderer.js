@@ -90,6 +90,8 @@ const PICKER_FINDS_FROM = 12
 /// How many chips a picker with a find box draws at once: the rest are found by typing. Every
 /// icon's name, a vocabulary of thousands, would freeze the page drawn whole.
 const PICKER_SHOWS = 100
+/// The smallest a canvas card that says its own size is resized to, either way, in pixels.
+const CANVAS_MIN_SIZE = 40
 /// The opening of an inline span mark of markdown, `<color=red | ...>` or `<motion=wave | ...>`.
 const SPAN_MARK_IN_TEXT = /<(?:color|motion)=/
 /// The ways a button can answer hover, the theme's `button/hover`; each is a class in the stylesheet.
@@ -3077,6 +3079,7 @@ export class OverseerRenderer {
         // render would otherwise show every entry for a frame before hiding most of them again.
         try { this.applyFilters() } catch (_) { /* narrowing must never break a render */ }
         try { this.reopenDraftIfDrawn() } catch (_) { /* the edit stays kept */ }
+        try { this.placeUnderLayers() } catch (_) { /* never break a render over a view */ }
         try { this.arrangeGrips() } catch (_) { /* never break a render over a grip */ }
         return rendered
     }
@@ -5403,17 +5406,91 @@ export class OverseerRenderer {
         if (!x || !y || this.entriesAreTabs(node)) return
         element.dataset.canvasX = x
         element.dataset.canvasY = y
-        const lines = String(this.getParameterValue(node, 'lines') ?? '').trim()
-        if (lines) element.dataset.canvasLines = lines
-        else delete element.dataset.canvasLines
+        const said = (name) => String(this.getParameterValue(node, name) ?? '').trim()
+        for (const [name, key] of [['lines', 'canvasLines'], ['w', 'canvasW'], ['h', 'canvasH'], ['under', 'canvasUnder']]) {
+            if (said(name)) element.dataset[key] = said(name)
+            else delete element.dataset[key]
+        }
         // The cards lay the canvas out; the list's own direction would only fight them.
         element.classList.add('view-canvas')
         element.classList.remove('layout-vertical', 'layout-horizontal', 'layout-flow')
+        // A drop is a write of both fields, so it is offered wherever they could be written, and
+        // so is a card's resize grip.
+        const movable = this.getEffectiveMutableMode(node, element) !== 'false'
+        if (movable) element.dataset.canvasDrag = '1'
+        else delete element.dataset.canvasDrag
         this.arrangeCanvas(element, node)
-        // A drop is a write of both fields, so it is offered wherever they could be written.
-        if (this.getEffectiveMutableMode(node, element) === 'false') return
-        element.dataset.canvasDrag = '1'
-        this.listenForEntryDrags(element)
+        if (movable) this.listenForEntryDrags(element)
+    }
+
+    /// The area a canvas's own cards stand on - for a list drawn under another, its own layer,
+    /// which lies exactly over the other's area.
+    ownCanvasArea(list) {
+        return list ? list.querySelector(':scope > .overseer-canvas > .canvas-scroll > .canvas-area') : null
+    }
+
+    /// The cards standing on a canvas's area - its own entries, not those of a layer under it.
+    canvasCardsOn(area) {
+        return Array.from(area.children).filter((el) => el.hasAttribute('data-uid'))
+    }
+
+    /// The canvas a card on the page is one of.
+    canvasListOf(el) {
+        return el && el.parentElement ? el.parentElement.closest('.overseer-list') : null
+    }
+
+    /// What an entry drawn under another canvas is taken hold of by: its first node drawn - a
+    /// title, a row of them. The rest of it is the bare surface of the canvas it lies under.
+    canvasTitleBarOf(entry) {
+        for (const child of entry.children) {
+            if (child.hidden || child.classList.contains('canvas-resize')) continue
+            return child
+        }
+        return null
+    }
+
+    /**
+     * The lists a canvas says to draw under its cards, `under="/project/Areas"`: each one's own
+     * element, drawn wherever the document has it, is laid on this canvas's area behind the
+     * cards, so it is drawn there and nowhere else, and its entries are dragged and resized by
+     * its own fields, as on any canvas. A list drawn again whole is put back here, and when the
+     * canvas is drawn again whole, the layer it held is carried over to it.
+     */
+    placeUnderLayers() {
+        if (!this._canvasUnderLayers) this._canvasUnderLayers = new Map()
+        for (const host of this.scopedAll('.overseer-list.view-canvas[data-canvas-under]')) {
+            const area = this.ownCanvasArea(host)
+            if (!area) continue
+            let layer = area.querySelector(':scope > .canvas-under')
+            if (!layer) {
+                layer = document.createElement('div')
+                layer.className = 'canvas-under'
+                area.insertBefore(layer, area.firstChild)
+            }
+            const wanted = []
+            for (const said of String(host.dataset.canvasUnder || '').split(',')) {
+                const segments = said.split('/').map((s) => s.trim()).filter(Boolean)
+                if (segments.length === 0) continue
+                const path = JSON.stringify(segments)
+                if (path === host.dataset.path) continue
+                const drawn = Array.from(this.scopedAll('.overseer-list.view-canvas'))
+                    .filter((el) => el.dataset.path === path && el !== host && !el.contains(host))
+                const kept = this._canvasUnderLayers.get(path)
+                // One drawn afresh at its own place is the newest; else the one already here;
+                // else the one the canvas held before it was drawn again.
+                const el = drawn.find((d) => d.parentElement !== layer)
+                    || drawn.find((d) => d.parentElement === layer)
+                    || (kept && !kept.isConnected && !kept.contains(host) ? kept : null)
+                if (!el) continue
+                el.classList.add('canvas-beneath')
+                el.dataset.canvasBeneath = host.dataset.path || ''
+                if (el.parentElement !== layer) layer.appendChild(el)
+                this._canvasUnderLayers.set(path, el)
+                wanted.push(el)
+            }
+            for (const child of Array.from(layer.children)) if (!wanted.includes(child)) child.remove()
+            this.sizeCanvas(area)
+        }
     }
 
     /// Where an entry stands on its canvas, or null when its fields hold no numbers. An entry
@@ -5426,7 +5503,16 @@ export class OverseerRenderer {
         const x = read(element.dataset.canvasX)
         const y = read(element.dataset.canvasY)
         if (!Number.isFinite(x) || !Number.isFinite(y)) return null
-        return { x: Math.max(0, x), y: Math.max(0, y) }
+        const at = { x: Math.max(0, x), y: Math.max(0, y) }
+        if (element.dataset.canvasW && element.dataset.canvasH) {
+            const w = read(element.dataset.canvasW)
+            const h = read(element.dataset.canvasH)
+            if (Number.isFinite(w) && Number.isFinite(h)) {
+                at.w = Math.max(CANVAS_MIN_SIZE, w)
+                at.h = Math.max(CANVAS_MIN_SIZE, h)
+            }
+        }
+        return at
     }
 
     /// Put each card of a canvas where its entry says; one whose fields are no numbers is left
@@ -5475,7 +5561,6 @@ export class OverseerRenderer {
         for (const el of element.querySelectorAll(':scope > [data-uid], :scope > .overseer-canvas > .canvas-scroll > .canvas-area > [data-uid]')) {
             drawn.set(el.getAttribute('data-uid'), el)
         }
-        const placed = []
         const front = this._canvasFront && this._canvasFront.get(element.dataset.path || '')
         for (const entry of this.inDisplayOrder(node)) {
             const el = entry && entry.__uid ? drawn.get(entry.__uid) : null
@@ -5485,18 +5570,119 @@ export class OverseerRenderer {
             if (!at) continue
             el.style.left = `${at.x}px`
             el.style.top = `${at.y}px`
+            this.sizeCanvasCard(element, el, at)
             area.appendChild(el)
-            placed.push({ el, at })
         }
         this.markPickedCards(element)
-        this.sizeCanvas(area, placed)
+        this.sizeCanvas(area)
         this.drawCanvasLines(element, node)
+        // A layer drawn under another canvas grows that one's area as its own cards do.
+        const hostArea = this.hostAreaOf(element)
+        if (hostArea) this.sizeCanvas(hostArea)
         // Drawn before it is on the page, a card has no size yet to grow the area by, nor an
         // edge for a line to meet.
         if (!element.isConnected) requestAnimationFrame(() => {
-            this.sizeCanvas(area, placed)
+            this.sizeCanvas(area)
             this.drawCanvasLines(element, node)
         })
+    }
+
+    /// The area of the canvas a list is drawn under, or null when it is drawn at its own place.
+    hostAreaOf(element) {
+        const layer = element && element.parentElement
+        return layer && layer.classList.contains('canvas-under') ? layer.parentElement : null
+    }
+
+    /// A card of a canvas that says `w=` and `h=` is drawn at the size its entry holds, whatever
+    /// its template's width says, and has a grip at its bottom right corner to resize it by.
+    sizeCanvasCard(list, el, at) {
+        if (at.w === undefined) {
+            el.querySelector(':scope > .canvas-resize')?.remove()
+            el.classList.remove('canvas-sized')
+            return
+        }
+        el.classList.add('canvas-sized')
+        el.style.width = `${at.w}px`
+        el.style.height = `${at.h}px`
+        el.style.minWidth = '0'
+        el.style.maxWidth = 'none'
+        el.style.minHeight = '0'
+        el.style.maxHeight = 'none'
+        let grip = el.querySelector(':scope > .canvas-resize')
+        if (list.dataset.canvasDrag !== '1') { grip?.remove(); return }
+        if (!grip) {
+            grip = document.createElement('div')
+            grip.className = 'canvas-resize'
+            grip.title = 'Drag to resize'
+            grip.addEventListener('pointerdown', (event) => this.armCanvasResize(event, el))
+            el.appendChild(grip)
+        }
+    }
+
+    /**
+     * A card's resize grip pressed: dragged, the card follows the pointer, no smaller than
+     * `CANVAS_MIN_SIZE` either way; let go, both its fields are written as one change, as a drop
+     * writes its place.
+     */
+    armCanvasResize(event, el) {
+        if (event.pointerType === 'mouse' && event.button !== 0) return
+        if (this._entryDrag) return
+        const list = this.canvasListOf(el)
+        if (!list || list.dataset.canvasDrag !== '1') return
+        event.preventDefault()
+        event.stopPropagation()
+        const start = { x: event.clientX, y: event.clientY }
+        const from = {
+            w: parseFloat(el.style.width) || el.offsetWidth || CANVAS_MIN_SIZE,
+            h: parseFloat(el.style.height) || el.offsetHeight || CANVAS_MIN_SIZE,
+        }
+        let size = null
+        const measure = (e) => ({
+            w: Math.max(CANVAS_MIN_SIZE, Math.round(from.w + e.clientX - start.x)),
+            h: Math.max(CANVAS_MIN_SIZE, Math.round(from.h + e.clientY - start.y)),
+        })
+        const onMove = (e) => {
+            if (e.pointerId !== event.pointerId) return
+            e.preventDefault()
+            size = measure(e)
+            el.style.width = `${size.w}px`
+            el.style.height = `${size.h}px`
+            document.body.classList.add('canvas-banding')
+        }
+        const off = () => {
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            window.removeEventListener('pointercancel', onCancel)
+            document.body.classList.remove('canvas-banding')
+            // The click the resize ends in is not a press of the card under it.
+            this._dragJustEnded = true
+            setTimeout(() => { this._dragJustEnded = false }, 0)
+        }
+        const onUp = (e) => {
+            if (e.pointerId !== event.pointerId) return
+            off()
+            if (!size || (size.w === from.w && size.h === from.h)) return
+            const written = this.canvasWriting(list, el, [[list.dataset.canvasW, size.w], [list.dataset.canvasH, size.h]])
+            if (!written) {
+                el.style.width = `${from.w}px`
+                el.style.height = `${from.h}px`
+                return
+            }
+            const area = this.hostAreaOf(list) || this.ownCanvasArea(list)
+            if (area) this.sizeCanvas(area)
+            this.writeByInstruction(el, 'set_overseer_entry_fields', {
+                entry_path: written.entry_path, entryPath: written.entry_path, settings: written.settings,
+            }).catch((err) => console.warn('The resize failed:', err))
+        }
+        const onCancel = (e) => {
+            if (e.pointerId !== event.pointerId) return
+            el.style.width = `${from.w}px`
+            el.style.height = `${from.h}px`
+            off()
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onCancel)
     }
 
     /**
@@ -5533,7 +5719,7 @@ export class OverseerRenderer {
         const keyName = String(this.getParameterValue(node, 'key') ?? '').trim()
         const template = this.templateNamed(this.entryTemplateOf(node))
         const byUid = new Map()
-        for (const el of area.querySelectorAll(':scope > [data-uid]')) byUid.set(el.getAttribute('data-uid'), el)
+        for (const el of this.canvasCardsOn(area)) byUid.set(el.getAttribute('data-uid'), el)
         const cards = []
         const byKey = new Map()
         for (const entry of this.inDisplayOrder(node)) {
@@ -5687,13 +5873,19 @@ export class OverseerRenderer {
         try { return this.findNodeByPath(doc, JSON.parse(element.dataset.path || '[]')) } catch (_) { return null }
     }
 
-    /// Grow a canvas's area to hold its farthest card, with room beyond it to drag one further.
-    sizeCanvas(area, placed) {
+    /// Grow a canvas's area to hold its farthest card, and the farthest of the layers drawn
+    /// under it, with room beyond it to drag one further.
+    sizeCanvas(area) {
         let right = 0
         let bottom = 0
-        for (const { el, at } of placed) {
-            right = Math.max(right, at.x + (el.offsetWidth || 220))
-            bottom = Math.max(bottom, at.y + (el.offsetHeight || 80))
+        const layers = Array.from(area.querySelectorAll(':scope > .canvas-under > .overseer-list'))
+            .map((list) => this.ownCanvasArea(list)).filter(Boolean)
+        for (const el of [area, ...layers].flatMap((a) => this.canvasCardsOn(a))) {
+            const x = parseFloat(el.style.left)
+            const y = parseFloat(el.style.top)
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+            right = Math.max(right, x + (el.offsetWidth || parseFloat(el.style.width) || 220))
+            bottom = Math.max(bottom, y + (el.offsetHeight || parseFloat(el.style.height) || 80))
         }
         area.style.width = `${Math.ceil(right) + 160}px`
         area.style.height = `${Math.ceil(bottom) + 160}px`
@@ -5703,6 +5895,7 @@ export class OverseerRenderer {
     arrangeCanvases() {
         const doc = this.app && this.app.currentDocument
         if (!doc) return
+        this.placeUnderLayers()
         for (const element of this.scopedAll('.overseer-list.view-canvas')) {
             let node = null
             try { node = this.findNodeByPath(doc, JSON.parse(element.dataset.path || '[]')) } catch (_) { node = null }
@@ -5736,7 +5929,7 @@ export class OverseerRenderer {
         const area = element.querySelector(':scope > .overseer-canvas > .canvas-scroll > .canvas-area')
         if (!area) return
         const picked = this.pickedCards(element)
-        for (const el of area.querySelectorAll(':scope > [data-uid]')) {
+        for (const el of this.canvasCardsOn(area)) {
             el.classList.toggle('canvas-picked', picked.has(el.dataset.path || ''))
         }
     }
@@ -5744,7 +5937,7 @@ export class OverseerRenderer {
     /// The cards of a canvas that are picked and drawn, a filter having hidden none of them.
     pickedCardElements(element, area) {
         const picked = this.pickedCards(element)
-        return Array.from(area.querySelectorAll(':scope > [data-uid]')).filter((el) => picked.has(el.dataset.path || '')
+        return this.canvasCardsOn(area).filter((el) => picked.has(el.dataset.path || '')
             && !el.hidden && !el.classList.contains('filtered-out'))
     }
 
@@ -5775,7 +5968,10 @@ export class OverseerRenderer {
         if (event.pointerType !== 'mouse' || event.button !== 0) return
         const scroll = area.parentElement
         const target = event.target
-        if (target !== scroll && target !== area && !(target instanceof Element && target.closest('svg.canvas-lines') && !target.closest('.canvas-line'))) return
+        const bare = target === scroll || target === area
+            || (target instanceof Element && target.closest('svg.canvas-lines') && !target.closest('.canvas-line'))
+            || this.isBareUnder(target, area)
+        if (!bare) return
         event.preventDefault()
         const adding = event.ctrlKey || event.metaKey || event.shiftKey
         const before = adding ? new Set(this.pickedCards(element)) : new Set()
@@ -5787,7 +5983,7 @@ export class OverseerRenderer {
         })
         const touched = (b) => {
             const picked = new Set(before)
-            for (const el of area.querySelectorAll(':scope > [data-uid]')) {
+            for (const el of this.canvasCardsOn(area)) {
                 if (el.hidden || el.classList.contains('filtered-out') || !el.dataset.path) continue
                 const r = el.getBoundingClientRect()
                 if (r.left <= b.right && r.right >= b.left && r.top <= b.bottom && r.bottom >= b.top) picked.add(el.dataset.path)
@@ -5834,6 +6030,24 @@ export class OverseerRenderer {
         window.addEventListener('pointercancel', onCancel)
     }
 
+    /// Whether a press on a canvas fell on the body of an entry drawn under it, which is bare
+    /// surface: not its title, by which it is dragged, nor a value, a control or a resize grip.
+    isBareUnder(target, area) {
+        if (!(target instanceof Element)) return false
+        const layer = target.closest('.canvas-under')
+        if (!layer || layer.parentElement !== area) return false
+        if (target.closest('textarea, select, input, button, a[href], [contenteditable="true"], .canvas-resize, .mark-grip, .overseer-pressable')) return false
+        const list = target.closest('.overseer-list')
+        if (!list || list.parentElement !== layer) return true
+        let entry = target
+        while (entry && !this.isEntryElementOf(entry, list)) entry = entry.parentElement
+        if (!entry) return true
+        const bar = this.canvasTitleBarOf(entry)
+        if (bar && bar.contains(target)) return false
+        const field = target.closest('.overseer-field')
+        return !(field && entry.contains(field) && target !== field && !target.closest('label'))
+    }
+
     /// A card lifted on its canvas: when it is one of several picked, the others go with it;
     /// when it is not picked, it goes alone and the others are let go of.
     liftPickedCards(drag) {
@@ -5846,12 +6060,35 @@ export class OverseerRenderer {
         const picked = this.pickedCards(list)
         if (!picked.has(drag.entry.dataset.path || '')) {
             if (picked.size) this.setPickedCards(list, new Set())
+            this.liftCardsInside(drag, at)
             return
         }
         drag.along = this.pickedCardElements(list, area)
             .filter((el) => el !== drag.entry)
             .map(at)
             .filter((c) => Number.isFinite(c.left) && Number.isFinite(c.top))
+        this.liftCardsInside(drag, at)
+    }
+
+    /// An entry drawn under a canvas, taken with Alt or Shift held: the cards of that canvas whose
+    /// top left corner lies inside it - or inside any of the picked ones going with it - are
+    /// carried along, all of them written in the one change the drop makes.
+    liftCardsInside(drag, at) {
+        if (!drag.carry || drag.list.dataset.canvasBeneath === undefined) return
+        const hostArea = this.hostAreaOf(drag.list)
+        if (!hostArea) return
+        const boxes = [drag.from, ...drag.along].map((c) => ({
+            left: c.left, top: c.top,
+            right: c.left + (parseFloat(c.el.style.width) || c.el.offsetWidth || 0),
+            bottom: c.top + (parseFloat(c.el.style.height) || c.el.offsetHeight || 0),
+        }))
+        for (const el of this.canvasCardsOn(hostArea)) {
+            if (el.hidden || el.classList.contains('filtered-out')) continue
+            const card = at(el)
+            if (!Number.isFinite(card.left) || !Number.isFinite(card.top)) continue
+            const inside = boxes.some((b) => card.left >= b.left && card.left <= b.right && card.top >= b.top && card.top <= b.bottom)
+            if (inside) drag.along.push(card)
+        }
     }
 
     /// How far the cards carried on a canvas have come, in the area's pixels: no card of them is
@@ -5879,7 +6116,7 @@ export class OverseerRenderer {
     followCanvasDrag(drag) {
         drag.line.hidden = true
         if (drag.along?.length) {
-            const area = drag.target.querySelector(':scope > .canvas-area')
+            const area = this.ownCanvasArea(drag.list)
             if (area) {
                 const { dx, dy } = this.canvasDragOffset(drag, area)
                 for (const c of drag.along) {
@@ -5904,7 +6141,7 @@ export class OverseerRenderer {
      */
     dropOnCanvas(drag) {
         const list = drag.list
-        const area = drag.target.querySelector(':scope > .canvas-area')
+        const area = this.ownCanvasArea(list)
         if (!area) return
         const r = area.getBoundingClientRect()
         const moved = []
@@ -5918,9 +6155,12 @@ export class OverseerRenderer {
                 y: Math.max(0, Math.round(drag.y - drag.offsetY - r.top)),
             })
         }
+        // Each card is written by its own canvas's fields: those carried along by an entry drawn
+        // under them are another list's.
         const entries = []
         for (const m of moved) {
-            const written = this.canvasPlacing(list, m.el, m.x, m.y)
+            m.list = m.el === drag.entry ? list : this.canvasListOf(m.el)
+            const written = this.canvasPlacing(m.list, m.el, m.x, m.y)
             if (!written) { this.putBackPickedCards(drag); return }
             entries.push(written)
         }
@@ -5928,9 +6168,11 @@ export class OverseerRenderer {
         for (const m of moved) {
             m.el.style.left = `${m.x}px`
             m.el.style.top = `${m.y}px`
-            if (m.el.parentElement !== area) area.appendChild(m.el)
+            if (m.el === drag.entry && m.el.parentElement !== area) area.appendChild(m.el)
         }
-        if (list.dataset.canvasLines) this.drawCanvasLines(list, this.canvasNodeOf(list))
+        for (const canvas of new Set(moved.map((m) => m.list))) {
+            if (canvas.dataset.canvasLines) this.drawCanvasLines(canvas, this.canvasNodeOf(canvas))
+        }
         const args = entries.length === 1
             ? { entry_path: entries[0].entry_path, entryPath: entries[0].entry_path, settings: entries[0].settings }
             : { entries }
@@ -5941,11 +6183,17 @@ export class OverseerRenderer {
     /// What placing a card at `x`, `y` writes: its entry's address, and its two fields named from
     /// it, as a board's drop names its field. Null when the entry has not both fields.
     canvasPlacing(list, el, x, y) {
+        return this.canvasWriting(list, el, [[list.dataset.canvasX, x], [list.dataset.canvasY, y]])
+    }
+
+    /// What writing number fields of a card's entry takes - its place, or its size: the entry's
+    /// address, and each field named from it. Null when the entry lacks any of them.
+    canvasWriting(list, el, pairs) {
         const entryNode = this.nodeDrawnBy(el)
         if (!entryNode || !el.dataset.path) return null
         const entryPath = JSON.parse(el.dataset.path)
         const settings = []
-        for (const [name, value] of [[list.dataset.canvasX, x], [list.dataset.canvasY, y]]) {
+        for (const [name, value] of pairs) {
             const field = this.entryField(entryNode, name)
             if (!field) return null
             const fieldPath = this.fieldPathIn(entryNode, entryPath, field)
@@ -6423,8 +6671,11 @@ export class OverseerRenderer {
         // A tree's row goes to a place in its own tree, its branch with it.
         if (drag.list.dataset.treeMove) return [drag.list]
         // A canvas's card goes to a place on its own canvas, and nowhere else.
+        // One drawn under another canvas goes to a place on that one, which its layer lies over.
         if (drag.list.dataset.canvasDrag) {
-            const area = drag.list.querySelector(':scope > .overseer-canvas > .canvas-scroll')
+            const area = drag.list.dataset.canvasBeneath !== undefined && this.hostAreaOf(drag.list)
+                ? this.hostAreaOf(drag.list).parentElement
+                : drag.list.querySelector(':scope > .overseer-canvas > .canvas-scroll')
             return area ? [area] : []
         }
         if (drag.copy) return this.copyTargetsFor(drag)
@@ -6856,12 +7107,20 @@ export class OverseerRenderer {
         const byGrip = !!grip && list.contains(grip)
         if (!byGrip) {
             if (target.closest('textarea, select, input, a[href], [contenteditable="true"]')) return
+            // The title an entry drawn under a canvas is held by is grabbed by its words too.
             const field = target.closest('.overseer-field')
-            if (field && list.contains(field) && target !== field && !target.closest('label')) return
+            if (field && list.contains(field) && target !== field && !target.closest('label')
+                && list.dataset.canvasBeneath === undefined) return
         }
         let entry = target
         while (entry && !this.isEntryElementOf(entry, list)) entry = entry.parentElement
         if (!entry || !entry.dataset || !entry.dataset.uid || !entry.dataset.path) return
+        // An entry drawn under another canvas is held by its title; the rest of it is that
+        // canvas's bare surface, where a band starts - see `armCanvasBand`.
+        if (list.dataset.canvasBeneath !== undefined && !byGrip) {
+            const bar = this.canvasTitleBarOf(entry)
+            if (!bar || !bar.contains(target)) return
+        }
         if (!this.entryCanBeDragged(entry, list)) return
 
         const touch =event.pointerType === 'touch' || event.pointerType === 'pen'
@@ -6875,6 +7134,8 @@ export class OverseerRenderer {
             startX: event.clientX, startY: event.clientY,
             x: event.clientX, y: event.clientY,
             started: false, timer: null, target: null, before: null,
+            // Alt or Shift held as an entry drawn under a canvas is taken: the cards on it go too.
+            carry: !!(event.altKey || event.shiftKey),
         }
         const end = (dropped) => this.endEntryDrag(dropped)
         const onMove = (e) => {
