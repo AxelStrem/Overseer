@@ -2227,9 +2227,25 @@ impl ActionExecutor {
                     }
                 }
                 // Optional mode: "value" (default) evaluates and writes the result; "formula" copies raw formula
+                // Any other word refuses: a misspelt `formla` quietly writing the value instead
+                // is a button that does something else than it says.
                 let mode = match action.parameters.get("mode") {
-                    Some(OverseerValue::String(s)) => s.to_lowercase(),
-                    _ => "value".to_string(),
+                    None => "value".to_string(),
+                    Some(OverseerValue::String(s))
+                        if s.eq_ignore_ascii_case("value") || s.eq_ignore_ascii_case("formula") =>
+                    {
+                        s.to_lowercase()
+                    }
+                    Some(other) => {
+                        let word = match other {
+                            OverseerValue::String(s) => s.clone(),
+                            other => format!("{:?}", other),
+                        };
+                        return Err(OverseerError::ValidationError(format!(
+                            "set.mode must be value or formula, not {}",
+                            word
+                        )))
+                    }
                 };
                 let value = if mode == "formula" {
                     // Copy raw value exactly as provided
@@ -2257,30 +2273,12 @@ impl ActionExecutor {
             }
             "inc" => {
                 let target = Self::require_string(&action.parameters, "path")?;
-                let by = match action.parameters.get("by") {
-                    Some(OverseerValue::Integer(i)) => *i as f64,
-                    Some(OverseerValue::Float(f)) => *f,
-                    None => 1.0,
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "inc.by must be number".to_string(),
-                        ))
-                    }
-                };
+                let by = Self::step_of(nodes, owner_path, action, "inc")?;
                 Self::inc_value(nodes, owner_indices, owner_path, &target, by)
             }
             "dec" => {
                 let target = Self::require_string(&action.parameters, "path")?;
-                let by = match action.parameters.get("by") {
-                    Some(OverseerValue::Integer(i)) => *i as f64,
-                    Some(OverseerValue::Float(f)) => *f,
-                    None => 1.0,
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "dec.by must be number".to_string(),
-                        ))
-                    }
-                };
+                let by = Self::step_of(nodes, owner_path, action, "dec")?;
                 Self::inc_value(nodes, owner_indices, owner_path, &target, -by)
             }
             "toggle" => {
@@ -2540,10 +2538,9 @@ impl ActionExecutor {
                     ));
                 };
                 // Find matching item and set field value
-                let holding = Self::the_one_holding(list_node, &effective_key_field, &key_value, &list_path, "change", |v| {
+                let at = Self::the_entry_holding(list_node, &effective_key_field, &key_value, &list_path, "change", |v| {
                     Self::value_equals(v, &key_value)
                 })?;
-                let Some(at) = holding else { return Ok(()) };
                 if let Some(item) = list_node.children.get_mut(at) {
                     Self::set_field_value_on_item(item, &field_name, new_value);
                 }
@@ -2616,8 +2613,16 @@ impl ActionExecutor {
                 // move(from=/list, key-field=..., key-value=..., to=/targetList?, at=index?)
                 let from_path = Self::require_string(&action.parameters, "from")?;
                 let to_path = match action.parameters.get("to") {
-                    Some(OverseerValue::String(s)) => s.clone(),
-                    _ => from_path.clone(),
+                    None => from_path.clone(),
+                    Some(to) => match Self::evaluate_in_context(to, owner_path, nodes)? {
+                        OverseerValue::String(s) => s,
+                        other => {
+                            return Err(OverseerError::ValidationError(format!(
+                                "move.to must name a list, not {:?}",
+                                other
+                            )))
+                        }
+                    },
                 };
                 let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
                     Some(OverseerValue::String(s)) => s.clone(),
@@ -2644,8 +2649,17 @@ impl ActionExecutor {
                     }
                 };
                 let at_index = match action.parameters.get("at") {
-                    Some(OverseerValue::Integer(i)) => Some(*i as usize),
-                    _ => None,
+                    None => None,
+                    Some(at) => match Self::evaluate_in_context(at, owner_path, nodes)? {
+                        OverseerValue::Integer(i) => Some(i),
+                        OverseerValue::Float(f) if f.fract() == 0.0 => Some(f as i64),
+                        other => {
+                            return Err(OverseerError::ValidationError(format!(
+                                "move.at must be a whole number, not {:?}",
+                                other
+                            )))
+                        }
+                    },
                 };
                 Self::move_in_list(
                     nodes, owner_path, &from_path, &to_path, &key_field, &key_value, at_index,
@@ -2679,11 +2693,8 @@ impl ActionExecutor {
                 };
                 Self::sort_list(nodes, owner_path, &list_path, &by_expr, &order, stable)
             }
-            _ => {
-                // Unknown action: no-op for now
-                debug_actions!("[ACTIONS] Unknown action '{}', skipping", action.node_type);
-                Ok(())
-            }
+            // A misspelt `sett` would otherwise be a button that does nothing, and says nothing.
+            other => Err(OverseerError::ValidationError(format!("no action called {}", other))),
         }
     }
 
@@ -4625,6 +4636,28 @@ impl ActionExecutor {
         Ok(holding.first().copied())
     }
 
+    /// The entry `the_one_holding` finds, or a refusal when no entry holds the key: an action
+    /// that names an entry that is not there fails, as one whose path names nothing does. A
+    /// document that means "if it is there" says so with an `if`.
+    fn the_entry_holding(
+        list: &OverseerNode,
+        field: &str,
+        value: &OverseerValue,
+        list_path: &str,
+        doing: &str,
+        holds: impl Fn(&OverseerValue) -> bool,
+    ) -> Result<usize, OverseerError> {
+        Self::the_one_holding(list, field, value, list_path, doing, holds)?.ok_or_else(|| {
+            OverseerError::ValidationError(format!(
+                "no entry of {} holds {} = {}, so there is nothing to {}; nothing was changed",
+                list_path,
+                field,
+                as_text(value).unwrap_or_else(|| format!("{:?}", value)),
+                doing
+            ))
+        })
+    }
+
     /// Refuse an entry a keyed list would not be able to tell apart from another.
     ///
     /// A list with `key=` is addressed by that field, so an entry arriving with it empty, or with a
@@ -4734,10 +4767,10 @@ impl ActionExecutor {
             ));
         };
 
-        let holding = Self::the_one_holding(list_node, &effective_key_field, key_value, list_path, "remove", |v| {
+        let pos = Self::the_entry_holding(list_node, &effective_key_field, key_value, list_path, "remove", |v| {
             Self::value_equals_with_key_precision(list_node, v, key_value)
         })?;
-        if let Some(pos) = holding {
+        {
             refuse_a_given_entry(&list_node.children[pos], "be removed")?;
             let entry: Vec<usize> = indices.iter().copied().chain([pos]).collect();
             Self::keep_if_pressed(nodes, owner_path, &entry);
@@ -6295,6 +6328,22 @@ impl ActionExecutor {
         false
     }
 
+    /// The `by=` of an `inc` or a `dec`: 1 when it is left out, worked out where the action is
+    /// when it is a formula, as every other action's arguments are.
+    fn step_of(
+        nodes: &Vec<OverseerNode>,
+        owner_path: &[String],
+        action: &OverseerNode,
+        name: &str,
+    ) -> Result<f64, OverseerError> {
+        let Some(by) = action.parameters.get("by") else { return Ok(1.0) };
+        match Self::evaluate_in_context(by, owner_path, nodes)? {
+            OverseerValue::Integer(i) => Ok(i as f64),
+            OverseerValue::Float(f) => Ok(f),
+            _ => Err(OverseerError::ValidationError(format!("{}.by must be number", name))),
+        }
+    }
+
     fn evaluate_in_context(
         val: &OverseerValue,
         owner_path: &[String],
@@ -6310,6 +6359,17 @@ impl ActionExecutor {
         }
     }
 
+    /// Where `move (at=)` puts an entry among `len` others: counted from 0 at the front, and from
+    /// the end when negative, as `[-1]` is - -1 the last place, -2 the one before it. A place
+    /// past either end is the end it is past; with no `at=`, the end.
+    fn place_of(at: Option<i64>, len: usize) -> usize {
+        match at {
+            None => len,
+            Some(i) if i >= 0 => (i as usize).min(len),
+            Some(i) => (len as i64 + 1 + i).max(0) as usize,
+        }
+    }
+
     fn move_in_list(
         nodes: &mut Vec<OverseerNode>,
         owner_path: &[String],
@@ -6317,7 +6377,7 @@ impl ActionExecutor {
         to_path: &str,
         key_field: &str,
         key_value: &OverseerValue,
-        at_index: Option<usize>,
+        at_index: Option<i64>,
     ) -> Result<(), OverseerError> {
         // An entry moved is a change of shape - see `note_structural`.
         note_structural();
@@ -6356,19 +6416,15 @@ impl ActionExecutor {
                     "move.key-field missing and list has no key".to_string(),
                 ));
             };
-            if let Some(pos) = Self::the_one_holding(list_node, &effective_key_field, key_value, from_path, "move", |v| {
+            let pos = Self::the_entry_holding(list_node, &effective_key_field, key_value, from_path, "move", |v| {
                 Self::value_equals(v, key_value)
-            })? {
+            })?;
+            {
                 refuse_a_given_entry(&list_node.children[pos], "be moved")?;
                 let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
                 Self::keep_if_pressed(&snapshot, owner_path, &entry);
                 let item = list_node.children.remove(pos);
-                let insert_at = at_index.unwrap_or(list_node.children.len());
-                let idx = if insert_at > list_node.children.len() {
-                    list_node.children.len()
-                } else {
-                    insert_at
-                };
+                let idx = Self::place_of(at_index, list_node.children.len());
                 // Never above what the template gave, which stands first.
                 let idx = idx.max(crate::resolver::given_entries(list_node));
                 list_node.children.insert(idx, item);
@@ -6402,16 +6458,13 @@ impl ActionExecutor {
                         "move.key-field missing and list has no key".to_string(),
                     ));
                 };
-                if let Some(pos) = Self::the_one_holding(from_node, &effective_key_field, key_value, from_path, "move", |v| {
+                let pos = Self::the_entry_holding(from_node, &effective_key_field, key_value, from_path, "move", |v| {
                     Self::value_equals(v, key_value)
-                })? {
-                    refuse_a_given_entry(&from_node.children[pos], "be moved")?;
-                    let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
-                    Self::keep_if_pressed(&snapshot, owner_path, &entry);
-                    Some(from_node.children.remove(pos))
-                } else {
-                    None
-                }
+                })?;
+                refuse_a_given_entry(&from_node.children[pos], "be moved")?;
+                let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
+                Self::keep_if_pressed(&snapshot, owner_path, &entry);
+                Some(from_node.children.remove(pos))
             };
             if let Some(item) = item_opt {
                 let to_node =
@@ -6426,12 +6479,7 @@ impl ActionExecutor {
                 // Already taken out of the list it came from; a refused press writes nothing, so
                 // that is undone with the rest of it.
                 Self::refuse_a_key_already_held(to_node, &item, to_path, "move")?;
-                let insert_at = at_index.unwrap_or(to_node.children.len());
-                let idx = if insert_at > to_node.children.len() {
-                    to_node.children.len()
-                } else {
-                    insert_at
-                };
+                let idx = Self::place_of(at_index, to_node.children.len());
                 let idx = idx.max(crate::resolver::given_entries(to_node));
                 to_node.children.insert(idx, item);
                 // Neither list matches its text any more - see the reorder above. The one

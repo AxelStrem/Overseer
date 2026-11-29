@@ -5,7 +5,9 @@
 //! button's address, and that address runs through the entry: once the `remove` that found the
 //! film had taken it away, the next one read `..` from an address that held nothing - and the
 //! press was refused whole, film and all - or, with another entry after it, from the entry that
-//! had moved up into its place, and took that one out of the other lists as well.
+//! had moved up into its place, and took that one out of the other lists as well. Each `remove`
+//! sits in an `if` that finds the film in its list first, since a key no entry holds is refused;
+//! the condition is read from the same address, so it is held to the same rule.
 
 use crate::common::serial;
 use overseer::server::DocumentRoot;
@@ -18,9 +20,15 @@ const DOCUMENT: &str = r#"tab b (label="B", mutable=true) {
                 text name (label="") = ""
                 button drop (label="x") {
                     on click {
-                        remove (list="/b/All", key-field="added", key-value=$(../added))
-                        remove (list="/b/Planned", key-field="added", key-value=$(../added))
-                        remove (list="/b/Done", key-field="added", key-value=$(../added))
+                        if (cond=$(/b/All.filter(|x| x/added == ../added).count() > 0)) {
+                            remove (list="/b/All", key-field="added", key-value=$(../added))
+                        }
+                        if (cond=$(/b/Planned.filter(|x| x/added == ../added).count() > 0)) {
+                            remove (list="/b/Planned", key-field="added", key-value=$(../added))
+                        }
+                        if (cond=$(/b/Done.filter(|x| x/added == ../added).count() > 0)) {
+                            remove (list="/b/Done", key-field="added", key-value=$(../added))
+                        }
                         set (path="/b/last") = $(../name)
                     }
                 }

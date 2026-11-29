@@ -2344,10 +2344,13 @@ export class OverseerRenderer {
     isActionName(name) {
         if (!name) return false
         const n = String(name).toLowerCase()
-        // Action nodes are not visual; keep this list in sync with backend
+        // Action nodes are not visual. The engine's own names, as `execute_action` dispatches
+        // on them in actions.rs - a test reads that list and holds this one to it.
         const actionNames = [
-            'set','inc','dec','toggle','clear','clear_list','ensure_in_list','ensure','remove','append','move','sort','set_now','set_now_ts','activate','deactivate',
-            'start_editing','fold','unfold','toggle_fold','narrow','call'
+            'set','inc','dec','toggle','clear','clear_list','set_now','set_now_ts',
+            'ensure_in_list','set_in_list','remove','remove_from_list','append','prepend','move','sort',
+            'if','each','press','refuse','start_editing','fold','unfold','toggle_fold','narrow','call',
+            'load_mount','unload_mount'
         ]
         return actionNames.includes(n)
     }
@@ -10335,10 +10338,20 @@ export class OverseerRenderer {
         const own = node && node.__overseer_path
         if (!Array.isArray(own) || !Array.isArray(node.children)) return null
         const click = node.children.find((c) => String(c?.name || '').toLowerCase() === 'click')
-        const action = (click?.children || []).find((c) => {
-            const kind = String(c?.name || c?.node_type || '').toLowerCase()
-            return kind === 'toggle_fold' || kind === 'unfold'
-        })
+        // Looked for inside an `if` or an `each` too: a button that opens its div only when
+        // something holds is still the button that opens it.
+        const find = (actions) => {
+            for (const c of actions || []) {
+                const kind = String(c?.node_type || c?.type || c?.name || '').toLowerCase()
+                if (kind === 'toggle_fold' || kind === 'unfold') return c
+                if (kind === 'if' || kind === 'each') {
+                    const inside = find(c.children)
+                    if (inside) return inside
+                }
+            }
+            return null
+        }
+        const action = find(click?.children)
         const said = action ? this.getParameterValue(action, 'path') : null
         return this.foldPathFrom(own, said)
     }

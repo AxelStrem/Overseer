@@ -79,8 +79,9 @@ fn event_driven_by_text_matches_event_driven_by_document() {
     let (text, mut nodes) = document();
     // Deliberately not the Done button: its action records the current time, so two runs of
     // it differ by construction and would say nothing about the two routes. Removing a
-    // history entry is structural and has no such dependence.
-    let path = path_to(&nodes, "rem", Vec::new(), false, false)
+    // history entry is structural and has no such dependence. An entry's button, not the
+    // template's: the template's removes an entry no list holds, and is refused.
+    let path = path_to(&nodes, "rem", Vec::new(), false, true)
         .expect("no remove button in the fixture");
 
     // The old route: the caller hands over the document it holds.

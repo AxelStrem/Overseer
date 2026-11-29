@@ -1908,15 +1908,15 @@ can be a formula.
 
 | action | what it does |
 | --- | --- |
-| `set (path) = value` | writes the value; `mode="formula"` writes a formula as itself, to be worked out where it lands. With no value and a path that names a node, `from-list` with `key-field` and `key-value`, or `from-path`, writes a copy of that entry or node over it - its parameters and what it holds - and refuses the press when there is none |
-| `inc (path, by)`, `dec (path, by)` | adds or takes away `by`, 1 unless it says |
+| `set (path) = value` | writes the value; `mode="formula"` writes a formula as itself, to be worked out where it lands, and `mode` takes no other word than that and `value`. With no value and a path that names a node, `from-list` with `key-field` and `key-value`, or `from-path`, writes a copy of that entry or node over it - its parameters and what it holds - and refuses the press when there is none |
+| `inc (path, by)`, `dec (path, by)` | adds or takes away `by`, 1 unless it says; `by` can be a formula |
 | `toggle (path)` | turns a `bool` over |
 | `clear (path)` | removes what the field holds, so its template's or type's value stands |
 | `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front, made from the list's template (or `template=`), its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
 | `ensure_in_list (list, key-field, key-value, template, position)` | the entry holding that key, made from the list's template (or `template=`) if there is none - at the end, or the front with `position="first"` |
 | `set_in_list (list, key-field, key-value, field) = value` | writes one field of the entry holding that key |
 | `remove (list, key-field, key-value)` | takes away the entry holding that key |
-| `move (from, key-field, key-value, to, at)` | moves the entry to another list, or to place `at` in its own |
+| `move (from, key-field, key-value, to, at)` | moves the entry to another list, or to place `at` in its own - counted from 0 at the front, or from the end when negative as `[-1]` is, `at=-1` the last place; a place past either end is that end. `to` and `at` can be formulas |
 | `sort (list, by, order, stable)` | puts the entries in the order `by` gives, `by="$(x/title)"` or the same without `$( )`, `asc` or `desc`, and writes that order |
 | `clear_list (list)` | takes away every entry |
 | `if (cond) { ... }` | runs the actions inside when the condition holds (see below) |
@@ -1930,8 +1930,10 @@ can be a formula.
 | `load_mount (path)`, `unload_mount (path)` | brings in, or lets go of, what a mount names |
 
 A press is one change: every action in it is written together, and one undo takes back all of
-it. An action that fails - a path that names nothing, say, or a key two entries of the list hold,
-so that which one is meant is not clear - refuses the whole press, and nothing of it is written.
+it. An action that fails - a path that names nothing, say, a key no entry of the list holds, or one
+two entries hold, so that which one is meant is not clear - refuses the whole press, and nothing of
+it is written; so does an action of a name the table does not have. A press that should take an
+entry away only if it is there says so: `if (cond=$(../Tasks.filter(|x| x/handle == ../handle).count() > 0)) { remove (...) }`.
 
 #### Going through a list
 

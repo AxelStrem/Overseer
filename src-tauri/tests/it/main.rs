@@ -190,6 +190,7 @@ mod an_account_is_made_by_an_invite_used_once;
 mod an_action_on_an_entry_reaches_the_file;
 mod an_action_path_names_an_entry_by_position;
 mod an_action_says_what_it_changed;
+mod an_action_that_cannot_do_what_it_says_is_refused;
 mod an_add_form_suggests_an_id;
 mod an_answer_is_described_against_what_the_caller_holds;
 mod an_answer_names_the_text_rather_than_sending_it;
