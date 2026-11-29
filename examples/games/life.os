@@ -130,7 +130,7 @@ div life (mutable="guarded", layout="vertical", alignment="center", tick=$(runni
     div (layout="horizontal", alignment="center") {
         button shuffle (icon="dices", label="Random") {
             on click {
-                set_now_ts (path="/life/seed")
+                set (path="/life/seed") = $(now())
                 each (in=$(/life/Board.cells()), as="c") {
                     set (path="c/alive") = $(random(/life/seed, c/x, c/y, 100) < 30)
                 }

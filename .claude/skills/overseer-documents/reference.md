@@ -54,7 +54,7 @@ side is text that doesn't read as a number.
 | --- | --- |
 | `today()`, `now()` | the local date; the moment now |
 | `days_since(x)`, `minutes_since(x)` | whole days or minutes from `x` to now, negative in the future |
-| `date_add_days(x, n)`, `date_add_hours(x, n)` | `x` moved on |
+| `date_add_days(x, n)`, `date_add_hours(x, n)` | `x` moved on; hours may be fractional, kept to the second |
 | `same_day(a, b)` | whether two moments share a local day |
 | `weekday(x)`, `day_of_month(x)`, `month_of(x)` | 1 (Monday) to 7; 1 to 31; 1 to 12 |
 | `day(x)`, `week(x)`, `month(x)`, `year(x)` | sortable text: `"2026-11-03"`, `"2026-W45"`, `"2026-11"`, `"2026"` |
@@ -95,9 +95,8 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `inc`, `dec (path, by)` | add or subtract (1 by default) |
 | `toggle (path)` | flip a bool |
 | `clear (path)` | drop the value, back to the template's |
-| `set_now (path, clock)`, `set_now_ts (path, offset)` | today's date; the moment now, `offset` seconds later |
 | `append`, `prepend (list, template, with, value, from) { - f = v }` | a new entry; `value=` for plain lists; `from=` copies fields or a whole list |
-| `ensure_in_list (list, key-field, key-value, template, position)` | the entry with that key, made if missing |
+| `ensure_in_list (list, key-field, key-value, template, position)` | the entry with that key, made from the list's template (or `template=`) if missing |
 | `set_in_list (list, key-field, key-value, field) = v` | write one field of a keyed entry |
 | `remove (list, key-field, key-value)` | take an entry away |
 | `move (from, key-field, key-value, to, at)` | to another list, or to place `at` |

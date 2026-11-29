@@ -10586,7 +10586,9 @@ export class OverseerRenderer {
             container.appendChild(checkbox)
         }
 
-        // Handle checkbox changes with default events: toggle, check, uncheck (respect mutability)
+        // Handle checkbox changes (respect mutability). `toggle`, `check` and `uncheck` are old
+        // spellings of `change`, sent only by this old type, still run while a document using
+        // them is told so - see `spellings.rs`; they go when its rows for them do.
         checkbox.addEventListener('change', async () => {
             const mode = this.getEffectiveMutableMode(node, checkbox)
             if (mode === 'false') {

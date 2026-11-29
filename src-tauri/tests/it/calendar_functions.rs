@@ -236,6 +236,16 @@ fn half_an_hour_is_a_fraction_rather_than_a_third_function() {
 }
 
 #[test]
+fn an_interval_of_seconds_is_kept_to_the_second() {
+    let _shared = shared();
+    let soon = at("2026-07-05T09:00:00Z", "date_add_hours(anchor, 10 / 3600)");
+    match soon {
+        OverseerValue::Timestamp(ts) => assert!(ts.starts_with("2026-07-05T09:00:10"), "{ts}"),
+        other => panic!("not a timestamp: {other:?}"),
+    }
+}
+
+#[test]
 fn the_two_compose_into_what_a_rule_needs() {
     let _shared = shared();
     // A deadline 24 hours after the task was added, asked about 25 hours later.

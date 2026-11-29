@@ -93,7 +93,7 @@ div game (mutable="guarded", layout="vertical", alignment="center", height=1fr) 
                 = $(lost ? "<icon=frown>" : won ? "<icon=party-popper>" : "<icon=smile>")
 
             on click {
-                set_now_ts (path="/game/seed")
+                set (path="/game/seed") = $(now())
                 each (in=$(/game/Field.cells().filter(|x| x/opened || x/flagged)), as="c") {
                     set (path="c/opened") = false
                     set (path="c/flagged") = false

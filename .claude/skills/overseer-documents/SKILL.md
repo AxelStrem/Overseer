@@ -112,7 +112,7 @@ button finish (label="Finished") {
 }
 ```
 
-- The actions are `set`, `inc`/`dec`, `toggle`, `clear`, `set_now`, `set_now_ts`,
+- The actions are `set`, `inc`/`dec`, `toggle`, `clear`,
   `append`/`prepend`, `ensure_in_list`, `set_in_list`, `remove`, `move`, `sort`, `clear_list`,
   `if`, `each`, `press`, `refuse`, `start_editing`, `fold`/`unfold`/`toggle_fold`, `narrow`,
   `call`, `load_mount`/`unload_mount`.

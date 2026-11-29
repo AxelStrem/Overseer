@@ -3312,9 +3312,11 @@ impl FormulaEvaluator {
                 };
                 match Self::to_utc(&val) {
                     Some(dt) => {
-                        let minutes = (hours * 60.0).round() as i64;
+                        // To the second, so that `date_add_hours(now(), 10 / 3600)` is ten
+                        // seconds from now - what `set_now_ts`'s offset gave.
+                        let seconds = (hours * 3600.0).round() as i64;
                         Ok(OverseerValue::Timestamp(
-                            (dt + chrono::Duration::minutes(minutes)).to_rfc3339(),
+                            (dt + chrono::Duration::seconds(seconds)).to_rfc3339(),
                         ))
                     }
                     None => Err(OverseerError::FormulaError(

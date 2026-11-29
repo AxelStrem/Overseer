@@ -48,6 +48,27 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
     }
 
     timestamp later = null
+    timestamp stamped = null
+    date dated = null
+    bool watched = false {
+        on toggle {
+            set (path="../toggles") = $(../toggles + 1)
+        }
+    }
+    bool ticked_on = false {
+        on check {
+            set (path="../toggles") = $(../toggles + 1)
+        }
+        on uncheck {
+            set (path="../toggles") = $(../toggles + 1)
+        }
+    }
+    bool watched_kept = false {
+        on change {
+            set (path="../toggles") = $(../toggles + 1)
+        }
+    }
+    int toggles = 0
     checkbox ticked = false
     bool kept_tick = false
     string wide (horizontal-size="10em") = ""
@@ -64,6 +85,26 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
     button stamp {
         on click {
             set_now_ts (path="../later", offsetSeconds=3600)
+        }
+    }
+    button stamp_now {
+        on click {
+            set_now_ts (path="../stamped")
+        }
+    }
+    button date_now {
+        on click {
+            set_now (path="../dated")
+        }
+    }
+    button stamp_kept {
+        on click {
+            set (path="../stamped") = $(date_add_hours(now(), 3600 / 3600))
+        }
+    }
+    button add_any {
+        on click {
+            ensure_in_list (list="../Items", key-value="w")
         }
     }
     button add_to {
@@ -202,6 +243,12 @@ fn each_old_spelling_names_the_one_to_write() {
     says(&nodes, "m", "preload=", "lazy=false");
     says(&nodes, "Old", "span=", "period");
     says(&nodes, "Old", "layout=", "view");
+    says(&nodes, "stamp", "set_now_ts", "set (path=...) = $(now())");
+    says(&nodes, "stamp_now", "set_now_ts", "set (path=...) = $(now())");
+    says(&nodes, "date_now", "set_now", "set (path=...) = $(today())");
+    says(&nodes, "watched", "on toggle", "on change");
+    says(&nodes, "ticked_on", "on check", "on change");
+    says(&nodes, "ticked_on", "on uncheck", "on change");
 }
 
 #[test]
@@ -218,7 +265,7 @@ fn an_old_calendar_spelling_draws_the_same_range() {
 fn the_spellings_kept_carry_no_problem() {
     let _guard = serial();
     let nodes = document();
-    for name in ["Kept", "Items", "add_list", "front_kept", "SortedKept", "lifted_kept", "copy_kept", "empty_kept", "move_kept", "copy_from_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell"] {
+    for name in ["Kept", "Items", "add_list", "front_kept", "SortedKept", "lifted_kept", "copy_kept", "empty_kept", "move_kept", "copy_from_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell", "stamp_kept", "add_any", "watched_kept"] {
         assert_eq!(problem(&nodes, name), None, "`{}` carries a problem", name);
     }
 }
@@ -253,6 +300,51 @@ fn the_old_action_spellings_still_do_what_they_did() {
     let at = chrono::DateTime::parse_from_rfc3339(&later).expect("a moment");
     let ahead = at.signed_duration_since(chrono::Utc::now()).num_seconds();
     assert!((3500..=3700).contains(&ahead), "the moment is {} seconds ahead", ahead);
+
+    press(&mut nodes, "date_now");
+    assert!(
+        matches!(node(&nodes, "dated").parameters.get("value"), Some(OverseerValue::Date(_))),
+        "set_now set no date: {:?}",
+        node(&nodes, "dated").parameters.get("value")
+    );
+}
+
+/// How many seconds from now the moment `stamped` holds is.
+fn stamped_ahead(nodes: &[OverseerNode]) -> i64 {
+    let at = match node(nodes, "stamped").parameters.get("value") {
+        Some(OverseerValue::Timestamp(s)) | Some(OverseerValue::String(s)) => s.clone(),
+        other => panic!("no moment was set: {:?}", other),
+    };
+    let at = chrono::DateTime::parse_from_rfc3339(&at).expect("a moment");
+    at.signed_duration_since(chrono::Utc::now()).num_seconds()
+}
+
+#[test]
+fn set_with_now_does_what_set_now_ts_did() {
+    let _guard = serial();
+    let mut nodes = document();
+    press(&mut nodes, "stamp_now");
+    assert!(stamped_ahead(&nodes).abs() < 60, "set_now_ts is {} seconds off", stamped_ahead(&nodes));
+    press(&mut nodes, "stamp_kept");
+    assert!((3590..=3610).contains(&stamped_ahead(&nodes)), "the offset is {} seconds", stamped_ahead(&nodes));
+}
+
+#[test]
+fn ensure_in_list_without_a_template_takes_the_lists_own() {
+    let _guard = serial();
+    let mut nodes = document();
+    press(&mut nodes, "add_any");
+    assert_eq!(names(&nodes), ["a", "b", "w"]);
+    press(&mut nodes, "add_any");
+    assert_eq!(names(&nodes), ["a", "b", "w"]);
+}
+
+#[test]
+fn an_old_event_is_said_on_its_field_alone() {
+    let _guard = serial();
+    let nodes = document();
+    let watched = node(&nodes, "watched");
+    assert!(watched.children.iter().filter(|c| c.node_type == "on").all(|on| on.parameters.get(PROBLEM).is_none()));
 }
 
 /// The sort key each entry of a list was given, in the order the entries are written.

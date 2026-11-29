@@ -25,7 +25,7 @@ type NodeName (param=value, param=value) {
 
 - **type**: Node type (e.g., `div`, `string`, `list`, `tab`, `int`, `float`) or `-` for automatically inferred type
 - **NodeName**: Optional identifier for the node; Nodes with no name are transparent for the hierarchy, their children can be accessed as if they are immediate children of the parent node.
-- **parameters**: Optional configuration in parentheses. A parameter's name is in kebab-case, `sort-by`, `key-field`; an action's name is a node type and stays in snake_case, `set_now_ts`, `ensure_in_list`
+- **parameters**: Optional configuration in parentheses. A parameter's name is in kebab-case, `sort-by`, `key-field`; an action's name is a node type and stays in snake_case, `ensure_in_list`, `set_in_list`
 - **content**: Nested nodes or values within braces
 
 #### Type Inference with `-`
@@ -285,7 +285,7 @@ taken as UTC, and a bare date as its midnight.
 | `now()` | the moment now, a timestamp |
 | `days_since(x)`, `minutes_since(x)` | whole days or minutes from `x` to now, negative when `x` is still to come - `minutes_since(due) > 0` is overdue |
 | `date_add_days(x, n)` | `n` days after `x`: a date stays a date, a timestamp a timestamp |
-| `date_add_hours(x, n)` | `n` hours after `x`, a timestamp; `n` may be fractional |
+| `date_add_hours(x, n)` | `n` hours after `x`, a timestamp; `n` may be fractional, and is kept to the second: `date_add_hours(now(), 90 / 3600)` is a minute and a half from now |
 | `same_day(a, b)` | whether two moments fall on the same local day |
 | `weekday(x)`, `day_of_month(x)`, `month_of(x)` | of the local day: 1 for Monday to 7 for Sunday; 1 to 31; 1 to 12 |
 | `day(x)`, `week(x)`, `month(x)`, `year(x)` | the local day, ISO week, month or year `x` falls in, as text that sorts in time order: `"2026-11-03"`, `"2026-W45"`, `"2026-11"`, `"2026"`. A week belongs to the ISO year of its Thursday, so 2026-12-31 is `"2026-W53"` and 2027-01-04 is `"2027-W01"` |
@@ -1854,8 +1854,6 @@ date finished = ""
 - `change` - a field's value changed by hand: typed, picked from a chip, or ticked. The new value is written
   first, and the handler and the value are one change, so the handler reads what was just chosen
   and one undo takes back both.
-- `toggle`, `check`, `uncheck` - a `bool` ticked or unticked by hand: `toggle` either way, `check`
-  when it was ticked and `uncheck` when it was cleared, in the same change as its `change`.
 - `load`, `unload` - on a `mount`; without a block of its own, a mount loads and unloads what it
   names.
 - `load` on a top-level node of a document, named - each time the page opens the document, before
@@ -1870,7 +1868,7 @@ tab board (mutable=true) {
     timestamp started (mutable="guarded") = ""
 
     on load {
-        set_now_ts (path="/board/started")
+        set (path="/board/started") = $(now())
     }
 }
 ```
@@ -1914,10 +1912,8 @@ can be a formula.
 | `inc (path, by)`, `dec (path, by)` | adds or takes away `by`, 1 unless it says |
 | `toggle (path)` | turns a `bool` over |
 | `clear (path)` | removes what the field holds, so its template's or type's value stands |
-| `set_now (path, clock)` | today's date, by the `local` clock or `utc` |
-| `set_now_ts (path, offset)` | the moment now, `offset` seconds later |
 | `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front, made from the list's template (or `template=`), its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
-| `ensure_in_list (list, key-field, key-value, template, position)` | the entry holding that key, made from `template=`, which it needs, if there is none - at the end, or the front with `position="first"` |
+| `ensure_in_list (list, key-field, key-value, template, position)` | the entry holding that key, made from the list's template (or `template=`) if there is none - at the end, or the front with `position="first"` |
 | `set_in_list (list, key-field, key-value, field) = value` | writes one field of the entry holding that key |
 | `remove (list, key-field, key-value)` | takes away the entry holding that key |
 | `move (from, key-field, key-value, to, at)` | moves the entry to another list, or to place `at` in its own |
@@ -3761,7 +3757,9 @@ spelling to write - on the button or field, for one written in an action. It wil
 | `fromList=` and `fromPath=` on `set` | `from-list=` and `from-path=` |
 | `from=` on `remove` | `list=` (`from=` stays on `move`, and on `append` and `prepend` as the list to copy from) |
 | `path=` on `clear_list` | `list=` |
-| `offsetSeconds=` on `set_now_ts` | `offset=` |
+| the action `set_now (path)` | `set (path) = $(today())` |
+| the action `set_now_ts (path, offset)` | `set (path) = $(now())`, or `$(date_add_hours(now(), seconds / 3600))` for an offset |
+| `on toggle`, `on check`, `on uncheck` on a `checkbox` | `on change` on a `bool`, which runs when it is ticked or unticked, with an `if` on its value for one way only |
 | `to=` on `append` or `prepend` | `list=` |
 | the action `remove_from_list` | `remove` |
 | `preload=true` on a mount | `lazy=false` |
@@ -3783,7 +3781,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Marks**: `type` (on a `mark`: `grip`, `separator`)
 - **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `kind` (`color`, on a `string` or `textbox`; `secret`, on a `textbox`), `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `link` and `phantom-materialize` (on a `div`: `none`, `append-on-edit`, `prepend-on-edit`, `append-on-access`, `prepend-on-access`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
 - **Values**: `precision`, `format`, `prefix`, `suffix`, `shown`, `mode` (`elapsed`, `remaining`, on a `timestamp`), `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`), `limit`, `color`
-- **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `clock`, `offset`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
+- **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
 - **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`)
 - **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
 - **Lists**: `entry`, `key`, `key-precision`, `window`, `parts`, `sort-by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
@@ -3792,7 +3790,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Mounts**: `source`, `lazy`, `mutable`, `hidden`
 - **Enums**: `vocabulary`, `withhold`, `placeholder`, `shape`, `chip`, `clearable`
 - **Tags**: `vocabulary`, `shape`, `chip` (on a `tags` or `enum` field, or a `textbox` that picks rather than takes typing)
-- **Events**: `on click`, `on hold`, `on dblclick`, `on change`, `on toggle`, `on check`, `on uncheck`, `on load`, `on unload`, `on tick`
+- **Events**: `on click`, `on hold`, `on dblclick`, `on change`, `on load`, `on unload`, `on tick`
 - **Nodes the engine reads by their type**: `on` (an event's block) and `plot` (a chart's series); a
   template of either name is taken for them
 - **Types** (not to be a template's name): `tab`, `div`, `list`, `grid`, `array`, `calendar`, `list_item`, `string`, `textbox`, `text`, `tags`, `enum`, `int`, `float`, `date`, `timestamp`, `bool`, `button`, `chart`, `image`, `audio`, `mark`, `mount`, `context`

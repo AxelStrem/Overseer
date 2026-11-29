@@ -2303,11 +2303,8 @@ impl ActionExecutor {
                     Some(OverseerValue::String(s)) => {
                         crate::bases::short(s)
                     }
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "ensure_in_list.template required".to_string(),
-                        ))
-                    }
+                    // None named: the list's own, as `append` takes it.
+                    _ => String::new(),
                 };
                 let goes = WhereItGoes::from_said(match action.parameters.get("position") {
                     Some(OverseerValue::String(s)) => Some(s.as_str()),
@@ -4421,12 +4418,22 @@ impl ActionExecutor {
                 && template_name.ends_with('>')
                 && template_name.len() >= 2
             {
-                &template_name[1..template_name.len() - 1]
+                template_name[1..template_name.len() - 1].to_string()
             } else {
-                template_name
+                template_name.to_string()
             };
+            let tn = if !tn.is_empty() {
+                tn
+            } else if let Some(OverseerValue::Template(t)) = list_node.parameters.get("entry") {
+                crate::bases::short(t)
+            } else {
+                return Err(OverseerError::ValidationError(
+                    "ensure_in_list.template required: the list has no entry= template".to_string(),
+                ));
+            };
+            let tn = tn.as_str();
             let template_def = Self::template_for(document, &indices, tn).ok_or_else(|| {
-                OverseerError::ValidationError(format!("Template not found: {}", template_name))
+                OverseerError::ValidationError(format!("Template not found: {}", tn))
             })?;
             let template_def = &template_def;
             let style_guide = Self::derive_list_entry_style(list_node, goes == WhereItGoes::First);

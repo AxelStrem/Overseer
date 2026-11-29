@@ -22,6 +22,8 @@ enum Old {
     Param(&'static str),
     /// A parameter written with that value, as text.
     Value(&'static str, &'static str),
+    /// The node's own name: an event, `on toggle`.
+    Name(&'static str),
 }
 
 /// One spelling read for a while: what it is, on which node types (any, when empty), and what to
@@ -58,6 +60,15 @@ const OLD: &[Row] = &[
     Row { old: Old::Type("checkbox"), on: &[], write: "bool" },
     Row { old: Old::Param("span"), on: &["calendar"], write: "period" },
     Row { old: Old::Param("layout"), on: &["calendar"], write: "view" },
+    Row { old: Old::Type("set_now"), on: &[], write: "set (path=...) = $(today())" },
+    Row {
+        old: Old::Type("set_now_ts"),
+        on: &[],
+        write: "set (path=...) = $(now()), or $(date_add_hours(now(), seconds / 3600)) for an offset",
+    },
+    Row { old: Old::Name("toggle"), on: &["on"], write: "on change" },
+    Row { old: Old::Name("check"), on: &["on"], write: "on change with an if on the field's value" },
+    Row { old: Old::Name("uncheck"), on: &["on"], write: "on change with an if on the field's value" },
 ];
 
 /// The parameter `name`, or the first of its old spellings `old` the node writes when it does not
@@ -80,6 +91,7 @@ fn found_on(node: &OverseerNode) -> Vec<String> {
         }
         let said = match row.old {
             Old::Type(old) => (node.node_type == old).then(|| format!("the type {}", old)),
+            Old::Name(old) => (node.name == old).then(|| format!("on {}", old)),
             Old::Param(old) => node.parameters.contains_key(old).then(|| format!("{}=", old)),
             Old::Value(param, old) => match node.parameters.get(param) {
                 Some(OverseerValue::String(s)) if s.trim().eq_ignore_ascii_case(old) => {
@@ -112,6 +124,7 @@ fn report_on(node: &mut OverseerNode, found: &mut Vec<String>) {
     for child in node.children.iter_mut() {
         if child.node_type == "on" {
             child.parameters.remove(PROBLEM);
+            found.extend(found_on(child));
             gather(child, found);
         } else {
             let mut own = found_on(child);
