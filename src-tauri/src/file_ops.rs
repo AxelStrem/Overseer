@@ -1207,8 +1207,11 @@ impl FileOperations {
                                         !node.parameters.contains_key(&marker)
                                     })
                                     .count();
-                                let only_value_override =
-                                    non_internal_non_value_params == 0 && node.children.is_empty();
+                                // A field the template gives a body (an `on change`) is
+                                // still only a value, see `has_only_the_templates_body`.
+                                let only_value_override = non_internal_non_value_params == 0
+                                    && (node.children.is_empty()
+                                        || FileOperations::has_only_the_templates_body(node));
                                 if only_value_override {
                                     let explicit = matches!(
                                         node.parameters.get("_explicit_child_override"),
@@ -1236,8 +1239,12 @@ impl FileOperations {
                             // on each of them, saying something the entry never said and could
                             // not have meant.
                             for ch in &node.children {
-                                let stands_for_itself =
-                                    !ch.children.is_empty() && !ch.is_hierarchy_transparent;
+                                let only_a_value_with_the_templates_body =
+                                    ch.parameters.contains_key("value")
+                                        && FileOperations::has_only_the_templates_body(ch);
+                                let stands_for_itself = !ch.children.is_empty()
+                                    && !ch.is_hierarchy_transparent
+                                    && !only_a_value_with_the_templates_body;
                                 if stands_for_itself {
                                     continue;
                                 }
