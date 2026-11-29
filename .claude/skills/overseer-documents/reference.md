@@ -16,7 +16,7 @@ is right. The section names below are the specification's, for reading further.
 | `tags` | several handles, `"perf, ui"`, from a `vocabulary` ("Tags") |
 | `image` | a picture kept beside the document ("Images") |
 | `audio` | a sound kept beside the document, drawn as a player ("Sounds") |
-| `div`, `tab` | containers; unnamed ones are layout only |
+| `div`, `tab` | containers; unnamed ones are layout only; `div (link="/path")` draws that node in its place, `phantom-materialize="append-on-edit"` makes a linked entry that is not there yet once it is written in |
 | `list` | entries from `entry=<Template>` or `entry=string`/`int`/...; `key=` names the key field ("Lists") |
 | `grid`, `array`, `calendar` | fixed cells: `columns`/`rows`; `length`; a cell per day ("Grids", "Arrays", "Calendars") |
 | `button`, `chart`, `mark` | pressable; a chart of `plot`s; a grip or separator |
@@ -124,6 +124,7 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `List/[key]/field` | an entry of a keyed list, everywhere (page, API, preview, templates) |
 | `List/Template__n` | an entry of an unkeyed list, counted from 1, shifting on removal |
 | `List[0]`, `List[-1]` | an entry by place, in action paths; never in formulas |
+| `List[0]`, `List[field=value]`, `List[key=$(...)]` | an entry by place, by a field or by its key, in a div's `link=` ("A div that shows another node") |
 | `List/[0]`, `List/[-1]` | an entry by place in a preview address, when no entry holds that key |
 | `name#1` | the second of two siblings with one name |
 | `Grid/C5`, `Array/C`, `Calendar/2026-10-20` | a grid cell, an array element, a calendar day |

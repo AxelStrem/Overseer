@@ -360,6 +360,73 @@ A list keyed by a date or a timestamp can say `keyPrecision="day"`: then two mom
 UTC day are one key, so an action that finds an entry by `keyValue=$(now())` finds the day's
 entry whatever the time.
 
+#### A div that shows another node
+
+A div that says `link=` draws another node in its own place: the node's parameters where the div
+says none of its own, and everything under it. What is typed or pressed inside goes to the node
+it shows, at that node's address, so the div is a view and holds nothing itself. A day picked by
+a date, shown and filled in where the picker is:
+
+```overseer
+div (hidden=true) {
+    div Day (layout="horizontal") {
+        timestamp day (label="Day", precision="day") = $(today())
+        int glasses (label="Glasses") = 0
+        string note (label="Note") = ""
+    }
+}
+
+tab water (label="Water", mutable=true) {
+    list Days (entry=<Day>, key="day", keyPrecision="day", hidden=true)
+
+    div picker {
+        timestamp picked (label="Day", precision="day", mutable="guarded") = $(today())
+
+        div shown (link="/water/Days[key=$(../picked)]", phantom-materialize="append-on-edit") {
+            note (label="How it went")
+        }
+    }
+}
+```
+
+- **The path** is written as a path is (see "Path References"): `/` at the start starts from the top
+  of the document, and anything else from the div's parent, with `..` one step up and `name#1`
+  the second of two siblings of one name.
+- **An entry of a list** is a step written onto the list's name:
+  - `Days[0]` - the entry at that place, counted from 0, as an action's path counts;
+  - `Days[glasses=3]` - the first entry whose `glasses` holds that value, which may be quoted;
+  - `Days[key=...]` - the entry whose key holds it, `key` standing for whichever field the list's
+    `key=` names.
+
+  A value is compared as the list's `keyPrecision` reads it, and an empty one names no entry.
+- **A `$(...)` in the link** is worked out from the div itself, so `../picked` is the div's
+  sibling, and the link follows it: pick another day and the div shows that day.
+- **The div's children** change how what it shows is drawn, never the node itself. A child named
+  as a node under the target gives that node its own parameters - above, `note` is labelled "How
+  it went" here and "Note" in the list - and children under it do the same one level down. A child
+  that names nothing there is not drawn. The div's own `on` blocks stay its own.
+- **A link that leads to a further link** is followed up to six deep.
+
+The node shown is a container: a div, or an entry made from a template. A link to a single field
+or to an entry of a list of plain values draws nothing.
+
+When a `key=` step or a field step names an entry the list does not have yet, the div shows what
+that entry would be: the list's `entry` template, with the key filled in. `phantom-materialize`
+says when that entry is made:
+
+| value | the entry is made |
+| --- | --- |
+| `none` (the default) | never - the preview cannot be changed into anything |
+| `append-on-edit`, `prepend-on-edit` | by the first edit or press inside the div, at the end of the list or at its start; making it and the edit are one change, which one undo takes back |
+| `append-on-access`, `prepend-on-access` | as soon as the div is drawn |
+
+The day a person has not recorded yet is shown ready to fill in, and is written only once they
+write in it. Which end of the list it goes to matters only to the file, because the list
+is read in the order its `sort_by` says.
+
+The server works out the entry a link names even when the list's `window` leaves it out (see
+"Showing part of a list").
+
 ### 7. Lists
 
 A list in a formula is a chain of methods, each taking what the one before it left. A method that
@@ -3708,7 +3775,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Styling**: `background-color`, `font-size`, `font-weight`, `font-color`, `hide-labels`, `hover-text`, `width`, `height`, `overflow`, `overflow-x`, `overflow-y`, `shadow`, `motion`, `ease`, `value-padding`
 - **Borders**: `border-style`, `border-top`, `border-bottom`, `border-left`, `border-right`, `border-radius`
 - **Marks**: `type` (on a `mark`: `grip`, `separator`)
-- **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `kind` (`color`, on a `string` or `textbox`; `secret`, on a `textbox`), `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
+- **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `kind` (`color`, on a `string` or `textbox`; `secret`, on a `textbox`), `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `link` and `phantom-materialize` (on a `div`: `none`, `append-on-edit`, `prepend-on-edit`, `append-on-access`, `prepend-on-access`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
 - **Values**: `precision`, `format`, `prefix`, `suffix`, `shown`, `mode` (`elapsed`, `remaining`, on a `timestamp`), `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`), `limit`, `color`
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `keyField`, `keyValue`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `clock`, `offset`, `cond`, `in`, `as`, `name`, `into`, `fromList`, `fromPath`
 - **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`)
