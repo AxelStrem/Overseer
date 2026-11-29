@@ -638,70 +638,6 @@ impl FileOperations {
         // `{ }` and the fallback formatter writes the whole mounted document into the host.
         // Serializing the declaration with an empty body states the invariant directly:
         // whatever a mount is currently holding, none of it is this document's text.
-        // An entry the renderer materialized by cloning a template carries the template's
-        // whole structure, because the click that created it addresses a node inside the
-        // entry and that path has to resolve. None of that belongs on disk: the template
-        // already supplies it, and writing it out turns a two-line entry into a transcription
-        // of the template, comments included. Record only what distinguishes this entry -
-        // fields explicitly overridden (its key, and anything since edited) and lists that
-        // have gained records.
-        if matches!(
-            node.parameters.get("_materialized_from_template"),
-            Some(OverseerValue::Boolean(true))
-        ) {
-            let keeps_a_value = |c: &OverseerNode| {
-                matches!(
-                    c.parameters.get("_override_present"),
-                    Some(OverseerValue::Boolean(true))
-                ) || matches!(
-                    c.parameters.get("_explicit_child_override"),
-                    Some(OverseerValue::Boolean(true))
-                )
-            };
-            // Everything on a cloned child came from the template, which already declares the
-            // field's type and parameters. Restating them makes the entry differ from an
-            // authored one and, worse, freezes a copy that stops tracking the template. Keep
-            // the value and the internal markers; drop the rest, and write value-only fields
-            // in the dash form authored entries use.
-            fn strip_restated(node: &mut OverseerNode) {
-                node.parameters
-                    .retain(|k, _| k.starts_with('_') || k == "value");
-                if node.parameters.contains_key("value") && node.children.is_empty() {
-                    // `_original_type` is what the emitter consults to decide between a type
-                    // keyword and dash form; "-" is how an authored `- name = value` override
-                    // is represented.
-                    node.authored_dash = true;
-                    node.parameters.insert(
-                        "_original_type".to_string(),
-                        OverseerValue::String("-".to_string()),
-                    );
-                }
-                for child in node.children.iter_mut() {
-                    strip_restated(child);
-                }
-            }
-
-            let mut distinguishing = node.clone();
-            distinguishing
-                .parameters
-                .remove("_materialized_from_template");
-            distinguishing
-                .children
-                .retain(|c| keeps_a_value(c) || (c.node_type == "list" && !c.children.is_empty()));
-            for child in distinguishing.children.iter_mut() {
-                strip_restated(child);
-            }
-            return Self::serialize_node_context(
-                &distinguishing,
-                output,
-                indent_level,
-                in_list_body,
-                fallback_indent_unit,
-                list_indent_hint,
-                force_emit_template_children,
-            );
-        }
-
         if node.node_type == "mount" && !node.children.is_empty() {
             let mut declaration_only = node.clone();
             declaration_only.children.clear();
@@ -2048,9 +1984,6 @@ impl FileOperations {
     fn is_a_written_instance(node: &OverseerNode) -> bool {
         matches!(
             node.parameters.get("_from_template"),
-            Some(OverseerValue::Boolean(true))
-        ) && !matches!(
-            node.parameters.get("_materialized_from_template"),
             Some(OverseerValue::Boolean(true))
         ) && Self::snapshot_for(node).is_some_and(|snap| {
             matches!(snap.origin, SnapshotOrigin::Parsed)
