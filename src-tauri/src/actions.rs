@@ -2792,6 +2792,7 @@ impl ActionExecutor {
             if let Some(cell) = calendar.children.iter_mut().find(|c| c.name == day) {
                 Self::mark_the_entry_as_new(cell);
                 crate::resolver::freeze_what_asks_in(cell);
+                note_acted();
             }
         }
     }
@@ -5260,7 +5261,9 @@ impl ActionExecutor {
         target: &str,
         value: OverseerValue,
     ) -> Result<(), OverseerError> {
-        note_acted();
+        // Not said to have acted until something is: `set_value` notes a value that moves, and a
+        // day made written notes itself. A value written again moves nothing, and said to have
+        // acted it reached nothing through the graph and had the document worked out whole.
         Self::make_days_written(nodes, &[], target);
         Self::set_value(nodes, &[], &[], target, value)
     }
