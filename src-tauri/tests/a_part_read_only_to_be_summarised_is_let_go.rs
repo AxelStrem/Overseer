@@ -149,3 +149,18 @@ fn parsing_a_history_for_its_summaries_does_not_push_out_the_parts_the_window_dr
     assert_eq!(totals(&nodes), TOTALS.map(int));
     assert_eq!(held, 1, "the part the window draws is held");
 }
+
+#[test]
+fn an_open_parses_each_part_once_however_many_chains_go_over_them() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // Room for no part at all: every chain over the history goes over all its parts in turn, and
+    // a bounded hold had each one let go before the next chain reached it.
+    overseer::bounded::set_limit_override(Some(1));
+    let tight = sandbox("once", false);
+    let parsed = overseer::parts::parts_parsed();
+    let nodes = open_fresh(&tight);
+    let parsed = overseer::parts::parts_parsed() - parsed;
+    overseer::bounded::set_limit_override(None);
+    assert_eq!(totals(&nodes), TOTALS.map(int));
+    assert_eq!(parsed, 5, "each of the five parts is parsed once");
+}

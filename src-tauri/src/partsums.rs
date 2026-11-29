@@ -139,7 +139,7 @@ pub fn summary(
     chain: &str,
     file: &str,
     stamp: &str,
-    make: impl FnOnce(Vec<OverseerNode>) -> Summary,
+    make: impl FnOnce(&[OverseerNode]) -> Summary,
 ) -> Option<Arc<Summary>> {
     let part = format!("{}\t{}", file, stamp);
     if let Ok(kept) = SUMMARIES.lock() {
@@ -156,12 +156,12 @@ pub fn summary(
                 None => {
                     // From the parse the part's other chains share: parsing it for each chain
                     // made a fresh server's first open a third slower than one keeping nothing.
-                    let (parsed, entries) = crate::parts::text_and_entries_in(Path::new(file))?;
-                    let made = Arc::new(make(entries));
+                    let read = crate::parts::summary_read(Path::new(file))?;
+                    let made = Arc::new(make(read.entries()?));
                     MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     // Written down only under the text it was made from, should the part have
                     // changed between the two reads.
-                    if on_disk::text(&parsed) == text {
+                    if on_disk::text(&read.text) == text {
                         key.write(made.clone());
                     }
                     made
@@ -169,7 +169,8 @@ pub fn summary(
             }
         }
         None => {
-            let made = Arc::new(make(crate::parts::entries_in(Path::new(file))?));
+            let read = crate::parts::summary_read(Path::new(file))?;
+            let made = Arc::new(make(read.entries()?));
             MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             made
         }

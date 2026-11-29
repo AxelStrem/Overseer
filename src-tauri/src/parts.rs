@@ -16,7 +16,7 @@
 
 use crate::types::{OverseerNode, OverseerValue};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// On an entry: the key of the part it was read from, or is to be written to. Never written.
 pub const PART: &str = "_part";
@@ -113,20 +113,29 @@ pub fn let_go_of_idle_parts(limit: std::time::Duration) -> usize {
 ///
 /// Apart, so that parsing a whole history for its summaries does not push out of `READ_PARTS`
 /// the parts the window draws, which every write to the history reads again.
-static SUMMARISED_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, (String, String, Vec<OverseerNode>)>>> =
+///
+/// Not bounded: every chain over a history goes over all of its parts in the same order, which
+/// is the worst case for letting go of the least lately used. A bound smaller than the history
+/// had each part evicted before the next chain reached it, and an open parsed every part once per
+/// chain. They are held for one piece of work only - let go once the document is worked out, and
+/// by `let_go_of_idle_parts` should that never come.
+static SUMMARISED_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, (String, Arc<SummaryRead>)>>> =
     LazyLock::new(|| Mutex::new(crate::bounded::Bounded::new()));
 
-/// Let go of the parts read only to be summarised, once the document that read them is worked out.
-///
-/// A server without the summaries on disk parses every part of a history once to make them, and
-/// each chain over the history goes over every part again: the parse is kept for them to share
-/// while the document is worked out. Afterwards nothing reads those entries - the summaries
-/// answer for them - and a history of a dozen weeks would otherwise sit in memory for the two the
-/// window draws.
-///
-/// Their snapshots go too: the source registry would otherwise be the one thing holding them.
-/// Nothing parsed only for a summary is drawn - a summary keeps values, not nodes - so the page
-/// can send back none of their ids. A drawn part of the same text shares their scope, and keeps it.
+/// A part parsed only to be summarised: its text, and the nodes parsed from it. Shared by every
+/// chain that summarises the part, so none of them copies it.
+pub struct SummaryRead {
+    pub text: String,
+    nodes: Vec<OverseerNode>,
+}
+
+impl SummaryRead {
+    /// The entries the part holds, not made from their template; `None` when it holds no list.
+    pub fn entries(&self) -> Option<&[OverseerNode]> {
+        self.nodes.iter().find(|n| n.node_type == "list").map(|list| list.children.as_slice())
+    }
+}
+
 pub fn let_go_of_summary_reads() {
     let gone = match SUMMARISED_PARTS.lock() {
         Ok(mut held) => held.take_values(),
@@ -135,7 +144,7 @@ pub fn let_go_of_summary_reads() {
     if gone.is_empty() {
         return;
     }
-    let texts: Vec<String> = gone.into_iter().map(|(_, text, _)| text).collect();
+    let texts: Vec<String> = gone.into_iter().map(|(_, read)| read.text.clone()).collect();
     let forget: Vec<&String> = match READ_PARTS.lock() {
         Ok(held) => texts.iter().filter(|text| !held.values().any(|(_, drawn, _)| drawn == *text)).collect(),
         Err(_) => return,
@@ -157,12 +166,6 @@ pub fn parts_parsed() -> usize {
 /// a whole: the parser passes over what it cannot read and the document's writer keeps that text,
 /// but a part is written from its entries, and what was passed over would be lost.
 fn read(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
-    read_for(file, false)
-}
-
-/// The same, saying whether only a summary wants it, which is then held only until the document
-/// is worked out - see `SUMMARISED_PARTS`.
-fn read_for(file: &Path, only_summarised: bool) -> Option<(String, Vec<OverseerNode>)> {
     let path = file.to_path_buf();
     let stamp = crate::actions::mount_stamp(&file.to_string_lossy());
     if let Ok(mut held) = READ_PARTS.lock() {
@@ -172,32 +175,61 @@ fn read_for(file: &Path, only_summarised: bool) -> Option<(String, Vec<OverseerN
             }
         }
     }
+    // A part parsed for its summaries and now read for drawing or a write moves to where such
+    // parts are held.
     let summarised = SUMMARISED_PARTS.lock().ok().and_then(|mut held| {
-        let fresh = matches!(held.peek(&path), Some((was, _, _)) if *was == stamp);
-        match (fresh, only_summarised) {
-            (false, _) => None,
-            (true, true) => held.get(&path).map(|(_, text, nodes)| (text.clone(), nodes.clone())),
-            // Read for drawing or a write now: it moves to where such parts are held.
-            (true, false) => held.remove(&path).map(|(_, text, nodes)| (text, nodes)),
-        }
+        let fresh = matches!(held.peek(&path), Some((was, _)) if *was == stamp);
+        if fresh { held.remove(&path) } else { None }
     });
     let (text, nodes) = match summarised {
-        Some(found) if only_summarised => return Some(found),
-        Some(found) => found,
-        None => {
-            let text = std::fs::read_to_string(file).ok()?;
-            PARSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let (rest, nodes) = crate::parser::parse_document(&text).ok()?;
-            if !rest.trim().is_empty() || passed_over(&nodes) {
-                return None;
-            }
-            (text, nodes)
-        }
+        Some((_, read)) => match Arc::try_unwrap(read) {
+            Ok(read) => (read.text, read.nodes),
+            Err(shared) => (shared.text.clone(), shared.nodes.clone()),
+        },
+        None => parse(file)?,
     };
-    let holder = if only_summarised { &SUMMARISED_PARTS } else { &READ_PARTS };
-    if let Ok(mut held) = holder.lock() {
+    if let Ok(mut held) = READ_PARTS.lock() {
         let bytes = text.len() + crate::document_cache::footprint(&nodes);
         held.insert(path, (stamp, text.clone(), nodes.clone()), bytes, crate::bounded::limit());
+    }
+    Some((text, nodes))
+}
+
+/// A part read only for a summary of it, which is then held only until the document is worked
+/// out - see `SUMMARISED_PARTS`. `None` when it cannot be read, as for `read`.
+pub fn summary_read(file: &Path) -> Option<Arc<SummaryRead>> {
+    let path = file.to_path_buf();
+    let stamp = crate::actions::mount_stamp(&file.to_string_lossy());
+    if let Ok(mut held) = READ_PARTS.lock() {
+        if let Some((was, text, nodes)) = held.get(&path) {
+            if *was == stamp {
+                return Some(Arc::new(SummaryRead { text: text.clone(), nodes: nodes.clone() }));
+            }
+        }
+    }
+    if let Ok(mut held) = SUMMARISED_PARTS.lock() {
+        if let Some((was, read)) = held.get(&path) {
+            if *was == stamp {
+                return Some(read.clone());
+            }
+        }
+    }
+    let (text, nodes) = parse(file)?;
+    let bytes = text.len() + crate::document_cache::footprint(&nodes);
+    let read = Arc::new(SummaryRead { text, nodes });
+    if let Ok(mut held) = SUMMARISED_PARTS.lock() {
+        held.insert(path, (stamp, read.clone()), bytes, usize::MAX);
+    }
+    Some(read)
+}
+
+/// A part's text and its nodes, parsed from its file, as `read` describes.
+fn parse(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
+    let text = std::fs::read_to_string(file).ok()?;
+    PARSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (rest, nodes) = crate::parser::parse_document(&text).ok()?;
+    if !rest.trim().is_empty() || passed_over(&nodes) {
+        return None;
     }
     Some((text, nodes))
 }
@@ -483,20 +515,6 @@ pub fn unread_stamps(list: &OverseerNode) -> impl Iterator<Item = (&str, &str)> 
         _ => "",
     };
     lines.lines().filter_map(|line| line.split_once('\t'))
-}
-
-/// The entries a part holds, parsed and not made from their template, for a summary of them.
-/// `None` when it cannot be read, as for `bring_in`.
-pub fn entries_in(file: &Path) -> Option<Vec<OverseerNode>> {
-    let (_text, mut nodes) = read_for(file, true)?;
-    Some(std::mem::take(&mut list_in(&mut nodes)?.children))
-}
-
-/// The entries a part holds, as `entries_in` gives them, with the text they were parsed from.
-pub fn text_and_entries_in(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
-    let (text, mut nodes) = read_for(file, true)?;
-    let entries = std::mem::take(&mut list_in(&mut nodes)?.children);
-    Some((text, entries))
 }
 
 /// The address a list with parts not read was worked out at, for what reaches past what it holds
