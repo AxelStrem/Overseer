@@ -4,6 +4,11 @@
     - labels_header = "### <icon=tags> Tags (golden)"
     - name = "Editor (golden)"
     - description = " (golden)"
+    list Inbox {
+        - {
+            - added = "golden"
+        }
+    }
     - Items {
         - {
             - added = "2026-09-01T10:05:00+04:00"

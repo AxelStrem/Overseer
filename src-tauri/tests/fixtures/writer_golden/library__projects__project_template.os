@@ -293,6 +293,25 @@ tab project (label=$(name), mutable=true) {
             }
         }
 
+        div Request (layout="horizontal", margin=0, spacing=6, alignment="center") {
+            context theme {
+                - audio {
+                    - request = "transcription"
+                }
+            }
+            timestamp added (format="datetime", precision="minutes", font-size=11px, font-color="#9ca3af", margin=0,
+                             width=13%) = "2026-01-01T00:00:00Z"
+            enum owner (label="", vocabulary="/project/people/People", chip="icon", placeholder="", font-size=11px, width=32px,
+                        alignment="center", mutable=false,
+                        hover-text=$(../owner == "" ? "Asked by nobody known" : "Asked by <@" + ../owner + ">")) = ""
+            text text (font-size=12px, margin=0, width=1fr, placeholder="what is to be done - type, or record") = ""
+            button drop (icon="cross", margin=0, width=36px, hover-text="Take it back before it is filed") {
+                on click {
+                    remove (list="/project/Inbox", key-field="added", key-value=$(../added))
+                }
+            }
+        }
+
         div Run (layout="horizontal", margin=0, spacing=6, alignment="center") {
             timestamp at (label="when", format="datetime", precision="minutes", width=13%) = "2026-01-01T00:00:00Z"
             mark (type="separator")
@@ -940,6 +959,30 @@ tab project (label=$(name), mutable=true) {
                             && /project/people/People.filter(|p| p/tag == x/account).count() == 0)
                           .reduce("", |acc, x| acc + (acc == "" ? "" : " ") + x/account))
                 }
+            }
+        }
+
+        // A request is a task told in free words, for an agent to file as an item and then take off
+        // the list. A tracker holds `Inbox` beside `Items` once it has any.
+        div QuickAdd (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none) {
+            textbox text (label="", placeholder="describe a task in your own words, and an agent files it", width=1fr) = ""
+            button add (label="+ request", margin=0, width=12%,
+                        hover-text="Leave it for an agent to file - with nothing typed, opens a box to write at length or record") {
+                on click {
+                    prepend (list="/project/Inbox", from="..") {
+                        - added = $(now())
+                        - owner = $(me/handle)
+                    }
+                    if (cond=$(../text == "")) {
+                        start_editing (path="/project/Inbox[0]/text")
+                    }
+                }
+            }
+        }
+        list Inbox (entry=<Request>, key="added", hover-text="Waiting to be filed by an agent", layout="vertical", spacing=2,
+                    border-style=none, hidden=$(/project/Inbox.count() == 0)) {
+            - {
+                - added = "golden"
             }
         }
 
