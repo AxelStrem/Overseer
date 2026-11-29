@@ -163,3 +163,20 @@ fn a_write_to_a_contexts_address_reaches_the_file() {
         Some(&OverseerValue::String("red".into()))
     );
 }
+
+#[test]
+fn a_write_to_a_contexts_address_reaches_what_reads_it_in_a_document_held() {
+    // What is inside the container reads the copy, which the graph does not lead to: started from
+    // the document held, the write left the tint as it was.
+    let _shared = shared();
+    let (_sandbox, documents) = sandbox("held");
+    documents.open("doc.os").expect("held worked out");
+    documents
+        .set_at("doc.os", "t/plain/theme/accent", OverseerValue::String("red".into()))
+        .expect("the write");
+    let view = documents.read_at("doc.os", "t/plain/tint").expect("the tint");
+    assert_eq!(
+        view.node.parameters.get("_computed_value"),
+        Some(&OverseerValue::String("red".into()))
+    );
+}

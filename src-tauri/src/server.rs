@@ -1981,8 +1981,24 @@ impl DocumentRoot {
             //
             // Taken rather than copied, and handed back once settled - see
             // `app_api::take_worked_out`.
-            let in_view = (looking_at.is_empty() || viewers_text.is_some())
-                && crate::document_cache::with_nodes(&held_as, |nodes| wholly_in_view(nodes, touching)) == Some(true);
+            let held_in_view = || crate::document_cache::with_nodes(&held_as, |nodes| wholly_in_view(nodes, touching));
+            let mut in_view = (looking_at.is_empty() || viewers_text.is_some()) && held_in_view() == Some(true);
+            // Nothing held for this text - an undo has just put it back, say, and what was held
+            // was the tree the write before it took - and the write is nobody's own view: worked
+            // out as anyone would be shown it, and held, and then taken the quick way like any
+            // other. It used to go the long way, which works the document out whole to start from
+            // and whole again to settle, and keeps nothing: every write after an undo paid both,
+            // and so did the one after it. The long way is left for what this leaves out of view.
+            //
+            // A tree that could not be held is the start of the long way when what the write is
+            // about is in view there, rather than worked out again.
+            let mut worked_out_here = None;
+            if !in_view && looking_at.is_empty() && app_api::recording_is_on() && held_in_view().is_none() {
+                worked_out_here = app_api::work_out_to_hold(&text)
+                    .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {:?}", name, e)))?
+                    .filter(|nodes| wholly_in_view(nodes, touching));
+                in_view = held_in_view() == Some(true);
+            }
             // And brought up to the moment before anything reads it: held from when it was last
             // worked out, what reads the clock is as old as that - see
             // `app_api::catch_up_with_the_clock`. Without a graph to say what that is, the long way.
@@ -2007,8 +2023,8 @@ impl DocumentRoot {
             // only part of itself keeps whatever this write is about - see
             // `resolver::keeping_in_view`: someone says on Thursday that they forgot Monday's
             // dinner, and Monday is out of view in the document everyone else is shown.
-            let _in_view = (!quick_way).then(|| crate::resolver::keeping_in_view(touching));
-            let mut nodes = match quick {
+            let _in_view = (!quick_way && worked_out_here.is_none()).then(|| crate::resolver::keeping_in_view(touching));
+            let mut nodes = match quick.or(worked_out_here) {
                 Some(nodes) => nodes,
                 // Worked out as this viewer sees it, or a second press on a day button would
                 // start from what the file says again and never get past the first step back.

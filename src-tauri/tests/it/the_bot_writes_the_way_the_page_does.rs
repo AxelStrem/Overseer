@@ -10,8 +10,9 @@
 //! in view there, the write starts from it and works out what it reaches - the graph asked for a
 //! value, and carried through an entry made or taken out, see `a_change_of_shape_is_followed` - and
 //! what comes out is kept for the text written, so the next write, or the page reopening it,
-//! starts from that. A write to a day the window leaves out still takes the long way, which is the
-//! one that can reach it.
+//! starts from that. When nothing is held for the text - an undo has just put it back - the write
+//! works the document out as anyone is shown it, holds it, and goes on the same way. A write to a
+//! day the window leaves out still takes the long way, which is the one that can reach it.
 
 use crate::common::serialised;
 use overseer::server::DocumentRoot;
@@ -231,5 +232,59 @@ fn a_write_refused_before_it_changed_anything_leaves_the_document_held() {
             .set_at("d.os", &format!("{}/intake/Meal__1/grams", TODAY), OverseerValue::Float(80.0))
             .expect("the next write");
         assert_eq!(overseer::resolver::times_worked_out_whole(), whole, "the next write worked it out whole");
+    });
+}
+
+#[test]
+fn a_write_after_an_undo_works_the_document_out_whole_once() {
+    // The write before the undo took what was held and kept it for the text it wrote, so nothing
+    // is held for the text the undo puts back. The write after it used to go the long way, which
+    // works the document out whole to start from and again to settle, and holds nothing.
+    serialised(|| {
+        let (sandbox, documents) = sandbox("undone");
+        let grams = format!("{}/intake/Meal__1/grams", TODAY);
+        documents.set_at("d.os", &grams, OverseerValue::Float(80.0)).expect("the write");
+        documents.undo("d.os").expect("the undo");
+        let whole = overseer::resolver::times_worked_out_whole();
+        documents.set_at("d.os", &grams, OverseerValue::Float(70.0)).expect("the write after the undo");
+        assert_eq!(overseer::resolver::times_worked_out_whole(), whole + 1);
+        let now = documents.open("d.os").expect("reopen");
+        assert_eq!(value(&now, &format!("{}/total", TODAY)), Some(140.0));
+        assert_eq!(computed(&now), computed(&fresh(&sandbox)), "the write and a fresh open disagree");
+    });
+}
+
+#[test]
+fn the_write_after_that_works_nothing_out_whole() {
+    serialised(|| {
+        let (sandbox, documents) = sandbox("undone_next");
+        let grams = format!("{}/intake/Meal__1/grams", TODAY);
+        documents.set_at("d.os", &grams, OverseerValue::Float(80.0)).expect("the write");
+        documents.undo("d.os").expect("the undo");
+        documents.set_at("d.os", &grams, OverseerValue::Float(70.0)).expect("the write after the undo");
+        let whole = overseer::resolver::times_worked_out_whole();
+        let fields = [("grams".to_string(), OverseerValue::Float(20.0))].into_iter().collect();
+        documents.append_at("d.os", &format!("{}/intake", TODAY), &fields).expect("the next write");
+        assert_eq!(overseer::resolver::times_worked_out_whole(), whole, "the next write worked it out whole");
+        let now = documents.open("d.os").expect("reopen");
+        assert_eq!(computed(&now), computed(&fresh(&sandbox)));
+    });
+}
+
+#[test]
+fn a_day_the_window_leaves_out_is_still_written_after_an_undo() {
+    // Nothing held, and the document as anyone is shown it leaves yesterday out: the long way.
+    serialised(|| {
+        let (sandbox, documents) = sandbox("undone_old");
+        documents
+            .set_at("d.os", &format!("{}/intake/Meal__1/grams", TODAY), OverseerValue::Float(80.0))
+            .expect("the write");
+        documents.undo("d.os").expect("the undo");
+        documents
+            .set_at("d.os", "t/Days/[2026-09-25]/intake/Meal__1/grams", OverseerValue::Float(10.0))
+            .expect("the write to yesterday");
+        assert!(text(&sandbox).contains("- grams = 10"), "the write did not land: {}", text(&sandbox));
+        let now = documents.open("d.os").expect("reopen");
+        assert_eq!(computed(&now), computed(&fresh(&sandbox)));
     });
 }

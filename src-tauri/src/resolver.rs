@@ -564,6 +564,18 @@ pub fn lands_in_what_copies_are_made_from(nodes: &[OverseerNode], changed: &crat
             gather(&node.children, written);
         }
     }
+    // A context's declaration is copied into the container that declares it, and what is inside
+    // reads the copy: a write to `plain/theme/accent` left `plain/tint` as it was.
+    let through_a_declaration = |address: &String| {
+        let steps: Vec<&str> = address.split('/').filter(|step| !step.is_empty()).collect();
+        (1..steps.len()).any(|reach| {
+            crate::addressing::node_at_path(nodes, &steps[..reach].join("/"))
+                .is_some_and(crate::contexts::is_declaration)
+        })
+    };
+    if reached.iter().any(through_a_declaration) {
+        return true;
+    }
     let mut written = HashSet::new();
     gather(nodes, &mut written);
     let mut templates: HashSet<String> = HashSet::new();

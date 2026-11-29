@@ -427,7 +427,20 @@ fn load_document_maybe_recording(content: String, record: bool) -> Result<Vec<Ov
             return Ok(unchanged);
         }
     }
-    match parse_document(&content) {
+    let recording = record && ordinary;
+    let nodes = work_out(&content, recording)?;
+    // The caller holds this text and this document, so the next interaction
+    // can be answered with a change rather than with the document.
+    if ordinary {
+        remember(&content, &nodes, Some(this_minute()));
+    }
+    Ok(nodes)
+}
+
+/// Parse a document and work it out whole, recording what its values read when asked to and
+/// keeping the graph for this text.
+fn work_out(content: &str, recording: bool) -> Result<Vec<OverseerNode>> {
+    match parse_document(content) {
         Ok((_remaining, mut nodes)) => {
             // Mounted content is not part of the host document's text, so it has to be
             // brought in after every parse - and before resolving, because until it is there
@@ -451,23 +464,36 @@ fn load_document_maybe_recording(content: String, record: bool) -> Result<Vec<Ov
             //
             // What makes it dear is a string built and kept for every read, and there are tens of
             // millions of them. Interning those is what would let this be the default.
-            let recording = record && ordinary;
             if recording {
                 crate::dependencies::start_recording();
             }
             resolver::resolve_document(&mut nodes);
             if recording {
-                remember_graph(&content, crate::dependencies::take_recording());
-            }
-            // The caller holds this text and this document, so the next interaction
-            // can be answered with a change rather than with the document.
-            if ordinary {
-                remember(&content, &nodes, Some(this_minute()));
+                remember_graph(content, crate::dependencies::take_recording());
             }
             Ok(nodes)
         }
         Err(e) => Err(OverseerError::ParseError(format!("Parse error: {}", e))),
     }
+}
+
+/// Work a document out as anyone would be shown it, with its graph, and hold it for its text -
+/// handed over rather than copied, for a write that found nothing held and is about to take it.
+/// See `server::DocumentRoot::edit_for`: after an undo nothing is held for the text it put back,
+/// and the write used to work the document out whole once to start from and again to settle.
+///
+/// Handed back instead when it cannot be held: the cache has no room, or the document was worked
+/// out without a file its asker may not read, and is not the one anyone else would be shown.
+/// Only while recording is on, as `load_document` records: a document held without a graph is
+/// never handed out to work from.
+pub(crate) fn work_out_to_hold(content: &str) -> Result<Option<Vec<OverseerNode>>> {
+    let _clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
+    let nodes = work_out(content, true)?;
+    if crate::document_cache::budget_bytes() == 0 || crate::access::refused_any() {
+        return Ok(Some(nodes));
+    }
+    crate::document_cache::own_nodes(content, nodes, Some(this_minute()));
+    Ok(None)
 }
 
 

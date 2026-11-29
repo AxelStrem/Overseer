@@ -239,8 +239,10 @@ fn an_entry_with_no_usable_key_stays_in_the_document() {
         assert!(on_disk(&sandbox.0, "log.os").contains("- handle = \"f\""), "it stays where it can be seen");
         let nodes = documents.open("log.os").expect("reopen");
         let list = overseer::addressing::find(&nodes, "log/History").expect("the list");
+        // As the write said it - the entry, and why its part could not be had - while the write's
+        // document is held, and as reading the parts afresh says it once it is not.
         assert!(
-            matches!(list.parameters.get(overseer::parts::PROBLEM), Some(OverseerValue::String(why)) if why.contains("in the document itself")),
+            matches!(list.parameters.get(overseer::parts::PROBLEM), Some(OverseerValue::String(why)) if why.contains("in the document")),
             "and the list says why: {:?}",
             list.parameters.get(overseer::parts::PROBLEM)
         );
