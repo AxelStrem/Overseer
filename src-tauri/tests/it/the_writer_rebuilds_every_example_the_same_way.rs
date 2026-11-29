@@ -151,16 +151,34 @@ fn golden_name(document: &Path) -> String {
         .join("__")
 }
 
-fn rebuilt(document: &Path) -> Result<(String, Applied), String> {
+/// The document rebuilt, what was done to it, and whether the text it was read from ends its lines
+/// with CRLF.
+fn rebuilt(document: &Path) -> Result<(String, Applied, bool), String> {
     let original = std::fs::read_to_string(document).map_err(|e| format!("could not read: {e}"))?;
+    let crlf = original.contains("\r\n") && !original.replace("\r\n", "").contains('\n');
     let directory = document.parent().map(|d| d.to_path_buf());
     DocumentManager::with_document(directory, || {
         let mut nodes = app_api::load_document(original).map_err(|e| format!("could not load: {e:?}"))?;
         let applied = edit(&mut nodes);
         let saved = OverseerFileHandler::serialize_nodes(&nodes).map_err(|e| format!("could not serialize: {e}"))?;
         app_api::load_document(saved.clone()).map_err(|e| format!("the rebuilt text does not load: {e:?}"))?;
-        Ok((saved, applied))
+        Ok((saved, applied, crlf))
     })
+}
+
+/// A golden text with the line endings of the document it was made from.
+///
+/// Goldens are kept with LF, as git keeps every document. In a working tree each file has the
+/// endings it was last written with - CRLF when git checked it out on Windows, LF when a tool
+/// wrote it since - and the writer gives back the endings it was given, so the golden is put in
+/// the document's. A writer that dropped or added a carriage return still differs from it.
+fn in_the_endings_of(golden: &str, crlf: bool) -> String {
+    let lf = golden.replace("\r\n", "\n");
+    if crlf {
+        lf.replace('\n', "\r\n")
+    } else {
+        lf
+    }
 }
 
 #[test]
@@ -185,7 +203,7 @@ fn every_shipped_document_edited_the_same_way_is_written_as_it_was_last_time() {
     let mut written = Vec::new();
     for document in &documents {
         let name = golden_name(document);
-        let (saved, applied) = match rebuilt(document) {
+        let (saved, applied, crlf) = match rebuilt(document) {
             Ok(done) => done,
             Err(why) => {
                 failed.push(format!("  {name}: {why}"));
@@ -195,6 +213,7 @@ fn every_shipped_document_edited_the_same_way_is_written_as_it_was_last_time() {
         let golden = goldens.join(&name);
         match std::fs::read_to_string(&golden) {
             Ok(expected) if !update => {
+                let expected = in_the_endings_of(&expected, crlf);
                 if expected != saved {
                     failed.push(format!(
                         "  {name} ({} writes, {} appends, {} removes): {}",
@@ -207,7 +226,7 @@ fn every_shipped_document_edited_the_same_way_is_written_as_it_was_last_time() {
             }
             _ => {
                 std::fs::create_dir_all(&goldens).expect("make the golden folder");
-                std::fs::write(&golden, &saved).expect("write a golden text");
+                std::fs::write(&golden, in_the_endings_of(&saved, false)).expect("write a golden text");
                 written.push(name);
             }
         }
