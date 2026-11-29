@@ -4545,7 +4545,9 @@ fn make_calendar_view(node: &mut OverseerNode, address: &str, path: &[String], a
 ///
 /// The range may be a formula - `today()`, a date a button steps - so it is worked out here, at
 /// the calendar's place in the document, and the calendar is made again whenever what it gives
-/// moves: the cells already there are kept, written or set, and the days now in view are added.
+/// moves: the days now in view are added, and of the cells already there those written or set are
+/// kept, with any held or reached; the rest, copies of the template for days no longer in view,
+/// go, so that a calendar holds what it would have opened with.
 /// Not in a template being made ready to copy, which is at no address of the document: each copy
 /// is made where it lands.
 ///
@@ -4630,6 +4632,25 @@ fn make_calendar_cells(
         let (woken, kept): (Vec<OverseerNode>, Vec<OverseerNode>) = std::mem::take(&mut node.children)
             .into_iter()
             .partition(|c| not_worked_out(c) && !kept_as_written(c));
+        // A day nobody wrote or set that no range holds now is let go: it is a copy of the
+        // template, and a fresh open would not have made it. Kept, a calendar held across days
+        // gained a cell for every day it was held, and one whose clock went back kept every day
+        // after the new today.
+        let written_names: std::collections::HashSet<&str> = match node.parameters.get("_explicit_overrides") {
+            Some(OverseerValue::String(names)) => names.split(',').collect(),
+            _ => std::collections::HashSet::new(),
+        };
+        let kept: Vec<OverseerNode> = kept
+            .into_iter()
+            .filter(|c| {
+                let Some(day) = crate::addressing::date_of(&c.name) else { return true };
+                wanted.contains(&day)
+                    || written_names.contains(c.name.as_str())
+                    || not_worked_out(c)
+                    || is_held(&address, &c.name)
+                    || set_or_written(c)
+            })
+            .collect();
         node.children = kept;
         let held: std::collections::HashSet<chrono::NaiveDate> = node
             .children
@@ -4759,6 +4780,15 @@ fn make_calendar_cells(
     node.parameters
         .insert(CALENDAR_RANGE.to_string(), OverseerValue::String(said));
     true
+}
+
+/// Whether a calendar's cell, or anything in it, was written in the block or set since it was made
+/// - what a calendar keeps of a day that has left its range - see `make_calendar_cells`.
+fn set_or_written(cell: &OverseerNode) -> bool {
+    ["_written_at", "_freeze_pending", "_explicit_overrides", "_explicit_child_override"]
+        .iter()
+        .any(|mark| cell.parameters.contains_key(*mark))
+        || cell.children.iter().any(set_or_written)
 }
 
 /// Whether a calendar keeps as written, or draws by its style alone, a day that is held or wanted
