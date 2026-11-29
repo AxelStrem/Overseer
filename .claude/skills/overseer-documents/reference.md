@@ -91,15 +91,15 @@ A path can go on after a method: `Items.find("parser")/points`.
 
 | action | parameters / what it does |
 | --- | --- |
-| `set (path, mode) = v` | write `v`; `mode="formula"` writes the formula itself |
+| `set (path, mode) = v` | write `v`; `mode="formula"` writes the formula itself; `fromList` + `keyField` + `keyValue`, or `fromPath`, copies a whole node over the target |
 | `inc`, `dec (path, by)` | add or subtract (1 by default) |
 | `toggle (path)` | flip a bool |
 | `clear (path)` | drop the value, back to the template's |
-| `set_now (path, clock)`, `set_now_ts (path, offset)` | today's date; the moment now |
-| `append`, `prepend (list, template, with, value, from) { - f = v }` | a new entry; `value=` for plain lists; `from=` copies fields or a whole list |
+| `set_now (path, clock)`, `set_now_ts (path, offset)` | today's date; the moment now (`offsetSeconds` is `offset` too) |
+| `append`, `prepend (list, template, with, value, from) { - f = v }` | a new entry; `to=` is `list=` too; `value=` for plain lists; `from=` copies fields or a whole list |
 | `ensure_in_list (list, keyField, keyValue, template, position)` | the entry with that key, made if missing |
 | `set_in_list (list, keyField, keyValue, field) = v` | write one field of a keyed entry |
-| `remove (from, keyField, keyValue)` | take an entry away |
+| `remove (from, keyField, keyValue)` | take an entry away; `remove_from_list` and `list=` say the same |
 | `move (from, keyField, keyValue, to, at)` | to another list, or to place `at` |
 | `sort (list, by, order, stable)` | reorder and write the order: `by="$(x/title)"`, `order="desc"` |
 | `clear_list (path)` | empty a list |
@@ -110,7 +110,7 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `start_editing (path)` | open a field for typing |
 | `fold`, `unfold`, `toggle_fold (path)` | fold a div |
 | `narrow (path) = v` | fill or empty a box that narrows a list |
-| `call (name, into) { - arg = v }` | ask the host: `open`, `undo`, `copy`, `look`, ... ("Asking the host for an operation") |
+| `call (name, into) { - arg = v }` | ask the host: `open`, `open_file`, `new_file`, `undo`, `copy`, `look`, `describe`, `fold_drawer`, `save_profile`, `sign_out` and the account ones ("Asking the host for an operation") |
 | `load_mount`, `unload_mount (path)` | bring a mount in, or let it go |
 
 `keyField` defaults to the list's own `key`. Paths in actions start from the node carrying the
@@ -123,7 +123,8 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `tab/div/field` | names of named nodes from the top; unnamed divs/tabs are skipped |
 | `List/[key]/field` | an entry of a keyed list, everywhere (page, API, preview, templates) |
 | `List/Template__n` | an entry of an unkeyed list, counted from 1, shifting on removal |
-| `List[0]`, `List[-1]` | an entry by place, in action paths and preview addresses; never in formulas |
+| `List[0]`, `List[-1]` | an entry by place, in action paths; never in formulas |
+| `List/[0]`, `List/[-1]` | an entry by place in a preview address, when no entry holds that key |
 | `name#1` | the second of two siblings with one name |
 | `Grid/C5`, `Array/C`, `Calendar/2026-10-20` | a grid cell, an array element, a calendar day |
 | `MOUNT/Node/...` | through a mount |

@@ -12,7 +12,7 @@ parameter.
 
 The full language is in `overseer_syntax_specification.md` beside this file. When this skill and
 the specification
-disagree, the specification is right. It runs to some 3,300 lines, so don't read it whole: list
+disagree, the specification is right. It runs to some 3,600 lines, so don't read it whole: list
 its headings (`grep -n '^#'`) and read only the section you need. `reference.md` names sections
 as the specification titles them.
 
@@ -114,7 +114,8 @@ button finish (label="Finished") {
 
 - The actions are `set`, `inc`/`dec`, `toggle`, `clear`, `set_now`, `set_now_ts`,
   `append`/`prepend`, `ensure_in_list`, `set_in_list`, `remove`, `move`, `sort`, `clear_list`,
-  `if`, `each`, `press`, `refuse`, `start_editing`, `fold`, `narrow`, `call`, `load_mount`.
+  `if`, `each`, `press`, `refuse`, `start_editing`, `fold`/`unfold`/`toggle_fold`, `narrow`,
+  `call`, `load_mount`/`unload_mount`.
   Their parameters are in `reference.md`.
 - A press is **one change**, so one undo takes all of it back. If any action fails (a path that
   names nothing, a `refuse`), nothing of the press is written.
@@ -168,7 +169,7 @@ tab reading (label="Reading", mutable=true) {
 ## Mistakes agents make
 
 - **Indexing in a formula.** `Items[0]`, `Items[1]/points` and `.map(...)[1]` are errors. Use
-  `find("key")`, `filter(...).first()`, or `at(n)` on a grid or array. `[n]` works only in an
+  `find("key")`, `filter(...).first()`, or `at(n)` on an array and `at(c, r)` on a grid. `[n]` works only in an
   action's path, and in the addresses `scripts/preview.mjs` takes.
 - **Methods that don't exist**: `where`, `sort`, `sort_decreasing`, `find_max`, `find_min`,
   `length`, `size`. Use `filter`, `count`, `max`, `min`, and the `sort` *action* to reorder a list.

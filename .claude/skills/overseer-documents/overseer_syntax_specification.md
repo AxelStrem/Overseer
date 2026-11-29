@@ -243,13 +243,15 @@ enum Status (vocabulary="/Statuses") = "active"
 
 A field that states no value has its type's empty one, or its template's (see "Templates and
 Inheritance"): an entry of a list writes only what differs from the template it is made from.
+`= null` says so outright - a field written that way states no value, and reads its `fallback`
+or `default` if it has one (see "Showing values").
 
 ### 4. Formulas
 
 Formulas use `$()` syntax and are evaluated at runtime:
 
 ```overseer
-int DaysUntilDue = $(../Due - today())
+int DaysUntilDue = $(-days_since(../Due))
 string Summary = $("Priority: " + ../Priority + ", Due: " + ../Due)
 float Average = $(../Tasks/Data.average(Priority))
 ```
@@ -261,10 +263,13 @@ and is worked out again whenever what it reads changes.
 - Arithmetic: `+`, `-`, `*`, `/`, `%`; a `-` before a value negates it (`-day_of_month(showing)`, `-(a + b)`, `-Items.count()`), and an empty value stays empty
 - Comparison: `>`, `<`, `>=`, `<=`, `==`, `!=`
 - Logic: `&&`, `||`, `!`
-- Conditional: `condition ? value_if_true : value_if_false`
+- Conditional: `condition ? value_if_true : value_if_false`, and `a ?: b` for `a` when it holds,
+  else `b`
 - String concatenation: `+` joins two values when either is text that does not read as a number
   (`"the id " + 7` is `"the id 7"`, and an empty field joins as nothing); otherwise it adds them
   (`"5" + "3"` is `8`)
+- A colour can be written bare in a formula, `$(done ? #30a14e : "")`, and reads as the text
+  `"#30a14e"`
 
 #### Functions:
 
@@ -304,6 +309,11 @@ Data/Header          // Data looked for on this node, then on each ancestor in t
 it is not: a bare name goes on looking through every ancestor, and `./` stops, so it names this
 node's field or nothing. Action paths take the same forms - `set (path="./done")`.
 
+A path that ends in `.name` reads a parameter of the node it reaches rather than its value:
+`$(../title.label)`, `$(../stage.color)`. A bare name is looked for among parameters too: on this
+node and then on each ancestor, its parameters before its children, so `$(label)` reads the
+label of the node it sits on even where a child is called `label`.
+
 A div with no name is layout and nothing else, and is no step of any path. A field in a row inside
 `div Box` counts `..` from Box, exactly as it would outside the row, so grouping fields for the
 look of them changes nothing they read. The div's own parameters and actions are its container's
@@ -318,13 +328,14 @@ An entry of a list is named in one of three ways, and which one depends on who i
 - **By its key, `[key]`.** A list that says `key="handle"` names each entry by what its `handle`
   holds: `project/Items/[parser]/stage`. This is the address the page, the server API
   ([API.md](API.md)) and `scripts/preview.mjs` use, and it stays the entry's whatever is added or
-  removed around it. A `/`, `[` or `]` inside a key is escaped with `\`.
+  removed around it. A `/`, `[`, `]` or `\` inside a key is escaped with `\`.
 - **By its place, `[n]`**, in an action's path: `../Comments[0]` the first entry, `[-1]` the last,
   counting from the end when the number is negative (see "Opening a field for editing").
 - **By its template and place, `<Template>__n`.** An entry written without a name is named after
   its list's template and its place, counted from 1: `History/Bought__1`, `Bought__2`. In a list
   without a key this is the entry's address, and it shifts when an entry before it is removed -
-  the reason `key=` is worth declaring. Actions and formulas can name an entry this way too.
+  the reason `key=` is worth declaring. In a list of plain values the type stands for the
+  template: `string__1`, `int__2`. Actions and formulas can name an entry this way too.
 
 Two siblings of one name are `name` and `name#1`, in an address as in a path.
 
@@ -341,6 +352,10 @@ string first_open = $(Items.filter(|x| x/stage != "done").map(|x| x/title).first
 Actions that change a list name their entry by a key field and value instead -
 `remove (from="/project/Items", keyField="handle", keyValue=$(../handle))` - see "Actions and
 Events".
+
+A list keyed by a date or a timestamp can say `keyPrecision="day"`: then two moments on the same
+UTC day are one key, so an action that finds an entry by `keyValue=$(now())` finds the day's
+entry whatever the time.
 
 ### 7. Lists
 
@@ -366,6 +381,9 @@ int points = $(/project/Items.sum(|x| x/points))
 float average = $(Readings.avg(|x| x/systolic))
 date latest = $(Readings.map(|x| x/day).max())
 ```
+
+`sum`, `avg` and `average` also take an expression without a lambda, worked out with each entry
+as the node it is read from: `Tasks.average(priority)` is `Tasks.average(|x| x/priority)`.
 
 A `tags` field read by a formula is a list of its labels (see "Tags").
 
@@ -1042,7 +1060,8 @@ What an instance writes is matched onto the copy:
   walking the template in the order it is written and into unnamed nodes. It never lands on a named
   node. An empty block, `tab { }`, matches a node and keeps all of it.
 - A **`+`** in the type's place marks an element new to the instance, put in where the walk has got
-  to: `+ subtitle = "s"` (its type inferred), `+int count = 0`, `+div { ... }`. It never combines
+  to: `+ subtitle = "s"` (its type inferred), `+int count = 0`, `+div { ... }`,
+`+<Card> extra { ... }`. It never combines
   with `-`.
 - Every match moves the walk to just after what it matched, so a `+` written after `- name = ...`
   lands right after `name`, and a `+` written first lands before everything.
@@ -1388,7 +1407,7 @@ context week_start = "system"
   drawn in - a monospace font, unless a theme says otherwise: `- mono = $(font)` draws values in
   the page's font. `size` is the size of the text (`14px`), which values and text follow and labels,
   headings, chips and buttons do not - their kinds say theirs; `leading` the height of a line, as
-  a factor of the size (`1.5`); `numerals` is `proportional` or `tabular`, digits of one width so
+  a factor of the size (`1.6`); `numerals` is `proportional` or `tabular`, digits of one width so
   that figures line up down a column; `motion` is `full`, the default, or `none`, which stills every
   node's `motion` and `ease`, every backdrop layer's `motion`, and draws a hold's fill without moving. The shipped theme keeps each mode's colours under `light`
   and `dark` and picks one by `mode`, as `- surface = $(mode == "dark" ? dark/surface :
@@ -1760,6 +1779,8 @@ date finished = ""
 - `change` - a field's value changed by hand: typed, picked from a chip, or ticked. The new value is written
   first, and the handler and the value are one change, so the handler reads what was just chosen
   and one undo takes back both.
+- `toggle`, `check`, `uncheck` - a `bool` ticked or unticked by hand: `toggle` either way, `check`
+  when it was ticked and `uncheck` when it was cleared, in the same change as its `change`.
 - `load`, `unload` - on a `mount`; without a block of its own, a mount loads and unloads what it
   names.
 - `load` on a top-level node of a document, named - each time the page opens the document, before
@@ -1814,18 +1835,18 @@ can be a formula.
 
 | action | what it does |
 | --- | --- |
-| `set (path) = value` | writes the value; `mode="formula"` writes a formula as itself, to be worked out where it lands |
+| `set (path) = value` | writes the value; `mode="formula"` writes a formula as itself, to be worked out where it lands. With no value and a path that names a node, `fromList` with `keyField` and `keyValue`, or `fromPath`, writes a copy of that entry or node over it - its parameters and what it holds - and refuses the press when there is none |
 | `inc (path, by)`, `dec (path, by)` | adds or takes away `by`, 1 unless it says |
 | `toggle (path)` | turns a `bool` over |
 | `clear (path)` | removes what the field holds, so its template's or type's value stands |
 | `set_now (path, clock)` | today's date, by the `local` clock or `utc` |
-| `set_now_ts (path, offset)` | the moment now, `offset` seconds later |
-| `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front, made from the list's template (or `template=`), its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
-| `ensure_in_list (list, keyField, keyValue, template, position)` | the entry holding that key, made if there is none - at the end, or the front with `position="first"` |
+| `set_now_ts (path, offset)` | the moment now, `offset` seconds later (`offsetSeconds` says the same) |
+| `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front (`to=` names the list as `list=` does), made from the list's template (or `template=`), its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
+| `ensure_in_list (list, keyField, keyValue, template, position)` | the entry holding that key, made from `template=`, which it needs, if there is none - at the end, or the front with `position="first"` (or `"prepend"`) |
 | `set_in_list (list, keyField, keyValue, field) = value` | writes one field of the entry holding that key |
 | `remove (from, keyField, keyValue)` | takes away the entry holding that key; `remove_from_list` and `list=` say the same |
 | `move (from, keyField, keyValue, to, at)` | moves the entry to another list, or to place `at` in its own |
-| `sort (list, by, order, stable)` | puts the entries in the order `by` gives, `by="$(x/title)"`, `asc` or `desc`, and writes that order |
+| `sort (list, by, order, stable)` | puts the entries in the order `by` gives, `by="$(x/title)"` or the same without `$( )`, `asc` or `desc`, and writes that order |
 | `clear_list (path)` | takes away every entry |
 | `if (cond) { ... }` | runs the actions inside when the condition holds (see below) |
 | `each (in, as) { ... }` | runs the actions inside once for each item of a list (see "Going through a list") |
@@ -1838,8 +1859,8 @@ can be a formula.
 | `load_mount (path)`, `unload_mount (path)` | brings in, or lets go of, what a mount names |
 
 A press is one change: every action in it is written together, and one undo takes back all of
-it. An action that fails - a path that names nothing, say - refuses the whole press, and nothing of it
-is written.
+it. An action that fails - a path that names nothing, say, or a key two entries of the list hold,
+so that which one is meant is not clear - refuses the whole press, and nothing of it is written.
 
 #### Going through a list
 
@@ -1894,8 +1915,10 @@ button open (label="Open") {
 document's and is written to it; `false`, it is not offered; `"guarded"`, it is changed for
 whoever is looking and never written - which day a tracker shows, what a box holds while it is
 typed into. It is inherited, so a tab says it once for everything inside, and it can be a
-formula. A document that says nothing is for reading. A drag is a change by hand too, and needs
-writes allowed there.
+formula. A document that says nothing is for reading, and a value it does not know says nothing,
+so the node takes what is above it. An entry a list's template gives is never changed by hand in
+the instance, whatever it says (see "How an instance is matched onto its template"). A drag is a
+change by hand too, and needs writes allowed there.
 
 Actions, and programs writing through the server, are not held back by it: the document said what
 they do. An action that writes a guarded field changes it for whoever pressed, and the file keeps
@@ -1928,16 +1951,17 @@ on click {
 ```
 
 Notes:
-- `cond` should evaluate to a boolean. Standard formula comparisons and logical operations are supported.
+- `cond` should evaluate to a boolean. Standard formula comparisons and logical operations are supported. An `if` without a `cond` runs nothing.
 - Nested content of `if { ... }` must be actions; field assignments inside action blocks follow the usual `- field = value` rules when used within `append`/`prepend` object initializers.
-- This conditional is available only within action contexts (inside `on click {}` or `on change {}` blocks, or another `if`).
+- This conditional is available only within action contexts (inside an `on` block, or another `if` or `each`).
 
 #### Saying no to a press
 
 `refuse` stops a press and says why. Nothing the press did is written - the actions before it
 included - and the sentence is what whoever pressed is told: the page shows it beside the button
 until something is typed or pressed, and the bot is answered with it. Boxes keep what was typed, so
-it can be put right. The sentence can be a formula.
+it can be put right. The sentence can be a formula; a `refuse` with none, or an empty one, says
+`refused`.
 
 ```overseer
 button add (label="+ task") {
@@ -2177,7 +2201,7 @@ the tap itself, and the outer one does not see it.
 `on hold` sits beside `on click` on a button or a div, and tells a tap from a press held down: a
 press held still for the node's `hold` time runs `on hold`, and one let go sooner runs `on click`.
 A press that moves off the node, or that turns into a scroll, runs neither. On a computer a
-right-click is a hold at once, and from the keyboard Enter held down is one. `hold=` is a number
+right-click is a hold at once, and from the keyboard Enter or Space held down is one. `hold=` is a number
 of seconds, or says its unit - `hold="2s"`, `hold="600ms"`; without it a hold is 0.6 seconds,
 about as long as a phone's own long press. A div with `on hold` and no `on click` is pressable
 too, and a tap on it does nothing.
@@ -2409,7 +2433,7 @@ the desktop, a file from the disk in a browser - answers that it is not availabl
 | `open` | `path`, the document as the host names it - in a browser, every document there is to open where it names none; the address it goes to names the document in full, `/doc/<username>/tasks.os` for a person's own `tasks.os` | | both |
 | `undo` | | | both |
 | `look` | `theme`, `mode` (`light`, `dark`, `system`), `week_start` (a day, or `system`), any of them | | both |
-| `save_profile` | `name`, `colour`, `icon`, `shape` | `Saved.` | browser |
+| `save_profile` | `name`, `colour`, `icon`, `shape`, `bot` - the account is a bot when it is `true`, a person otherwise, so a call that leaves it out makes the account a person's | `Saved.` | browser |
 | `change_password` | `current`, `password` | `Changed.` | browser |
 | `make_key` | `name` | the key, shown only this once | browser |
 | `drop_key` | `name` | `Revoked "name".` | browser |
@@ -2466,8 +2490,9 @@ int price (prefix="$") = 12                                // $12
 ```
 
 A `timestamp` is stored as a moment and shown in the viewer's own time zone: by `precision`,
-`seconds` unless it says `minutes`, `hours` or `days`, or by `format` - `date`, `time` (to the
-`precision` given), `datetime` or `iso`.
+`seconds` unless it says `minutes`, `hours` or `days` (`second`, `minute`, `hour` and `day` say
+the same), or by `format` - `date`, `time` (to the `precision` given), `datetime` or `iso`, the
+local date and time as `2026-10-18T09:30:00`, without an offset.
 
 ```overseer
 timestamp eaten (format="time", precision="minutes") = "2026-10-18T09:30:00+04:00"   // 09:30
@@ -2487,6 +2512,18 @@ writes it itself. An enum is drawn as the text instead of its chip, and is still
 `shown` is only how the field looks. The value stays what it is in the file, in formulas, in a
 box that narrows a list, when a list is sorted by it and when an entry is copied (`append` with `from=`), and
 editing the field opens on the value, not on the text.
+
+A field that states no value - none written, or `null` - reads its `fallback`, and failing that its
+`default`: a value or a formula, worked out where the field stands, that both the page and every
+formula reading the field take as its value until something is written in it. Writing a value
+ends it; clearing the field brings it back.
+
+```overseer
+float portions (fallback=$(grams / portion_weight), default=1) = null
+float grams (fallback=$(portions * portion_weight)) = null
+```
+
+`fallback` is tried first, and `default` when the fallback gives nothing.
 
 `freeze=true` keeps what a formula gave at the moment its entry was made: in a new entry the field
 is written with the value its formula works out, and from then on it states that value rather than
@@ -2794,9 +2831,14 @@ A `mark` of a type the page does not know draws nothing.
 A `timestamp` draws as an absolute moment by default, or as a duration either side of now:
 
 ```overseer
-timestamp last_done (mode="elapsed") = "2026-09-14T18:00:00+04:00"   // "4 days ago"
-timestamp deadline (mode="remaining") = "2026-09-20T09:00:00+04:00"  // "in 2 days"
+timestamp last_done (mode="elapsed") = "2026-09-14T18:00:00+04:00"   // "4d 3h 05:12"
+timestamp deadline (mode="remaining") = "2026-09-20T09:00:00+04:00"  // "02:03:04"
 ```
+
+The duration is drawn as a clock: `mm:ss`, with hours in front once there are any and `4d 3h` in
+front once there are days. `format` draws it otherwise - `seconds`, the seconds alone;
+`hh:mm:ss`, hours however many; `long`, `4 days 3 hours 05:12`. A moment on the other side of now
+- one still to come for `elapsed`, one gone by for `remaining` - is drawn with a `-` in front.
 
 Both redraw once a second without the document changing, which is the point: the value stored
 is the moment, and only its reading moves. There is no timer node - there was one, and it also
@@ -2984,7 +3026,8 @@ enum mode (vocabulary="/settings/Modes", view="segments") = "system"
 #### Charts
 
 A `chart` draws its `plot`s, one series or one figure each. `kind` says how: `line`, unless it says
-`pie` or `bar`.
+`pie`, `doughnut` (a pie with a hole) or `bar`. Its height is `aspect-ratio`'s share of its
+width when it states no height: `aspect-ratio="16:9"`, `"4/3"` or a number.
 
 A line plot reads a list: `source` names it, and `x` and `y` are lambdas giving each entry's point.
 
@@ -3073,7 +3116,9 @@ div Element (margin-top=5, margin-bottom=15, margin-left=0, margin-right=20) {
 }
 ```
 
-`layout` is `vertical` unless it says `horizontal`, `flow`, `inherit` or `opposite`. `flow` fits as
+`layout` is `horizontal`, `vertical`, `flow`, `inherit` or `opposite`; a div or list that says
+none, or a value it does not know, runs the other way from its parent - across under a page that
+runs down, so a top-level div without a `layout` is a row. `flow` fits as
 many equal columns as there is room for and wraps the rest - three cards across on a wide window,
 one on a narrow one - with `min-width` saying how narrow a column may get. On any other node
 `min-width` and `max-width` are the narrowest and widest it may be drawn: with `width=fit-content`
@@ -3527,11 +3572,12 @@ string name = $(FOODS.filter(|f| f/handle == ../food).map(|f| f/name).first())
 | parameter | |
 | --- | --- |
 | `source` | the file, then the path to the node inside it |
-| `lazy` | resolve it when something asks rather than on open |
+| `lazy` | resolve it when something asks rather than on open; a mount is lazy unless it says `lazy=false` (or `preload=true`, which says the same) |
 | `mutable` | `true` lets writes through the mount, to the mounted file |
 | `hidden` | mount it without drawing it, which is usual for a catalogue |
 
-`source` is relative to the document that declares the mount, not to the working directory.
+`source` is relative to the document that declares the mount, not to the working directory. A
+`source` that names no `.os` file is a path inside the document itself.
 Its path is followed as an address is, through unnamed divs and tabs, so a file can wrap what it
 holds in a tab for its own page and still be mounted by the same `source`.
 A mount an instance writes over a node of the same name in its template takes that node's place
@@ -3631,17 +3677,20 @@ div Tasks {
 - **Styling**: `background-color`, `font-size`, `font-weight`, `font-color`, `hide-labels`, `hover-text`, `width`, `height`, `overflow`, `overflow-x`, `overflow-y`, `shadow`, `motion`, `ease`, `value-padding`
 - **Borders**: `border-style`, `border-top`, `border-bottom`, `border-left`, `border-right`, `border-radius`
 - **Marks**: `type` (on a `mark`: `grip`, `separator`)
-- **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `kind` (`color`, on a `string` or `textbox`; `secret`, on a `textbox`), `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `icon` (on a `button`), `freeze`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
+- **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `kind` (`color`, on a `string` or `textbox`; `secret`, on a `textbox`), `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
 - **Values**: `precision`, `format`, `prefix`, `suffix`, `shown`, `mode` (`elapsed`, `remaining`, on a `timestamp`), `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`), `limit`, `color`
-- **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `keyField`, `keyValue`, `field`, `by`, `order`, `at`, `position`, `mode`, `clock`, `offset`, `cond`
-- **Charts**: `kind` (`line`, `pie`, `bar`), `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
-- **Lists**: `entry`, `key`, `window`, `parts`, `sort_by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
+- **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `keyField`, `keyValue`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `clock`, `offset`, `cond`, `in`, `as`, `name`, `into`, `fromList`, `fromPath`
+- **Calendars**: `of`, `from`, `to`, `span`, `at`, `layout` (`agenda`, `year`)
+- **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
+- **Lists**: `entry`, `key`, `keyPrecision`, `window`, `parts`, `sort_by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`
 - **Arrays**: `entry`, `length`, `header`, `layout`
-- **Mounts**: `source`, `lazy`, `mutable`, `hidden`
+- **Mounts**: `source`, `lazy`, `preload`, `mutable`, `hidden`
 - **Enums**: `vocabulary`, `withhold`, `placeholder`, `shape`, `chip`, `clearable`
 - **Tags**: `vocabulary`, `shape`, `chip` (on a `tags` or `enum` field, or a `textbox` that picks rather than takes typing)
-- **Events**: `on click`, `on hold`, `on dblclick`, `on change`, `on load`, `on unload`, `on tick`
+- **Events**: `on click`, `on hold`, `on dblclick`, `on change`, `on toggle`, `on check`, `on uncheck`, `on load`, `on unload`, `on tick`
+- **Nodes the engine reads by their type**: `on` (an event's block) and `plot` (a chart's series); a
+  template of either name is taken for them
 - **Types** (not to be a template's name): `tab`, `div`, `list`, `grid`, `array`, `calendar`, `list_item`, `string`, `textbox`, `text`, `tags`, `enum`, `int`, `float`, `date`, `timestamp`, `bool`, `button`, `checkbox`, `chart`, `image`, `audio`, `mark`, `mount`, `context`
 - **Contexts**: `context` (in a type's place), `base` (on a context, and `base=none` or `base=<node>` on an element of an override)
 

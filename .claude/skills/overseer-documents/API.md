@@ -72,7 +72,8 @@ someone's documents gets an account of its own, by invite, and those documents a
   a person's keys has a name of its own.
 - **`GET /account/keys`** answers `{"keys": [{"name", "made", "used"}]}`, `used` being when it
   was last used, to within an hour, or `null`.
-- **`DELETE /account/keys/<name>`** revokes one. A key lasts until it is revoked; a new password
+- **`DELETE /account/keys/<name>`** revokes one and answers `{"revoked": "<name>"}`, or `404`
+  when the person has no key of that name. A key lasts until it is revoked; a new password
   leaves keys as they are.
 
 The page's "Keys", in the account drawer, does all three. A key that is not one - revoked, or
@@ -200,8 +201,8 @@ An example is read-only to everyone, the token's holder included. A press that o
 document keeps for whoever is looking (`mutable="guarded"`) goes through, kept for that viewer
 alone; one that would change the file is `403`. `access` answers `stranger` and `read`, so the
 page draws it with nothing to change. Only what the page reads and presses with is served there:
-`/examples/api/<command>`, `GET /examples/v1/node`, `/examples/v1/source` and
-`/examples/v1/watch`. The page's own files are served to anyone too, so it can load; the list of
+`/examples/api/<command>`, `GET /examples/v1/node`, `/examples/v1/source`, `/examples/v1/file`
+and `/examples/v1/watch`. The page's own files are served to anyone too, so it can load; the list of
 documents, `/doc/` and every other route stay behind the token.
 
 A document is a `.os` file, or one under an extension that `extensions.txt`, beside the settings,
@@ -476,10 +477,12 @@ child indices `path` the page finds it by. An argument naming a secret textbox i
 
 ```bash
 curl -H "$A" -X POST $B/v1/undo --url-query document=$D
-# {"steps_left":2,"undone":"shopping/shopping.os"}
+# {"left_alone":[],"steps_left":2,"undone":"shopping/shopping.os"}
 ```
 
-Puts the document back as it was before its last write, whoever made it. With nothing left to
+Puts the document back as it was before its last write, whoever made it. What that write wrote
+through the document's mounts goes back with it; `left_alone` names the mounted files that did
+not - written by something else since, or not the undoer's to change - and were kept as they are. With nothing left to
 take back: `400 {"error":"there is nothing to take back for 'shopping/shopping.os'"}`.
 
 ## Watching: `GET /v1/watch`
