@@ -638,17 +638,23 @@ pub fn lands_in_what_copies_are_made_from(nodes: &[OverseerNode], changed: &crat
 /// made from a template that was instantiated with the document, so there are no templates left to
 /// copy, and a list that shows only some of its entries has had its window decided again already -
 /// see `window_again`.
-/// Layout is what an entry just made still lacks from its place in the document, and it is cheap
-/// enough to run over all of it.
+/// Layout is what an entry just made, or just brought into view, still lacks from its place in the
+/// document: `roots` are where those are, and only they are laid out. Nothing a change does moves
+/// the layout of anything else - no action writes a `layout`, and one is never a formula - and
+/// laying out the whole of a large tracker was over 20 ms of every press, twice for a press whose
+/// value is settled before its `on change`.
 pub fn resolve_after_a_change_of_shape(
     nodes: &mut Vec<OverseerNode>,
     targets: &std::collections::HashSet<String>,
+    roots: &[Vec<usize>],
 ) {
     let _clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
     let profiling = profile_enabled();
     let t = std::time::Instant::now();
-    resolve_layout_parameters(nodes, None);
-    if profiling {
+    for root in roots {
+        lay_out_within(nodes, root);
+    }
+    if profiling && !roots.is_empty() {
         eprintln!("[PHASE]   layout {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
     }
     resolve_specific_fields(nodes, targets);
@@ -4900,19 +4906,39 @@ fn infer_dash_types_from_template(instance: &mut OverseerNode, template: &Overse
 }
 
 /// Resolves layout parameters for all nodes, calculating effective layout based on parent and parameter values
-fn resolve_layout_parameters(nodes: &mut Vec<OverseerNode>, parent_layout: Option<&str>) {
-    for node in nodes.iter_mut() {
-        // Containers support layout. Treat template instances as containers if their _original_type is div/list.
-        let mut is_container = node.node_type == "div" || node.node_type == "list";
-        if !is_container {
-            if let Some(OverseerValue::String(orig_ty)) = node.parameters.get("_original_type") {
-                if orig_ty == "div" || orig_ty == "list" {
-                    is_container = true;
-                }
+/// Lay out the node at these indices, and everything in it, as a whole pass would.
+///
+/// What it inherits is the layout of the nearest container above it, whose own was settled when
+/// the document was laid out. Followed by indices rather than names, since a div without a name is
+/// no step of an address and still a container whose layout its children inherit.
+fn lay_out_within(nodes: &mut [OverseerNode], at: &[usize]) {
+    let Some((&last, above)) = at.split_last() else { return };
+    let mut parent_layout: Option<String> = None;
+    let mut level = nodes;
+    for &index in above {
+        let Some(node) = level.get_mut(index) else { return };
+        if lays_out(node) {
+            if let Some(OverseerValue::String(layout)) = node.parameters.get("_effective_layout") {
+                parent_layout = Some(layout.clone());
             }
         }
+        level = &mut node.children;
+    }
+    let Some(node) = level.get_mut(last) else { return };
+    resolve_layout_parameters(std::slice::from_mut(node), parent_layout.as_deref());
+}
 
-        if is_container {
+/// Containers support layout. Template instances count as containers when their _original_type
+/// is div/list.
+fn lays_out(node: &OverseerNode) -> bool {
+    node.node_type == "div"
+        || node.node_type == "list"
+        || matches!(node.parameters.get("_original_type"), Some(OverseerValue::String(t)) if t == "div" || t == "list")
+}
+
+fn resolve_layout_parameters(nodes: &mut [OverseerNode], parent_layout: Option<&str>) {
+    for node in nodes.iter_mut() {
+        if lays_out(node) {
             let effective_layout = calculate_effective_layout(node, parent_layout);
 
             // Store the calculated layout in parameters for the renderer to use

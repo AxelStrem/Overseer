@@ -363,6 +363,9 @@ pub struct Graph {
     read_by: HashMap<String, HashSet<String>>,
     /// Every list something read below each of its entries, `list/*/...` - see `cascade`.
     every_entry_of: HashSet<String>,
+    /// What `measured` gave when the graph was made, and what each graph merged into it added
+    /// since - see `footprint`.
+    bytes: usize,
 }
 
 impl Graph {
@@ -371,8 +374,10 @@ impl Graph {
             reads,
             read_by: HashMap::new(),
             every_entry_of: HashSet::new(),
+            bytes: 0,
         };
         graph.index();
+        graph.bytes = graph.measured();
         graph
     }
 
@@ -457,7 +462,19 @@ impl Graph {
     /// twice, once in each direction, which is where most of it goes.
     ///
     /// Same bias as `document_cache::footprint`, for the same reason - see the note there.
+    ///
+    /// Kept rather than counted: the cache measures an entry on every put, and a press puts the
+    /// graph back after following it - counting it each time was most of what a press that
+    /// changed only values spent after its actions. Counted when the graph is made, and grown by
+    /// what each graph merged into it counted, which errs high where both name the same paths.
+    /// Following entries out or to new names leaves it as it was: a little high once they are
+    /// gone, a digit short at most for one renamed `__9` to `__10`, which the margin covers.
     pub fn footprint(&self) -> usize {
+        self.bytes
+    }
+
+    /// What `footprint` estimates, counted path by path now.
+    pub fn measured(&self) -> usize {
         fn table(entries: usize, per_entry: usize) -> usize {
             if entries == 0 {
                 return 0;
@@ -569,6 +586,7 @@ impl Graph {
     /// and two presses in, the cascade stopped reaching it. A source it no longer reads costs a
     /// value worked out that did not need to be, which is time and never a wrong answer.
     pub fn merge(&mut self, newer: Graph) {
+        self.bytes += newer.bytes;
         for (value, sources) in newer.reads {
             for source in &sources {
                 if let Some(list) = Self::every_entry_read_of(source) {

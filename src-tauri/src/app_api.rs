@@ -2073,6 +2073,9 @@ fn follow_the_shape(
     };
     let mut targets: HashSet<String> = reached.iter().filter_map(|path| now_called(path)).collect();
     let from_the_graph = targets.len();
+    // The entries below lack their layout, and nothing else does - see
+    // `resolver::resolve_after_a_change_of_shape`.
+    let mut to_lay_out: Vec<String> = Vec::new();
     // What a list showing part of itself shows now, decided again - see `resolver::window_again`.
     // An entry it brought into view without anything having worked it out is worked out whole,
     // as one just made is below.
@@ -2090,6 +2093,7 @@ fn follow_the_shape(
             let at = crate::addressing::indices_at_path(nodes, &path)?;
             crate::contexts::resolve_contexts_within(nodes, &at);
             targets.extend(resolver::paths_within(crate::addressing::node_at_path(nodes, &path)?, &path));
+            to_lay_out.push(path);
         }
     }
     // Every node of an entry just made: nothing has worked it out, and the graph has never seen
@@ -2108,8 +2112,14 @@ fn follow_the_shape(
                 return None;
             }
             targets.extend(resolver::paths_within(node, &path));
+            to_lay_out.push(path);
         }
     }
+    // Found once every context is worked out, since a context may have put nodes in.
+    let roots: Vec<Vec<usize>> = to_lay_out
+        .iter()
+        .map(|path| crate::addressing::indices_at_path(nodes, path))
+        .collect::<Option<_>>()?;
     if resolver::profile_enabled() {
         eprintln!(
             "[PHASE]   followed {} change(s) of shape in {:.1} ms: {} node(s) the graph named, {} in all",
@@ -2122,7 +2132,7 @@ fn follow_the_shape(
 
     // Recorded, and added to the graph - see `Graph::merge`.
     crate::dependencies::start_recording();
-    resolver::resolve_after_a_change_of_shape(nodes, &targets);
+    resolver::resolve_after_a_change_of_shape(nodes, &targets, &roots);
     // Charts outright, for the reason the other paths give: a series hangs on a plot child while
     // the reads are recorded against the chart.
     resolver::compute_chart_series(nodes);
