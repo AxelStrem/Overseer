@@ -140,6 +140,23 @@ a live tracker, fetch it with `GET /v1/source` (see `API.md`) into `DIR` under i
 fetch each file its answer's `parts` names into `DIR/<name>.parts/<list>/`, and the definition its
 text mounts beside it.
 
+Where the memory goes is `tests/where_a_worked_out_documents_memory_goes.rs`. It is ignored, and
+it prints rather than asserts. It opens each document it is given under an allocator that counts
+every byte. It gives the peak of each phase of the open, and breaks the worked-out tree down by
+kind: the node's fields and how many nodes set each, parameter slots, keys and values, the
+engine's own `_...` parameters by what they are for, snapshots, and identical subtrees. It breaks
+the dependency graph down by its paths. It then opens the document a second time as a request
+does, and measures what the document cache keeps, the frames, the source registry, and the JSON
+the page is sent, the `serde_json::Value` of it included, each as what goes when it is let go of.
+Run it in release, on a copy:
+
+```bash
+OVERSEER_TREESIZE_DOC="copy/generated/tracker.os;copy/projects/project.os" \
+    cargo test --release --test where_a_worked_out_documents_memory_goes -- --ignored --nocapture
+```
+
+`bench.mjs --keep` leaves the generated tracker in place to give it.
+
 The writes have a budget in the Rust suite too:
 `tests/it/a_write_to_a_large_tracker_stays_within_its_budget.rs` counts how many times each write
 works a tracker out whole, the passes it takes and the parts it parses, against what they cost

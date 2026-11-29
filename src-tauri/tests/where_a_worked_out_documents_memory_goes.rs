@@ -122,6 +122,31 @@ struct Breakdown {
     snapshot_strings: usize,
     /// Every subtree, by a hash of everything it holds, and the bytes of one copy of it.
     subtrees: HashMap<u64, (usize, usize)>,
+    /// The engine's parameters by what they are for - see `family`.
+    families: HashMap<&'static str, Tally>,
+    /// `_template_x` holding what `x` holds on the same node: a copy of a value the node has anyway.
+    template_copies_same: Tally,
+    /// Nodes whose fixed fields are set at all, by field: what moving the rare ones out of the
+    /// struct, behind one pointer, would cost the nodes that do set them.
+    fields_set: HashMap<&'static str, usize>,
+}
+
+/// What an engine parameter is for, by its name: the families the writer, the resolver and the
+/// page each keep on a node.
+fn family(key: &str) -> &'static str {
+    match key {
+        "_template_node" => "_template_node (copied from a template)",
+        "_original_type" => "_original_type",
+        "_label_layout" | "_effective_layout" => "layout worked out (_label_layout, _effective_layout)",
+        "_written_at" | "_written_up" => "where it is written (_written_at, _written_up)",
+        "_explicit_child_override" | "_override_present" | "_explicit_overrides" => {
+            "overrides marked (_explicit_..., _override_present)"
+        }
+        k if k.starts_with("_template_") => "_template_<param> (the template's value)",
+        k if k.starts_with("_computed_") => "_computed_<param> (a formula's result)",
+        k if k.starts_with("_parts_") => "_parts_ (a list's parts)",
+        _ => "other `_...`",
+    }
 }
 
 fn value_bytes(value: &OverseerValue) -> usize {
@@ -201,6 +226,30 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
             b.by_key.entry(k.clone()).or_default().add(entry + k.capacity() + vb);
             if k.starts_with('_') {
                 b.computed.add(entry + k.capacity() + vb);
+                b.families.entry(family(k)).or_default().add(entry + k.capacity() + vb);
+                if let Some(own) = k.strip_prefix("_template_") {
+                    if node.parameters.get(own) == Some(v) {
+                        b.template_copies_same.add(entry + k.capacity() + vb);
+                    }
+                }
+            }
+        }
+        for (field, set) in [
+            ("template", node.template.is_some()),
+            ("param_order", !node.param_order.is_empty()),
+            ("raw_value_literal", node.raw_value_literal.is_some()),
+            ("authored_dash", node.authored_dash),
+            ("authored_plus", node.authored_plus),
+            ("is_hierarchy_transparent", node.is_hierarchy_transparent),
+            ("child_original_index", node.child_original_index.is_some()),
+            ("leading_blank_lines", node.leading_blank_lines > 0),
+            ("source_snapshot", node.source_snapshot.is_some()),
+            ("source_id", node.source_id.is_some()),
+            ("source_fingerprint", node.source_fingerprint.is_some()),
+            ("children", !node.children.is_empty()),
+        ] {
+            if set {
+                *b.fields_set.entry(field).or_default() += 1;
             }
         }
         b.order_entries.add(node.param_order.capacity() * std::mem::size_of::<String>());
@@ -276,6 +325,51 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
         mb(b.strings.all.bytes),
         mb(b.strings.interned()),
     );
+    println!(
+        "  per node: {} B in all, {:.1} parameters, of which {:.1} the engine's",
+        t / b.nodes.max(1),
+        b.param_entries.count as f64 / b.nodes.max(1) as f64,
+        b.computed.count as f64 / b.nodes.max(1) as f64
+    );
+    let mut families: Vec<_> = b.families.iter().collect();
+    families.sort_by(|a, b| b.1.bytes.cmp(&a.1.bytes));
+    println!("  engine parameters by what they are for (slot + key + value):");
+    for (what, tally) in families {
+        row(&format!("  {}", what), *tally, t);
+    }
+    row("  _template_<p> equal to <p>", b.template_copies_same, t);
+    // The struct's fields, with their sizes, and how many nodes set each: a field most nodes leave
+    // at its default costs its size on all of them.
+    {
+        let n = OverseerNode::new(String::new());
+        let sizes: [(&str, usize); 12] = [
+            ("template", std::mem::size_of_val(&n.template)),
+            ("param_order", std::mem::size_of_val(&n.param_order)),
+            ("raw_value_literal", std::mem::size_of_val(&n.raw_value_literal)),
+            ("authored_dash", 1),
+            ("authored_plus", 1),
+            ("is_hierarchy_transparent", 1),
+            ("child_original_index", std::mem::size_of_val(&n.child_original_index)),
+            ("leading_blank_lines", 1),
+            ("source_snapshot", std::mem::size_of_val(&n.source_snapshot)),
+            ("source_id", std::mem::size_of_val(&n.source_id)),
+            ("source_fingerprint", std::mem::size_of_val(&n.source_fingerprint)),
+            ("children", std::mem::size_of_val(&n.children)),
+        ];
+        let listed: Vec<String> = sizes
+            .iter()
+            .map(|(f, size)| {
+                format!("{} {} B {:.0}%", f, size, 100.0 * *b.fields_set.get(f).unwrap_or(&0) as f64 / b.nodes.max(1) as f64)
+            })
+            .collect();
+        println!(
+            "  struct fields (size, share of nodes setting it): name {} B, node_type {} B, parameters {} B, {}",
+            std::mem::size_of_val(&n.name),
+            std::mem::size_of_val(&n.node_type),
+            std::mem::size_of_val(&n.parameters),
+            listed.join(", ")
+        );
+    }
     let mut keys: Vec<_> = b.by_key.iter().collect();
     keys.sort_by(|a, b| b.1.bytes.cmp(&a.1.bytes));
     println!("  costliest parameters (slot + key + value):");
@@ -364,13 +458,16 @@ fn measure(path: &str) {
         let (_, mut nodes) = overseer::parser::parse_document(&text).expect("parses");
         let parsed = live() - start;
         let parsed_nodes = count_nodes(&nodes);
+        let peak_parse = phase_peak(start);
         overseer::actions::ActionExecutor::preload_mounts(&mut nodes);
         let mounted = live() - start;
+        let peak_mounts = phase_peak(start);
         overseer::dependencies::start_recording();
         overseer::resolver::resolve_document(&mut nodes);
         let graph = overseer::dependencies::take_recording();
         let resolved = live() - start;
-        let peak = PEAK.load(Ordering::Relaxed) - start;
+        let peak_resolve = phase_peak(start);
+        let peak = peak_parse.max(peak_mounts).max(peak_resolve);
         let resolved_nodes = count_nodes(&nodes);
 
         let estimate_tree = overseer::document_cache::footprint(&nodes);
@@ -397,6 +494,13 @@ fn measure(path: &str) {
             resolved_nodes,
             resolved_nodes as f64 / parsed_nodes.max(1) as f64,
             mb(peak)
+        );
+        println!(
+            "peaks above the start: parse {} | mounts {} | resolve {} - {:.1}x what the resolve left",
+            mb(peak_parse),
+            mb(peak_mounts),
+            mb(peak_resolve),
+            peak_resolve as f64 / resolved.max(1) as f64
         );
         println!(
             "sizes: node {} B, parameter slot {} B (value {} B), snapshot {} B",
@@ -453,6 +557,14 @@ fn measure(path: &str) {
             mb(bases_est),
             bases_n
         );
+        // A clone allocates every Vec and String at its length; the tree the resolve built holds
+        // what its growth left over as well.
+        println!(
+            "the tree as resolved holds {} more than a fresh copy of it - the snapshots only it holds, and capacity left over by growth; {} B a node in all, {:.0}x the text",
+            mb(tree_dropped.saturating_sub(tree_without_snapshots)),
+            tree_dropped / resolved_nodes.max(1),
+            tree_dropped as f64 / text.len().max(1) as f64
+        );
         println!(
             "estimates: tree {} ({:.0}% of measured), graph {} ({:.0}% of measured); together {}, {:.0}x the {} of text",
             mb(estimate_tree),
@@ -464,6 +576,82 @@ fn measure(path: &str) {
             mb(text.len())
         );
     });
+    open_as_the_server_does(&file, &text);
+}
+
+/// The most allocated since the last call, above `start`, and the count started again from now.
+fn phase_peak(start: usize) -> usize {
+    let peak = PEAK.load(Ordering::Relaxed).saturating_sub(start);
+    PEAK.store(live(), Ordering::Relaxed);
+    peak
+}
+
+/// The same document opened the way a request opens it, through `app_api::load_document`, and
+/// written as the JSON the page is sent: what the server holds beside the tree it hands back -
+/// the cached tree and graph, frames, snapshots - each measured as what goes when it is let go of.
+fn open_as_the_server_does(file: &std::path::Path, text: &str) {
+    overseer::app_api::forget_baseline();
+    overseer::app_api::forget_dependencies();
+    overseer::source_registry::SourceRegistry::reset();
+    overseer::parts::let_go_of_summary_reads();
+    overseer::partsums::forget_in_memory();
+    overseer::document_cache::set_budget_override(Some(4096 * 1024 * 1024));
+    overseer::docmgr::manager::DocumentManager::with_document_file(Some(file.to_path_buf()), || {
+        let _clock = overseer::formula_evaluator::FormulaEvaluator::pin_the_clock();
+        let start = live();
+        PEAK.store(start, Ordering::Relaxed);
+        let nodes = overseer::app_api::load_document(text.to_string()).expect("opens");
+        let opened = live() - start;
+        let peak_open = phase_peak(start);
+        // `GET /doc` answers `Json(json!({"nodes": ForThePage(..)}))`: a `serde_json::Value` of the
+        // whole tree first, and the bytes written from that.
+        let before = live();
+        let value = serde_json::json!({ "nodes": overseer::types::ForThePage(&nodes) });
+        let value_held = live() - before;
+        drop(value);
+        let _ = phase_peak(before);
+        let before = live();
+        let json = serde_json::to_vec(&overseer::types::ForThePage(&nodes)).expect("encodes");
+        let json_held = live() - before;
+        let peak_json = phase_peak(before);
+        println!(
+            "as the server opens it (cache budget lifted): open left {} (peak {}); the page's JSON {} of text, {} allocated, peak {} while written",
+            mb(opened),
+            mb(peak_open),
+            mb(json.len()),
+            mb(json_held),
+            mb(peak_json)
+        );
+        println!("  the JSON value `GET /doc` builds before writing it: {}", mb(value_held));
+        let mut pieces: Vec<(&str, usize)> = Vec::new();
+        let before = live();
+        drop(json);
+        pieces.push(("the page's JSON", before - live()));
+        let before = live();
+        drop(nodes);
+        pieces.push(("the tree handed back", before - live()));
+        let before = live();
+        overseer::app_api::forget_baseline();
+        pieces.push(("the tree the document cache keeps", before - live()));
+        let before = live();
+        overseer::app_api::forget_dependencies();
+        pieces.push(("the graph the document cache keeps", before - live()));
+        let before = live();
+        overseer::formula_evaluator::FormulaEvaluator::let_go_of_stale_frames(true);
+        pieces.push(("frames", before - live()));
+        let before = live();
+        overseer::source_registry::SourceRegistry::reset();
+        pieces.push(("the source registry", before - live()));
+        let before = live();
+        overseer::parts::let_go_of_summary_reads();
+        overseer::partsums::forget_in_memory();
+        pieces.push(("parts read for summaries, part summaries", before - live()));
+        pieces.push(("left: parts the window reads, mounts, bases, thread-locals", live().saturating_sub(start)));
+        for (what, bytes) in &pieces {
+            println!("  {:<62} {:>9}", what, mb(*bytes));
+        }
+    });
+    overseer::document_cache::set_budget_override(None);
 }
 
 #[test]
