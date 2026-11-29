@@ -78,6 +78,12 @@ pub fn set_budget_override(bytes: Option<usize>) {
 /// are formulas, so a figure worked out from node and parameter counts alone was out by a factor
 /// of two on the one document that matters.
 pub fn footprint(nodes: &[OverseerNode]) -> usize {
+    crate::resolver::note_whole_walk();
+    footprint_in(nodes)
+}
+
+/// The same, for part of a document.
+fn footprint_in(nodes: &[OverseerNode]) -> usize {
     fn of_value(value: &crate::types::OverseerValue) -> usize {
         use crate::types::OverseerValue::*;
         match value {
@@ -205,6 +211,39 @@ struct Entry {
     libraries: Option<String>,
     /// The minute what reads the clock in `nodes` was worked out in - see `WorkedOutIn`.
     clock_minute: WorkedOutIn,
+    /// What the tree occupies, by `footprint`, measured when it was put in and kept while it is
+    /// taken out: what `bytes` counts for it while it is held.
+    tree_bytes: usize,
+    /// The files its mounts and parts were read from alone, as `actions::mounts_held` gives them -
+    /// what a change answers with - when it is known.
+    reads: Option<Vec<(String, String)>>,
+    /// The tree taken out to be worked on, while it is - see `take_nodes`.
+    taken: Option<Taken>,
+}
+
+/// A tree handed out by `take_nodes`: which taking it was, and how long the text was then.
+///
+/// A change that writes only values hands back the tree it took, the same shape, and measuring it
+/// again - what it reads of the environment, the files it was read from, what it occupies - walked
+/// the whole document on every press for answers the entry already held. So an entry keeps its
+/// measures while its tree is out, and takes them back with it when the thread that took it says
+/// what moved - see `own_nodes_as_taken`.
+#[derive(Clone, Copy, PartialEq)]
+struct Taken {
+    taking: u64,
+    text_len: usize,
+}
+
+thread_local! {
+    /// The last taking on this thread - see `Taken`. A tree is only taken back as it was by the
+    /// thread that took it.
+    static TAKING: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Forget what this thread took last, at the start of a change: what it takes from here on is
+/// what the change works on.
+pub fn taking_afresh() {
+    TAKING.with(|t| t.set(None));
 }
 
 /// Which parts of the environment a tree's values hold outside the copies of its contexts: what
@@ -240,6 +279,12 @@ fn leans_of_graph(graph: &crate::dependencies::Graph, names: &[String]) -> Leans
 /// something hides it from what is inside, and the graph cannot tell what is under that node from
 /// what is under a copy: such a tree is held as the environment saw it, and handed to nobody else.
 fn leans_of_tree(nodes: &[OverseerNode], names: &[String]) -> Leans {
+    crate::resolver::note_whole_walk();
+    leans_in(nodes, names)
+}
+
+/// The same, for part of a document.
+fn leans_in(nodes: &[OverseerNode], names: &[String]) -> Leans {
     // A copy is worked out again for whoever it is handed to, so what is inside one hides nothing
     // from the document's own values. Looked into, `host`'s own `theme` held every document
     // served under accounts as one person saw it.
@@ -318,7 +363,29 @@ impl Entry {
             mounts: Vec::new(),
             libraries: None,
             clock_minute: None,
+            tree_bytes: 0,
+            reads: None,
+            taken: None,
         }
+    }
+
+    /// Measure a tree as it comes in: what it reads of the environment, the files it was read
+    /// from, and what it occupies.
+    fn measure_tree(&mut self, nodes: &[OverseerNode], names: &[String]) {
+        let (reads, files, libraries) = read_from(nodes);
+        self.reads = Some(reads);
+        self.mounts = files;
+        self.libraries = libraries;
+        self.tree_leans = Some(leans_of_tree(nodes, names));
+        self.tree_bytes = footprint(nodes);
+    }
+
+    /// Whether this holds the measures of the tree this thread took from it last, the tree still
+    /// being out.
+    fn taken_here(&self) -> bool {
+        self.nodes.is_none()
+            && self.tree_leans.is_some()
+            && self.taken.is_some_and(|taken| TAKING.with(|t| t.get()) == Some(taken.taking))
     }
 
     /// What the tree holds of the environment, as far as is known: all of it, until both the tree
@@ -393,7 +460,7 @@ impl Entry {
 impl Entry {
     fn measure(&mut self) {
         self.bytes = self.text.capacity()
-            + self.nodes.as_deref().map_or(0, footprint)
+            + if self.nodes.is_some() { self.tree_bytes } else { 0 }
             + self.graph.as_ref().map_or(0, |g| g.footprint());
     }
 }
@@ -550,7 +617,7 @@ fn supersede(mut entry: Entry) {
 /// How many superseded trees are kept, and about how many bytes - for the server's memory report.
 pub fn superseded_held() -> (usize, usize) {
     let kept = SUPERSEDED.lock().unwrap_or_else(|e| e.into_inner());
-    (kept.len(), kept.iter().filter_map(|e| e.nodes.as_deref()).map(footprint).sum())
+    (kept.len(), kept.iter().filter(|e| e.nodes.is_some()).map(|e| e.tree_bytes).sum())
 }
 
 /// A copy of the tree this text produced in this folder from its mounts as they stood when
@@ -587,16 +654,34 @@ pub fn keep_superseded(text: &str, nodes: Vec<OverseerNode>) {
         return;
     }
     let want = Want::now();
-    let leans = with(|store| {
-        store
+    let (leans, measured) = with(|store| {
+        let ours = |entry: &&Entry| entry.text == text && entry.base == want.base && entry.more == want.more;
+        let leans = store
             .iter()
-            .filter(|entry| entry.text == text && entry.base == want.base && entry.more == want.more)
+            .filter(ours)
             .filter(|entry| entry.names == want.names)
             .map(Entry::leans)
-            .find(|leans| *leans != Leans::ALL)
+            .find(|leans| *leans != Leans::ALL);
+        // The tree a change took out and was described against is this one, and its entry still
+        // holds what it was read from.
+        let measured = store
+            .iter()
+            .filter(ours)
+            .find(|entry| entry.taken_here())
+            .map(|entry| (entry.mounts.clone(), entry.libraries.clone(), entry.tree_bytes));
+        (leans, measured)
     });
     let mut entry = Entry::new(text, &want);
-    (entry.mounts, entry.libraries) = read_from(&nodes);
+    match measured {
+        Some((mounts, libraries, tree_bytes)) => {
+            (entry.mounts, entry.libraries, entry.tree_bytes) = (mounts, libraries, tree_bytes)
+        }
+        None => {
+            let (_, files, libraries) = read_from(&nodes);
+            (entry.mounts, entry.libraries) = (files, libraries);
+            entry.tree_bytes = footprint(&nodes);
+        }
+    }
     entry.nodes = Some(nodes);
     entry.used = now();
     entry.tree_leans = leans;
@@ -650,6 +735,7 @@ fn found(store: &mut Vec<Entry>, text: &str, want: &Want) -> Option<(usize, bool
     let mut entry = Entry::new(text, want);
     entry.tree_leans = Some(leans_of_tree(&held.nodes, &want.names));
     entry.graph_leans = Some(leans_of_graph(&held.graph, &want.names));
+    entry.tree_bytes = footprint(&held.nodes);
     entry.nodes = Some(held.nodes);
     entry.graph = Some(held.graph);
     entry.used = now();
@@ -758,12 +844,17 @@ pub fn take_nodes(text: &str) -> Option<(Vec<OverseerNode>, WorkedOutIn)> {
         let minute = entry.clock_minute.take();
         if taken.is_some() {
             entry.measure();
+            let taking = TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            entry.taken = Some(Taken { taking, text_len: text.len() });
+            TAKING.with(|t| t.set(Some(taking)));
         }
         let as_held = (!as_it_stands).then(|| Entry {
             mounts: entry.mounts.clone(),
             libraries: entry.libraries.clone(),
             tree_leans: entry.tree_leans,
             graph_leans: entry.graph_leans,
+            tree_bytes: entry.tree_bytes,
+            reads: entry.reads.clone(),
             used: now(),
             ..Entry::new(text, &want)
         }.held_as(entry));
@@ -839,8 +930,11 @@ fn put(text: &str, replaces_the_tree: bool, work: impl FnOnce(&mut Entry, &Want)
 /// mounts read and the bases its templates came from, and the library folders those bases were
 /// looked for in when it has any. The environment is told by what it says - see `Entry::look` -
 /// rather than by the files it was read from, which are each person's own.
-fn read_from(nodes: &[OverseerNode]) -> (Vec<(String, String)>, Option<String>) {
-    let mut files = crate::actions::mounts_held(nodes);
+///
+/// What its mounts and parts read comes first, on its own as well - see `Entry::reads`.
+fn read_from(nodes: &[OverseerNode]) -> (Vec<(String, String)>, Vec<(String, String)>, Option<String>) {
+    let reads = crate::actions::mounts_held(nodes);
+    let mut files = reads.clone();
     let bases = crate::bases::held(nodes);
     let libraries = (!bases.is_empty()).then(crate::bases::looked_in);
     for held in bases {
@@ -848,7 +942,7 @@ fn read_from(nodes: &[OverseerNode]) -> (Vec<(String, String)>, Option<String>) 
             files.push(held);
         }
     }
-    (files, libraries)
+    (reads, files, libraries)
 }
 
 pub fn put_nodes(text: &str, nodes: &[OverseerNode], worked_out_in: WorkedOutIn) {
@@ -861,25 +955,180 @@ pub fn put_nodes(text: &str, nodes: &[OverseerNode], worked_out_in: WorkedOutIn)
         return;
     }
     put(text, true, |entry, want| {
-        (entry.mounts, entry.libraries) = read_from(nodes);
-        entry.tree_leans = Some(leans_of_tree(nodes, &want.names));
+        entry.measure_tree(nodes, &want.names);
         entry.nodes = Some(nodes.to_vec());
+        entry.taken = None;
         entry.clock_minute = worked_out_in;
     });
 }
 
 /// The same, when the caller has a document it no longer needs.
 pub fn own_nodes(text: &str, nodes: Vec<OverseerNode>, worked_out_in: WorkedOutIn) {
+    own(text, nodes, worked_out_in, None)
+}
+
+/// The same, for the tree this thread took out with `take_nodes` and changed only by writing
+/// values and making entries: nothing taken out or moved, no mount brought in, no parameter
+/// written, no file it was read from written, never worked out whole - see
+/// `actions::Changed::entries_made`. `made` is each entry made: the child indices of its list, and
+/// the entry's name.
+///
+/// What a write of values leaves is the shape the tree was taken with, and what it reads of the
+/// environment and the files it was read from are what they were then: taken back with it rather
+/// than measured again. A list that gained entries is measured, and added to them - only that
+/// list, so an entry made among a few comments costs what those comments do. What the tree
+/// occupies grows by what the text grew and by the entries made, erring high as `footprint`
+/// does. Anything else - another tree put in meanwhile, nothing taken, a list not found where it
+/// was said to be - is measured as `own_nodes` measures it.
+pub fn own_nodes_as_taken(
+    text: &str,
+    nodes: Vec<OverseerNode>,
+    worked_out_in: WorkedOutIn,
+    made: &[(Vec<usize>, String)],
+) {
+    own(text, nodes, worked_out_in, Some(made))
+}
+
+fn own(text: &str, nodes: Vec<OverseerNode>, worked_out_in: WorkedOutIn, made: Option<&[(Vec<usize>, String)]>) {
     crate::parts::let_go_of_summary_reads();
     if budget_bytes() == 0 {
         return;
     }
     put(text, true, |entry, want| {
-        (entry.mounts, entry.libraries) = read_from(&nodes);
-        entry.tree_leans = Some(leans_of_tree(&nodes, &want.names));
+        let as_taken = made.filter(|_| entry.taken_here()).zip(entry.taken).and_then(|(made, taken)| {
+            let grown = Grown::of(&nodes, made)?;
+            let grew = text.len() as i64 - taken.text_len as i64;
+            Some((grown, grew))
+        });
+        match as_taken {
+            Some((grown, grew)) => {
+                for list in &grown.lists {
+                    let list = std::slice::from_ref(*list);
+                    let leans = leans_in(list, &want.names);
+                    entry.tree_leans = entry.tree_leans.map(|held| held.or(leans));
+                    let reads = crate::actions::mounts_held_in(list);
+                    let mut files = reads.clone();
+                    let bases = crate::bases::held(list);
+                    if !bases.is_empty() && entry.libraries.is_none() {
+                        entry.libraries = Some(crate::bases::looked_in());
+                    }
+                    files.extend(bases);
+                    if let Some(held) = entry.reads.as_mut() {
+                        add_new(held, reads);
+                    }
+                    add_new(&mut entry.mounts, files);
+                }
+                entry.tree_bytes = (entry.tree_bytes as i64 + grew.max(0) * 5 / 4) as usize
+                    + grown.entries.iter().map(|made| footprint_in(std::slice::from_ref(*made))).sum::<usize>();
+            }
+            None => entry.measure_tree(&nodes, &want.names),
+        }
         entry.nodes = Some(nodes);
+        entry.taken = None;
         entry.clock_minute = worked_out_in;
     });
+}
+
+/// The lists a change made entries in, and the entries themselves where they are still found by
+/// the name they were made with.
+struct Grown<'a> {
+    lists: Vec<&'a OverseerNode>,
+    entries: Vec<&'a OverseerNode>,
+}
+
+impl<'a> Grown<'a> {
+    fn of(nodes: &'a [OverseerNode], made: &[(Vec<usize>, String)]) -> Option<Grown<'a>> {
+        let mut grown = Grown { lists: Vec::new(), entries: Vec::new() };
+        for (place, name) in made {
+            let list = node_at(nodes, place)?;
+            if !grown.lists.iter().any(|held| std::ptr::eq(*held, list)) {
+                grown.lists.push(list);
+            }
+            grown.entries.extend(list.children.iter().find(|child| child.name == *name));
+        }
+        Some(grown)
+    }
+}
+
+fn node_at<'a>(nodes: &'a [OverseerNode], place: &[usize]) -> Option<&'a OverseerNode> {
+    let (first, rest) = place.split_first()?;
+    let mut node = nodes.get(*first)?;
+    for &index in rest {
+        node = node.children.get(index)?;
+    }
+    Some(node)
+}
+
+fn add_new(held: &mut Vec<(String, String)>, more: Vec<(String, String)>) {
+    for one in more {
+        if !held.contains(&one) {
+            held.push(one);
+        }
+    }
+}
+
+/// What the cache holds of a tree, as far as it decides who the tree is handed to and when it
+/// goes stale: what it reads of the environment by its shape, the files it was read from, and
+/// about what it occupies - see `measured_and_afresh`.
+#[derive(Debug, PartialEq)]
+pub struct Measures {
+    pub leans_on_the_look: bool,
+    pub leans_on_who: bool,
+    pub files: Vec<(String, String)>,
+    pub reads: Option<Vec<(String, String)>>,
+    pub libraries: Option<String>,
+    pub bytes: usize,
+}
+
+/// The measures held with the tree for this text, and the same measured afresh from that tree -
+/// for the tests that check a tree taken back as it was taken is held as though measured whole.
+/// The files are sorted, since only which they are matters.
+pub fn measured_and_afresh(text: &str) -> Option<(Measures, Measures)> {
+    let want = Want::a_tree();
+    with(|store| {
+        let (found, _) = at(store, text, &want)?;
+        let held = &store[found];
+        let nodes = held.nodes.as_deref()?;
+        let mut afresh = Entry::new(text, &want);
+        afresh.measure_tree(nodes, &held.names);
+        let measures = |entry: &Entry| {
+            let leans = entry.tree_leans.unwrap_or(Leans::ALL);
+            let sorted = |files: &[(String, String)]| {
+                let mut files = files.to_vec();
+                files.sort();
+                files
+            };
+            Measures {
+                leans_on_the_look: leans.look,
+                leans_on_who: leans.me,
+                files: sorted(&entry.mounts),
+                reads: entry.reads.as_deref().map(sorted),
+                libraries: entry.libraries.clone(),
+                bytes: entry.tree_bytes,
+            }
+        };
+        Some((measures(held), measures(&afresh)))
+    })
+}
+
+/// What the mounts and parts of the tree this thread took out were read from, while it is out -
+/// see `Entry::reads` - with what the lists it made entries in were read from added, for a change
+/// that wrote values and made entries to answer with rather than walking the tree for them again.
+/// `made` is as `own_nodes_as_taken` takes it, and `nodes` the tree as the change left it.
+pub fn reads_as_taken(text: &str, nodes: &[OverseerNode], made: &[(Vec<usize>, String)]) -> Option<Vec<(String, String)>> {
+    let want = Want::a_tree();
+    let held = with(|store| {
+        store
+            .iter()
+            .filter(|entry| entry.text == text && entry.base == want.base && entry.more == want.more)
+            .find(|entry| entry.taken_here())
+            .and_then(|entry| entry.reads.clone())
+    })?;
+    let mut reads = held;
+    for (place, _) in made {
+        add_new(&mut reads, crate::actions::mounts_held_in(std::slice::from_ref(node_at(nodes, place)?)));
+    }
+    Some(reads)
 }
 
 pub fn put_graph(text: &str, graph: crate::dependencies::Graph) {

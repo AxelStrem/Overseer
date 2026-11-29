@@ -297,3 +297,45 @@ fn a_press_through_the_server_writes_to_an_old_entry() {
     let nodes = documents.open("log.os").expect("open again");
     assert_eq!(number(value(&nodes, "total")), Some(1));
 }
+
+#[test]
+fn a_press_run_again_starts_from_what_was_written_and_typed_before_it() {
+    let _shared = shared();
+    // Written and typed as the page sends them with the press: a value first, and text in a box.
+    // The press reaches an old day, so it is run again from where it started - which is the
+    // document as the server held it, with the value written and the text typed again.
+    let root = std::env::temp_dir().join(format!("overseer_viewreach_again_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let _sandbox = Sandbox { root: root.clone() };
+    std::fs::write(
+        root.join("log.os"),
+        log("    int pick (label=\"\") = 1
+                 textbox word (label=\"\") = \"\"
+                 button copy (label=\"Copy\") {
+                     on change {
+                         set (path=\"../Days/Day__1/note\") = $(../word + \" \" + (../pick + ../Days/Day__2/doubled))
+                     }
+                 }
+"),
+    )
+    .unwrap();
+    let documents = DocumentRoot::new(&root).unwrap();
+    documents.open("log.os").expect("open");
+    documents
+        .command(
+            Some("log.os"),
+            "run_overseer_event",
+            &serde_json::json!({
+                "node_path": ["t", "copy"],
+                "event_name": "change",
+                "writing": [{ "node_path": ["t", "pick"], "value": { "Integer": 5 } }],
+                "typed": [{ "node_path": ["t", "word"], "value": { "String": "said" } }],
+            }),
+        )
+        .expect("the press should run");
+    let written = std::fs::read_to_string(root.join("log.os")).unwrap();
+    assert!(written.contains("note = \"said 9\""), "{written}");
+    assert!(written.contains("int pick (label=\"\") = 5"), "{written}");
+    assert!(!written.contains("word (label=\"\") = \"said\""), "what was typed reached the file:\n{written}");
+}

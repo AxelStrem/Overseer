@@ -751,7 +751,7 @@ fn finish_update(
     let text = OverseerFileHandler::serialize_nodes(&resolved).map_err(|e| {
         OverseerError::SerializationError(format!("Failed to serialize resolved document: {}", e))
     })?;
-    finish_update_with(was, text, resolved, baseline, None, false)
+    finish_update_with(was, text, resolved, baseline, None, false, None)
 }
 
 /// The same, when the text has already been worked out - in `worked_out_in`, when that is known.
@@ -764,11 +764,14 @@ fn finish_update_with(
     // Whether the baseline is the tree for `was`, which the file no longer holds and a page
     // listening for it still shows - see `document_cache::keep_superseded`.
     keep_before: bool,
+    // When `resolved` is the tree taken for `was`, changed only by writing values and making
+    // these entries - see `document_cache::own_nodes_as_taken`.
+    as_taken: Option<Vec<(Vec<usize>, String)>>,
 ) -> Result<ResolvedUpdate> {
     let described = baseline.map(|before| {
-        let changes = crate::delta::diff(&before, &resolved);
+        let changes = timed("diff", || crate::delta::diff(&before, &resolved));
         if keep_before && was != text {
-            keep_for_catching_up(was, Some(before));
+            timed("kept for catching up", || keep_for_catching_up(was, Some(before)));
         }
         changes
     });
@@ -776,8 +779,13 @@ fn finish_update_with(
         // The caller gets the changes, so the document itself can be handed to the cache
         // rather than copied into it.
         Some(changes) => {
-            crate::document_cache::rekey(was, &text);
-            crate::document_cache::own_nodes(&text, resolved, worked_out_in);
+            timed("held again", || {
+                crate::document_cache::rekey(was, &text);
+                match &as_taken {
+                    Some(made) => crate::document_cache::own_nodes_as_taken(&text, resolved, worked_out_in, made),
+                    None => crate::document_cache::own_nodes(&text, resolved, worked_out_in),
+                }
+            });
             Ok(ResolvedUpdate {
                 text,
                 version: String::new(),
@@ -816,6 +824,16 @@ fn finish_update_with(
             })
         }
     }
+}
+
+/// Do something, and say how long it took under `OVERSEER_PROFILE` - for the steps of a phase.
+fn timed<T>(what: &str, work: impl FnOnce() -> T) -> T {
+    let since = std::time::Instant::now();
+    let done = work();
+    if resolver::profile_enabled() {
+        eprintln!("[PHASE]   {} {:.1} ms", what, since.elapsed().as_secs_f64() * 1000.0);
+    }
+    done
 }
 
 /// Resolve an edit and answer with what changed rather than with the document.
@@ -956,7 +974,7 @@ pub fn execute_event_update(
     let to_narrow = narrowings_to_do(Some(&asked), &nodes);
     let to_call = calls_to_do(Some(&asked), &nodes);
     let phase = std::time::Instant::now();
-    let done = finish_update_with(&was, text, nodes, baseline, None, false).map(|mut update| {
+    let done = finish_update_with(&was, text, nodes, baseline, None, false, None).map(|mut update| {
         if let Some(fresh) = worked_out_whole {
             replace_graph(&update.text, fresh);
         }
@@ -1232,6 +1250,8 @@ fn change_or_look(
     // A change holds the document from this reading to its write - see `writelock`. A look writes
     // nothing, and waits on nobody.
     let _held = writing.then(|| crate::writelock::lock(std::path::Path::new(path)));
+    // What this change takes out of the cache is what it works on - see `document_cache::Taken`.
+    crate::document_cache::taking_afresh();
     let as_it_stood = std::fs::read_to_string(path)
         .map_err(|e| OverseerError::IoError(format!("could not read the document: {}", e)))?;
     // Worked out as this viewer sees it, or a second press on a day button would start from what
@@ -1347,7 +1367,20 @@ fn change_or_look(
     // followed through the graph. Not when it was worked out for a viewer the long way.
     let _following = (held_for_the_viewer.is_empty() || from_the_cache)
         .then(|| crate::actions::follow_against(held_as));
-    work(&mut nodes)?;
+    // The baseline is a copy of the very tree the work starts from when that came out of the cache
+    // for this text, as this viewer sees it: lent to the work, a press that has to be run again
+    // starts from it rather than every press copying the document first - see
+    // `actions::holding_the_start`. It was copied before the clock was caught up, which does not
+    // matter: a press run again is worked out whole before it runs.
+    let start_is_the_baseline =
+        from_the_cache && !behind_its_mounts && (shown_elsewhere.is_none() || baseline.put_back);
+    let whole_before = resolver::times_worked_out_whole();
+    let lent = crate::actions::holding_the_start(if start_is_the_baseline { baseline.copy.take() } else { None });
+    let worked = work(&mut nodes);
+    if let Some(start) = lent.give_back() {
+        baseline.copy = Some(start);
+    }
+    worked?;
     let report = crate::actions::take_report();
     phase("work");
 
@@ -1375,7 +1408,11 @@ fn change_or_look(
         && !behind_its_mounts
         && baseline.copy.is_some()
     {
-        let reads = crate::actions::mounts_held(&nodes);
+        // Read from what the tree was taken out with: nothing ran that could change it.
+        let reads = from_the_cache
+            .then(|| crate::document_cache::reads_as_taken(held_as, &nodes, &[]))
+            .flatten()
+            .unwrap_or_else(|| crate::actions::mounts_held(&nodes));
         crate::watch::reads(std::path::Path::new(path), &reads);
         let answer = ResolvedUpdate {
             read_from: reads_version(&reads),
@@ -1400,7 +1437,7 @@ fn change_or_look(
         // (no viewer's values come this way).
         if from_the_cache && baseline.put_back {
             baseline.copy = None;
-            hold_again(&answer.text, nodes, Some(this_minute()));
+            crate::document_cache::own_nodes_as_taken(&answer.text, nodes, Some(this_minute()), &[]);
         }
         return Ok(answer);
     }
@@ -1412,6 +1449,7 @@ fn change_or_look(
         Vec::new()
     };
     refuse_writing_through(&through_mounts).map_err(OverseerError::ValidationError)?;
+    let mut wrote_through = !through_mounts.is_empty();
     // A template changed along with a mount or a part: read again once those are written.
     let owed_a_reading = writing && owes_a_reading_once_written(&nodes, report.as_ref());
     let mut worked_out_whole = settle_after_change(&mut nodes, held_as, report.as_ref());
@@ -1419,6 +1457,7 @@ fn change_or_look(
     if writing {
         let through_parts = crate::parts::written(&mut nodes, report.as_ref());
         refuse_writing_parts(std::path::Path::new(path), &through_parts).map_err(OverseerError::ValidationError)?;
+        wrote_through |= !through_parts.is_empty();
         through_mounts.extend(through_parts);
     }
     phase("settle");
@@ -1459,15 +1498,42 @@ fn change_or_look(
     // The caller is shown what it asked for, viewer's values and all. Only the file goes
     // without - and it is told so, because it holds the baseline a later save is checked
     // against and has no other way to learn that this write moved the file.
-    let to_edit = field_to_edit(report.as_ref(), &nodes);
-    let to_fold = folds_to_do(report.as_ref(), &nodes);
-    let to_narrow = narrowings_to_do(report.as_ref(), &nodes);
-    let to_call = calls_to_do(report.as_ref(), &nodes);
+    let (to_edit, to_fold, to_narrow, to_call) = timed("found what the page is to open", || {
+        (
+            field_to_edit(report.as_ref(), &nodes),
+            folds_to_do(report.as_ref(), &nodes),
+            narrowings_to_do(report.as_ref(), &nodes),
+            calls_to_do(report.as_ref(), &nodes),
+        )
+    });
     // Held now, and current: brought up to the minute before the change, or opened in it. Not for
     // a document worked out as one viewer sees it the long way, which was never brought up to the
     // minute through the graph; one taken from where that viewer's is held was.
     let worked_out_in = (held_for_the_viewer.is_empty() || from_the_cache).then(this_minute);
-    let reads = crate::actions::mounts_held(&nodes);
+    // The tree taken out of the cache, changed only by writing values and making entries: worked
+    // out only where the change reached, never whole, nothing written to a mount or a part,
+    // nothing read again. What it was measured as when it was put in still holds, but for the
+    // lists that gained entries - see `document_cache::own_nodes_as_taken`. Each entry made is
+    // found by its list, named the way the report names it.
+    let as_taken: Option<Vec<(Vec<usize>, String)>> = (from_the_cache
+        && !wrote_through
+        && !owed_a_reading
+        && resolver::times_worked_out_whole() == whole_before)
+        .then(|| report.as_ref().and_then(|changed| changed.entries_made()))
+        .flatten()
+        .and_then(|made| {
+            made.into_iter()
+                .map(|(list, entry)| {
+                    crate::addressing::indices_at_path(&nodes, list).map(|place| (place, entry.to_string()))
+                })
+                .collect()
+        });
+    let reads = timed("files read", || {
+        as_taken
+            .as_ref()
+            .and_then(|made| crate::document_cache::reads_as_taken(held_as, &nodes, made))
+            .unwrap_or_else(|| crate::actions::mounts_held(&nodes))
+    });
     crate::watch::reads(std::path::Path::new(path), &reads);
     // The baseline is the tree for the text the file held until now, as anyone else was shown
     // it - not a viewer's own, nor one from before the caller's mounts moved - and a page that
@@ -1478,7 +1544,7 @@ fn change_or_look(
         && held_for_the_viewer.is_empty()
         && crate::watch::listened(std::path::Path::new(path));
     let mut update =
-        finish_update_with(held_as, serialized, nodes, baseline.used(), worked_out_in, keep_before)?;
+        finish_update_with(held_as, serialized, nodes, baseline.used(), worked_out_in, keep_before, as_taken)?;
     update.read_from = reads_version(&reads);
     if let Some(fresh) = worked_out_whole {
         replace_graph(&update.text, fresh);
@@ -1486,7 +1552,9 @@ fn change_or_look(
     // The answer holds this viewer's values, and the cache now holds it under its text: the next
     // press, tick or open starts from there - see `viewstate::worked_out`.
     let file_now = if wrote { &settled.text } else { &as_it_stood };
-    crate::viewstate::worked_out(session, document, &version_of(file_now), &update.text);
+    timed("viewer's tree named", || {
+        crate::viewstate::worked_out(session, document, &version_of(file_now), &update.text)
+    });
     phase("answer");
     update.wrote = wrote;
     update.start_editing = to_edit;
@@ -2739,19 +2807,33 @@ pub fn run_event_at(
 ) -> Result<ResolvedUpdate> {
     let emptied = std::cell::RefCell::new(Vec::new());
     let mut update = change_document(path, document, session, |nodes| {
-        if !writing.is_empty() {
-            for write in writing {
-                crate::actions::ActionExecutor::assign_value(
-                    nodes,
-                    &format!("/{}", write.node_path.join("/")),
-                    write.value,
-                )?;
+        let writes: Vec<(String, OverseerValue)> =
+            writing.into_iter().map(|w| (format!("/{}", w.node_path.join("/")), w.value)).collect();
+        let typed: Vec<(Vec<String>, OverseerValue)> =
+            typed.into_iter().map(|t| (t.node_path, t.value)).collect();
+        // The way back to here, should the press have to be run again: the tree the change started
+        // from, with the same values written and the same text typed - see `actions::restart_from`.
+        let way_back = crate::actions::holds_a_start().then(|| (writes.clone(), typed.clone()));
+        if !writes.is_empty() {
+            for (target, value) in writes {
+                crate::actions::ActionExecutor::assign_value(nodes, &target, value)?;
             }
             crate::actions::ActionExecutor::settle_for_what_comes_next(nodes);
         }
-        let typed: Vec<(Vec<String>, OverseerValue)> =
-            typed.into_iter().map(|t| (t.node_path, t.value)).collect();
         let held = crate::actions::hold_typed_text(nodes, &typed);
+        if let Some((writes, typed)) = way_back {
+            crate::actions::restart_from(move || {
+                let mut nodes = crate::actions::copy_of_the_start()?;
+                if !writes.is_empty() {
+                    for (target, value) in writes {
+                        crate::actions::ActionExecutor::assign_value(&mut nodes, &target, value).ok()?;
+                    }
+                    crate::actions::ActionExecutor::settle_for_what_comes_next(&mut nodes);
+                }
+                crate::actions::put_typed_text(&mut nodes, &typed);
+                Some(nodes)
+            });
+        }
         let ran = crate::actions::ActionExecutor::execute_event(nodes, &node_path, &event_name);
         crate::actions::let_go_of_typed_text(nodes, held);
         *emptied.borrow_mut() = crate::actions::take_emptied();

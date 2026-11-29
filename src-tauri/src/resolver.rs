@@ -5786,6 +5786,23 @@ pub fn times_worked_out_whole() -> usize {
 }
 
 thread_local! {
+    static WHOLE_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has copied or walked a whole document to find out something a
+/// press could have found from what it touched: a copy kept in case a press is run again, the
+/// measures the document cache takes of a tree, the files its mounts were read from. Each was a
+/// few tens of milliseconds on a large tracker, paid by every press, and gave the same answers as
+/// not paying it - so only a count can tell.
+pub fn whole_walks() -> usize {
+    WHOLE_WALKS.with(|n| n.get())
+}
+
+pub(crate) fn note_whole_walk() {
+    WHOLE_WALKS.with(|n| n.set(n.get() + 1));
+}
+
+thread_local! {
     static PASSES_TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The nodes that read something in doubt while the last pass worked them out - see
     /// `FormulaEvaluator::doubts`. Everything else that pass stored is final.

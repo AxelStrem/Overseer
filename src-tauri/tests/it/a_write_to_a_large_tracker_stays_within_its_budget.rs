@@ -199,3 +199,63 @@ fn a_comments_text_saved_stays_within_its_budget() {
             .expect("set");
     });
 }
+
+/// How many times `write` copied or walked the whole document for what it could have found from
+/// what it touched - see `resolver::whole_walks`. The diff an answer is described by is a walk of
+/// its own, and not counted.
+fn whole_walks(write: impl FnOnce()) -> usize {
+    let before = overseer::resolver::whole_walks();
+    write();
+    overseer::resolver::whole_walks() - before
+}
+
+fn press(documents: &DocumentRoot, args: serde_json::Value) {
+    documents.command(Some(TRACKER), "run_overseer_event", &args).expect("the press");
+}
+
+#[test]
+fn a_press_copies_and_measures_none_of_a_large_tracker_whole() {
+    let _serial = serial();
+    let (sandbox, documents) = opened("walks");
+    let nodes = documents.open(TRACKER).expect("open");
+    let stage = overseer::addressing::name_path(&nodes, "project/Items/[i20]/stage").expect("a stage");
+    let add = overseer::addressing::name_path(&nodes, "project/Items/[i20]/Talk/add").expect("a button");
+
+    let walked = whole_walks(|| {
+        press(
+            &documents,
+            serde_json::json!({
+                "node_path": stage,
+                "event_name": "change",
+                "writing": [{ "node_path": stage, "value": { "String": "planning" } }],
+            }),
+        )
+    });
+    assert_eq!(walked, 0, "a stage moved walked the tracker whole");
+
+    // A comment made, and opened for typing: an entry made in one item's conversation.
+    let walked = whole_walks(|| press(&documents, serde_json::json!({ "node_path": add, "event_name": "click" })));
+    assert_eq!(walked, 0, "a comment added walked the tracker whole");
+
+    // Held as though it had been measured whole.
+    let text = std::fs::read_to_string(sandbox.0.join(TRACKER)).unwrap();
+    assert!(text.contains("Comment__7") || text.matches("author = ").count() > ITEMS * COMMENTS, "no comment was made");
+    // Asked as the server asks the cache for it: from the document's folder, through its settings.
+    let (held, afresh) = overseer::environment::with_file(documents.settings_file(), || {
+        overseer::docmgr::manager::DocumentManager::with_document_file(Some(documents.path().join(TRACKER)), || {
+            overseer::document_cache::measured_and_afresh(&text)
+        })
+    })
+    .expect("the tracker is held");
+    let (held_bytes, afresh_bytes) = (held.bytes, afresh.bytes);
+    assert_eq!(
+        overseer::document_cache::Measures { bytes: 0, ..held },
+        overseer::document_cache::Measures { bytes: 0, ..afresh }
+    );
+    assert!(
+        held_bytes >= afresh_bytes * 9 / 10 && held_bytes <= afresh_bytes * 2,
+        "held as {} bytes where it measures {}",
+        held_bytes,
+        afresh_bytes
+    );
+}

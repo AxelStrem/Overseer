@@ -157,6 +157,13 @@ pub fn mount_stamp(path: &str) -> String {
 /// changed the tracker's own text. Held with this, it is only handed out while every one of these
 /// files still stands as it did - see `document_cache`.
 pub fn mounts_held(nodes: &[OverseerNode]) -> Vec<(String, String)> {
+    resolver::note_whole_walk();
+    mounts_held_in(nodes)
+}
+
+/// The same, for part of a document: what a few lists that gained entries were read from - see
+/// `document_cache::own_nodes_as_taken`.
+pub fn mounts_held_in(nodes: &[OverseerNode]) -> Vec<(String, String)> {
     fn walk(nodes: &[OverseerNode], out: &mut Vec<(String, String)>) {
         for node in nodes {
             if node.node_type == "mount" {
@@ -376,6 +383,11 @@ pub struct Changed {
     /// copied into, a mount brought in. Then nothing short of working the document out whole will
     /// do, which is what every change of shape did before `shapecost`.
     pub shape_unknown: bool,
+    /// Whether a write landed on a parameter rather than a value - `set (path="cal:span")`. A
+    /// parameter can say what a node is - a calendar's span, a mount's file - where a value only
+    /// says what it holds, so a tree written so is measured again when it is held - see
+    /// `document_cache::own_nodes_as_taken`.
+    pub parameters_written: bool,
     /// Writes the document said belong to whoever is looking rather than to the document -
     /// `mutable="guarded"`, in force here or anywhere above. They are named and their values
     /// carried out rather than written down, and the caller decides where a viewer's state
@@ -444,6 +456,21 @@ impl Changed {
         }
         moved
     }
+
+    /// The entries the press made, each as its list and its name were then, when that and
+    /// writing values is all it did: nothing taken out or moved, no mount brought in, no
+    /// parameter written. Nothing made, for a press that wrote values alone.
+    pub fn entries_made(&self) -> Option<Vec<(&str, &str)>> {
+        if self.shape_unknown || self.parameters_written {
+            return None;
+        }
+        self.every_shape()
+            .map(|shape| match shape {
+                Shape::Added { list, entry } => Some((list.as_str(), entry.as_str())),
+                Shape::Removed { .. } => None,
+            })
+            .collect()
+    }
 }
 
 /// What a fold action asks of the div it names.
@@ -500,6 +527,70 @@ thread_local! {
     /// `if` blocks and mount handlers, and threading a return through all of them would touch
     /// every arm to say nothing. The same shape as `dependencies::start_recording`.
     static REPORT: std::cell::RefCell<Option<Changed>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// The tree a change began from, lent by whoever made the change while its work runs - see
+    /// `holding_the_start`.
+    static START: std::cell::RefCell<Option<Vec<OverseerNode>>> = const { std::cell::RefCell::new(None) };
+    /// How the next press gets back to where it starts, should it have to be run again - see
+    /// `restart_from`.
+    static RESTART: std::cell::RefCell<Option<Restart>> = const { std::cell::RefCell::new(None) };
+}
+
+type Restart = Box<dyn FnOnce() -> Option<Vec<OverseerNode>>>;
+
+/// Lend the tree a change starts from to the presses it runs, until the guard is given back.
+///
+/// A press that may reach an entry nothing has worked out keeps where it started, to be run again
+/// from there - see `ActionExecutor::execute_event`. That was a copy of the whole document before
+/// every press on a tracker, whose History parts are never all read, and the server had already
+/// made one: the tree a change is described against. Lent here, the press copies it only on the
+/// rare run that has to start again.
+pub fn holding_the_start(start: Option<Vec<OverseerNode>>) -> HeldStart {
+    let before = START.with(|s| s.replace(start));
+    HeldStart { before: Some(before) }
+}
+
+pub struct HeldStart {
+    before: Option<Option<Vec<OverseerNode>>>,
+}
+
+impl HeldStart {
+    /// The tree lent, handed back to its owner.
+    pub fn give_back(mut self) -> Option<Vec<OverseerNode>> {
+        let before = self.before.take().flatten();
+        START.with(|s| s.replace(before))
+    }
+}
+
+impl Drop for HeldStart {
+    fn drop(&mut self) {
+        if let Some(before) = self.before.take() {
+            START.with(|s| *s.borrow_mut() = before);
+        }
+        RESTART.with(|r| r.borrow_mut().take());
+    }
+}
+
+/// Whether a change's starting tree is lent - see `holding_the_start`.
+pub fn holds_a_start() -> bool {
+    START.with(|s| s.borrow().is_some())
+}
+
+/// A copy of the starting tree lent, for a press to be run again from.
+pub fn copy_of_the_start() -> Option<Vec<OverseerNode>> {
+    START.with(|s| s.borrow().clone())
+}
+
+/// How the next press gets back to where it starts: the starting tree with whatever the caller did
+/// to it before pressing, done again. Taken by the next press, whether it needs it or not, so a
+/// press it runs inside itself copies where it is, as every press did before.
+///
+/// For a caller holding a start - see `holding_the_start`. One whose way back gives nothing makes
+/// the press fail rather than run again from somewhere else.
+pub fn restart_from(way_back: impl FnOnce() -> Option<Vec<OverseerNode>> + 'static) {
+    RESTART.with(|r| *r.borrow_mut() = Some(Box::new(way_back)));
 }
 
 /// How deep one press may press other nodes that press others - see `press`. A flood over a
@@ -694,6 +785,15 @@ pub fn wrote_the_document() -> bool {
     })
 }
 
+/// A parameter was written rather than a value - see `Changed::parameters_written`.
+fn note_parameter_written() {
+    REPORT.with(|r| {
+        if let Some(changed) = r.borrow_mut().as_mut() {
+            changed.parameters_written = true;
+        }
+    });
+}
+
 /// One value moved, at this address.
 fn note_field(address: String) {
     REPORT.with(|r| {
@@ -857,6 +957,12 @@ const TYPED_FROM: &str = "_typed_from";
 
 pub fn hold_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, OverseerValue)]) -> TypedText {
     EMPTIED.with(|e| e.borrow_mut().clear());
+    put_typed_text(nodes, typed)
+}
+
+/// The same, without starting a new press's list of what it emptied: for a press put back where
+/// it started, to be run again - see `restart_from`.
+pub fn put_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, OverseerValue)]) -> TypedText {
     let mut held = std::collections::HashMap::new();
     for (path, value) in typed {
         let Some((_, indices)) = ActionExecutor::get_node_mut_by_path(nodes, path) else { continue };
@@ -1238,11 +1344,19 @@ impl ActionExecutor {
         node_path: &[String],
         event_name: &str,
     ) -> Result<(), OverseerError> {
+        let way_back = RESTART.with(|r| r.borrow_mut().take());
         if !resolver::leaves_anything_unworked(nodes) {
             return Self::execute_event_once(nodes, node_path, event_name);
         }
         let _clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
-        let before = nodes.clone();
+        // Kept only when the caller has no way back of its own - see `restart_from`.
+        let before = match way_back {
+            Some(way_back) => Err(way_back),
+            None => {
+                resolver::note_whole_walk();
+                Ok(nodes.clone())
+            }
+        };
         let reported = REPORT.with(|r| r.borrow().clone());
         let reaching = resolver::Reaching::start();
         let first = resolver::reads_reach(|| Self::execute_event_once(nodes, node_path, event_name));
@@ -1251,7 +1365,14 @@ impl ActionExecutor {
             return first;
         }
         drop(reaching);
-        *nodes = before;
+        *nodes = match before {
+            Ok(before) => before,
+            Err(way_back) => way_back().ok_or_else(|| {
+                OverseerError::ValidationError("the press could not be run again from where it started".to_string())
+            })?,
+        };
+        // After the way back, which can write as the caller did before pressing: what the press
+        // has reported so far is what it had when it began.
         REPORT.with(|r| *r.borrow_mut() = reported);
         {
             let _held = resolver::holding(reached);
@@ -3181,6 +3302,9 @@ impl ActionExecutor {
         // Equality-aware override: don't mark as override if value is unchanged
         let same = node.parameters.get(&key).map_or(false, |v| v == &value);
         if !same {
+            if key != "value" {
+                note_parameter_written();
+            }
             let named = if key == "value" { address } else { format!("{}/{}", address, key) };
             // Only when it moved: a set that writes what was already there reaches nothing. A
             // guarded value is still written, because whoever asked for this is looking at the

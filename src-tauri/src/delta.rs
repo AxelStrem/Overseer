@@ -162,11 +162,12 @@ fn every_address_inside(node: &OverseerNode, address: &str, path: &[usize], out:
 }
 
 /// The address of the node these child indices reach, if it has one - a wrapper has none.
+///
+/// Found along the one path rather than by naming the whole document: a press that opens a field
+/// or folds a div names one node, and naming every node of a large tracker to find it was as much
+/// as the rest of the press.
 pub fn address_at(nodes: &[OverseerNode], indices: &[usize]) -> Option<String> {
-    index_paths(nodes)
-        .into_iter()
-        .find(|(_, path)| path.as_slice() == indices)
-        .map(|(address, _)| address)
+    address_along(nodes, indices)
 }
 
 /// The address of each of several places, found along each place's own path rather than by
@@ -200,12 +201,49 @@ fn address_along(nodes: &[OverseerNode], indices: &[usize]) -> Option<String> {
 }
 
 /// The child indices that reach an address, in this document.
+///
+/// Followed step by step from the top, by the rules `index_paths` names every node with, so it
+/// costs the depth of the address and the width of each level on the way rather than the whole
+/// document. Where two nodes share an address - two entries of a keyed list with the same key - it
+/// is the later one, as it is in `index_paths`, which names the later one last.
 pub fn indices_of(nodes: &[OverseerNode], address: &str) -> Option<Vec<usize>> {
-    index_paths(nodes).remove(address)
+    fn go(
+        parent: Option<&OverseerNode>,
+        children: &[(Vec<usize>, &OverseerNode)],
+        rest: &str,
+        path: &mut Vec<usize>,
+    ) -> bool {
+        let segments = addressing::segments_for(parent, children);
+        for (segment, (relative, node)) in segments.iter().zip(children).rev() {
+            let deeper = match rest.strip_prefix(segment.as_str()) {
+                Some("") => None,
+                Some(after) => match after.strip_prefix('/') {
+                    Some(after) => Some(after),
+                    None => continue,
+                },
+                None => continue,
+            };
+            let depth = path.len();
+            path.extend(relative.iter().copied());
+            match deeper {
+                None => return true,
+                Some(after) => {
+                    if go(Some(node), &addressing::drawn_children(node), after, path) {
+                        return true;
+                    }
+                }
+            }
+            path.truncate(depth);
+        }
+        false
+    }
+    let mut path = Vec::new();
+    go(None, &addressing::drawn_roots(nodes), address, &mut path).then_some(path)
 }
 
-/// Every address in a document with the child indices that reach it.
-fn index_paths(nodes: &[OverseerNode]) -> HashMap<String, Vec<usize>> {
+/// Every address in a document with the child indices that reach it - what `diff` describes a
+/// removal against, and what `indices_of` and `address_at` find one address of.
+pub fn index_paths(nodes: &[OverseerNode]) -> HashMap<String, Vec<usize>> {
     fn go(
         parent: Option<&OverseerNode>,
         children: &[(Vec<usize>, &OverseerNode)],
