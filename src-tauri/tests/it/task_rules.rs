@@ -11,6 +11,23 @@ use overseer::types::{OverseerNode, OverseerValue};
 
 const DOC: &str = "../examples/tasks/tasks.os";
 
+/// The document's text with LF line endings. A Windows checkout with `core.autocrlf` gives the
+/// file CRLF, and every edit these tests make matches lines that end in `\n`.
+fn tasks_text() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
+    as_lf(&std::fs::read_to_string(path).expect("no tasks.os"))
+}
+
+fn as_lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+#[test]
+fn the_rules_are_found_when_the_file_has_crlf_line_endings() {
+    let crlf = tasks_text().replace('\n', "\r\n");
+    assert!(as_lf(&crlf).contains("            - handle = \"make_bed\"\n"));
+}
+
 /// The document as it stands at a given instant, with the named rule's fields overridden.
 fn rules_at(instant: &str, handle: &str, overrides: &[(&str, &str)]) -> Vec<OverseerNode> {
     let when = chrono::DateTime::parse_from_rfc3339(instant)
@@ -18,8 +35,7 @@ fn rules_at(instant: &str, handle: &str, overrides: &[(&str, &str)]) -> Vec<Over
         .with_timezone(&chrono::Utc);
     FormulaEvaluator::set_time_override(Some(when));
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
-    let mut text = std::fs::read_to_string(path).expect("no tasks.os");
+    let mut text = tasks_text();
 
     // Rewrite the named rule's entry in place: find its `- handle = "x"` line and append the
     // overrides to that block. Cheaper and clearer than assembling a fixture that would drift
@@ -61,8 +77,7 @@ fn with_history(instant: &str, record: &str) -> Vec<OverseerNode> {
         .expect("bad instant")
         .with_timezone(&chrono::Utc);
     FormulaEvaluator::set_time_override(Some(when));
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
-    let text = std::fs::read_to_string(path).expect("no tasks.os");
+    let text = tasks_text();
     let text = filled_history(&text, record);
     let nodes = app_api::load_document(text).expect("load");
     FormulaEvaluator::set_time_override(None);
@@ -274,8 +289,7 @@ fn an_interval_rule_waits_out_its_interval_after_the_trigger_was_done() {
 "
         )
     };
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
-    let base = std::fs::read_to_string(path).expect("no tasks.os");
+    let base = tasks_text();
     let with_history = filled_history(&base, &record("2026-08-11T18:00:00Z"));
     // `water_plants` must also look like it has run once, or `never_ran` fires it regardless.
     let with_history = with_history.replace(
@@ -316,8 +330,7 @@ fn the_document_survives_a_load_and_a_save() {
     let _shared = shared();
     // Everything above reasons about formulas; this checks the file they live in still comes
     // back as itself, which is the failure that costs real data rather than a wrong answer.
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
-    let text = std::fs::read_to_string(path).expect("no tasks.os");
+    let text = tasks_text();
     let canonical = app_api::canonicalize_document(&text);
     let nodes = app_api::load_document(canonical.clone()).expect("load");
     let saved = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("save");
@@ -329,7 +342,7 @@ fn closing_a_task_moves_it_into_the_history_with_its_difficulty() {
     let _serial = serial();
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
     overseer::docmgr::manager::DocumentManager::set_current_document(Some(path.to_string_lossy().as_ref()));
-    let text = std::fs::read_to_string(&path).expect("no tasks.os");
+    let text = tasks_text();
     let mut nodes = app_api::load_document(text).expect("load");
 
     fn list<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
@@ -565,8 +578,7 @@ fn rule_and_history(
         .with_timezone(&chrono::Utc);
     FormulaEvaluator::set_time_override(Some(when));
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
-    let mut text = std::fs::read_to_string(path).expect("no tasks.os");
+    let mut text = tasks_text();
     let anchor = format!("            - handle = \"{handle}\"\n");
     assert!(text.contains(&anchor), "no rule {handle} in the document");
     let extra: String = overrides
@@ -665,8 +677,7 @@ fn pressing_did_it_records_a_completion_without_opening_a_task() {
         .with_timezone(&chrono::Utc);
     FormulaEvaluator::set_time_override(Some(when));
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
-    let text = std::fs::read_to_string(path).expect("no tasks.os");
+    let text = tasks_text();
     let anchor = "            - handle = \"kitchen_floor\"\n";
     let text = text.replace(anchor, &format!("{anchor}            - mode = \"on_demand\"\n"));
     let mut nodes = app_api::load_document(text).expect("load");
@@ -796,8 +807,7 @@ fn document_at(instant: &str) -> Vec<OverseerNode> {
         .expect("bad instant")
         .with_timezone(&chrono::Utc);
     FormulaEvaluator::set_time_override(Some(when));
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
-    let text = std::fs::read_to_string(path).expect("no tasks.os");
+    let text = tasks_text();
     let nodes = app_api::load_document(text).expect("load");
     FormulaEvaluator::set_time_override(None);
     nodes
@@ -852,8 +862,7 @@ fn an_on_demand_completion_is_tagged_too() {
         .expect("bad instant")
         .with_timezone(&chrono::Utc);
     FormulaEvaluator::set_time_override(Some(when));
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(DOC);
-    let text = std::fs::read_to_string(path).expect("no tasks.os");
+    let text = tasks_text();
     let anchor = "            - handle = \"kitchen_floor\"\n";
     let text = text.replace(anchor, &format!("{anchor}            - mode = \"on_demand\"\n"));
     let mut nodes = app_api::load_document(text).expect("load");
