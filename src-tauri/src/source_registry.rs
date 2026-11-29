@@ -84,13 +84,6 @@ pub struct DocumentScope {
     id: u64,
 }
 
-impl DocumentScope {
-    #[allow(dead_code)]
-    pub fn id(&self) -> u64 {
-        self.id
-    }
-}
-
 impl Drop for DocumentScope {
     fn drop(&mut self) {
         CURRENT_SCOPE.with(|s| {
@@ -328,14 +321,6 @@ impl SourceRegistry {
         if let Ok(mut by_text) = SCOPE_BY_TEXT.write() {
             by_text.retain(|_, scope| active.contains(scope));
         }
-    }
-
-    /// Number of snapshots retained across all scopes. Mostly useful for tests.
-    pub fn len() -> usize {
-        SCOPES
-            .read()
-            .map(|s| s.values().map(|d| d.snapshots.len()).sum())
-            .unwrap_or(0)
     }
 
     /// Number of snapshots registered by the parse that produced `id`. This is what a test

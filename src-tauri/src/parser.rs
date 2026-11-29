@@ -288,11 +288,7 @@ fn assign_snapshot(
     } else {
         span_start
     };
-    let leading_end = if leading_ptr < start_ptr {
-        span_start
-    } else {
-        span_start
-    };
+    let leading_end = span_start;
     let leading_span = if leading_start < leading_end {
         Some((leading_start, leading_end))
     } else {

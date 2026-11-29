@@ -1,11 +1,9 @@
 use std::collections::VecDeque;
-use std::path::Path;
 use tokio::fs;
 
 use crate::source_registry::SourceRegistry;
 use crate::types::*;
 
-#[allow(dead_code)]
 pub struct FileOperations;
 
 struct FormattingPreferences {
@@ -13,7 +11,6 @@ struct FormattingPreferences {
     newline: String,
 }
 
-#[allow(dead_code)]
 impl FileOperations {
     pub async fn read_file(path: &str) -> Result<String> {
         match fs::read_to_string(path).await {
@@ -23,85 +20,6 @@ impl FileOperations {
                 path, e
             ))),
         }
-    }
-
-    pub async fn write_file(path: &str, content: &str) -> Result<()> {
-        // Create parent directories if they don't exist
-        if let Some(parent) = Path::new(path).parent() {
-            if let Err(e) = fs::create_dir_all(parent).await {
-                return Err(OverseerError::IoError(format!(
-                    "Failed to create directories for '{}': {}",
-                    path, e
-                )));
-            }
-        }
-
-        match fs::write(path, content).await {
-            Ok(_) => Ok(()),
-            Err(e) => Err(OverseerError::IoError(format!(
-                "Failed to write file '{}': {}",
-                path, e
-            ))),
-        }
-    }
-
-    pub async fn file_exists(path: &str) -> bool {
-        Path::new(path).exists()
-    }
-
-    pub async fn create_backup(path: &str) -> Result<String> {
-        let backup_path = format!("{}.backup", path);
-
-        if Self::file_exists(path).await {
-            match fs::copy(path, &backup_path).await {
-                Ok(_) => Ok(backup_path),
-                Err(e) => Err(OverseerError::IoError(format!(
-                    "Failed to create backup of '{}': {}",
-                    path, e
-                ))),
-            }
-        } else {
-            Err(OverseerError::IoError(format!(
-                "Cannot backup file '{}': file does not exist",
-                path
-            )))
-        }
-    }
-
-    pub fn validate_file_path(path: &str) -> Result<()> {
-        if path.is_empty() {
-            return Err(OverseerError::IoError(
-                "File path cannot be empty".to_string(),
-            ));
-        }
-
-        // Check for invalid characters (Windows specific)
-        let invalid_chars = ['<', '>', ':', '"', '|', '?', '*'];
-        if path.chars().any(|c| invalid_chars.contains(&c)) {
-            return Err(OverseerError::IoError(format!(
-                "File path contains invalid characters: {}",
-                path
-            )));
-        }
-
-        // Check if path is too long (Windows limit is 260 characters)
-        if path.len() > 260 {
-            return Err(OverseerError::IoError("File path is too long".to_string()));
-        }
-
-        Ok(())
-    }
-
-    pub async fn save_overseer_file(path: &str, nodes: &[OverseerNode]) -> Result<()> {
-        FileOperations::validate_file_path(path)?;
-
-        // Create backup before saving
-        if FileOperations::file_exists(path).await {
-            FileOperations::create_backup(path).await?;
-        }
-
-        let content = Self::serialize_nodes(nodes)?;
-        FileOperations::write_file(path, &content).await
     }
 
     /// Trailing trivia of the document that owns these nodes, identified by the first
@@ -1134,23 +1052,6 @@ impl FileOperations {
                         .parameters
                         .keys()
                         .any(|k| Self::marks_a_template_node(k));
-                // Pre-parse explicit override names list on the instance (if present)
-                // NOTE: Do not use this list to filter which overrides to persist. Users can introduce
-                // new overrides at runtime (e.g., by editing a field), and this list may be stale.
-                // We keep parsing it for potential future use, but we won't gate emission on it.
-                let _explicit_names_ignored: Option<Vec<String>> =
-                    if let Some(OverseerValue::String(list)) =
-                        node.parameters.get("_explicit_overrides")
-                    {
-                        let v: Vec<String> = list
-                            .split(',')
-                            .filter(|s| !s.is_empty())
-                            .map(|s| s.to_string())
-                            .collect();
-                        Some(v)
-                    } else {
-                        None
-                    };
                 for child in &node.children {
                     let child_snapshot = Self::snapshot_for(child);
                     let child_indent = child_snapshot
@@ -1168,8 +1069,8 @@ impl FileOperations {
                         child.parameters.get("_explicit_child_override"),
                         Some(OverseerValue::Boolean(true))
                     );
-                    // Previously we filtered explicit overrides against an instance-level list (_explicit_overrides).
-                    // This caused edits added later to be dropped. Do not gate on that list anymore.
+                    // Not gated on the instance's `_explicit_overrides` list: an edit made since
+                    // it was read is not on it, and gating on it dropped such edits.
 
                     // Special-case: if this child is a transparent wrapper and any of its descendants
                     // were explicitly overridden, emit those descendant overrides concisely here and skip the wrapper.
@@ -1188,7 +1089,6 @@ impl FileOperations {
                         //  - AND (explicit override marker present OR value differs from template default if available)
                         fn collect_descendant_value_overrides<'a>(
                             node: &'a OverseerNode,
-                            _name_filter_unused: &Option<Vec<String>>,
                             out: &mut Vec<(&'a str, &'a OverseerValue)>,
                         ) {
                             // Check current node
@@ -1248,16 +1148,12 @@ impl FileOperations {
                                 if stands_for_itself {
                                     continue;
                                 }
-                                collect_descendant_value_overrides(ch, _name_filter_unused, out);
+                                collect_descendant_value_overrides(ch, out);
                             }
                         }
                         let mut desc_overrides: Vec<(&str, &OverseerValue)> = Vec::new();
                         // Always collect any explicit descendant value overrides; do not filter by instance list.
-                        collect_descendant_value_overrides(
-                            child,
-                            &_explicit_names_ignored,
-                            &mut desc_overrides,
-                        );
+                        collect_descendant_value_overrides(child, &mut desc_overrides);
                         if !desc_overrides.is_empty() {
                             Self::drop_trailing_whitespace_line(output);
                             if !output.ends_with('\n') {
@@ -3189,124 +3085,6 @@ impl FileOperations {
         }
     }
 
-    fn collect_descendant_inline_replacements(
-        parent_snapshot: &NodeSourceSnapshot,
-        node: &OverseerNode,
-        replacements: &mut Vec<(usize, usize, String)>,
-    ) -> Option<usize> {
-        let mut max_end: Option<usize> = None;
-        for child in &node.children {
-            Self::collect_descendant_inline_replacements_inner(
-                parent_snapshot,
-                child,
-                replacements,
-                &mut max_end,
-            );
-        }
-        max_end
-    }
-
-    fn collect_descendant_inline_replacements_inner(
-        parent_snapshot: &NodeSourceSnapshot,
-        node: &OverseerNode,
-        replacements: &mut Vec<(usize, usize, String)>,
-        max_end: &mut Option<usize>,
-    ) {
-        let Some(node_snap) = Self::snapshot_for(node) else {
-            return;
-        };
-
-        let changed = match node.source_fingerprint() {
-            Some(fp) => fp != node_snap.fingerprint,
-            None => true,
-        };
-
-        let has_real_span = node_snap.span.1 > node_snap.span.0;
-        let within_parent = node_snap.span.0 >= parent_snapshot.span.0
-            && node_snap.span.1 <= parent_snapshot.span.1;
-
-        if changed && has_real_span && within_parent {
-            let parent_start = parent_snapshot.span.0;
-            let Some(rel_start) = node_snap.span.0.checked_sub(parent_start) else {
-                return;
-            };
-            let Some(rel_end) = node_snap.span.1.checked_sub(parent_start) else {
-                return;
-            };
-            if rel_start >= rel_end || rel_end > parent_snapshot.full_text.len() {
-                return;
-            }
-
-            let rendered = if let Some(simple) = Self::serialize_inline_simple_field(node) {
-                Some(simple)
-            } else {
-                Self::try_inline_patch_snapshot(node, &node_snap)
-            };
-
-            if let Some(mut replacement_body) = rendered {
-                let original_segment = &parent_snapshot.full_text[rel_start..rel_end];
-
-                let mut leading_end = 0;
-                for (byte_idx, ch) in original_segment.char_indices() {
-                    if ch.is_whitespace() {
-                        leading_end = byte_idx + ch.len_utf8();
-                        continue;
-                    }
-                    break;
-                }
-                let leading = &original_segment[..leading_end];
-
-                let mut tail_start = original_segment.len();
-                for (byte_idx, ch) in original_segment.char_indices().rev() {
-                    if !ch.is_whitespace() {
-                        tail_start = byte_idx + ch.len_utf8();
-                        break;
-                    }
-                }
-                let trailing = &original_segment[tail_start..];
-
-                let mut replacement_leading_trim = 0;
-                for (byte_idx, ch) in replacement_body.char_indices() {
-                    if ch.is_whitespace() {
-                        replacement_leading_trim = byte_idx + ch.len_utf8();
-                        continue;
-                    }
-                    break;
-                }
-                if replacement_leading_trim > 0 {
-                    replacement_body.drain(..replacement_leading_trim);
-                }
-
-                let trimmed_len = replacement_body
-                    .trim_end_matches(|c: char| c.is_whitespace())
-                    .len();
-                replacement_body.truncate(trimmed_len);
-
-                if !leading.is_empty() {
-                    replacement_body.insert_str(0, leading);
-                }
-                if !trailing.is_empty() {
-                    replacement_body.push_str(trailing);
-                }
-
-                replacements.push((rel_start, rel_end, replacement_body));
-                let current_max = max_end.unwrap_or(0);
-                *max_end = Some(current_max.max(rel_end));
-                return; // Do not recurse into children once this node is replaced
-            }
-
-        }
-
-        for child in &node.children {
-            Self::collect_descendant_inline_replacements_inner(
-                parent_snapshot,
-                child,
-                replacements,
-                max_end,
-            );
-        }
-    }
-
     fn children_match_snapshots(node: &OverseerNode) -> bool {
         node.children.iter().all(|child| {
             if let Some(child_snap) = Self::snapshot_for(child) {
@@ -3324,13 +3102,7 @@ impl FileOperations {
         let mut params: Vec<(&String, &OverseerValue)> = Vec::new();
         for (key, value) in &node.parameters {
             let key_str = key.as_str();
-            if key_str == "value"
-                || key_str == "_original_type"
-                || (key_str.starts_with('_') && !key_str.starts_with("_template_"))
-            {
-                continue;
-            }
-            if key_str.starts_with("_template_") {
+            if key_str == "value" || key_str.starts_with('_') {
                 continue;
             }
 
