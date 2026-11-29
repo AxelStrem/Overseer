@@ -70,3 +70,34 @@ describe('a link key', () => {
     expect(renderer.entryKeyed(doc[0].children[2], 'date', '')).toBeNull()
   })
 })
+
+// A div written `{}` reaches the page with no `children` at all - the server leaves an empty list
+// out. Its link was then read from the top of the document, `..` climbed from nowhere, and the key
+// came out empty: a preview with no key, written as `- date = ""` on the first edit.
+describe('a link key on a div with an empty block', () => {
+  const renderer = new OverseerRenderer()
+  const emptyBlock = (doc) => {
+    const link = doc[0].children[1].children[1]
+    delete link.children
+    return doc
+  }
+  const follow = (doc) => {
+    window.app = { currentDocument: doc }
+    return renderer.resolveLinkTarget({ String: LINK }, ['t', 'Selected', 'SelectedDay'])
+  }
+
+  beforeEach(() => { delete window.app })
+
+  it('finds the day its sibling names', () => {
+    const doc = emptyBlock(documentWith('2026-10-28', [day(1, '2026-10-27'), day(2, '2026-10-28')]))
+    const { targetPath } = follow(doc)
+    expect(targetPath).toEqual(['t', 'History', 'Day__2'])
+  })
+
+  it('previews a day no entry holds under the key its sibling names', () => {
+    const doc = emptyBlock(documentWith('2026-10-30', [day(1, '2026-10-27')]))
+    const { targetNode, phantomMeta } = follow(doc)
+    expect(targetNode).toBeNull()
+    expect(phantomMeta.keyValue).toBe('2026-10-30')
+  })
+})

@@ -3968,8 +3968,10 @@ export class OverseerRenderer {
             const parentPath = Array.isArray(currentPathArray) ? currentPathArray.slice(0, -1) : []
             // Resolve parentPath into a concrete node to get its children
             const parentNode = this.findNodeByPath(documentArray, parentPath)
-            if (parentNode && Array.isArray(parentNode.children)) {
-                startNodes = parentNode.children
+            // A node written `{}` comes from the server with no `children` at all; it is still
+            // where the path starts, or `..` would climb from the top of the document.
+            if (parentNode) {
+                startNodes = Array.isArray(parentNode.children) ? parentNode.children : []
                 basePath = parentPath.slice()
             }
         }
@@ -4026,7 +4028,8 @@ export class OverseerRenderer {
                 // Move up one level in base path and reset currentNodes accordingly
                 outPath = outPath.slice(0, -1)
                 const parentNode = this.findNodeByPath(documentArray, outPath)
-                currentNodes = Array.isArray(parentNode?.children) ? parentNode.children : documentArray
+                currentNodes = outPath.length === 0 || !parentNode ? documentArray
+                    : (Array.isArray(parentNode.children) ? parentNode.children : [])
                 currentNode = parentNode || null
                 continue
             }
