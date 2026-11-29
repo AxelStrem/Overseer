@@ -60,13 +60,14 @@ base64 = "0.22"
 argon2 = { version = "0.5", optional = true }
 sha2 = { version = "0.10", optional = true }
 getrandom = { version = "0.2", optional = true }
+# Locks that do not poison, so one panic cannot turn the source registry off - tokio compiles it anyway.
+parking_lot = "0.12"
 
 # Telling the kernel which files it need not keep in its cache - see `document_disk::let_go`.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-parking_lot = "0.12"
 # Writes the page's frozen project fixture compressed; see tests/it/a_project_of_120_items_for_the_page.rs.
 flate2 = "1"
 

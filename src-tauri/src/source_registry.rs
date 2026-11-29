@@ -1,10 +1,11 @@
 #[cfg(test)]
 use parking_lot::ReentrantMutex;
+use parking_lot::RwLock;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    LazyLock, RwLock,
+    LazyLock,
 };
 
 use crate::types::NodeSourceSnapshot;
@@ -92,9 +93,7 @@ impl Drop for DocumentScope {
                 stack.remove(pos);
             }
         });
-        if let Ok(mut active) = ACTIVE_SCOPES.write() {
-            active.remove(&self.id);
-        }
+        ACTIVE_SCOPES.write().remove(&self.id);
     }
 }
 
@@ -118,24 +117,23 @@ impl SourceRegistry {
     /// documents' snapshots out of the registry.
     pub fn begin_document(source: &str) -> DocumentScope {
         let hash = text_hash(source);
-        let existing = SCOPE_BY_TEXT
-            .read()
-            .ok()
-            .and_then(|m| m.get(&hash).copied())
-            .filter(|id| SCOPES.read().map(|s| s.contains_key(id)).unwrap_or(false));
+        let existing = SCOPE_BY_TEXT.read().get(&hash).copied();
+        let existing = existing.filter(|id| SCOPES.read().contains_key(id));
 
         let id = match existing {
             Some(id) => {
                 // Same text, so the snapshots about to be registered are the same ones. Reset
                 // the scope and reuse its number, which also reproduces the same node ids.
-                if let Ok(mut scopes) = SCOPES.write() {
+                {
+                    let mut scopes = SCOPES.write();
                     if let Some(data) = scopes.get_mut(&id) {
                         data.snapshots.clear();
                         data.trailing.clear();
                         data.node_counter = 0;
                     }
                 }
-                if let Ok(mut order) = SCOPE_ORDER.write() {
+                {
+                    let mut order = SCOPE_ORDER.write();
                     if let Some(pos) = order.iter().position(|x| *x == id) {
                         order.remove(pos);
                     }
@@ -145,37 +143,23 @@ impl SourceRegistry {
             }
             None => {
                 let id = SCOPE_COUNTER.fetch_add(1, Ordering::Relaxed);
-                if let Ok(mut scopes) = SCOPES.write() {
-                    scopes.insert(id, ScopeData::default());
-                }
-                if let Ok(mut order) = SCOPE_ORDER.write() {
-                    order.push_back(id);
-                }
-                if let Ok(mut map) = SCOPE_BY_TEXT.write() {
-                    map.insert(hash, id);
-                }
+                SCOPES.write().insert(id, ScopeData::default());
+                SCOPE_ORDER.write().push_back(id);
+                SCOPE_BY_TEXT.write().insert(hash, id);
                 id
             }
         };
 
-        if let Ok(mut active) = ACTIVE_SCOPES.write() {
-            active.insert(id);
-        }
+        ACTIVE_SCOPES.write().insert(id);
         CURRENT_SCOPE.with(|s| s.borrow_mut().push(id));
         Self::evict_old_scopes();
         DocumentScope { id }
     }
 
     fn evict_old_scopes() {
-        let Ok(mut order) = SCOPE_ORDER.write() else {
-            return;
-        };
-        let Ok(active) = ACTIVE_SCOPES.read() else {
-            return;
-        };
-        let Ok(mut scopes) = SCOPES.write() else {
-            return;
-        };
+        let mut order = SCOPE_ORDER.write();
+        let active = ACTIVE_SCOPES.read();
+        let mut scopes = SCOPES.write();
         while order.len() > MAX_RETAINED_SCOPES {
             // Find the oldest scope that no parse is currently using.
             let Some(pos) = order.iter().position(|id| !active.contains(id)) else {
@@ -183,9 +167,7 @@ impl SourceRegistry {
             };
             if let Some(id) = order.remove(pos) {
                 scopes.remove(&id);
-                if let Ok(mut by_text) = SCOPE_BY_TEXT.write() {
-                    by_text.retain(|_, scope| *scope != id);
-                }
+                SCOPE_BY_TEXT.write().retain(|_, scope| *scope != id);
             }
         }
     }
@@ -198,36 +180,25 @@ impl SourceRegistry {
     /// page can name none of its ids, and they can go with the tree.
     pub fn forget_text(source: &str) {
         let hash = text_hash(source);
-        let Some(id) = SCOPE_BY_TEXT.read().ok().and_then(|m| m.get(&hash).copied()) else {
+        let Some(id) = SCOPE_BY_TEXT.read().get(&hash).copied() else {
             return;
         };
         // Taken in the order `evict_old_scopes` takes them.
-        let Ok(mut order) = SCOPE_ORDER.write() else {
-            return;
-        };
-        let Ok(active) = ACTIVE_SCOPES.read() else {
-            return;
-        };
+        let mut order = SCOPE_ORDER.write();
+        let active = ACTIVE_SCOPES.read();
         if active.contains(&id) {
             return;
         }
-        let Ok(mut scopes) = SCOPES.write() else {
-            return;
-        };
+        let mut scopes = SCOPES.write();
         scopes.remove(&id);
         order.retain(|x| *x != id);
-        if let Ok(mut by_text) = SCOPE_BY_TEXT.write() {
-            by_text.retain(|_, scope| *scope != id);
-        }
+        SCOPE_BY_TEXT.write().retain(|_, scope| *scope != id);
     }
 
     /// Whether the snapshots of a parse of `source` are held.
     pub fn holds_text(source: &str) -> bool {
-        SCOPE_BY_TEXT
-            .read()
-            .ok()
-            .and_then(|m| m.get(&text_hash(source)).copied())
-            .is_some_and(|id| SCOPES.read().map(|s| s.contains_key(&id)).unwrap_or(false))
+        let id = SCOPE_BY_TEXT.read().get(&text_hash(source)).copied();
+        id.is_some_and(|id| SCOPES.read().contains_key(&id))
     }
 
     fn current_scope() -> Option<u64> {
@@ -245,9 +216,7 @@ impl SourceRegistry {
                 let guard = Self::begin_document("");
                 let id = guard.id;
                 std::mem::forget(guard);
-                if let Ok(mut active) = ACTIVE_SCOPES.write() {
-                    active.remove(&id);
-                }
+                ACTIVE_SCOPES.write().remove(&id);
                 CURRENT_SCOPE.with(|s| {
                     let mut stack = s.borrow_mut();
                     if let Some(pos) = stack.iter().rposition(|x| *x == id) {
@@ -258,7 +227,8 @@ impl SourceRegistry {
             }
         };
         let mut key = String::new();
-        if let Ok(mut scopes) = SCOPES.write() {
+        {
+            let mut scopes = SCOPES.write();
             if let Some(data) = scopes.get_mut(&scope) {
                 data.node_counter += 1;
                 let node = data.node_counter;
@@ -275,7 +245,7 @@ impl SourceRegistry {
     /// Retrieve a previously registered snapshot by id.
     pub fn get(id: &str) -> Option<std::sync::Arc<NodeSourceSnapshot>> {
         let (scope, node) = parse_id(id)?;
-        let scopes = SCOPES.read().ok()?;
+        let scopes = SCOPES.read();
         scopes.get(&scope)?.snapshots.get(&node).cloned()
     }
 
@@ -284,9 +254,7 @@ impl SourceRegistry {
     /// each snapshot and each text it is a view of once, so a tree still held and the registry
     /// name the same bytes; what the registry holds alone is the trees already let go of.
     pub fn held() -> (usize, usize) {
-        let Ok(scopes) = SCOPES.read() else {
-            return (0, 0);
-        };
+        let scopes = SCOPES.read();
         let mut texts = HashSet::new();
         let mut bytes = 0;
         for data in scopes.values() {
@@ -307,20 +275,12 @@ impl SourceRegistry {
 
     /// Forget every parse's snapshots that no parse is using now. For measuring what they hold.
     pub fn forget_all_unused() {
-        let Ok(mut order) = SCOPE_ORDER.write() else {
-            return;
-        };
-        let Ok(active) = ACTIVE_SCOPES.read() else {
-            return;
-        };
-        let Ok(mut scopes) = SCOPES.write() else {
-            return;
-        };
+        let mut order = SCOPE_ORDER.write();
+        let active = ACTIVE_SCOPES.read();
+        let mut scopes = SCOPES.write();
         scopes.retain(|id, _| active.contains(id));
         order.retain(|id| active.contains(id));
-        if let Ok(mut by_text) = SCOPE_BY_TEXT.write() {
-            by_text.retain(|_, scope| active.contains(scope));
-        }
+        SCOPE_BY_TEXT.write().retain(|_, scope| active.contains(scope));
     }
 
     /// Number of snapshots registered by the parse that produced `id`. This is what a test
@@ -330,29 +290,17 @@ impl SourceRegistry {
         let Some((scope, _)) = parse_id(id) else {
             return 0;
         };
-        SCOPES
-            .read()
-            .ok()
-            .and_then(|s| s.get(&scope).map(|d| d.snapshots.len()))
-            .unwrap_or(0)
+        SCOPES.read().get(&scope).map_or(0, |d| d.snapshots.len())
     }
 
     /// Drop every scope. Only for tests that want a clean slate; normal operation relies on
     /// scoping plus eviction rather than wholesale clearing, because clearing is exactly what
     /// used to destroy a host document's snapshots when a mounted file was parsed.
     pub fn reset() {
-        if let Ok(mut scopes) = SCOPES.write() {
-            scopes.clear();
-        }
-        if let Ok(mut order) = SCOPE_ORDER.write() {
-            order.clear();
-        }
-        if let Ok(mut active) = ACTIVE_SCOPES.write() {
-            active.clear();
-        }
-        if let Ok(mut by_text) = SCOPE_BY_TEXT.write() {
-            by_text.clear();
-        }
+        SCOPES.write().clear();
+        SCOPE_ORDER.write().clear();
+        ACTIVE_SCOPES.write().clear();
+        SCOPE_BY_TEXT.write().clear();
         CURRENT_SCOPE.with(|s| s.borrow_mut().clear());
     }
 
@@ -375,7 +323,8 @@ impl SourceRegistry {
     pub fn restore(trailing: String, snapshots: Vec<(u64, std::sync::Arc<NodeSourceSnapshot>)>) -> u64 {
         let id = SCOPE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let node_counter = snapshots.iter().map(|(node, _)| *node).max().unwrap_or(0);
-        if let Ok(mut scopes) = SCOPES.write() {
+        {
+            let mut scopes = SCOPES.write();
             scopes.insert(
                 id,
                 ScopeData {
@@ -385,9 +334,7 @@ impl SourceRegistry {
                 },
             );
         }
-        if let Ok(mut order) = SCOPE_ORDER.write() {
-            order.push_back(id);
-        }
+        SCOPE_ORDER.write().push_back(id);
         Self::evict_old_scopes();
         id
     }
@@ -396,8 +343,8 @@ impl SourceRegistry {
         if chunk.is_empty() {
             return;
         }
-        if let (Some(scope), Ok(mut scopes)) = (Self::current_scope(), SCOPES.write()) {
-            if let Some(data) = scopes.get_mut(&scope) {
+        if let Some(scope) = Self::current_scope() {
+            if let Some(data) = SCOPES.write().get_mut(&scope) {
                 data.trailing.push_str(chunk);
             }
         }
@@ -411,10 +358,6 @@ impl SourceRegistry {
         let Some((scope, _)) = parse_id(id) else {
             return String::new();
         };
-        SCOPES
-            .read()
-            .ok()
-            .and_then(|s| s.get(&scope).map(|d| d.trailing.clone()))
-            .unwrap_or_default()
+        SCOPES.read().get(&scope).map(|d| d.trailing.clone()).unwrap_or_default()
     }
 }

@@ -145,8 +145,8 @@ impl Drop for ParserContextGuard {
 
 /// A view of the text being parsed, from `start` to `end` - see `SharedText`.
 fn shared_from_offsets(ctx: ParserInputContext, start: usize, end: usize) -> crate::types::SharedText {
-    match PARSER_SOURCE_STACK.with(|stack| stack.borrow().last().cloned()) {
-        Some(source) if source.len() == ctx.len && end > start && end <= ctx.len => {
+    match current_source(ctx) {
+        Some(source) if end > start && end <= ctx.len => {
             crate::types::SharedText::view(source, start, end)
         }
         _ => crate::types::SharedText::from(slice_from_offsets(ctx, start, end)),
@@ -246,23 +246,24 @@ impl Unread {
     }
 }
 
+/// The text being parsed, if it is the one `ctx` was taken from.
+fn current_source(ctx: ParserInputContext) -> Option<std::sync::Arc<str>> {
+    PARSER_SOURCE_STACK
+        .with(|stack| stack.borrow().last().cloned())
+        .filter(|source| source.len() == ctx.len)
+}
+
 fn byte_at(ctx: ParserInputContext, at: usize) -> Option<u8> {
-    if at >= ctx.len {
-        return None;
-    }
-    unsafe { Some(*((ctx.base_ptr + at) as *const u8)) }
+    current_source(ctx)?.as_bytes().get(at).copied()
 }
 
 fn slice_from_offsets(ctx: ParserInputContext, start: usize, end: usize) -> String {
-    if end <= start || end > ctx.len {
+    if end <= start {
         return String::new();
     }
-    unsafe {
-        let ptr = (ctx.base_ptr + start) as *const u8;
-        let len = end - start;
-        let bytes = std::slice::from_raw_parts(ptr, len);
-        std::str::from_utf8(bytes).unwrap().to_string()
-    }
+    current_source(ctx)
+        .and_then(|source| source.get(start..end).map(str::to_string))
+        .unwrap_or_default()
 }
 
 fn assign_snapshot(
