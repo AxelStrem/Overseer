@@ -79,7 +79,14 @@ describe('a line plot can be drawn smooth', () => {
   it('draws straight lines when nothing says otherwise', () => {
     const [line] = render([plot('a')])
     expect(line.stepped).toBe(false)
+    expect(line.tension).toBe(0)
     expect(line.cubicInterpolationMode).toBeUndefined()
+  })
+
+  it('draws straight lines for a plot that says straight', () => {
+    const [line] = render([plot('a', 'straight')], 'smooth')
+    expect(line.tension).toBe(0)
+    expect(line.stepped).toBe(false)
   })
 
   it('curves every plot of a chart that says smooth, without overshooting its points', () => {

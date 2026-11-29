@@ -395,3 +395,29 @@ tab t (label="T") {
     assert!(written.contains("offset-x=-16"), "{}", written);
     assert!(written.contains("offset-y=8px"), "{}", written);
 }
+
+/// Only the events something fires stand apart from fields: a field called `input` or `hover` is
+/// a field like any other, and has its column.
+#[test]
+fn a_field_named_like_an_event_nothing_fires_has_its_column() {
+    let nodes = resolved(
+        r#"
+tab t (label="T") {
+    div (hidden=true) {
+        div Row (layout="horizontal") {
+            string input (label="input") = ""
+            string hover (label="hover") = ""
+            string submit (label="submit") = ""
+        }
+    }
+
+    list Rows (entry=<Row>, view="table", header=true) {
+        - {
+            - input = "one"
+        }
+    }
+}
+"#,
+    );
+    assert_eq!(names(&nodes, "Rows"), vec!["input", "hover", "submit"]);
+}

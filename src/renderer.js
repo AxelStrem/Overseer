@@ -2028,88 +2028,6 @@ export class OverseerRenderer {
             }
             scrubComputed(preview)
 
-            // Best-effort compute a preview fallback for common patterns like weight-from-prior-history.
-            // Only for phantom preview, using local document array and the provided listNode context.
-            try {
-                const normDay = (s) => {
-                    const str = String(s || '')
-                    const m = str.match(/^(\d{4})[./-](\d{2})[./-](\d{2})/)
-                    if (m) return `${m[1]}-${m[2]}-${m[3]}`
-                    const d = new Date(str); if (!isNaN(d.getTime())) {
-                        const pad = (n) => String(n).padStart(2, '0')
-                        return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`
-                    }
-                    return str
-                }
-                const readFieldNode = (parent, name) => (parent && Array.isArray(parent.children)) ? parent.children.find(c => c && c.name === name) : null
-                const readStringOrNumber = (valObj) => {
-                    if (valObj === null || valObj === undefined) return null
-                    if (typeof valObj === 'number') return valObj
-                    if (typeof valObj === 'string') return valObj
-                    if (typeof valObj === 'object') {
-                        if ('String' in valObj) return valObj.String
-                        if ('Float' in valObj) return valObj.Float
-                        if ('Integer' in valObj) return valObj.Integer
-                        if ('Timestamp' in valObj) return valObj.Timestamp
-                        if ('Date' in valObj) return valObj.Date
-                    }
-                    return null
-                }
-                const readEffectiveParam = (node, key) => {
-                    if (!node || !node.parameters) return null
-                    const shadow = node.parameters[`_computed_${key}`]
-                    if (shadow !== undefined) return shadow
-                    const raw = node.parameters[key]
-                    return raw
-                }
-                // Only attempt for a child named 'weight' (float) when value is missing/empty or explicitly Null
-                const weightChild = readFieldNode(preview, 'weight')
-                const weightVal = weightChild?.parameters?.value
-                const weightMissing = (weightVal === undefined) || weightVal === null ||
-                    (typeof weightVal === 'object' && weightVal !== null && ('Null' in weightVal)) ||
-                    (typeof weightVal === 'string' && weightVal.trim().toLowerCase() === 'null')
-                if (weightChild && weightMissing && listNode && Array.isArray(listNode.children)) {
-                    const targetDay = normDay(readStringOrNumber(coerced) || keyValue)
-                    const candidates = []
-                    for (const item of listNode.children) {
-                        const dNode = readFieldNode(item, keyField)
-                        const dVal = readStringOrNumber(readEffectiveParam(dNode, 'value'))
-                        const day = normDay(dVal)
-                        if (!day || !/\d{4}-\d{2}-\d{2}/.test(day)) continue
-                        if (day < targetDay) candidates.push({ day, item })
-                    }
-                    candidates.sort((a, b) => a.day < b.day ? 1 : (a.day > b.day ? -1 : 0))
-                    let prev = candidates.length ? candidates[0].item : null
-                    let prevWeight = null
-                    if (prev) {
-                        const wNode = readFieldNode(prev, 'weight')
-                        const wVal = readEffectiveParam(wNode, 'value')
-                        const n = readStringOrNumber(wVal)
-                        prevWeight = typeof n === 'string' ? parseFloat(n) : n
-                    }
-                    if (typeof prevWeight !== 'number' || isNaN(prevWeight)) prevWeight = 80.0
-                    // Surface as computed fallback so UI shows it when value is null
-                    if (!weightChild.parameters) weightChild.parameters = {}
-                    // Surface both computed fallback and computed value to ensure display shows the number in preview
-                    weightChild.parameters._computed_fallback = { Float: prevWeight }
-                    weightChild.parameters._computed_value = { Float: prevWeight }
-                }
-
-                // Compute simple totals for empty intake lists: total_calories = 0 when intake has no items
-                try {
-                    const intakeNode = readFieldNode(preview, 'intake')
-                    const intakeEmpty = !intakeNode || !Array.isArray(intakeNode.children) || intakeNode.children.length === 0
-                    if (intakeEmpty) {
-                        const totalNode = readFieldNode(preview, 'total_calories')
-                        if (totalNode) {
-                            if (!totalNode.parameters) totalNode.parameters = {}
-                            if (totalNode.parameters._computed_value === undefined) {
-                                totalNode.parameters._computed_value = { Integer: 0 }
-                            }
-                        }
-                    }
-                } catch(_) { /* non-fatal */ }
-            } catch(_) { /* non-fatal */ }
             return preview
         } catch(_) { return { name: templateName || 'Item', node_type: 'div', parameters: {}, children: [] } }
     }
@@ -2420,10 +2338,8 @@ export class OverseerRenderer {
     isEventHandlerName(name) {
         if (!name) return false
         const n = String(name).toLowerCase()
-        // Common UI events supported by Overseer actions
-        const eventNames = [
-            'click','hold','change','submit','dblclick','hover','keydown','keyup','input'
-        ]
+        // The events the page fires, and no others: a name it never fires is an ordinary node.
+        const eventNames = ['click', 'hold', 'change', 'dblclick']
         return eventNames.includes(n)
     }
 
@@ -5281,7 +5197,8 @@ export class OverseerRenderer {
         const by = String(this.getParameterValue(node, 'by') ?? '').trim()
         if (!by || this.entriesAreTabs(node)) return
         const field = this.boardFieldOf(node, by)
-        if (!field || this.tagVocabulary(field).size === 0) return
+        // An empty vocabulary still makes a board: every entry stands among the values not listed.
+        if (!field) return
         element.dataset.board = by
         // `layout` says which way the lanes run, as said in the file: stacked as rows when it
         // says `vertical`, side by side as columns otherwise - unsaid included, which is what a
@@ -11199,7 +11116,7 @@ export class OverseerRenderer {
             switch ((curve || 'straight').toString().toLowerCase()) {
                 case 'smooth': return { tension: 0.4, cubicInterpolationMode: 'monotone', stepped: false }
                 case 'step': return { tension: 0, stepped: true }
-                default: return { tension: 0.1, stepped: false }
+                default: return { tension: 0, stepped: false }
             }
         }
 
@@ -11540,6 +11457,16 @@ export class OverseerRenderer {
         const stated = (name) => {
             const worked = node.parameters[`_computed_${name}`]
             return worked !== undefined ? worked : node.parameters[name]
+        }
+
+        // `spacing`, the gap between a container's children: a number is pixels, a size is as
+        // written. A word the specification does not define sets nothing, rather than a gap
+        // the browser would throw away anyway.
+        if (node.parameters.spacing !== undefined) {
+            const v = cssSize(stated('spacing'))
+            if (v !== undefined && /^\d*\.?\d+(px|em|rem|%|vh|vw|ch)?$/.test(v)) {
+                element.style.gap = /^\d*\.?\d+$/.test(v) ? `${v}px` : v
+            }
         }
 
         // Apply explicit margin/padding if provided

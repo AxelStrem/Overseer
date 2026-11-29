@@ -1,4 +1,4 @@
-div ActionFeatureTest (layout = vertical, spacing=md) {
+div ActionFeatureTest (layout = vertical, spacing=8) {
     // Counter demo
     int counter = 0
     button increment (label="Increment") { on click { inc(path="../counter", by=1) } }
@@ -11,7 +11,7 @@ div ActionFeatureTest (layout = vertical, spacing=md) {
     }
 
     // Template-based list with key identity
-    list Tasks (entry=<Task>, key="id", spacing=sm) {
+    list Tasks (entry=<Task>, key="id", spacing=4) {
         - Task { id = "x1" title = "First" }
         - Task { id = "b"  title = "Second" }
         - Task { id = "c"  title = "Third" }
@@ -44,7 +44,7 @@ div ActionFeatureTest (layout = vertical, spacing=md) {
     }
 
     // Simple value list
-    list Names (entry=string, spacing=sm) {
+    list Names (entry=string, spacing=4) {
         - "Eve"
     }
     button append_name (label="Append 'Alice'") {

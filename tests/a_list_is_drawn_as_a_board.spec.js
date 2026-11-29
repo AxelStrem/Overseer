@@ -42,8 +42,8 @@ const card = (name, held, extra, children) => base(name, 'div', {}, [
   base('title', 'string', { value: { String: name } }), stageField(held, extra, children),
 ])
 
-const theDocument = ({ entries, mutable = true, board = {} } = {}) => [base('s', 'tab', { mutable: { Boolean: mutable } }, [
-  base('Stages', 'list', { key: { String: 'tag' }, hidden: { Boolean: true } }, [
+const theDocument = ({ entries, mutable = true, board = {}, stages } = {}) => [base('s', 'tab', { mutable: { Boolean: mutable } }, [
+  base('Stages', 'list', { key: { String: 'tag' }, hidden: { Boolean: true } }, stages ?? [
     stage('filed', '#6b7280'), stage('ready', '#1d4ed8'), stage('testing', '#a16207'),
   ]),
   base('Card', 'div', { hidden: { Boolean: true } }, [
@@ -147,6 +147,12 @@ describe('a list drawn as a board', () => {
   it('draws its columns from the template when it has no entries', () => {
     render({ entries: [] })
     expect(columns().map((c) => c.dataset.value)).toEqual(['filed', 'ready', 'testing'])
+  })
+
+  it('draws a board over a vocabulary with nothing in it, every entry among the values not listed', () => {
+    render({ stages: [] })
+    expect(columns().map((c) => c.dataset.value)).toEqual([''])
+    expect(titlesIn('')).toEqual(['one', 'two', 'three', 'four'])
   })
 
   it('is an ordinary list when the field it names is not an enum', () => {

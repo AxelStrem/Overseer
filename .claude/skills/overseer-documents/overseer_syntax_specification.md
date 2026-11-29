@@ -608,7 +608,9 @@ dragged, even if it is `movable`. Outside a table view `sortable` does nothing.
 `view="board"` draws one list in columns, by the value its entries hold in an `enum` field named
 by `by`: one column for each value of the field's vocabulary, in the order the vocabulary lists
 them, headed by the value's chip and how many entries it shows. A value the vocabulary does not
-hold gets a column of its own at the end, so nothing in the file goes unseen.
+hold gets a column of its own at the end, so nothing in the file goes unseen - with an empty
+vocabulary, that column is the whole board. A `by` that names a field which is not an `enum` has
+no values to make columns of, and the list is drawn as an ordinary list.
 
 ```overseer
 list Tasks (entry=<Task>, view="board", by="stage") { }

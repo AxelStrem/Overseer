@@ -51,9 +51,9 @@ body {
     background-position: var(--ov-backdrop-position, 0% 0%);
     background-repeat: var(--ov-backdrop-repeat, repeat);
     color: var(--ov-text);
-    /* The theme's `size`, `leading` and `numerals`. A key no theme says leaves the variable
-       unset, and the property is then inherited as though nothing were written. */
-    font-size: var(--ov-size);
+    /* The theme's `size`, `leading` and `numerals`. A size or leading no theme says is the
+       specification's; numerals no theme says are inherited as though nothing were written. */
+    font-size: var(--ov-size, 14px);
     line-height: var(--ov-leading, 1.6);
     font-variant-numeric: var(--ov-numerals--css);
 }
@@ -277,7 +277,7 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     background-position: var(--ov-backdrop-position, 0% 0%);
     background-repeat: var(--ov-backdrop-repeat, repeat);
     color: var(--ov-text);
-    font-size: var(--ov-size);
+    font-size: var(--ov-size, 14px);
     line-height: var(--ov-leading, 1.6);
     font-variant-numeric: var(--ov-numerals--css);
 }
@@ -1901,7 +1901,6 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
 
 .string-field .field-value {
     font-family: var(--ov-mono);
-    font-size: 14px;
 }
 
 .number-field .field-value {
@@ -2908,7 +2907,7 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
 /* A container that changes the theme for what is inside it - see `applyContexts` in renderer.js. */
 .ov-themed {
     color: var(--ov-text);
-    font-size: var(--ov-size);
+    font-size: var(--ov-size, 14px);
     line-height: var(--ov-leading);
     font-variant-numeric: var(--ov-numerals--css);
 }

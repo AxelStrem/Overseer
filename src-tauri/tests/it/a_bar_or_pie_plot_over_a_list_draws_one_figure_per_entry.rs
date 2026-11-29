@@ -116,3 +116,21 @@ fn an_edit_to_an_entry_changes_its_figure() {
     assert_eq!(figures[1]["amount"], serde_json::json!(12.0));
     assert_eq!(figures[0]["amount"], serde_json::json!(4.0));
 }
+
+/// A chart's kind can be worked out, as any parameter can: a formula that gives `pie` draws a pie.
+#[test]
+fn a_chart_whose_kind_is_worked_out_gives_each_entry_its_figures() {
+    let _shared = shared();
+    let source = DOC.replace(r#"chart share (kind="pie")"#, r#"chart share (kind=$("pi" + "e"))"#);
+    assert_ne!(source, DOC);
+    let (_rest, mut nodes) = parser::parse_document(&source).expect("parse");
+    resolver::resolve_document(&mut nodes);
+
+    assert_eq!(
+        bars(&nodes, "share"),
+        serde_json::json!([
+            {"label": "tea", "color": "#00ff00", "amount": 4.0},
+            {"label": "rice", "color": "#00ff00", "amount": 7.0},
+        ])
+    );
+}

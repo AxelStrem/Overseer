@@ -175,7 +175,7 @@ describe('a theme that says sizes, spacing and type', () => {
   it('has the stylesheet read every key, with today\'s value where none is said', () => {
     const styles = readFileSync('src/styles.css', 'utf8')
     const read = [
-      ['--ov-size'], ['--ov-leading', '1.6'], ['--ov-numerals--css'],
+      ['--ov-size', '14px'], ['--ov-leading', '1.6'], ['--ov-numerals--css'],
       ['--ov-field-value-frame--pad', '6px 8px'], ['--ov-field-spacing', '8px'], ['--ov-field-number-align', 'right'],
       ['--ov-table-frame--border', '1px solid var(--ov-line)'], ['--ov-table-heading-size', '11px'],
       ['--ov-chart-frame--border', '1px solid var(--ov-line)'], ['--ov-chart-frame--pad', '16px'],
@@ -193,6 +193,9 @@ describe('a theme that says sizes, spacing and type', () => {
       const at = styles.indexOf(`var(${name}${today ? `, ${today}` : ''}`)
       expect(at, `nothing reads ${name}${today ? ` falling back to ${today}` : ''}`).toBeGreaterThan(-1)
     }
+    // A string's value is text, and follows the theme's size as text does.
+    const stringValue = /\.string-field \.field-value \{([^}]*)\}/.exec(styles)
+    expect(stringValue && stringValue[1]).not.toMatch(/font-size:\s*\d/)
     for (const way of ['outline', 'plain']) {
       expect(styles, `nothing draws ${way}`).toMatch(new RegExp(`\\.overseer-button\\.ov-style-${way}`))
     }

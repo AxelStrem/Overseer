@@ -2059,10 +2059,6 @@ unsafe fn recursively_compute_chart_series(
         // Worked out with nothing written, and written afterwards: the plot, the parameter, and
         // its JSON.
         let mut series_of: Vec<(usize, &'static str, String)> = Vec::new();
-        let per_entry_chart = matches!(
-            (*node_ptr).parameters.get("kind"),
-            Some(OverseerValue::String(k)) if matches!(k.to_lowercase().as_str(), "bar" | "pie" | "doughnut")
-        );
         let mut global_min_x: Option<f64> = None;
         let mut global_max_x: Option<f64> = None;
         let mut global_min_y: Option<f64> = None;
@@ -2077,6 +2073,24 @@ unsafe fn recursively_compute_chart_series(
                 "{}#_computed_series",
                 current_path.join("/")
             ));
+            // The kind as written, as the formula pass worked it out, or worked out here when this
+            // runs before it - a kind is a parameter like any, and may be a formula. Read while
+            // the series is being worked out, so what the kind reads is recorded against it.
+            let per_entry_chart = {
+                let params = &node.parameters;
+                let kind = match params.get("_computed_kind").or_else(|| params.get("kind")) {
+                    Some(OverseerValue::String(k)) => Some(k.clone()),
+                    Some(OverseerValue::Formula(f)) => {
+                        let ctx = EvaluationContext::new(current_path.clone(), document_root);
+                        match FormulaEvaluator::evaluate_formula(f, &ctx) {
+                            Ok(OverseerValue::String(k)) => Some(k),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                kind.is_some_and(|k| matches!(k.to_lowercase().as_str(), "bar" | "pie" | "doughnut"))
+            };
 
             // Iterate plot children
             for (plot_at, plot) in node.children.iter().enumerate().filter(|(_, c)| c.node_type == "plot") {
@@ -2572,8 +2586,7 @@ fn is_event_or_action_name(name: &str) -> bool {
     let n = name.to_lowercase();
     matches!(
         n.as_str(),
-        "click" | "change" | "submit" | "dblclick" | "hover" | "keydown" | "keyup"
-            | "input"
+        "click" | "hold" | "change" | "dblclick"
             | "set" | "inc" | "dec" | "toggle" | "clear" | "clear_list" | "ensure_in_list"
             | "ensure" | "remove" | "append" | "move" | "sort" | "set_now" | "set_now_ts"
             | "activate" | "deactivate"
