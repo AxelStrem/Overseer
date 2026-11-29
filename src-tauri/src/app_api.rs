@@ -1377,7 +1377,7 @@ fn change_or_look(
     {
         let reads = crate::actions::mounts_held(&nodes);
         crate::watch::reads(std::path::Path::new(path), &reads);
-        return Ok(ResolvedUpdate {
+        let answer = ResolvedUpdate {
             read_from: reads_version(&reads),
             start_editing: field_to_edit(report.as_ref(), &nodes),
             folds: folds_to_do(report.as_ref(), &nodes),
@@ -1392,7 +1392,17 @@ fn change_or_look(
             wrote: false,
             file_text: None,
             emptied: Vec::new(),
-        });
+        };
+        // What goes back into the cache is what was worked on, not the baseline: the baseline was
+        // copied before the clock was caught up, and held again without a minute it made the next
+        // press - a second fold a moment later - pay the whole catch-up again. Nothing that ran
+        // changed the tree, so it is the document as it stands this minute, under the file's text
+        // (no viewer's values come this way).
+        if from_the_cache && baseline.put_back {
+            baseline.copy = None;
+            hold_again(&answer.text, nodes, Some(this_minute()));
+        }
+        return Ok(answer);
     }
     // What landed inside a mount is another file's, and is written there - or refused, before
     // anything is written anywhere.

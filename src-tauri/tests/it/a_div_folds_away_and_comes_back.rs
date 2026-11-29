@@ -131,6 +131,42 @@ fn a_press_that_only_folds_works_nothing_out() {
     });
 }
 
+/// The document the cache holds for the file's text, put back as it was found, with the minute it
+/// was worked out in and what `checked` reads in it.
+fn held_now() -> (overseer::document_cache::WorkedOutIn, Option<OverseerValue>) {
+    let (nodes, worked_out_in) = overseer::document_cache::take_nodes(DOCUMENT).expect("nothing held");
+    let checked = overseer::addressing::find(&nodes, "t/checked")
+        .and_then(|node| node.parameters.get("_computed_value").cloned());
+    overseer::document_cache::own_nodes(DOCUMENT, nodes, worked_out_in);
+    (worked_out_in, checked)
+}
+
+#[test]
+fn a_press_that_only_folds_leaves_the_document_held_current() {
+    // The press brings the held document up to its minute before it finds that nothing ran; what
+    // it leaves held has to be that, or the next press pays the whole catch-up again.
+    serialised(|| {
+        let (path, nodes) = opened("current");
+        at("2026-09-26T09:05:00Z");
+        let minute = chrono::DateTime::parse_from_rfc3339("2026-09-26T09:05:00Z").unwrap().timestamp().div_euclid(60);
+        for press_number in 1..=2 {
+            press(&path, &nodes, "t/Open/[a]/hide").expect("the press was refused");
+            let (worked_out_in, checked) = held_now();
+            assert_eq!(worked_out_in, Some(minute), "press {}: held without its minute", press_number);
+            match checked {
+                Some(OverseerValue::Timestamp(s)) => assert!(
+                    s.contains("09:05"),
+                    "press {}: held as it was before the catch-up: {}",
+                    press_number,
+                    s
+                ),
+                other => panic!("press {}: checked reads {:?}", press_number, other),
+            }
+        }
+        FormulaEvaluator::set_time_override(None);
+    });
+}
+
 #[test]
 fn the_folds_come_in_the_order_they_were_asked() {
     serialised(|| {
