@@ -1927,6 +1927,7 @@ async fn serve() {
         eprintln!("server stopped: {}", e);
         std::process::exit(1);
     }
+    tokio::task::spawn_blocking(finish_writing).await.ok();
 }
 
 /// How long the requests under way have to finish once the server is asked to stop. A watch never
@@ -1964,4 +1965,13 @@ fn stopping() {
         println!("stopped with requests still under way");
         std::process::exit(0);
     });
+}
+
+/// Wait, within the same grace, for the documents the cache is writing to disk. A document read
+/// back from disk is deleted as it is read, and written again when the cache lets it go: stopped
+/// in the middle, the next start finds nothing and works it out cold.
+fn finish_writing() {
+    if !overseer::document_disk::settled_within(STOPPING_GRACE) {
+        println!("stopped with documents still being written to the disk cache");
+    }
 }

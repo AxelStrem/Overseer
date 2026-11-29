@@ -146,6 +146,11 @@ struct Stored {
     held: Vec<Option<usize>>,
     nodes: Vec<OverseerNode>,
     reads: HashMap<String, HashSet<String>>,
+    /// The templates the lists with parts left unread make their entries from, by the key they
+    /// name them by - see `partsums::keep_template`. Held only in memory otherwise, so a server
+    /// that read this back after a restart would know none of them.
+    #[serde(default)]
+    templates: Vec<(String, OverseerNode)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -230,14 +235,27 @@ fn stored(text: String, base: Option<PathBuf>, seen: String, build: &str, held: 
     // What the registry holds under each id the tree carries: the writer looks there for a node
     // that has lost its own, and for the comments after a document's last node.
     let mut scopes: HashMap<u64, StoredScope> = HashMap::new();
+    let mut templates: Vec<(String, OverseerNode)> = Vec::new();
     fn walk(
         nodes: &[OverseerNode],
         snapshots: &mut Snapshots,
         on_nodes: &mut Vec<Option<usize>>,
         scopes: &mut HashMap<u64, StoredScope>,
+        templates: &mut Vec<(String, OverseerNode)>,
     ) {
         for node in nodes {
             on_nodes.push(node.source_snapshot.as_ref().map(|s| snapshots.add(s)));
+            // A key whose template is not held any more is left out: that list reads its parts
+            // whole when next worked out, as it would have without this.
+            if let Some(crate::types::OverseerValue::String(key)) =
+                node.parameters.get(crate::partsums::TEMPLATE)
+            {
+                if !templates.iter().any(|(kept, _)| kept == key) {
+                    if let Some(template) = crate::partsums::template_kept(key) {
+                        templates.push((key.clone(), template.as_ref().clone()));
+                    }
+                }
+            }
             if let Some(id) = node.source_id() {
                 if let Some((scope, number)) = node.source_id_parts() {
                     let entry = scopes.entry(scope).or_insert_with(|| StoredScope {
@@ -252,10 +270,10 @@ fn stored(text: String, base: Option<PathBuf>, seen: String, build: &str, held: 
                     }
                 }
             }
-            walk(&node.children, snapshots, on_nodes, scopes);
+            walk(&node.children, snapshots, on_nodes, scopes, templates);
         }
     }
-    walk(&held.nodes, &mut snapshots, &mut on_nodes, &mut scopes);
+    walk(&held.nodes, &mut snapshots, &mut on_nodes, &mut scopes, &mut templates);
     for scope in scopes.values_mut() {
         scope.snapshots.sort_unstable();
         scope.snapshots.dedup();
@@ -276,6 +294,7 @@ fn stored(text: String, base: Option<PathBuf>, seen: String, build: &str, held: 
         held: on_nodes,
         nodes: held.nodes,
         reads: held.graph.into_reads(),
+        templates,
     }
 }
 
@@ -336,6 +355,9 @@ fn unpacked(stored: Stored) -> Option<Held> {
     walk(&mut nodes, &mut on_nodes, &snapshots, &renumbered)?;
     if on_nodes.next().is_some() {
         return None;
+    }
+    for (key, template) in stored.templates {
+        crate::partsums::keep_template_as(&key, template);
     }
     Some(Held {
         nodes,
@@ -461,15 +483,42 @@ pub(crate) fn trim(folder: &Path, budget: usize) {
     static TRIMMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _trimming = TRIMMING.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(listing) = std::fs::read_dir(folder) else { return };
-    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = listing
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| {
-            let about = e.metadata().ok()?;
-            Some((about.modified().ok()?, about.len(), e.path()))
-        })
-        .collect();
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    let now = std::time::SystemTime::now();
+    for entry in listing.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let Ok(about) = entry.metadata() else { continue };
+        let Ok(modified) = about.modified() else { continue };
+        match path.extension().and_then(|x| x.to_str()) {
+            Some("json") => files.push((modified, about.len(), path)),
+            Some("part") if abandoned(modified, now) => {
+                let _ = std::fs::remove_file(&path);
+            }
+            _ => {}
+        }
+    }
     let_go_of_oldest(files, budget, |path| std::fs::remove_file(path));
+}
+
+/// Whether a file being written was left half done: a server stopped while writing it never moves
+/// it into place, and nothing else would ever remove it. A write takes seconds; one this old is
+/// nobody's.
+fn abandoned(modified: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    now.duration_since(modified).is_ok_and(|age| age > std::time::Duration::from_secs(60 * 60))
+}
+
+/// Wait for the files being written, for no longer than `limit`. Whether they were all written.
+pub fn settled_within(limit: std::time::Duration) -> bool {
+    let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let until = std::time::Instant::now() + limit;
+    while *writing > 0 {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        writing = WRITTEN.wait_timeout(writing, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    true
 }
 
 /// Remove the files written longest ago until the rest are within the budget.
@@ -548,6 +597,30 @@ mod trims {
             Ok(())
         });
         assert!(removed.is_empty(), "removed {:?} as well", removed);
+    }
+
+    #[test]
+    fn a_part_file_is_abandoned_only_once_it_is_an_hour_old() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10 * 60 * 60);
+        assert!(!abandoned(now - Duration::from_secs(60), now));
+        assert!(abandoned(now - Duration::from_secs(2 * 60 * 60), now));
+        assert!(!abandoned(now + Duration::from_secs(60), now), "a clock set back is no age");
+    }
+
+    #[test]
+    fn a_trim_removes_a_part_file_left_long_ago_and_keeps_a_fresh_one() {
+        let folder = std::env::temp_dir().join(format!("overseer_parts_left_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let old = folder.join("a.1-0.part");
+        let fresh = folder.join("b.1-1.part");
+        std::fs::write(&old, b"half").unwrap();
+        std::fs::write(&fresh, b"half").unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        trim(&folder, usize::MAX);
+        assert!(!old.exists(), "the abandoned part file is still there");
+        assert!(fresh.exists(), "a part file still being written was removed");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

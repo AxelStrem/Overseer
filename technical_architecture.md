@@ -162,8 +162,11 @@ knowing about because each has a cost:
   What it lets go of for want of room is written to a folder (`OVERSEER_DISK_CACHE`, by default
   one under the system's temporary folder; empty turns it off) and read back for about a third
   of what working it out again costs. A file holds the text, the folder and the build it was worked out by,
-  and is used only when all three match and the files its mounts read have not changed.
-  `OVERSEER_DISK_CACHE_MB` bounds the folder, 512 by default.
+  and is used only when all three match and the files its mounts read have not changed. It
+  carries the templates its lists with unread parts make their entries from, which the server
+  otherwise holds only in memory: without them a server just started would read every part whole.
+  `OVERSEER_DISK_CACHE_MB` bounds the folder, 512 by default. A server asked to stop finishes the
+  files it is writing, within the grace it gives the requests under way.
   What nobody has asked for within `OVERSEER_IDLE_MINUTES` (30 by default, `0` never) goes the
   same way, swept once a minute by the server, with the parts, mounted files and bases nothing
   read meanwhile and the trees kept for pages to catch up from. A page showing a text whose tree

@@ -57,6 +57,34 @@ pub fn keep_template(list: &mut OverseerNode, template: &OverseerNode) {
     list.parameters.insert(TEMPLATE.to_string(), OverseerValue::String(key));
 }
 
+/// The template kept under this key, for a document written to disk with the lists that name it -
+/// see `document_disk`.
+pub fn template_kept(key: &str) -> Option<Arc<OverseerNode>> {
+    TEMPLATES.lock().ok()?.get(key).cloned()
+}
+
+/// Keep a template under the key a document read back from disk names it by.
+///
+/// The templates live in this process only. A tree read back after a restart names them on its
+/// lists, and without them every formula over such a list read each of its parts whole: the open
+/// that should have taken a second or two worked out the whole history in 28 s, and wrote back a
+/// file four times the size of the one it read.
+pub fn keep_template_as(key: &str, template: OverseerNode) {
+    if let Ok(mut kept) = TEMPLATES.lock() {
+        if kept.len() > 256 {
+            kept.clear();
+        }
+        kept.entry(key.to_string()).or_insert_with(|| Arc::new(template));
+    }
+}
+
+/// Let go of every template kept, as a server that has just started holds none. For tests.
+pub fn forget_templates() {
+    if let Ok(mut kept) = TEMPLATES.lock() {
+        kept.clear();
+    }
+}
+
 fn without_parse_ids(node: &mut OverseerNode) {
     node.set_source_id(None);
     node.source_snapshot = None;
