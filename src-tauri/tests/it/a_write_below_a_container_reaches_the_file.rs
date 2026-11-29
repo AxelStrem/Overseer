@@ -46,7 +46,7 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
         }
     }
 
-    list History (entry=<Day>, key="date", keyPrecision="day") {
+    list History (entry=<Day>, key="date", key-precision="day") {
         - {
             - date = "2026-09-18T00:00:00Z"
         }

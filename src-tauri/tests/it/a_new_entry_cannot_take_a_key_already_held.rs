@@ -131,13 +131,13 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
 
     button move_taken (label="m") {
         on click {
-            move (from="/t/Elsewhere", to="/t/Rows", keyField="id", keyValue="taken")
+            move (from="/t/Elsewhere", to="/t/Rows", key-field="id", key-value="taken")
         }
     }
 
     button move_free (label="m") {
         on click {
-            move (from="/t/Elsewhere", to="/t/Rows", keyField="id", keyValue="free")
+            move (from="/t/Elsewhere", to="/t/Rows", key-field="id", key-value="free")
         }
     }
 }

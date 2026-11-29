@@ -28,7 +28,7 @@ const DOCUMENT: &str = r#"tab t (mutable=true) {
             }
             button drop (label="Drop") {
                 on click {
-                    remove (from="/t/All", keyField="name", keyValue=$(../name))
+                    remove (from="/t/All", key-field="name", key-value=$(../name))
                 }
             }
         }
@@ -38,7 +38,7 @@ const DOCUMENT: &str = r#"tab t (mutable=true) {
             - mark (label="Mark it")
             +button watched (label="Watched") {
                 on click {
-                    move (from="/t/All", keyField="kind", keyValue=$(../kind), to="/t/Done")
+                    move (from="/t/All", key-field="kind", key-value=$(../kind), to="/t/Done")
                 }
             }
         }

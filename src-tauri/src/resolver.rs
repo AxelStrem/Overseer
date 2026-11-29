@@ -132,7 +132,7 @@ pub fn given_entries(list: &OverseerNode) -> usize {
 /// entry. Skipping evaluation alone would have saved the time and almost none of the memory.
 ///
 /// Which entries are in view is decided the way the reader sees them: the first `window` in display
-/// order, which is `sort_by` if the list has one and the order they are written in if it does not.
+/// order, which is `sort-by` if the list has one and the order they are written in if it does not.
 /// So a log meant to be read newest-first needs the sort it already wants - see `History` in the
 /// food tracker - and one without a sort shows the first few as authored.
 fn apply_list_windows(nodes: &mut Vec<OverseerNode>) {
@@ -714,7 +714,7 @@ fn narrow(
     // Display order, worked out from what the entries were written with. A sort key that needs a
     // value nothing has worked out yet cannot be answered here, and such an entry keeps its place
     // in the file rather than being guessed at.
-    let sort_source = match node.parameters.get("sort_by") {
+    let sort_source = match crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
         Some(OverseerValue::Formula(s)) | Some(OverseerValue::String(s)) => s.clone(),
         _ => String::new(),
     };
@@ -1288,7 +1288,7 @@ pub fn leaves_anything_unworked(nodes: &[OverseerNode]) -> bool {
 /// A `link="/doc/History[key=$(../selected_date)]"` is followed by the page, in the document it is
 /// sent, so the entry it names has to be in it worked out even when the list's window leaves it
 /// out. The key is found the way the page finds it - each `$(...)` worked out from the link's own
-/// node, then compared as the list's `keyPrecision` reads it - and only that entry is reached.
+/// node, then compared as the list's `key-precision` reads it - and only that entry is reached.
 fn reach_links(nodes: &[OverseerNode]) {
     if !leaves_anything_unworked(nodes) {
         return;
@@ -1431,7 +1431,7 @@ fn linked_entry<'a>(
             field
         };
         let wanted = wanted.trim().trim_matches(|c| c == '"' || c == '\'');
-        let precision = match found.parameters.get("keyPrecision").or_else(|| found.parameters.get("key_precision")) {
+        let precision = match crate::spellings::param(&found.parameters, "key-precision", &["keyPrecision", "key_precision"]) {
             Some(OverseerValue::String(p)) => p.as_str(),
             _ => "",
         };
@@ -1851,7 +1851,7 @@ pub fn resolve_specific_fields(
 
 /// Work out again the sort keys of the sorted lists that hold any of these paths.
 ///
-/// A list's order is a `_ui_sort_key` on each entry, worked out from `sort_by`, and the page
+/// A list's order is a `_ui_sort_key` on each entry, worked out from `sort-by`, and the page
 /// sorts by it - falling back to the order the file keeps for an entry that has none. Only the
 /// full resolve worked them out. So a selective one left them as they were, which was wrong for
 /// an edit to what a list sorts by, and a selective one starting from freshly parsed text had
@@ -1915,7 +1915,7 @@ fn refresh_sort_keys_holding(
             }
             path.push(level.segment(&node.name));
             named.push(node.name.clone());
-            let sort_by = match node.parameters.get("sort_by") {
+            let sort_by = match crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
                 Some(OverseerValue::Formula(s)) | Some(OverseerValue::String(s)) => s.as_str(),
                 _ => "",
             };
@@ -2691,8 +2691,8 @@ fn table_columns(template: &OverseerNode) -> String {
         } else {
             child.name.clone()
         };
-        // A node lifted with `on_top` lies over the row rather than in a column of it.
-        if matches!(child.parameters.get("on_top"), Some(OverseerValue::Boolean(true))) {
+        // A node lifted with `on-top` lies over the row rather than in a column of it.
+        if matches!(crate::spellings::param(&child.parameters, "on-top", &["on_top"]), Some(OverseerValue::Boolean(true))) {
             continue;
         }
         // Where a field says its value sits, its heading sits too, so the two line up.
@@ -6688,7 +6688,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
         // kept so it can tell an entry's own value from one it inherited, and nothing reads them
         // worked out. Worked out anyway they were a value and a formula per field of every entry -
         // 3,700 of each on the food tracker - stored as `_computed__template_*` for no one.
-        // Nor a lambda - a list's `parts` or `sort_by` - which is applied to each entry where it
+        // Nor a lambda - a list's `parts` or `sort-by` - which is applied to each entry where it
         // is used, and worked out alone is only an error stored on the list.
         let formula_pairs: Vec<(String, String)> = (*node_ptr)
             .parameters
@@ -6890,7 +6890,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
 
 // Note: child formula evaluation is handled via recursively_evaluate_node_formulas above
 
-/// Compute UI sort keys for list items when a list declares sort_by (lambda or expression)
+/// Compute UI sort keys for list items when a list declares sort-by (lambda or expression)
 ///
 /// Every key is worked out against the document as it stands and only then written, so no key
 /// sees another this phase wrote. That used to be done by evaluating against a clone of the whole
@@ -6939,9 +6939,9 @@ fn collect_sort_keys(
         return;
     }
 
-    // For list nodes, if sort_by parameter is present (as Formula or String), compute per-item keys
+    // For list nodes, if sort-by parameter is present (as Formula or String), compute per-item keys
     if node.node_type == "list" {
-        if let Some(sort_expr_val) = node.parameters.get("sort_by") {
+        if let Some(sort_expr_val) = crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
             let sort_src = match sort_expr_val {
                 OverseerValue::Formula(s) => s.as_str(),
                 OverseerValue::String(s) => s.as_str(),

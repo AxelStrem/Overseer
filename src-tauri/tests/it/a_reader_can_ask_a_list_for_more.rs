@@ -22,7 +22,7 @@ fn log() -> String {
          \x20           int doubled (label=\"\") = $(size * 2)\n\
          \x20       }\n\
          \x20   }\n\
-         \x20   list Days (entry=<Day>, window=3, sort_by=$(|x| 0 - x/day)) {\n",
+         \x20   list Days (entry=<Day>, window=3, sort-by=$(|x| 0 - x/day)) {\n",
     );
     for i in 1..=10 {
         text.push_str(&format!(

@@ -33,7 +33,7 @@ const DOCUMENT: &str = r#"tab diary (label="Diary", mutable=true) {
         }
     }
 
-    list Days (entry=<Day>, key="day", keyPrecision="day") {
+    list Days (entry=<Day>, key="day", key-precision="day") {
         - {
             - day = "2026-08-17T00:00:00Z"
         }

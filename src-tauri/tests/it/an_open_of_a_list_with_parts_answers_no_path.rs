@@ -3,7 +3,7 @@
 //! parts: the folder they are in, and every part's file with its stamp. Those are paths on the
 //! server's disk, which no one opening the document needs to be told.
 //!
-//! A lambda the list states - `parts`, `sort_by` - is applied to its entries where it is used,
+//! A lambda the list states - `parts`, `sort-by` - is applied to its entries where it is used,
 //! and is not worked out as a value of its own.
 
 use crate::common::serial;
@@ -24,7 +24,7 @@ const LOG: &str = r#"tab log (label="Log", mutable=true) {
     }
 
     list History (entry=<Done>, key="handle", window=1, parts=$(|x| week(x/done_at)),
-                  sort_by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
+                  sort-by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
 }
 "#;
 

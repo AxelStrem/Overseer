@@ -87,7 +87,7 @@ tab shopping (label="Shopping", mutable=true) {
                     // situation it gets pressed in.
                     - shop = $(/shopping/Selected/selected_shop)
                 }
-                remove (from="/shopping/List", keyField="added", keyValue=$(added))
+                remove (from="/shopping/List", key-field="added", key-value=$(added))
             }
         }
 
@@ -200,5 +200,5 @@ tab shopping (label="Shopping", mutable=true) {
     // Presentation only: the file keeps them in the order they happened, so appending stays an
     // append and the backup's line-wise merge sees what it expects.
     list History (entry=<Bought>, layout="vertical",
-               sort_by=$(|x| 0 - millis_since_epoch(x/bought_at))) { }
+               sort-by=$(|x| 0 - millis_since_epoch(x/bought_at))) { }
 }

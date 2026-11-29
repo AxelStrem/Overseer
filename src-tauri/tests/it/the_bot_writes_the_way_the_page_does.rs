@@ -31,7 +31,7 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
         }
     }
 
-    list Days (entry=<Day>, key="day", window=1, sort_by=$(|x| 0 - millis_since_epoch(x/day))) {
+    list Days (entry=<Day>, key="day", window=1, sort-by=$(|x| 0 - millis_since_epoch(x/day))) {
         - {
             - day = "2026-09-25"
             list intake {

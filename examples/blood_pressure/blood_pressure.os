@@ -30,7 +30,7 @@ tab blood_pressure (label="Blood Pressure", mutable=true) {
 
             button rem (icon="cross", label="x", margin=0, width=8%) {
                 on click {
-                    remove (from="../../measurements", keyField="time", keyValue=$(../time))
+                    remove (from="../../measurements", key-field="time", key-value=$(../time))
                 }
             }
         }
@@ -95,7 +95,7 @@ tab blood_pressure (label="Blood Pressure", mutable=true) {
     // Presentation only: the file keeps them in the order they happened, so appending stays an
     // append and the backup's line-wise merge sees what it expects.
     list History (entry=<Reading>, key="started", layout="vertical",
-               sort_by=$(|x| 0 - millis_since_epoch(x/started))) {
+               sort-by=$(|x| 0 - millis_since_epoch(x/started))) {
         - {
             - started = "2026-08-09T08:02:00Z"
             list measurements {

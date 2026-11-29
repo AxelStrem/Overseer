@@ -83,7 +83,7 @@ tab diary (label="Diary", mutable=true) {
     // Presentation only: the file keeps them in the order they were written, so appending
     // stays an append and the backup's line-wise merge sees what it expects.
     list Days (entry=<Day>, key="day", layout="vertical", spacing=10,
-               sort_by=$(|x| 0 - millis_since_epoch(x/day))) { }
+               sort-by=$(|x| 0 - millis_since_epoch(x/day))) { }
 
 
     // What the morning recap is mostly made of. The other documents say what was recorded;

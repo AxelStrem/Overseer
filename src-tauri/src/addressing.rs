@@ -15,7 +15,7 @@
 //! without a key is addressed by position and shifts with it - a limitation of the document
 //! rather than of this scheme, and the reason `key=` is worth declaring.
 //!
-//! Sorting does not come into it. `sort_by` computes a `_ui_sort_key` per entry and the
+//! Sorting does not come into it. `sort-by` computes a `_ui_sort_key` per entry and the
 //! renderer orders by that; the tree keeps the order the document was written in.
 
 use crate::types::*;

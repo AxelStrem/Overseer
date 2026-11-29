@@ -70,14 +70,14 @@ tab project (label=$(name), mutable=true) {
 
         <Label> Tag {
             int open_count (hidden=true) = $(/project/Items.filter(|x| x/labels.filter(|t| t == ../tag).count() > 0).count())
-            button drop (icon="cross", on_top=true, anchor="top right", offset-x=-6px, offset-y=6px, margin=0, padding=0,
+            button drop (icon="cross", on-top=true, anchor="top right", offset-x=-6px, offset-y=6px, margin=0, padding=0,
                          width=24px, hover-text=$(../open_count > 0 ? "Open items still carry it" : "Remove it"),
                          background-color="transparent", hover-color=#8882, font-color="#6b7280") {
                 on click {
                     if (cond=$(../open_count > 0)) {
                         refuse = "open items still carry this tag"
                     }
-                    remove (from="/project/Labels", keyField="tag", keyValue=$(../tag))
+                    remove (from="/project/Labels", key-field="tag", key-value=$(../tag))
                 }
             }
             int points_done (hidden=true) = $(/project/History.filter(|x| x/status != "cancelled" && x/labels.filter(|t| t == ../tag).count() > 0).sum(|x| x/points))
@@ -88,14 +88,14 @@ tab project (label=$(name), mutable=true) {
 
         <Label> Milestone {
             int open_count (hidden=true) = $(/project/Items.filter(|x| x/milestones.filter(|t| t == ../tag).count() > 0).count())
-            button drop (icon="cross", on_top=true, anchor="top right", offset-x=-6px, offset-y=6px, margin=0, padding=0,
+            button drop (icon="cross", on-top=true, anchor="top right", offset-x=-6px, offset-y=6px, margin=0, padding=0,
                          width=24px, hover-text=$(../open_count > 0 ? "Open items still carry it" : "Remove it"),
                          background-color="transparent", hover-color=#8882, font-color="#6b7280") {
                 on click {
                     if (cond=$(../open_count > 0)) {
                         refuse = "open items still carry this milestone"
                     }
-                    remove (from="/project/Milestones", keyField="tag", keyValue=$(../tag))
+                    remove (from="/project/Milestones", key-field="tag", key-value=$(../tag))
                 }
             }
             int points_done (hidden=true) = $(/project/History.filter(|x| x/status != "cancelled" && x/milestones.filter(|t| t == ../tag).count() > 0).sum(|x| x/points))
@@ -282,7 +282,7 @@ tab project (label=$(name), mutable=true) {
                 button drop (icon="trash-2", margin=0, hover-text="Remove this comment") {
                     on click {
                         set (path="../../../../touched_at") = $(now())
-                        remove (from="../../Comments", keyField="at", keyValue=$(../at))
+                        remove (from="../../Comments", key-field="at", key-value=$(../at))
                     }
                 }
             }
@@ -417,14 +417,14 @@ tab project (label=$(name), mutable=true) {
                     set (path="../touched_at") = $(now())
                     if (cond=$((../stage == "finished" || ../stage == "cancelled") && ../open_kids == 0)) {
                         if (cond=$(/project/Items.filter(|x| x/handle == ../parent && x/stage == "parts" && x/open_kids == 1).count() > 0)) {
-                            set_in_list (list="/project/Items", keyField="handle", keyValue=$(../parent), field="stage") = "testing"
-                            set_in_list (list="/project/Items", keyField="handle", keyValue=$(../parent), field="touched_at") = $(now())
+                            set_in_list (list="/project/Items", key-field="handle", key-value=$(../parent), field="stage") = "testing"
+                            set_in_list (list="/project/Items", key-field="handle", key-value=$(../parent), field="touched_at") = $(now())
                         }
                         append (list="/project/History", from="..") {
                             - finished_at = $(now())
                             - status = $(../stage)
                         }
-                        remove (from="/project/Items", keyField="handle", keyValue=$(../handle))
+                        remove (from="/project/Items", key-field="handle", key-value=$(../handle))
                     }
                 }
             }
@@ -480,7 +480,7 @@ tab project (label=$(name), mutable=true) {
             }
             button drop (icon="cross", margin=0, width=36px, hidden=$(open_kids > 0)) {
                 on click {
-                    remove (from="/project/Items", keyField="handle", keyValue=$(../handle))
+                    remove (from="/project/Items", key-field="handle", key-value=$(../handle))
                 }
             }
             // An agent loop takes the item by pressing this: a press is one write, so of two loops
@@ -596,7 +596,7 @@ tab project (label=$(name), mutable=true) {
             }
             button drop (icon="cross", margin=0, width=36px) {
                 on click {
-                    remove (from="/project/Discussion", keyField="handle", keyValue=$(../handle))
+                    remove (from="/project/Discussion", key-field="handle", key-value=$(../handle))
                 }
             }
 
@@ -692,7 +692,7 @@ tab project (label=$(name), mutable=true) {
                             - complexity = "unassigned"
                             - touched_at = $(now())
                         }
-                        remove (from="/project/History", keyField="handle", keyValue=$(../handle))
+                        remove (from="/project/History", key-field="handle", key-value=$(../handle))
                     }
                 }
             }
@@ -828,7 +828,7 @@ tab project (label=$(name), mutable=true) {
                 button drop (icon="cross", margin=0, width=32px, background-color="transparent", hover-color=#8882,
                              font-color="#6b7280", hover-text="Remove it") {
                     on click {
-                        remove (from="/project/Features", keyField="handle", keyValue=$(../handle))
+                        remove (from="/project/Features", key-field="handle", key-value=$(../handle))
                     }
                 }
             }
@@ -873,7 +873,7 @@ tab project (label=$(name), mutable=true) {
                 button drop (icon="cross", margin=0, width=32px, background-color="transparent", hover-color=#8882,
                              font-color="#6b7280", hover-text="Remove the area, leaving its features where they are") {
                     on click {
-                        remove (from="/project/Areas", keyField="added", keyValue=$(../added))
+                        remove (from="/project/Areas", key-field="added", key-value=$(../added))
                     }
                 }
             }
@@ -970,7 +970,7 @@ tab project (label=$(name), mutable=true) {
             }
         }
 
-        list Items (entry=<Item>, key="handle", tree="parent", layout="vertical", spacing=1, view="table", header=true, sticky=true, movable="anywhere", sortable="handle, stage, flags, points, moved_at", sort_by=$(|x| x/pinned == true ? 0 : 1)) { }
+        list Items (entry=<Item>, key="handle", tree="parent", layout="vertical", spacing=1, view="table", header=true, sticky=true, movable="anywhere", sortable="handle, stage, flags, points, moved_at", sort-by=$(|x| x/pinned == true ? 0 : 1)) { }
 
         div (layout="horizontal", margin=0, spacing=16, alignment="center") {
             int open_now (label="open") = $(/project/Items.count())
@@ -981,7 +981,7 @@ tab project (label=$(name), mutable=true) {
     }
 
     tab (label="Closed", hover-text="Finished and cancelled items, newest first") {
-        list History (entry=<Finished>, key="handle", window=20, parts=$(|x| week(x/finished_at)), layout="vertical", spacing=1, view="table", header=true, sticky=true, sort_by=$(|x| 0 - millis_since_epoch(x/finished_at))) { }
+        list History (entry=<Finished>, key="handle", window=20, parts=$(|x| week(x/finished_at)), layout="vertical", spacing=1, view="table", header=true, sticky=true, sort-by=$(|x| 0 - millis_since_epoch(x/finished_at))) { }
     }
 
     // A tracker writes `- Discussion { ... }` beside `- Items` once it holds any topic. Text names
@@ -1022,7 +1022,7 @@ tab project (label=$(name), mutable=true) {
             }
         }
 
-        list Discussion (entry=<Topic>, key="handle", layout="vertical", spacing=1, view="table", header=true, sticky=true, movable="anywhere", sort_by=$(|x| x/pinned == true ? 0 : 1)) { }
+        list Discussion (entry=<Topic>, key="handle", layout="vertical", spacing=1, view="table", header=true, sticky=true, movable="anywhere", sort-by=$(|x| x/pinned == true ? 0 : 1)) { }
     }
 
     // Inside the project tab, so that every tracker made from it has the features too: a tracker

@@ -819,7 +819,7 @@ pub fn written(nodes: &mut Vec<OverseerNode>, report: Option<&crate::actions::Ch
     out
 }
 
-/// Each entry's key, worked out where the entry is, as `sort_by` is: `None` for what is no entry,
+/// Each entry's key, worked out where the entry is, as `sort-by` is: `None` for what is no entry,
 /// and why not for an entry whose key cannot be had.
 ///
 /// An entry out of view that nothing has worked out keeps the part it was read from. It holds only

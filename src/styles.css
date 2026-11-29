@@ -513,7 +513,7 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     padding: 0;
 }
 
-/* A node with `on_top=true` is lifted out of the flow and laid over its parent, at the sides the
+/* A node with `on-top=true` is lifted out of the flow and laid over its parent, at the sides the
    renderer gives it from its `anchor` (`applyPlacement`). The parent becomes the box it is placed
    in; `:where` gives that rule no weight, so a parent positioned already keeps its own position.
    Lifted nodes stack in document order, over their siblings and under an open floating div. */

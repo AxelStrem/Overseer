@@ -250,7 +250,7 @@ const REACHING_SIDE: &str = r#"div (hidden=true) {
 }
 tab s (label="S") {
     float per_gram = 2
-    list History (entry=<Day>, key="day", keyPrecision="day", window=1) {
+    list History (entry=<Day>, key="day", key-precision="day", window=1) {
         - {
             - day = "2026-01-01"
             - grams = 10

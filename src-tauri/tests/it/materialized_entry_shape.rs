@@ -40,7 +40,7 @@ const DOC: &str = r#"div t {
             }
         }
     }
-    list History (entry=<Day>, key="date", keyPrecision="day") {
+    list History (entry=<Day>, key="date", key-precision="day") {
         - {
             - date = "2026-08-04"
         }

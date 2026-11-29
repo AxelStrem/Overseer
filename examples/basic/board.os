@@ -18,7 +18,7 @@ tab board (label="Board", mutable=true) {
                             - handle = $(../handle)
                             - title = $(../title)
                         }
-                        remove (from="/board/Tasks", keyField="handle", keyValue=$(../handle))
+                        remove (from="/board/Tasks", key-field="handle", key-value=$(../handle))
                     }
                 }
             }

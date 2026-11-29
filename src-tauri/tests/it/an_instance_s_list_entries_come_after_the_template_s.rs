@@ -66,25 +66,25 @@ const BUTTONS: &str = r#"
 
     button up (label="u") {
         on click {
-            move (from="/t/p/Items", to="/t/p/Items", keyField="name", keyValue="y", at=0)
+            move (from="/t/p/Items", to="/t/p/Items", key-field="name", key-value="y", at=0)
         }
     }
 
     button given_up (label="u") {
         on click {
-            move (from="/t/p/Items", to="/t/p/Items", keyField="name", keyValue="b", at=0)
+            move (from="/t/p/Items", to="/t/p/Items", key-field="name", key-value="b", at=0)
         }
     }
 
     button drop_given (label="d") {
         on click {
-            remove (from="/t/p/Items", keyField="name", keyValue="a")
+            remove (from="/t/p/Items", key-field="name", key-value="a")
         }
     }
 
     button drop_own (label="d") {
         on click {
-            remove (from="/t/p/Items", keyField="name", keyValue="x")
+            remove (from="/t/p/Items", key-field="name", key-value="x")
         }
     }
 

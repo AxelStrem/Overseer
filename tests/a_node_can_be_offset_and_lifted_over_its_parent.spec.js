@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 // `offset-x`/`offset-y` draw a node shifted from where its turn puts it, with `translate`, so
-// nothing around it moves; `on_top=true` lifts it out of the flow and lays it over its parent at
+// nothing around it moves; `on-top=true` lifts it out of the flow and lays it over its parent at
 // its `anchor`, the words a backdrop icon's `position` takes.
 
 function setupDOM() {
@@ -74,7 +74,7 @@ describe('placing a node', () => {
   it('lays a lifted node over its parent at its anchor, the offset moving it from there', () => {
     render(div('card', {}, [
       field('count', {
-        on_top: { Boolean: true }, anchor: { String: 'top right' },
+        'on-top': { Boolean: true }, anchor: { String: 'top right' },
         'offset-x': percent(50), 'offset-y': percent(-50),
       }),
     ]))
@@ -89,7 +89,7 @@ describe('placing a node', () => {
 
   it('centres a lifted node on an axis by pulling it back half its size, plus its offset', () => {
     render(div('bar', {}, [
-      div('marker', { on_top: { Boolean: true }, anchor: { String: 'bottom' }, 'offset-x': { Integer: 10 } }),
+      div('marker', { 'on-top': { Boolean: true }, anchor: { String: 'bottom' }, 'offset-x': { Integer: 10 } }),
     ]))
     const marker = at('bar', 'marker')
     expect(marker.style.left).toBe('50%')
@@ -99,23 +99,28 @@ describe('placing a node', () => {
 
   it('drops the margins it is given by default once lifted, and keeps those it states', () => {
     render(div('box', {}, [
-      div('plain', { on_top: { Boolean: true } }),
-      div('spaced', { on_top: { Boolean: true }, margin: { Integer: 6 } }),
+      div('plain', { 'on-top': { Boolean: true } }),
+      div('spaced', { 'on-top': { Boolean: true }, margin: { Integer: 6 } }),
     ]))
     expect(at('box', 'plain').style.margin).toBe('0px')
     expect(at('box', 'spaced').style.margin).toBe('6px')
   })
 
   it('follows a worked-out offset and lets go of a lift that is turned off', () => {
-    const app = render(div('bar', {}, [div('marker', { on_top: { Boolean: true }, 'offset-x': { Integer: 0 } })]))
+    const app = render(div('bar', {}, [div('marker', { 'on-top': { Boolean: true }, 'offset-x': { Integer: 0 } })]))
     const marker = at('bar', 'marker')
     app.renderer.applyPlacement(marker, div('marker', {
-      on_top: { Formula: 'x' }, _computed_on_top: { Boolean: false },
+      'on-top': { Formula: 'x' }, '_computed_on-top': { Boolean: false },
       'offset-x': { Formula: 'x' }, '_computed_offset-x': { Integer: 120 },
     }))
     expect(marker.classList.contains('overseer-on-top')).toBe(false)
     expect(marker.style.top).toBe('')
     expect(marker.style.translate).toBe('120px 0')
     expect(marker.style.margin).not.toBe('0px')
+  })
+
+  it('still lifts a node written with the old spelling on_top', () => {
+    render(div('box', {}, [div('old', { on_top: { Boolean: true } })]))
+    expect(at('box', 'old').classList.contains('overseer-on-top')).toBe(true)
   })
 })

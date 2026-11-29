@@ -1075,7 +1075,7 @@ pub(crate) fn note_shape_unknown() {
 
 /// Where a new entry goes when the list already has some.
 ///
-/// A keyed history is read in whatever order `sort_by` says and written at either end, so which
+/// A keyed history is read in whatever order `sort-by` says and written at either end, so which
 /// end is a choice the document makes rather than something to assume. A view that materialises
 /// its key says which through `phantom-materialize`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1903,13 +1903,13 @@ impl ActionExecutor {
             "set" => {
                 let target = Self::require_string(&action.parameters, "path")?;
                 // New: support cloning entire nodes into the target node when specifying a source
-                // - fromList + keyField + keyValue [+ template?] -> find item by key and clone
-                // - or fromPath -> clone node at path
+                // - from-list + key-field + key-value [+ template?] -> find item by key and clone
+                // - or from-path -> clone node at path
                 // Only applies when no explicit parameter was specified (i.e., path points to a node, not node.param)
                 let (segments, explicit_param, anchored) = Self::split_path_and_param(&target);
                 if explicit_param.is_none()
-                    && (action.parameters.contains_key("fromList")
-                        || action.parameters.contains_key("fromPath"))
+                    && (crate::spellings::param(&action.parameters, "from-list", &["fromList"]).is_some()
+                        || crate::spellings::param(&action.parameters, "from-path", &["fromPath"]).is_some())
                 {
                     // Whole nodes copied in: a change of shape, not of a value.
                     note_structural();
@@ -1932,33 +1932,31 @@ impl ActionExecutor {
 
                     // Determine source node to clone
                     let source_node_opt: Option<OverseerNode> = if let Some(from_list_val) =
-                        action.parameters.get("fromList")
+                        crate::spellings::param(&action.parameters, "from-list", &["fromList"])
                     {
-                        // fromList path + keyField + keyValue required
+                        // from-list path + key-field + key-value required
                         let from_list_path =
                             Self::evaluate_in_context(from_list_val, owner_path, &snapshot)?;
                         let list_path_str = match from_list_path {
                             OverseerValue::String(s) => s,
                             other => {
                                 return Err(OverseerError::ValidationError(format!(
-                                    "fromList must evaluate to string path, got {:?}",
+                                    "from-list must evaluate to string path, got {:?}",
                                     other
                                 )))
                             }
                         };
-                        let key_field = match action.parameters.get("keyField") {
+                        let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
                             Some(OverseerValue::String(s)) => s.clone(),
                             _ => {
                                 return Err(OverseerError::ValidationError(
-                                    "Missing keyField".to_string(),
+                                    "Missing key-field".to_string(),
                                 ))
                             }
                         };
-                        let key_val_raw = action
-                            .parameters
-                            .get("keyValue")
+                        let key_val_raw = crate::spellings::param(&action.parameters, "key-value", &["keyValue"])
                             .ok_or_else(|| {
-                                OverseerError::ValidationError("Missing keyValue".to_string())
+                                OverseerError::ValidationError("Missing key-value".to_string())
                             })?
                             .clone();
                         let key_value =
@@ -1993,10 +1991,10 @@ impl ActionExecutor {
                         };
                         if list_node.node_type != "list" {
                             return Err(OverseerError::ValidationError(
-                                "set(fromList): target is not a list".to_string(),
+                                "set(from-list): target is not a list".to_string(),
                             ));
                         }
-                        // Find the first item matching keyField==keyValue
+                        // Find the first item matching key-field == key-value
                         let mut found: Option<OverseerNode> = None;
                         'search: for it in &list_node.children {
                             if let Some(v) = Self::get_field_value(it, &key_field) {
@@ -2008,14 +2006,14 @@ impl ActionExecutor {
                             }
                         }
                         found
-                    } else if let Some(from_path_val) = action.parameters.get("fromPath") {
+                    } else if let Some(from_path_val) = crate::spellings::param(&action.parameters, "from-path", &["fromPath"]) {
                         let from_path_eval =
                             Self::evaluate_in_context(from_path_val, owner_path, &snapshot)?;
                         let from_path = match from_path_eval {
                             OverseerValue::String(s) => s,
                             other => {
                                 return Err(OverseerError::ValidationError(format!(
-                                    "fromPath must evaluate to string path, got {:?}",
+                                    "from-path must evaluate to string path, got {:?}",
                                     other
                                 )))
                             }
@@ -2266,11 +2264,11 @@ impl ActionExecutor {
             // Increment 3: list identity and mutations (MVP subset)
             "ensure_in_list" => {
                 let list_path = Self::require_string(&action.parameters, "list")?;
-                let key_field = match action.parameters.get("keyField") {
+                let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
                     Some(OverseerValue::String(s)) => s.clone(),
                     _ => "".to_string(),
                 };
-                let key_value = match action.parameters.get("keyValue") {
+                let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
                     Some(OverseerValue::Formula(expr)) => {
                         // Read where it is: nothing is written while it is worked out, and a copy
                         // of the whole document to read one value from was over twenty
@@ -2286,7 +2284,7 @@ impl ActionExecutor {
                     Some(OverseerValue::Timestamp(ts)) => OverseerValue::Timestamp(ts.clone()),
                     _ => {
                         return Err(OverseerError::ValidationError(
-                            "ensure_in_list.keyValue required".to_string(),
+                            "ensure_in_list.key-value required".to_string(),
                         ))
                     }
                 };
@@ -2332,11 +2330,11 @@ impl ActionExecutor {
                         ))
                     }
                 };
-                let key_field = match action.parameters.get("keyField") {
+                let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
                     Some(OverseerValue::String(s)) => s.clone(),
                     _ => "".to_string(),
                 };
-                let key_value = match action.parameters.get("keyValue") {
+                let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
                     Some(OverseerValue::Formula(expr)) => {
                         // Read where it is: nothing is written while it is worked out, and a copy
                         // of the whole document to read one value from was over twenty
@@ -2352,25 +2350,28 @@ impl ActionExecutor {
                     Some(OverseerValue::Timestamp(ts)) => OverseerValue::Timestamp(ts.clone()),
                     _ => {
                         return Err(OverseerError::ValidationError(
-                            "remove.keyValue required".to_string(),
+                            "remove.key-value required".to_string(),
                         ))
                     }
                 };
                 Self::remove_from_list(nodes, owner_path, &list_path, &key_field, &key_value)
             }
             "set_in_list" => {
-                // set_in_list(list=/path, keyField=..., keyValue=..., field=..., value=...)
+                // set_in_list(list=/path, key-field=..., key-value=..., field=..., value=...)
                 let list_path = Self::require_string(&action.parameters, "list")?;
                 let key_field =
-                    Self::require_string(&action.parameters, "keyField").unwrap_or_default();
+                    match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
+                        Some(OverseerValue::String(s)) => s.clone(),
+                        _ => String::new(),
+                    };
                 let field_name = Self::require_string(&action.parameters, "field")?;
-                // Evaluate keyValue and value in the owner's context (if provided as formulas) -
+                // Evaluate key-value and value in the owner's context (if provided as formulas) -
                 // read where they are, before anything is written; see the key of `remove`.
-                let key_value = match action.parameters.get("keyValue") {
+                let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
                     Some(v) => Self::evaluate_in_context(v, owner_path, nodes)?,
                     None => {
                         return Err(OverseerError::ValidationError(
-                            "set_in_list.keyValue required".to_string(),
+                            "set_in_list.key-value required".to_string(),
                         ))
                     }
                 };
@@ -2411,7 +2412,7 @@ impl ActionExecutor {
                     s.clone()
                 } else {
                     return Err(OverseerError::ValidationError(
-                        "set_in_list.keyField missing and list has no key".to_string(),
+                        "set_in_list.key-field missing and list has no key".to_string(),
                     ));
                 };
                 // Find matching item and set field value
@@ -2488,17 +2489,17 @@ impl ActionExecutor {
                 )
             }
             "move" => {
-                // move(from=/list, keyField=..., keyValue=..., to=/targetList?, at=index?)
+                // move(from=/list, key-field=..., key-value=..., to=/targetList?, at=index?)
                 let from_path = Self::require_string(&action.parameters, "from")?;
                 let to_path = match action.parameters.get("to") {
                     Some(OverseerValue::String(s)) => s.clone(),
                     _ => from_path.clone(),
                 };
-                let key_field = match action.parameters.get("keyField") {
+                let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
                     Some(OverseerValue::String(s)) => s.clone(),
                     _ => "".to_string(),
                 };
-                let key_value = match action.parameters.get("keyValue") {
+                let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
                     Some(OverseerValue::Formula(expr)) => {
                         // Read where it is: nothing is written while it is worked out, and a copy
                         // of the whole document to read one value from was over twenty
@@ -2514,7 +2515,7 @@ impl ActionExecutor {
                     Some(OverseerValue::Timestamp(ts)) => OverseerValue::Timestamp(ts.clone()),
                     _ => {
                         return Err(OverseerError::ValidationError(
-                            "move.keyValue required".to_string(),
+                            "move.key-value required".to_string(),
                         ))
                     }
                 };
@@ -4297,17 +4298,15 @@ impl ActionExecutor {
         a == b
     }
 
-    // Compare values with optional keyPrecision semantics defined on a list node (e.g., "day").
+    // Compare values with optional key-precision semantics defined on a list node (e.g., "day").
     fn value_equals_with_key_precision(
         list_node: &OverseerNode,
         a: &OverseerValue,
         b: &OverseerValue,
     ) -> bool {
-        // Support keyPrecision="day" to treat timestamps/dates on the same calendar day as equal
-        let precision = list_node
-            .parameters
-            .get("keyPrecision")
-            .or_else(|| list_node.parameters.get("key_precision"));
+        // Support key-precision="day" to treat timestamps/dates on the same calendar day as equal
+        let precision =
+            crate::spellings::param(&list_node.parameters, "key-precision", &["keyPrecision", "key_precision"]);
         if let Some(OverseerValue::String(p)) = precision {
             if p == "day" {
                 fn to_date(v: &OverseerValue) -> Option<chrono::NaiveDate> {
@@ -4398,7 +4397,7 @@ impl ActionExecutor {
                 s.clone()
             } else {
                 return Err(OverseerError::ValidationError(
-                    "ensure_in_list.keyField missing and list has no key".to_string(),
+                    "ensure_in_list.key-field missing and list has no key".to_string(),
                 ));
             };
 
@@ -4637,7 +4636,7 @@ impl ActionExecutor {
             s.clone()
         } else {
             return Err(OverseerError::ValidationError(
-                "remove.keyField missing and list has no key".to_string(),
+                "remove.key-field missing and list has no key".to_string(),
             ));
         };
 
@@ -6281,7 +6280,7 @@ impl ActionExecutor {
                 s.clone()
             } else {
                 return Err(OverseerError::ValidationError(
-                    "move.keyField missing and list has no key".to_string(),
+                    "move.key-field missing and list has no key".to_string(),
                 ));
             };
             if let Some(pos) = Self::the_one_holding(list_node, &effective_key_field, key_value, from_path, "move", |v| {
@@ -6327,7 +6326,7 @@ impl ActionExecutor {
                     s.clone()
                 } else {
                     return Err(OverseerError::ValidationError(
-                        "move.keyField missing and list has no key".to_string(),
+                        "move.key-field missing and list has no key".to_string(),
                     ));
                 };
                 if let Some(pos) = Self::the_one_holding(from_node, &effective_key_field, key_value, from_path, "move", |v| {
@@ -6810,7 +6809,7 @@ div Ext {
             list Tasks (entry=<Task>, key="id") {
             }
             button Add {
-                on click { ensure_in_list(list="/Root/Tasks", keyField="id", keyValue="a1", template="<Task>") }
+                on click { ensure_in_list(list="/Root/Tasks", key-field="id", key-value="a1", template="<Task>") }
             }
         }
         "#;
@@ -6832,14 +6831,14 @@ div Ext {
 
     #[test]
     fn test_ensure_in_list_with_key_precision_day() {
-        // Ensure that two timestamps on the same day are treated equal when keyPrecision="day"
+        // Ensure that two timestamps on the same day are treated equal when key-precision="day"
         let input = r#"
     div Record (hidden=true) {
             timestamp date = "2024-08-12T10:53:02+00:00"
         }
-        list History (entry=<Record>, key="date", keyPrecision="day") {}
+        list History (entry=<Record>, key="date", key-precision="day") {}
         div Owner {
-            on mount { ensure_in_list(list="/History", keyField="date", keyValue="2024-08-12", template="<Record>") }
+            on mount { ensure_in_list(list="/History", key-field="date", key-value="2024-08-12", template="<Record>") }
         }
         "#;
         let mut nodes = crate::parser::parse_document(input).unwrap().1;
@@ -6885,7 +6884,7 @@ div Ext {
                 - Task { id = "x1" title = "Old" }
             }
             button Remove {
-                on click { remove(list="/Root/Tasks", keyField="id", keyValue="x1") }
+                on click { remove(list="/Root/Tasks", key-field="id", key-value="x1") }
             }
         }
         "#;
@@ -6912,7 +6911,7 @@ div Ext {
                 - Task { id = "a1" title = "Old" }
                 - Task { id = "b2" title = "Other" }
             }
-            button UpdateA1 { on click { set_in_list(list="/Root/Tasks", keyField="id", keyValue="a1", field="title", value="New Title") } }
+            button UpdateA1 { on click { set_in_list(list="/Root/Tasks", key-field="id", key-value="a1", field="title", value="New Title") } }
         }
         "#;
         let mut nodes = crate::parser::parse_document(input).unwrap().1;
@@ -7046,7 +7045,7 @@ div Ext {
                 - Task { id = "b" }
                 - Task { id = "c" }
             }
-            button Move { on click { move(from="/Root/Tasks", keyField="id", keyValue="b", at=0) } }
+            button Move { on click { move(from="/Root/Tasks", key-field="id", key-value="b", at=0) } }
         }
         "#;
         let mut nodes = parse_document(input).unwrap().1;

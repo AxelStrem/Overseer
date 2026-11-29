@@ -15,7 +15,7 @@ div (hidden=true) {
             }
             button remove (label="Remove") {
                 on click {
-                    remove (from="/items/Items", keyField="title", keyValue=$(../../title))
+                    remove (from="/items/Items", key-field="title", key-value=$(../../title))
                 }
             }
         }

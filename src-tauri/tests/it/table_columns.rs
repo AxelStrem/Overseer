@@ -359,7 +359,7 @@ tab t (label="T") {
     div (hidden=true) {
         div Row (layout="horizontal") {
             string handle (label="id") = ""
-            string flag (on_top=true, anchor="top right") = "!"
+            string flag (on-top=true, anchor="top right") = "!"
             string title (label="title") = ""
         }
     }
@@ -382,7 +382,7 @@ fn a_negative_offset_is_written_back_as_it_was_given() {
     }
     let doc = r#"
 tab t (label="T") {
-    div badge (on_top=true, anchor="top right", offset-x=50%, offset-y=-50%) { }
+    div badge (on-top=true, anchor="top right", offset-x=50%, offset-y=-50%) { }
     div note (offset-x=-16, offset-y=8px) { }
 }
 "#;

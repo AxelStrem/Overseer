@@ -30,11 +30,11 @@ is right. The section names below are the specification's, for reading further.
 - **Values**: `precision`, `format="trim"`, `prefix`, `suffix`, `limit`, `color`, `view`.
 - **Layout**: `layout` (`vertical`, `horizontal`, `flow`), `spacing`, `margin*`, `alignment`,
   `width`, `height`, `min-width`, `max-width`, `overflow`, `offset-x`/`offset-y` (a shift that
-  moves nothing around it, a per cent of the node's own size), `on_top=true` with `anchor`
+  moves nothing around it, a per cent of the node's own size), `on-top=true` with `anchor`
   (`"top right"`, `"bottom"`, `"center"`: laid over its parent, out of the flow).
 - **Style**: `background-color`, `font-size`, `font-weight`, `font-color`, `border-style`,
   `border-radius`, `shadow`, `hide-labels`.
-- **Lists**: `entry`, `key`, `view` (`table`, `board`, `canvas`), `sort_by`, `window`, `parts`,
+- **Lists**: `entry`, `key`, `view` (`table`, `board`, `canvas`), `sort-by`, `window`, `parts`,
   `tree`, `movable`, `sortable`, `copyable`, `header`, `sticky`; a canvas's `x`, `y` and `lines`
   (fields naming other entries by key, each styled by its own `line-color`, `line-style`,
   `line-arrow`), `w` and `h` (size fields, resized by a corner grip) and `under` (other canvas
@@ -91,16 +91,16 @@ A path can go on after a method: `Items.find("parser")/points`.
 
 | action | parameters / what it does |
 | --- | --- |
-| `set (path, mode) = v` | write `v`; `mode="formula"` writes the formula itself; `fromList` + `keyField` + `keyValue`, or `fromPath`, copies a whole node over the target |
+| `set (path, mode) = v` | write `v`; `mode="formula"` writes the formula itself; `from-list` + `key-field` + `key-value`, or `from-path`, copies a whole node over the target |
 | `inc`, `dec (path, by)` | add or subtract (1 by default) |
 | `toggle (path)` | flip a bool |
 | `clear (path)` | drop the value, back to the template's |
 | `set_now (path, clock)`, `set_now_ts (path, offset)` | today's date; the moment now, `offset` seconds later |
 | `append`, `prepend (list, template, with, value, from) { - f = v }` | a new entry; `value=` for plain lists; `from=` copies fields or a whole list |
-| `ensure_in_list (list, keyField, keyValue, template, position)` | the entry with that key, made if missing |
-| `set_in_list (list, keyField, keyValue, field) = v` | write one field of a keyed entry |
-| `remove (from, keyField, keyValue)` | take an entry away; `list=` says the same |
-| `move (from, keyField, keyValue, to, at)` | to another list, or to place `at` |
+| `ensure_in_list (list, key-field, key-value, template, position)` | the entry with that key, made if missing |
+| `set_in_list (list, key-field, key-value, field) = v` | write one field of a keyed entry |
+| `remove (from, key-field, key-value)` | take an entry away; `list=` says the same |
+| `move (from, key-field, key-value, to, at)` | to another list, or to place `at` |
 | `sort (list, by, order, stable)` | reorder and write the order: `by="$(x/title)"`, `order="desc"` |
 | `clear_list (path)` | empty a list |
 | `if (cond) { ... }` | run the inner actions when `cond` holds |
@@ -113,7 +113,7 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `call (name, into) { - arg = v }` | ask the host: `open`, `open_file`, `new_file`, `undo`, `copy`, `look`, `describe`, `fold_drawer`, `save_profile`, `sign_out` and the account ones ("Asking the host for an operation") |
 | `load_mount`, `unload_mount (path)` | bring a mount in, or let it go |
 
-`keyField` defaults to the list's own `key`. Paths in actions start from the node carrying the
+`key-field` defaults to the list's own `key`. Paths in actions start from the node carrying the
 `on` block. `path="../node.param"` writes a parameter.
 
 ## Address forms
@@ -133,7 +133,8 @@ A path can go on after a method: `Items.find("parser")/points`.
 
 ## Spellings read for a while
 
-`key_precision`, `offsetSeconds`, `to=` on append, `remove_from_list`, `preload=true`,
+`key_precision`/`keyPrecision`, `sort_by`, `on_top`, `keyField`, `keyValue`, `fromList`, `fromPath`,
+`offsetSeconds`, `to=` on append, `remove_from_list`, `preload=true`,
 `position="prepend"`, `horizontal-size`, `border`, `font-weight="bolder"`/`"lighter"` and the type
 `checkbox` still work, and show a problem naming the spelling to write - see the specification's
 "Spellings read for a while". Never write them.

@@ -162,11 +162,11 @@ describe('a reader sorts a table by its columns', () => {
   })
 
   it('sorts within the order the list keeps of its own, so what it keeps on top stays there', () => {
-    // As `sort_by=$(|x| x/pinned ? 0 : 1)` hands it over: d pinned, the rest not.
+    // As `sort-by=$(|x| x/pinned ? 0 : 1)` hands it over: d pinned, the rest not.
     app = new OverseerApp()
     window.app = app
     app.currentFile = 'project.os'
-    app.currentDocument = docOf({ sort_by: { String: '|x| x/pinned ? 0 : 1' } })
+    app.currentDocument = docOf({ 'sort-by': { String: '|x| x/pinned ? 0 : 1' } })
     for (const entry of app.currentDocument[0].children[2].children) {
       entry.parameters._ui_sort_key = { Integer: entry.name === 'Item__d' ? 0 : 1 }
     }

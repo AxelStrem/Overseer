@@ -1,6 +1,6 @@
 //! A sorted list keeps its order after an edit.
 //!
-//! The order is presentation: `sort_by` gives each entry a `_ui_sort_key`, and the page sorts by
+//! The order is presentation: `sort-by` gives each entry a `_ui_sort_key`, and the page sorts by
 //! it, falling back to the order the file keeps for an entry without one. Only the full resolve
 //! worked the keys out. An edit is answered by a selective one, and those left the keys alone - so
 //! an edit to what a list sorts by left the entry where it was - and the one that starts from
@@ -28,7 +28,7 @@ const DOCUMENT: &str = r#"tab diary (label="Diary", mutable=true) {
         }
     }
 
-    list Tasks (entry=<Task>, key="id", sort_by=$(|x| 0 - x/priority)) {
+    list Tasks (entry=<Task>, key="id", sort-by=$(|x| 0 - x/priority)) {
         - {
             - id = "a"
             - priority = 1
@@ -43,7 +43,7 @@ const DOCUMENT: &str = r#"tab diary (label="Diary", mutable=true) {
         }
     }
 
-    list Days (entry=<Day>, key="day", layout="vertical", sort_by=$(|x| 0 - millis_since_epoch(x/day))) {
+    list Days (entry=<Day>, key="day", layout="vertical", sort-by=$(|x| 0 - millis_since_epoch(x/day))) {
         - {
             - day = "2026-09-10"
             - recap = "first"

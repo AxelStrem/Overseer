@@ -188,7 +188,7 @@ const KEYED: &str = r#"tab t (label="T", mutable=true) {
         }
     }
 
-    list History (entry=<DayRecord>, key="date", keyPrecision="day") {
+    list History (entry=<DayRecord>, key="date", key-precision="day") {
         - {
             - date = "2026-08-09"
             list items {

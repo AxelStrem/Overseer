@@ -242,7 +242,7 @@ export function iconTurnOrigin(position, size, width = null) {
     }
     return `${origin(axes.x || { edge: 'center' }, wide)} ${origin(axes.y || { edge: 'center' }, high)}`
 }
-/// Where an `anchor=` puts a node lifted with `on_top=true`, in the words a backdrop icon's
+/// Where an `anchor=` puts a node lifted with `on-top=true`, in the words a backdrop icon's
 /// `position` takes, in either order: `top`/`bottom` for the vertical, `left`/`right` for the
 /// horizontal, `center` for either. An axis the anchor does not name is centred once it names
 /// anything, as CSS reads `top` alone as `top center`; an anchor that says nothing is the top left.
@@ -2755,7 +2755,7 @@ export class OverseerRenderer {
     }
 
     /// A list's entries in the order it shows them: by the list's own order (`_ui_sort_key`, from
-    /// `sort_by`), then by the columns the reader sorted it by, and where neither says anything,
+    /// `sort-by`), then by the columns the reader sorted it by, and where neither says anything,
     /// by where they stand. The list's own order comes first so that what it keeps on top - a
     /// pinned item, say - stays there however a reader sorts the rest.
     inDisplayOrder(list) {
@@ -2781,7 +2781,7 @@ export class OverseerRenderer {
             .map((x) => x.ch)
     }
 
-    /// An entry's place in its list's own order - what `sort_by` worked out for it - if it has one.
+    /// An entry's place in its list's own order - what `sort-by` worked out for it - if it has one.
     sortKeyOf(node) {
         return node?.parameters ? node.parameters['_ui_sort_key'] : undefined
     }
@@ -5008,7 +5008,7 @@ export class OverseerRenderer {
                     cell.style.gridColumn = treeAt ? String(treeAt) : ''
                     continue
                 }
-                // A node lifted with `on_top` is no cell: it lies over the row, which is its box.
+                // A node lifted with `on-top` is no cell: it lies over the row, which is its box.
                 // A lifted mark still counts among the row's marks, as the resolver counts it.
                 if (cell.classList.contains('overseer-on-top')) {
                     if (cell.classList.contains('overseer-mark')) marks++
@@ -6203,7 +6203,7 @@ export class OverseerRenderer {
      * down the whole tree.
      *
      * The order is worked out here, never kept in the file: each entry stands under its parent,
-     * and siblings stand in the order the list shows them, so `sort_by` and a reader's sort order
+     * and siblings stand in the order the list shows them, so `sort-by` and a reader's sort order
      * the siblings under each parent and a child never leaves its parent. An entry whose parent
      * is not in the list stands at the top, and so does the first of a cycle of entries naming
      * each other, so that nothing in the file goes unseen.
@@ -7019,7 +7019,8 @@ export class OverseerRenderer {
         // A list drawn in an order worked out from its entries has an order to drag into only
         // among the entries it ties, which it draws in the file's order: an entry dropped in it
         // from elsewhere lands where the order puts it.
-        const sorted = this.getParameterValue(node, 'sort_by') != null
+        const sorted = this.getParameterValue(node, 'sort-by') != null
+            || this.getParameterValue(node, 'sort_by') != null
             || this.getParameterValue(node, 'sort') != null
             || (node.children || []).some((c) => c?.parameters?._ui_sort_key !== undefined)
         // A tree's row is dragged with its branch, to a place among the rows - see
@@ -14114,17 +14115,19 @@ export class OverseerRenderer {
         this._floatOpeners.set(key, pressed ? { element: pressed, path: drawn ? drawn.dataset.path : null } : null)
     }
 
-    /// A node's `offset-x`/`offset-y` and `on_top`. An offset is drawn with the `translate`
+    /// A node's `offset-x`/`offset-y` and `on-top`. An offset is drawn with the `translate`
     /// property, which takes no room and moves nothing around the node, and which is apart from
     /// the `transform` a `motion` plays, so a pop does not snap it back; a per cent of it is of the
-    /// node's own size. `on_top=true` lifts the node out of the flow and lays it over its parent at
+    /// node's own size. `on-top=true` lifts the node out of the flow and lays it over its parent at
     /// its `anchor`: the parent is the box it is placed in, through a class whose rule yields to
     /// any position the parent has already (a canvas card, a sticky heading). A centred axis is
     /// placed at the middle and pulled back by half the node's size, which the offset adds to.
     applyPlacement(element, node) {
         if (!element || !element.style || !node?.parameters) return
         const p = node.parameters
-        const lifted = p.on_top !== undefined && this.getParameterValue(node, 'on_top') === true
+        // `on_top` is the old spelling of `on-top`, read for a while.
+        const onTop = p['on-top'] !== undefined ? 'on-top' : 'on_top'
+        const lifted = p[onTop] !== undefined && this.getParameterValue(node, onTop) === true
         const hasOffset = p['offset-x'] !== undefined || p['offset-y'] !== undefined
         if (!lifted && !hasOffset && !element.classList.contains('overseer-on-top') && !element.style.translate) return
         const size = (name) => {

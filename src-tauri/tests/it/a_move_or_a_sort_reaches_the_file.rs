@@ -38,13 +38,13 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
 
     button across (label="m") {
         on click {
-            move (from="/t/Elsewhere", to="/t/Rows", keyField="id", keyValue="c")
+            move (from="/t/Elsewhere", to="/t/Rows", key-field="id", key-value="c")
         }
     }
 
     button within (label="m") {
         on click {
-            move (from="/t/Rows", to="/t/Rows", keyField="id", keyValue="b", at=0)
+            move (from="/t/Rows", to="/t/Rows", key-field="id", key-value="b", at=0)
         }
     }
 

@@ -36,9 +36,9 @@ tab bucket (label="Bucket list", mutable=true) {
                 button drop (icon="trash-2", margin=0, hover-text="Remove it",
                              background-color="transparent", hover-color=#8882) {
                     on click {
-                        remove (from="/bucket/All", keyField="added", keyValue=$(../added))
-                        remove (from="/bucket/Planned", keyField="added", keyValue=$(../added))
-                        remove (from="/bucket/Done", keyField="added", keyValue=$(../added))
+                        remove (from="/bucket/All", key-field="added", key-value=$(../added))
+                        remove (from="/bucket/Planned", key-field="added", key-value=$(../added))
+                        remove (from="/bucket/Done", key-field="added", key-value=$(../added))
                     }
                 }
             }

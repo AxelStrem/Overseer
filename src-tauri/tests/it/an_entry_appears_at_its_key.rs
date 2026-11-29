@@ -83,18 +83,18 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
 
     button make_a_day (label="make a day") {
         on click {
-            ensure_in_list (list="/t/History", keyField="date", keyValue="2026-08-05", template="<DayRecord>")
+            ensure_in_list (list="/t/History", key-field="date", key-value="2026-08-05", template="<DayRecord>")
         }
     }
 
     button make_it_first (label="make it first") {
         on click {
-            ensure_in_list (list="/t/History", keyField="date", keyValue="2026-08-05",
+            ensure_in_list (list="/t/History", key-field="date", key-value="2026-08-05",
                             template="<DayRecord>", position="first")
         }
     }
 
-    list History (entry=<DayRecord>, key="date", keyPrecision="day") {
+    list History (entry=<DayRecord>, key="date", key-precision="day") {
         - {
             - date = "2026-08-03"
             - weight = 92.3
@@ -233,7 +233,7 @@ fn the_entry_goes_last_when_nothing_says_otherwise() {
 #[test]
 fn or_first_where_the_document_asks_for_that() {
     let _serial = serial();
-    // A keyed history is read in whatever order `sort_by` says and written at either end, so
+    // A keyed history is read in whatever order `sort-by` says and written at either end, so
     // which end is a choice the document makes - `phantom-materialize` says `append-on-edit` or
     // `prepend-on-edit`, and this is where that arrives.
     let mut nodes = a_document();

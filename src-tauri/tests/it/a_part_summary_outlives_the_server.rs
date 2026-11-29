@@ -31,7 +31,7 @@ const DOCUMENT: &str = r#"tab log (label="Log", mutable=true) {
     }
 
     list History (entry=<Done>, key="handle", window=1, parts=$(|x| week(x/done_at)),
-                  sort_by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
+                  sort-by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
 }
 "#;
 

@@ -337,7 +337,7 @@ fn the_same_instant_spelled_two_ways_reads_the_same() {
 
 // `millis_since_epoch` is the one that does not move.
 //
-// Ordering a list newest-first means negating something, because `sort_by` sorts one way only.
+// Ordering a list newest-first means negating something, because `sort-by` sorts one way only.
 // Negating "how long ago" works and costs the earth: that key changes every minute, so every
 // entry of every history lands in every delta. This one depends on the instant alone.
 

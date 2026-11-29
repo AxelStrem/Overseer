@@ -88,13 +88,13 @@ const BUTTONS: &str = r#"
 
     button up (label="u") {
         on click {
-            move (from="/t/p/Items", to="/t/p/Items", keyField="name", keyValue="y", at=0)
+            move (from="/t/p/Items", to="/t/p/Items", key-field="name", key-value="y", at=0)
         }
     }
 
     button drop (label="d") {
         on click {
-            remove (from="/t/p/Items", keyField="name", keyValue="x")
+            remove (from="/t/p/Items", key-field="name", key-value="x")
         }
     }
 

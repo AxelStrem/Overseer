@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-// A list drawn in an order of its own (`sort_by`) that also says `movable=true` can be reordered
+// A list drawn in an order of its own (`sort-by`) that also says `movable=true` can be reordered
 // by hand among the entries its order ties: those are drawn in the order the file has them, and a
 // drag writes that order and nothing else. Pinned items are the case it was made for - the list
 // sorts them first, they say `movable=false`, and the rest drag among themselves below them.
@@ -29,7 +29,7 @@ const base = (name, node_type, parameters = {}, children = []) => ({
   source_id: '', source_fingerprint: 1, param_order: [], authored_dash: false,
 })
 
-/// An entry as the resolver hands it over, with the key its list's `sort_by` worked out for it.
+/// An entry as the resolver hands it over, with the key its list's `sort-by` worked out for it.
 const card = (name, key, more = {}) => base(name, 'div', { _ui_sort_key: { Integer: key }, ...more }, [
   base('title', 'string', { value: { String: name } }),
 ])
@@ -37,7 +37,7 @@ const pinned = (name) => card(name, 0, { movable: { Boolean: false } })
 
 const list = (name, template, entries) => base(name, 'list', {
   entry: { Template: template }, layout: { String: 'vertical' }, movable: { Boolean: true },
-  sort_by: { String: '|x| x/pinned ? 0 : 1' },
+  'sort-by': { String: '|x| x/pinned ? 0 : 1' },
 }, entries)
 
 const theDocument = () => [base('s', 'tab', { mutable: { Boolean: true } }, [

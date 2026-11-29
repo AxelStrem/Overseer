@@ -28,7 +28,7 @@ const HOST: &str = r#"tab log (label="Log", mutable=true) {
 
     button redo (label="Move a to this week") {
         on click {
-            set_in_list (list="../History", keyField="handle", keyValue="a", field="done_at") = "2026-11-03T09:00:00Z"
+            set_in_list (list="../History", key-field="handle", key-value="a", field="done_at") = "2026-11-03T09:00:00Z"
         }
     }
 }

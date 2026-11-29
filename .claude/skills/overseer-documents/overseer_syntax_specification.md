@@ -25,7 +25,7 @@ type NodeName (param=value, param=value) {
 
 - **type**: Node type (e.g., `div`, `string`, `list`, `tab`, `int`, `float`) or `-` for automatically inferred type
 - **NodeName**: Optional identifier for the node; Nodes with no name are transparent for the hierarchy, their children can be accessed as if they are immediate children of the parent node.
-- **parameters**: Optional configuration in parentheses
+- **parameters**: Optional configuration in parentheses. A parameter's name is in kebab-case, `sort-by`, `key-field`; an action's name is a node type and stays in snake_case, `set_now_ts`, `ensure_in_list`
 - **content**: Nested nodes or values within braces
 
 #### Type Inference with `-`
@@ -353,11 +353,11 @@ string first_open = $(Items.filter(|x| x/stage != "done").map(|x| x/title).first
 ```
 
 Actions that change a list name their entry by a key field and value instead -
-`remove (from="/project/Items", keyField="handle", keyValue=$(../handle))` - see "Actions and
+`remove (from="/project/Items", key-field="handle", key-value=$(../handle))` - see "Actions and
 Events".
 
-A list keyed by a date or a timestamp can say `keyPrecision="day"`: then two moments on the same
-UTC day are one key, so an action that finds an entry by `keyValue=$(now())` finds the day's
+A list keyed by a date or a timestamp can say `key-precision="day"`: then two moments on the same
+UTC day are one key, so an action that finds an entry by `key-value=$(now())` finds the day's
 entry whatever the time.
 
 #### A div that shows another node
@@ -377,7 +377,7 @@ div (hidden=true) {
 }
 
 tab water (label="Water", mutable=true) {
-    list Days (entry=<Day>, key="day", keyPrecision="day", hidden=true)
+    list Days (entry=<Day>, key="day", key-precision="day", hidden=true)
 
     div picker {
         timestamp picked (label="Day", precision="day", mutable="guarded") = $(today())
@@ -398,7 +398,7 @@ tab water (label="Water", mutable=true) {
   - `Days[key=...]` - the entry whose key holds it, `key` standing for whichever field the list's
     `key=` names.
 
-  A value is compared as the list's `keyPrecision` reads it, and an empty one names no entry.
+  A value is compared as the list's `key-precision` reads it, and an empty one names no entry.
 - **A `$(...)` in the link** is worked out from the div itself, so `../picked` is the div's
   sibling, and the link follows it: pick another day and the div shows that day.
 - **The div's children** change how what it shows is drawn, never the node itself. A child named
@@ -422,7 +422,7 @@ says when that entry is made:
 
 The day a person has not recorded yet is shown ready to fill in, and is written only once they
 write in it. Which end of the list it goes to matters only to the file, because the list
-is read in the order its `sort_by` says.
+is read in the order its `sort-by` says.
 
 The server works out the entry a link names even when the list's `window` leaves it out (see
 "Showing part of a list").
@@ -463,13 +463,13 @@ A `tags` field read by a formula is a list of its labels (see "Tags").
 #### Showing part of a list
 
 A long history costs what it costs to resolve, and most of it is not on screen. `window` says
-how many entries to keep, `sort_by` says which ones those are — and the window is applied
+how many entries to keep, `sort-by` says which ones those are — and the window is applied
 before the entries are instantiated, so the rest is work never done rather than work thrown
 away.
 
 ```overseer
 list History (entry=<Day>, key="day", window=3,
-              sort_by=$(|x| 0 - millis_since_epoch(x/day))) { }
+              sort-by=$(|x| 0 - millis_since_epoch(x/day))) { }
 ```
 
 What is left out is still in the file and still saved; it is simply not resolved. A note under
@@ -535,7 +535,7 @@ list in a mounted document is read without its parts.
 A list with parts and a `window` reads its parts from the newest back, as many as its window needs,
 and an older one only when "more" reaches it: a part nothing reaches is never read into the list, and nothing in
 its entries is worked out. So the window is taken from the last parts by name, which is the newest
-when the parts are periods (`week`, `month`) and `sort_by` puts the newest first. The note under the
+when the parts are periods (`week`, `month`) and `sort-by` puts the newest first. The note under the
 list says how many entries are left out in all: those of the parts it left are counted from what the
 server keeps of each part, made once and again only when the part changes, so a part counted is not
 read on the next open. Whatever reads the list as a whole still sees all of it:
@@ -595,7 +595,7 @@ there has the vocabulary read every part.
 movable list whose entries are made from the same template, which is how a board of columns is
 built - or into a lane of a movable board, which also gives it the lane's value (see "Drawing a
 list as a board"). A drag is a write, so it needs writes allowed there (`mutable`). A list drawn in an order
-of its own (`sort_by`) takes an entry dropped into it from elsewhere and puts it where its order
+of its own (`sort-by`) takes an entry dropped into it from elsewhere and puts it where its order
 says. By hand, its entries are reordered only among those its order ties: those it draws in the
 order the file has them, so that is the order a drag writes. The entry moves in one change: it is
 never in both lists or in neither, and one undo puts it back.
@@ -617,7 +617,7 @@ div Item (movable=$(pinned == false)) {
 Together the two keep pinned entries on top while the rest are dragged around below them:
 
 ```overseer
-list Items (entry=<Item>, movable=true, sort_by=$(|x| x/pinned == true ? 0 : 1)) { }
+list Items (entry=<Item>, movable=true, sort-by=$(|x| x/pinned == true ? 0 : 1)) { }
 ```
 
 ```overseer
@@ -654,7 +654,7 @@ from anywhere, and at once under a finger.
 icon, and a click on it turns the column's sort from none to descending, to ascending, and back
 to none. The column clicked last decides first, and the ones sorted before it break its ties.
 With no column sorted, the list is in the order of the document again. A list with an order of its
-own (`sort_by`) keeps it first, and a column sort orders the entries it ties: what it keeps on top
+own (`sort-by`) keeps it first, and a column sort orders the entries it ties: what it keeps on top
 stays on top.
 
 ```overseer
@@ -685,7 +685,7 @@ list Tasks (entry=<Task>, view="board", by="stage") { }
 Dragging an entry into another column writes that value into its field, exactly as picking it
 from the field's chip would: the field's `on change` runs with it as one change, `mutable` is
 respected, and a value the field `withhold`s takes no drop. Nothing moves in the list itself -
-an entry stands in its column where it stands in the list - so a filter, `sort_by` and `window`
+an entry stands in its column where it stands in the list - so a filter, `sort-by` and `window`
 work on a board as on any list. Unlike `movable=true`, which moves entries between lists, this
 keeps every entry in one list and moves it by what it says.
 
@@ -722,7 +722,7 @@ list Notes (entry=<Card>, view="canvas", x="x", y="y") { }
 
 Dragging a card to another spot writes both fields as one change: each field's `on change` runs
 in it, one undo takes all of it back, and `mutable` is respected as for a board. Nothing moves in
-the list itself, so a filter, `narrows`, `sort_by` and `window` work on a canvas as on any list.
+the list itself, so a filter, `narrows`, `sort-by` and `window` work on a canvas as on any list.
 Several cards are moved together by picking them first - a click with Ctrl, Cmd or Shift held
 picks a card or lets go of it, and a band dragged with the mouse on the bare area picks every card
 it touches; Escape or a click on the bare area lets go of them all. Dragging one of the picked
@@ -813,7 +813,7 @@ hierarchy, which can be either of two things:
 Either way the tree is drawn as one run of rows, each as wide as the list allows at its depth,
 and each entry keeps its own address - `o/Parts/[Car]/Parts/[Engine]/name` for a nested one. The
 order is worked out as it is drawn, and nothing in the file has to keep it: an entry stands under
-its parent, and siblings stand in the order the list shows them, so `sort_by` and a column a
+its parent, and siblings stand in the order the list shows them, so `sort-by` and a column a
 reader sorts by order the siblings under each parent, and a child never leaves its parent. An
 entry whose parent is not in the list is drawn at the top, and so is the first of a cycle of
 entries naming each other, so nothing in the file goes unseen.
@@ -861,7 +861,7 @@ parent's list; in one by a parent field, it writes the parent field and moves th
 next to its new siblings, as one change with the field's `on change` run in it. Its children stay
 where they are in the file, since they name it. An entry never goes under itself or its own branch:
 that is refused even when asked for some other way than a drag, as is a parent change under
-`movable=true`. A tree by a parent field kept in an order of its own (`sort_by`) moves the same way,
+`movable=true`. A tree by a parent field kept in an order of its own (`sort-by`) moves the same way,
 but only to where that order puts it among its new siblings - the file's order decides only among
 the ones it ties with; a nested one kept in an order is not moved at all.
 
@@ -1904,23 +1904,23 @@ tab life (mutable=true, tick=$(running ? "250ms" : 0)) {
 A path is found as a formula's is (see "Path References"), from the node that carries the
 block - so a button's `../` is the node the button sits in. `path="../node.param"` names a
 parameter of the node rather than its value. An entry of a list is named by its place in a path,
-`../Comments[-1]/body`, or by a key field and value in the actions that change a list; `keyField`
+`../Comments[-1]/body`, or by a key field and value in the actions that change a list; `key-field`
 is the list's own `key` where it names none. A value is written after the action, `= value`, and
 can be a formula.
 
 | action | what it does |
 | --- | --- |
-| `set (path) = value` | writes the value; `mode="formula"` writes a formula as itself, to be worked out where it lands. With no value and a path that names a node, `fromList` with `keyField` and `keyValue`, or `fromPath`, writes a copy of that entry or node over it - its parameters and what it holds - and refuses the press when there is none |
+| `set (path) = value` | writes the value; `mode="formula"` writes a formula as itself, to be worked out where it lands. With no value and a path that names a node, `from-list` with `key-field` and `key-value`, or `from-path`, writes a copy of that entry or node over it - its parameters and what it holds - and refuses the press when there is none |
 | `inc (path, by)`, `dec (path, by)` | adds or takes away `by`, 1 unless it says |
 | `toggle (path)` | turns a `bool` over |
 | `clear (path)` | removes what the field holds, so its template's or type's value stands |
 | `set_now (path, clock)` | today's date, by the `local` clock or `utc` |
 | `set_now_ts (path, offset)` | the moment now, `offset` seconds later |
 | `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front, made from the list's template (or `template=`), its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
-| `ensure_in_list (list, keyField, keyValue, template, position)` | the entry holding that key, made from `template=`, which it needs, if there is none - at the end, or the front with `position="first"` |
-| `set_in_list (list, keyField, keyValue, field) = value` | writes one field of the entry holding that key |
-| `remove (from, keyField, keyValue)` | takes away the entry holding that key; `list=` says the same |
-| `move (from, keyField, keyValue, to, at)` | moves the entry to another list, or to place `at` in its own |
+| `ensure_in_list (list, key-field, key-value, template, position)` | the entry holding that key, made from `template=`, which it needs, if there is none - at the end, or the front with `position="first"` |
+| `set_in_list (list, key-field, key-value, field) = value` | writes one field of the entry holding that key |
+| `remove (from, key-field, key-value)` | takes away the entry holding that key; `list=` says the same |
+| `move (from, key-field, key-value, to, at)` | moves the entry to another list, or to place `at` in its own |
 | `sort (list, by, order, stable)` | puts the entries in the order `by` gives, `by="$(x/title)"` or the same without `$( )`, `asc` or `desc`, and writes that order |
 | `clear_list (path)` | takes away every entry |
 | `if (cond) { ... }` | runs the actions inside when the condition holds (see below) |
@@ -2247,7 +2247,7 @@ div Item (layout="horizontal") {
             - handle = $(handle)
             - amount = $(amount)
         }
-        remove (from="/shopping/List", keyField="added", keyValue=$(added))
+        remove (from="/shopping/List", key-field="added", key-value=$(added))
     }
 }
 ```
@@ -3058,7 +3058,7 @@ enum stage (vocabulary="/project/Stages") = "filed" {
             append (list="/project/History") {
                 - handle = $(../handle)
             }
-            remove (from="/project/Items", keyField="handle", keyValue=$(../handle))
+            remove (from="/project/Items", key-field="handle", key-value=$(../handle))
         }
     }
 }
@@ -3240,7 +3240,7 @@ around it: right and down, or left and up when negative. A size without a unit i
 per cent is of the node's own size, so `offset-x=-50%` moves it back half its width. Like any
 value, an offset can be a formula, and the node follows it as it changes.
 
-`on_top=true` lifts a node out of the flow and lays it over its parent: the parent takes no room
+`on-top=true` lifts a node out of the flow and lays it over its parent: the parent takes no room
 for it, and is the box it is placed in. `anchor` says where in that box, in the words a backdrop
 icon's `position` takes, in either order - `"top right"`, `"bottom"`, `"left"`, `"center"`. An
 anchor naming one side centres the node along it, and one that says nothing is the top left. The
@@ -3253,11 +3253,11 @@ field is no column: it lies over its row.
 div Card (padding=12, border-style="solid 1px #cbd5e1") {
     string title = ""
     int unread (hidden=true) = 0
-    string count (on_top=true, anchor="top right", offset-x=50%, offset-y=-50%, hidden=$(unread == 0)) = $(unread)
+    string count (on-top=true, anchor="top right", offset-x=50%, offset-y=-50%, hidden=$(unread == 0)) = $(unread)
 }
 
 div bar (width=400px, height=12px) {
-    div marker (on_top=true, anchor="left", offset-x=$(done * 4), width=4px, height=24px) { }
+    div marker (on-top=true, anchor="left", offset-x=$(done * 4), width=4px, height=24px) { }
 }
 ```
 
@@ -3564,7 +3564,7 @@ div (hidden=true) {
         }
         button drop (icon="cross") {
             on click {
-                remove (from="/dashboard/Tasks", keyValue=$(../handle))
+                remove (from="/dashboard/Tasks", key-value=$(../handle))
             }
         }
     }
@@ -3604,7 +3604,7 @@ tab dashboard (label="Tasks", mutable=true) {
     }
 
     list Tasks (entry=<Task>, key="handle", view="table", header=true,
-               sort_by=$(|x| x/stage == "done" ? 1 : 0)) {
+               sort-by=$(|x| x/stage == "done" ? 1 : 0)) {
         - {
             - handle = "k7m2"
             - title = "Write the guide"
@@ -3754,7 +3754,11 @@ spelling to write - on the button or field, for one written in an action. It wil
 
 | written | write instead |
 | --- | --- |
-| `key_precision=` on a list | `keyPrecision=` |
+| `key_precision=` or `keyPrecision=` on a list | `key-precision=` |
+| `sort_by=` | `sort-by=` |
+| `on_top=` | `on-top=` |
+| `keyField=` and `keyValue=` on `set`, `ensure_in_list`, `set_in_list`, `remove` or `move` | `key-field=` and `key-value=` |
+| `fromList=` and `fromPath=` on `set` | `from-list=` and `from-path=` |
 | `offsetSeconds=` on `set_now_ts` | `offset=` |
 | `to=` on `append` or `prepend` | `list=` |
 | the action `remove_from_list` | `remove` |
@@ -3771,16 +3775,16 @@ Only what the text writes is looked at: a formula that works out to an old value
 
 ## Reserved Keywords
 
-- **Layout**: `layout` (`vertical`, `horizontal`, `flow`, `inherit`, `opposite`), `spacing`, `margin`, `margin-top`, `margin-bottom`, `margin-left`, `margin-right`, `alignment`, `min-width`, `max-width`, `offset-x`, `offset-y`, `on_top`, `anchor`
+- **Layout**: `layout` (`vertical`, `horizontal`, `flow`, `inherit`, `opposite`), `spacing`, `margin`, `margin-top`, `margin-bottom`, `margin-left`, `margin-right`, `alignment`, `min-width`, `max-width`, `offset-x`, `offset-y`, `on-top`, `anchor`
 - **Styling**: `background-color`, `font-size`, `font-weight`, `font-color`, `hide-labels`, `hover-text`, `width`, `height`, `overflow`, `overflow-x`, `overflow-y`, `shadow`, `motion`, `ease`, `value-padding`
 - **Borders**: `border-style`, `border-top`, `border-bottom`, `border-left`, `border-right`, `border-radius`
 - **Marks**: `type` (on a `mark`: `grip`, `separator`)
 - **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `kind` (`color`, on a `string` or `textbox`; `secret`, on a `textbox`), `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `link` and `phantom-materialize` (on a `div`: `none`, `append-on-edit`, `prepend-on-edit`, `append-on-access`, `prepend-on-access`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
 - **Values**: `precision`, `format`, `prefix`, `suffix`, `shown`, `mode` (`elapsed`, `remaining`, on a `timestamp`), `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`), `limit`, `color`
-- **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `keyField`, `keyValue`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `clock`, `offset`, `cond`, `in`, `as`, `name`, `into`, `fromList`, `fromPath`
+- **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `clock`, `offset`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
 - **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`)
 - **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
-- **Lists**: `entry`, `key`, `keyPrecision`, `window`, `parts`, `sort_by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
+- **Lists**: `entry`, `key`, `key-precision`, `window`, `parts`, `sort-by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`
 - **Arrays**: `entry`, `length`, `header`, `layout`
 - **Mounts**: `source`, `lazy`, `mutable`, `hidden`

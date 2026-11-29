@@ -56,7 +56,7 @@ fn log(rest: &str) -> String {
          \x20           string note (label=\"\") = \"from the template\"\n\
          \x20       }\n\
          \x20   }\n\
-         \x20   list Days (entry=<Day>, key=\"day\", window=3, sort_by=$(|x| 0 - x/day)) {\n",
+         \x20   list Days (entry=<Day>, key=\"day\", window=3, sort-by=$(|x| 0 - x/day)) {\n",
     );
     for i in 1..=6 {
         text.push_str(&format!(
@@ -244,7 +244,7 @@ fn a_press_reaching_an_old_entry_keeps_every_entry_as_it_was_written() {
                             string note = \"\"
                         }
                     }
-                    list Days (entry=<Day>, key=\"day\", window=1, sort_by=$(|x| 0 - millis_since_epoch(x/day))) {
+                    list Days (entry=<Day>, key=\"day\", window=1, sort-by=$(|x| 0 - millis_since_epoch(x/day))) {
                         - {
                             - day = 2026-01-01
                             - size = 1

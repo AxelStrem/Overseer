@@ -19,15 +19,15 @@ div ActionFeatureTest (layout = vertical, spacing=8) {
 
     // Actions to test list mutations
     button ensure_a1 (label="Ensure A1 in Tasks") {
-        on click { ensure_in_list(list="/ActionFeatureTest/Tasks", keyField="id", keyValue="a1", template="<Task>") }
+        on click { ensure_in_list(list="/ActionFeatureTest/Tasks", key-field="id", key-value="a1", template="<Task>") }
     }
 
     button remove_x1 (label="Remove x1 from Tasks") {
-        on click { remove(list="/ActionFeatureTest/Tasks", keyField="id", keyValue="x1") }
+        on click { remove(list="/ActionFeatureTest/Tasks", key-field="id", key-value="x1") }
     }
 
     button move_b_front (label="Move 'b' to front") {
-        on click { move(from="/ActionFeatureTest/Tasks", keyField="id", keyValue="b", at=0) }
+        on click { move(from="/ActionFeatureTest/Tasks", key-field="id", key-value="b", at=0) }
     }
 
     button append_blank (label="Append blank Task") {

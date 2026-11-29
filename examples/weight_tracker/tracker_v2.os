@@ -496,7 +496,7 @@ tab tracker_v2 (label="Calories", mutable=true) {
     // Which three depends on `sort_by` above, because that is the order they are shown in. Nothing
     // here aggregates across the history - the charts are a pie per day - so a day out of view is
     // genuinely unread rather than quietly wrong.
-    list History (entry=<DayRecord>, key="date", keyPrecision="day", window=3, sort_by=$(|x| 0 - millis_since_epoch(x/date))) {
+    list History (entry=<DayRecord>, key="date", key-precision="day", window=3, sort-by=$(|x| 0 - millis_since_epoch(x/date))) {
         - {
             - date = "2026-08-03"
             list intake {

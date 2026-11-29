@@ -56,7 +56,7 @@ const keyed = ([handle, parent, key]) => base(handle, 'div', { _ui_sort_key: { I
 const sorted = () => [base('t', 'tab', { mutable: { Boolean: true } }, [
   base('Tasks', 'list', {
     entry: { Template: '<Task>' }, key: { String: 'handle' }, tree: { String: 'parent' },
-    movable: { String: 'anywhere' }, sort_by: { String: '|x| x/pinned' },
+    movable: { String: 'anywhere' }, 'sort-by': { String: '|x| x/pinned' },
   }, [['pin', '', 0], ['site', '', 1], ['pages', 'site', 1], ['launch', '', 1]].map(keyed)),
 ])]
 

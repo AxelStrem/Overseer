@@ -126,7 +126,7 @@ fn a_list_inside_a_wrapper_gets_its_sort_keys() {
         }
     }
     div {
-        list Days (entry=<Day>, sort_by=$(|x| 0 - x/day)) {
+        list Days (entry=<Day>, sort-by=$(|x| 0 - x/day)) {
             - {
                 - day = 1
             }

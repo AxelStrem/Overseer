@@ -29,11 +29,11 @@ fn host(extra: &str) -> String {
         r#"tab log (label="Log", mutable=true) {{
 {TEMPLATE}{extra}
     list History (entry=<Done>, key="handle", window=1, parts=$(|x| week(x/done_at)),
-                  sort_by=$(|x| 0 - millis_since_epoch(x/done_at))) {{ }}
+                  sort-by=$(|x| 0 - millis_since_epoch(x/done_at))) {{ }}
 
     button redo (label="Move a to this week") {{
         on click {{
-            set_in_list (list="../History", keyField="handle", keyValue="a", field="points") = 9
+            set_in_list (list="../History", key-field="handle", key-value="a", field="points") = 9
         }}
     }}
 }}
@@ -279,8 +279,8 @@ fn a_new_part_on_disk_is_drawn() {
 fn entries_the_document_held_all_go_to_their_parts_window_or_not() {
     serialised(|| {
         let held = host("").replace(
-            "sort_by=$(|x| 0 - millis_since_epoch(x/done_at))) { }",
-            "sort_by=$(|x| 0 - millis_since_epoch(x/done_at))) {\n        - {\n            - handle = \"h\"\n            - done_at = \"2026-10-21T08:00:00Z\"\n        }\n        - {\n            - handle = \"i\"\n        }\n    }",
+            "sort-by=$(|x| 0 - millis_since_epoch(x/done_at))) { }",
+            "sort-by=$(|x| 0 - millis_since_epoch(x/done_at))) {\n        - {\n            - handle = \"h\"\n            - done_at = \"2026-10-21T08:00:00Z\"\n        }\n        - {\n            - handle = \"i\"\n        }\n    }",
         );
         let (sandbox, documents) = sandbox("held", &held);
         let nodes = documents.open("log.os").expect("open");
@@ -304,7 +304,7 @@ const BASE: &str = r#"div (hidden=true) {
     tab log (label="Log", mutable=true) {
         string name = ""
         list History (entry=<Done>, key="handle", window=1, parts=$(|x| week(x/done_at)),
-                      sort_by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
+                      sort-by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
     }
 }
 "#;

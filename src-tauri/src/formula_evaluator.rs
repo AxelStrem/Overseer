@@ -3609,7 +3609,7 @@ impl FormulaEvaluator {
             //
             // Every other date function here answers "how long ago?", which means it answers
             // differently every minute. That is right for a countdown and wrong for a sort:
-            // `sort_by` sorts ascending only, so putting the newest thing first means negating
+            // `sort-by` sorts ascending only, so putting the newest thing first means negating
             // something - and negating `minutes_since` gives every entry of a history a key
             // that moves with the clock. Sorting a 60-entry history that way put 209 changes
             // and 99 KB into the delta of every interaction that touched nothing near it,

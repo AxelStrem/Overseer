@@ -35,12 +35,12 @@ fn source() -> String {
 /// whichever days happen to be newest - a pin that would come loose every time the bot logs a meal.
 fn source_with_everything_in_view() -> String {
     let text = source();
-    let windowed = "key=\"date\", keyPrecision=\"day\", window=3,";
+    let windowed = "key=\"date\", key-precision=\"day\", window=3,";
     assert!(
         text.contains(windowed),
         "tracker_v2.os no longer windows its history the way this expected; if the window is gone          this helper can go with it"
     );
-    text.replace(windowed, "key=\"date\", keyPrecision=\"day\",")
+    text.replace(windowed, "key=\"date\", key-precision=\"day\",")
 }
 
 /// Mirrors opening the document in the app: the document's directory is registered, then

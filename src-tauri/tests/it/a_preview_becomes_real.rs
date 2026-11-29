@@ -32,7 +32,7 @@ const DOCUMENT: &str = r#"tab tracker (label="Tracker", mutable=true) {
 
     div SelectedDay (link="/tracker/History[key=$(../showing)]", phantom-materialize="append-on-edit") { }
 
-    list History (entry=<DayRecord>, key="date", keyPrecision="day") {
+    list History (entry=<DayRecord>, key="date", key-precision="day") {
         - {
             - date = "2026-08-03"
             - weight = 92.3

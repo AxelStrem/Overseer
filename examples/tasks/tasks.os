@@ -89,7 +89,7 @@ tab tasks (label="Tasks", mutable=true) {
                             - was_late = $(../overdue)
                             - comment = $(../comment)
                         }
-                        remove (from="/tasks/Open", keyField="added", keyValue=$(../added))
+                        remove (from="/tasks/Open", key-field="added", key-value=$(../added))
                     }
                 }
 
@@ -114,7 +114,7 @@ tab tasks (label="Tasks", mutable=true) {
                             - comment = $(../comment)
                             - failed = true
                         }
-                        remove (from="/tasks/Open", keyField="added", keyValue=$(../added))
+                        remove (from="/tasks/Open", key-field="added", key-value=$(../added))
                     }
                 }
             }
@@ -487,7 +487,7 @@ tab tasks (label="Tasks", mutable=true) {
     // Most urgent first. Presentation only - the file keeps them in the order they arrived,
     // and `sort_by` sorts ascending, so the priority is negated to put the largest on top.
     list Open (entry=<Task>, key="added", layout="vertical",
-               sort_by=$(|x| 0 - x/rank), spacing=6) {
+               sort-by=$(|x| 0 - x/rank), spacing=6) {
         - {
             - added = "2026-08-04T09:00:00Z"
             - title = "Move the plants to bigger pots"
@@ -596,7 +596,7 @@ tab tasks (label="Tasks", mutable=true) {
     // Presentation only: the file keeps them in the order they happened, so appending stays an
     // append and the backup's line-wise merge sees what it expects.
     list History (entry=<Record>, layout="vertical",
-               sort_by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
+               sort-by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
 
     text labels_header = "## Tags"
 

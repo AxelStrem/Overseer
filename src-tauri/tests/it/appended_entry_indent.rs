@@ -135,7 +135,7 @@ fn a_list(params: &str, entries: &str) -> String {
 }
 
 const TABBED: &str = "\t\t- {\n            - eid = 1\n\t\t}\n";
-const SORTED: &str = ", sort_by=$(|x| 0 - x/eid)";
+const SORTED: &str = ", sort-by=$(|x| 0 - x/eid)";
 
 /// The text of the document after five appends, each one read from the file the last one wrote.
 fn after_appends(tag: &str, text: &str, list: &str) -> String {

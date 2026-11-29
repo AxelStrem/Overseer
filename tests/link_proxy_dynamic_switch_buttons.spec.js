@@ -145,7 +145,7 @@ describe('Dynamic link switches to existing list item via Prev/Next buttons', ()
 
   const linkContainer = findElementByPath(['weight_minimal','Selected','SelectedWeightRecord'])
   expect(linkContainer).toBeTruthy()
-  // Initial: 2025-08-24 matches History[date=2025.08.24] with keyPrecision='day' normalization, so not phantom
+  // Initial: 2025-08-24 matches History[date=2025.08.24] with key-precision='day' normalization, so not phantom
   expect(linkContainer.hasAttribute('data-link-phantom')).toBe(false)
     // Read the 'test_data' string specifically from the linked subtree
     const getLinkedStringByName = (container, name) => {

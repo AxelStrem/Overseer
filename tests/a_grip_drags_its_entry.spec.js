@@ -236,7 +236,7 @@ describe('a grip', () => {
   })
 
   it('is faint in a list the document keeps sorted, unless another list takes its entries', () => {
-    const sorted = { ...movable, sort_by: { String: 'title' } }
+    const sorted = { ...movable, 'sort-by': { String: 'title' } }
     const keyed = (name, key = name) => card(name, { _ui_sort_key: { String: key } })
     render([base('s', 'tab', { mutable: { Boolean: true } }, [
       list('A', sorted, [keyed('a1'), keyed('a2')]),
@@ -255,7 +255,7 @@ describe('a grip', () => {
 
   it('is live in a list the document keeps sorted, where its order ties it with another entry', () => {
     render([base('s', 'tab', { mutable: { Boolean: true } }, [
-      list('A', { ...movable, sort_by: { String: 'title' } },
+      list('A', { ...movable, 'sort-by': { String: 'title' } },
         [card('a1', { _ui_sort_key: { String: 'x' } }), card('a2', { _ui_sort_key: { String: 'x' } })]),
       list('T', table, [card('t1')]),
       list('C', {}, []),

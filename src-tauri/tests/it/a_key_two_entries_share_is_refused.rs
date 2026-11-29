@@ -37,25 +37,25 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
 
     button take_same (label="take") {
         on click {
-            remove (from="/t/Rows", keyField="id", keyValue="same")
+            remove (from="/t/Rows", key-field="id", key-value="same")
         }
     }
 
     button set_same (label="set") {
         on click {
-            set_in_list (list="/t/Rows", keyField="id", keyValue="same", field="qty", value=9)
+            set_in_list (list="/t/Rows", key-field="id", key-value="same", field="qty", value=9)
         }
     }
 
     button move_same (label="move") {
         on click {
-            move (from="/t/Rows", to="/t/Elsewhere", keyField="id", keyValue="same")
+            move (from="/t/Rows", to="/t/Elsewhere", key-field="id", key-value="same")
         }
     }
 
     button take_alone (label="take") {
         on click {
-            remove (from="/t/Rows", keyField="id", keyValue="alone")
+            remove (from="/t/Rows", key-field="id", key-value="alone")
         }
     }
 }

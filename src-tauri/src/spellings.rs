@@ -32,8 +32,18 @@ struct Row {
     write: &'static str,
 }
 
+/// The actions that find an entry by `key-field` and `key-value`.
+const KEYED: &[&str] = &["set", "ensure_in_list", "remove", "remove_from_list", "set_in_list", "move"];
+
 const OLD: &[Row] = &[
-    Row { old: Old::Param("key_precision"), on: &["list"], write: "keyPrecision" },
+    Row { old: Old::Param("key_precision"), on: &["list"], write: "key-precision" },
+    Row { old: Old::Param("keyPrecision"), on: &["list"], write: "key-precision" },
+    Row { old: Old::Param("sort_by"), on: &[], write: "sort-by" },
+    Row { old: Old::Param("on_top"), on: &[], write: "on-top" },
+    Row { old: Old::Param("keyField"), on: KEYED, write: "key-field" },
+    Row { old: Old::Param("keyValue"), on: KEYED, write: "key-value" },
+    Row { old: Old::Param("fromList"), on: &["set"], write: "from-list" },
+    Row { old: Old::Param("fromPath"), on: &["set"], write: "from-path" },
     Row { old: Old::Param("offsetSeconds"), on: &["set_now_ts"], write: "offset" },
     Row { old: Old::Param("to"), on: &["append", "prepend"], write: "list" },
     Row { old: Old::Type("remove_from_list"), on: &[], write: "remove" },
@@ -47,6 +57,17 @@ const OLD: &[Row] = &[
     Row { old: Old::Param("span"), on: &["calendar"], write: "period" },
     Row { old: Old::Param("layout"), on: &["calendar"], write: "view" },
 ];
+
+/// The parameter `name`, or the first of its old spellings `old` the node writes when it does not
+/// write `name` itself. Every place that reads a renamed parameter reads it through this, so that
+/// both spellings work the same while the old one is reported.
+pub fn param<'a>(
+    params: &'a crate::types::Params,
+    name: &str,
+    old: &[&str],
+) -> Option<&'a OverseerValue> {
+    params.get(name).or_else(|| old.iter().find_map(|o| params.get(*o)))
+}
 
 /// What a node writes in an old spelling, said a sentence each.
 fn found_on(node: &OverseerNode) -> Vec<String> {

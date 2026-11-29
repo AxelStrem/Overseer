@@ -3,7 +3,7 @@ div (hidden=true) {
         string title = ""
         int unread (hidden=true) = 0
 
-        string count (on_top=true, anchor="top right", offset-x=50%, offset-y=-50%, hidden=$(unread == 0), background-color="#dc2626", font-color="#ffffff", font-weight="bold", border-radius=10px, padding="2px 8px") = $(unread)
+        string count (on-top=true, anchor="top right", offset-x=50%, offset-y=-50%, hidden=$(unread == 0), background-color="#dc2626", font-color="#ffffff", font-weight="bold", border-radius=10px, padding="2px 8px") = $(unread)
     }
 }
 
@@ -21,7 +21,7 @@ tab placement (label="Placement", mutable="guarded") {
     }
 
     div bar (width=400px, height=12px, padding=0, background-color="#e2e8f0", border-radius=6px, margin-top=24) {
-        div marker (on_top=true, anchor="left", offset-x=$(done * 4), width=4px, height=24px, padding=0, background-color="#0f172a") { }
+        div marker (on-top=true, anchor="left", offset-x=$(done * 4), width=4px, height=24px, padding=0, background-color="#0f172a") { }
     }
 
     button more (label="Further") {

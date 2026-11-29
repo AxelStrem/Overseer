@@ -8,7 +8,7 @@ There is no database and no service in the middle.
 
 ```
 tab tracker (label="Today", mutable=true) {
-    list History (entry=<Day>, key="day", window=3, sort_by=$(|x| 0 - millis_since_epoch(x/day))) { }
+    list History (entry=<Day>, key="day", window=3, sort-by=$(|x| 0 - millis_since_epoch(x/day))) { }
 
     div Day (layout="horizontal", spacing=6) {
         timestamp day (format="date") = "2026-01-01T00:00:00Z"

@@ -344,7 +344,7 @@ window.__preview = {
             }
             for (const [key, v] of Object.entries(params)) {
                 const name = key.replace(/^_computed_/, '')
-                // A lambda - sort_by=$(|x| ...) - and a plot's source list are no value of their
+                // A lambda - sort-by=$(|x| ...) - and a plot's source list are no value of their
                 // own: what uses them reads them, and they fail when worked out as one.
                 const lambda = /^\$\(\s*\|/.test(String(this.bare(params[name]) ?? '')) || name === 'source'
                 if (key.startsWith('_computed_') && name !== 'value' && !lambda && this.bare(v) === failed) {

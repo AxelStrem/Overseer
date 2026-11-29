@@ -54,7 +54,7 @@ fn log(rows: usize, window: Option<usize>) -> String {
         None => String::new(),
     };
     text.push_str(&format!(
-        "\x20   list Days (entry=<Day>, {windowing}sort_by=$(|x| 0 - x/day)) {{\n"
+        "\x20   list Days (entry=<Day>, {windowing}sort-by=$(|x| 0 - x/day)) {{\n"
     ));
     for i in 1..=rows {
         text.push_str(&format!(
@@ -111,7 +111,7 @@ fn only_the_window_is_in_view() {
 #[test]
 fn the_window_keeps_the_ones_that_would_be_shown_first() {
     let _shared = shared();
-    // `sort_by` negates the day, so the newest sort first and those are the three to keep. Getting
+    // `sort-by` negates the day, so the newest sort first and those are the three to keep. Getting
     // this backwards would show the three days nobody is looking at, which is the whole mistake
     // worth guarding against.
     let nodes = app_api::load_document(log(10, Some(3))).expect("load");

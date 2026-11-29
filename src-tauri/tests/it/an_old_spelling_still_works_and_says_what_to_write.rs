@@ -18,7 +18,24 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
     }
 
     list Days (entry=<Item>, key="name", key_precision="day") {}
-    list Kept (entry=<Item>, key="name", keyPrecision="day") {}
+    list Camel (entry=<Item>, key="name", keyPrecision="day") {}
+    list Kept (entry=<Item>, key="name", key-precision="day") {}
+    list Sorted (entry=<Item>, key="name", sort_by=$(|x| x/name)) {
+        - { - name = "b" }
+        - { - name = "a" }
+    }
+    list SortedKept (entry=<Item>, key="name", sort-by=$(|x| x/name)) {
+        - { - name = "b" }
+        - { - name = "a" }
+    }
+    div copied {
+        string name = ""
+    }
+    div source {
+        string name = "s"
+    }
+    string lifted (on_top=true) = ""
+    string lifted_kept (on-top=true) = ""
     list Items (entry=<Item>, key="name") {
         - { - name = "a" }
         - { - name = "b" }
@@ -65,7 +82,22 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
     }
     button front_kept {
         on click {
-            ensure_in_list (list="../Items", keyField="name", keyValue="y", template="<Item>", position="first")
+            ensure_in_list (list="../Items", key-field="name", key-value="y", template="<Item>", position="first")
+        }
+    }
+    button copy {
+        on click {
+            set (path="../copied", fromList="../Items", keyField="name", keyValue="b")
+        }
+    }
+    button copy_path {
+        on click {
+            set (path="../copied", fromPath="../source")
+        }
+    }
+    button copy_kept {
+        on click {
+            set (path="../copied", from-list="../Items", key-field="name", key-value="b")
         }
     }
 }
@@ -116,7 +148,14 @@ fn names(nodes: &[OverseerNode]) -> Vec<String> {
 fn each_old_spelling_names_the_one_to_write() {
     let _guard = serial();
     let nodes = document();
-    says(&nodes, "Days", "key_precision=", "keyPrecision");
+    says(&nodes, "Days", "key_precision=", "key-precision");
+    says(&nodes, "Camel", "keyPrecision=", "key-precision");
+    says(&nodes, "Sorted", "sort_by=", "sort-by");
+    says(&nodes, "lifted", "on_top=", "on-top");
+    says(&nodes, "take", "keyField=", "key-field");
+    says(&nodes, "take", "keyValue=", "key-value");
+    says(&nodes, "copy", "fromList=", "from-list");
+    says(&nodes, "copy_path", "fromPath=", "from-path");
     says(&nodes, "stamp", "offsetSeconds=", "offset");
     says(&nodes, "add_to", "to=", "list");
     says(&nodes, "take", "remove_from_list", "remove");
@@ -145,7 +184,7 @@ fn an_old_calendar_spelling_draws_the_same_range() {
 fn the_spellings_kept_carry_no_problem() {
     let _guard = serial();
     let nodes = document();
-    for name in ["Kept", "Items", "add_list", "front_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell"] {
+    for name in ["Kept", "Items", "add_list", "front_kept", "SortedKept", "lifted_kept", "copy_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell"] {
         assert_eq!(problem(&nodes, name), None, "`{}` carries a problem", name);
     }
 }
@@ -180,6 +219,45 @@ fn the_old_action_spellings_still_do_what_they_did() {
     let at = chrono::DateTime::parse_from_rfc3339(&later).expect("a moment");
     let ahead = at.signed_duration_since(chrono::Utc::now()).num_seconds();
     assert!((3500..=3700).contains(&ahead), "the moment is {} seconds ahead", ahead);
+}
+
+/// The sort key each entry of a list was given, in the order the entries are written.
+fn sort_keys(nodes: &[OverseerNode], list: &str) -> Vec<String> {
+    node(nodes, list)
+        .children
+        .iter()
+        .map(|e| format!("{:?}", e.parameters.get("_ui_sort_key")))
+        .collect()
+}
+
+#[test]
+fn a_list_sorted_by_the_old_spelling_is_sorted_the_same() {
+    let _guard = serial();
+    let nodes = document();
+    assert!(sort_keys(&nodes, "SortedKept").iter().all(|k| k != "None"), "no keys: {:?}", sort_keys(&nodes, "SortedKept"));
+    assert_eq!(sort_keys(&nodes, "Sorted"), sort_keys(&nodes, "SortedKept"));
+}
+
+/// The name the copied node holds.
+fn copied(nodes: &[OverseerNode]) -> String {
+    let name = node(nodes, "copied").children.iter().find(|c| c.name == "name").expect("its name");
+    match name.parameters.get("value").or_else(|| name.parameters.get("_computed_value")) {
+        Some(OverseerValue::String(s)) => s.clone(),
+        other => panic!("no name: {:?}", other),
+    }
+}
+
+#[test]
+fn a_copy_by_the_old_spellings_copies_the_same_entry() {
+    let _guard = serial();
+    let mut nodes = document();
+    press(&mut nodes, "copy");
+    assert_eq!(copied(&nodes), "b");
+    press(&mut nodes, "copy_path");
+    assert_eq!(copied(&nodes), "s");
+    let mut kept = document();
+    press(&mut kept, "copy_kept");
+    assert_eq!(copied(&kept), "b");
 }
 
 #[test]
