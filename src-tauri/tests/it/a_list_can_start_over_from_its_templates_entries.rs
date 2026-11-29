@@ -146,7 +146,7 @@ fn resolved(text: &str) -> Vec<OverseerNode> {
     assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), text);
     fn drop_fingerprints(nodes: &mut [OverseerNode]) {
         for n in nodes.iter_mut() {
-            n.source_fingerprint = None;
+            n.set_source_fingerprint(None);
             drop_fingerprints(&mut n.children);
         }
     }

@@ -3321,7 +3321,7 @@ impl ActionExecutor {
             // this action just did: a day-navigation button that writes
             // date_add_days(selected_date, -1) would be replayed as its authored
             // $(today()), so every click would move one day from today and no further.
-            node.source_fingerprint = None;
+            node.set_source_fingerprint(None);
         }
         // If overriding a parameter that had a template marker, remove the marker so it persists
         let marker = format!("_template_{}", key);
@@ -3461,19 +3461,7 @@ impl ActionExecutor {
         let action_stub = OverseerNode {
             name: "_implicit".to_string(),
             node_type: "load_mount".to_string(),
-            template: None,
-            parameters: crate::types::Params::new(),
-            children: vec![],
-            is_hierarchy_transparent: false,
-            param_order: Vec::new(),
-            raw_value_literal: None,
-            authored_dash: false,
-            authored_plus: false,
-            child_original_index: None,
-            leading_blank_lines: 0,
-            source_snapshot: None,
-            source_id: None,
-            source_fingerprint: None,
+            ..Default::default()
         };
         Self::execute_load_mount(nodes, owner_indices, owner_path, &action_stub)
     }
@@ -3486,19 +3474,7 @@ impl ActionExecutor {
         let action_stub = OverseerNode {
             name: "_implicit".to_string(),
             node_type: "unload_mount".to_string(),
-            template: None,
-            parameters: crate::types::Params::new(),
-            children: vec![],
-            is_hierarchy_transparent: false,
-            param_order: Vec::new(),
-            raw_value_literal: None,
-            authored_dash: false,
-            authored_plus: false,
-            child_original_index: None,
-            leading_blank_lines: 0,
-            source_snapshot: None,
-            source_id: None,
-            source_fingerprint: None,
+            ..Default::default()
         };
         // owner_path not needed
         Self::execute_unload_mount(nodes, owner_indices, &Vec::new(), &action_stub)
@@ -3991,7 +3967,7 @@ impl ActionExecutor {
         // written here. Without this the increment lands in memory, the document is written
         // back as exactly what it was read from, and the press reports success having changed
         // nothing. `set`, `toggle` and `clear` have always done this; `inc` never did.
-        node.source_fingerprint = None;
+        node.set_source_fingerprint(None);
         Self::record_an_override(node, &key);
         let named = if key == "value" { address } else { format!("{}/{}", address, key) };
         note_write(viewers, named, new_val);
@@ -4069,7 +4045,7 @@ impl ActionExecutor {
             }
         };
         node.parameters.insert(key.clone(), new_val.clone());
-        node.source_fingerprint = None;
+        node.set_source_fingerprint(None);
         let named = if key == "value" { address } else { format!("{}/{}", address, key) };
         note_write(viewers, named, new_val);
         // Mark explicit override if this is a template-derived child and we're toggling its value
@@ -4126,7 +4102,7 @@ impl ActionExecutor {
         let mut path = indices.to_vec();
         while !path.is_empty() {
             if let Some(node) = Self::get_node_mut_by_indices(nodes, &path) {
-                node.source_fingerprint = None;
+                node.set_source_fingerprint(None);
             }
             path.pop();
         }
@@ -4160,7 +4136,7 @@ impl ActionExecutor {
         node.parameters.remove(&key);
         // Same fault `inc` had: without clearing the fingerprint the serializer writes the node
         // back as the text it was read from, so clearing a field changes nothing on disk.
-        node.source_fingerprint = None;
+        node.set_source_fingerprint(None);
         node.parameters.remove(&format!("_template_{}", key));
         // A cleared value has nothing to carry, so the viewer is given null to hold instead.
         let named = if key == "value" { address } else { format!("{}/{}", address, key) };
@@ -4179,8 +4155,8 @@ impl ActionExecutor {
     /// A new entry has no source text of its own. Saying so is the whole fix: what it needs
     /// written is computed from the node instead.
     fn forget_where_the_template_came_from(node: &mut OverseerNode) {
-        node.source_id = None;
-        node.source_fingerprint = None;
+        node.set_source_id(None);
+        node.set_source_fingerprint(None);
         node.source_snapshot = None;
         // Spacing belonged to the template's layout, not to this entry.
         node.leading_blank_lines = 0;
@@ -4228,19 +4204,10 @@ impl ActionExecutor {
         let mut node = OverseerNode {
             name: template.name.clone(),
             node_type: template.name.clone(),
-            template: None,
             parameters: params,
             children,
             is_hierarchy_transparent: template.is_hierarchy_transparent,
-            param_order: Vec::new(),
-            raw_value_literal: None,
-            authored_dash: false,
-            authored_plus: false,
-            child_original_index: None,
-            leading_blank_lines: 0,
-            source_snapshot: None,
-            source_id: None,
-            source_fingerprint: None,
+            ..Default::default()
         };
         // Also clear computed params at the root clone
         Self::clear_computed_recursive(&mut node);
@@ -4248,7 +4215,7 @@ impl ActionExecutor {
         // The entry itself was never written, whatever its fields were given by the template. With
         // the template's fingerprint it read to the writer as text already in the file and
         // unchanged since, and an entry that said nothing of its own was never written at all.
-        node.source_fingerprint = None;
+        node.set_source_fingerprint(None);
         if node.source_snapshot.is_none() {
             let (indent_unit, newline) = template
                 .source_snapshot
@@ -4265,11 +4232,11 @@ impl ActionExecutor {
         if let Some(existing_snapshot) = node.source_snapshot.clone() {
             let fingerprint = existing_snapshot.fingerprint;
             node.source_snapshot = Some(NodeSourceSnapshot::template_clone_of(&existing_snapshot));
-            node.source_fingerprint = Some(fingerprint);
+            node.set_source_fingerprint(Some(fingerprint));
         } else {
-            node.source_fingerprint = None;
+            node.set_source_fingerprint(None);
         }
-        node.source_id = None;
+        node.set_source_id(None);
         // What the template's own instances wrote is the template's now, not this clone's.
         node.parameters.remove("_written_at");
         node.parameters.remove("_written_up");
@@ -4318,7 +4285,7 @@ impl ActionExecutor {
         if let Some(child) = Self::field_of_item_mut(item, field) {
             child.parameters.insert("value".to_string(), value);
             // Mark explicit override so serializer will persist this child even if template-derived
-            child.source_fingerprint = None;
+            child.set_source_fingerprint(None);
             child.parameters.insert(
                 "_override_present".to_string(),
                 OverseerValue::Boolean(true),
@@ -4351,7 +4318,6 @@ impl ActionExecutor {
             let mut new_field = OverseerNode {
                 name: field.to_string(),
                 node_type: "string".to_string(),
-                template: None,
                 parameters: {
                     let mut m = crate::types::Params::new();
                     m.insert("value".to_string(), value);
@@ -4365,17 +4331,8 @@ impl ActionExecutor {
                     );
                     m
                 },
-                children: Vec::new(),
-                is_hierarchy_transparent: false,
-                param_order: Vec::new(),
-                raw_value_literal: None,
                 authored_dash: true,
-                authored_plus: false,
-                child_original_index: None,
-                leading_blank_lines: 0,
-                source_snapshot: None,
-                source_id: None,
-                source_fingerprint: None,
+                ..Default::default()
             };
             let (indent_unit, newline) = item
                 .source_snapshot
@@ -4595,7 +4552,7 @@ impl ActionExecutor {
         }
         // The list's text no longer matches what was parsed from it, so it has to be written out
         // again rather than replayed - the same reason removing an entry clears this.
-        list_node.source_fingerprint = None;
+        list_node.set_source_fingerprint(None);
         // Shape, not value - and only when an entry was made: finding the one already there
         // changes nothing.
         note_shape(Shape::Added { list: list_address, entry: made.clone() });
@@ -4793,7 +4750,7 @@ impl ActionExecutor {
             // does match - so the list would be written back exactly as it was, with
             // the removed entry among them. An append needs no such marking, because
             // the new entry has no source to replay and gives the list away.
-            list_node.source_fingerprint = None;
+            list_node.set_source_fingerprint(None);
             // Mark this list field as explicitly overridden so mutations persist on template instances
             Self::mark_field_explicit_override(nodes, &indices);
         }
@@ -4912,7 +4869,7 @@ impl ActionExecutor {
         note_shape(Shape::Removed { list: list_address, entry: gone.name });
         // The list's text no longer matches what was parsed from it, so it has to be written
         // out again rather than replayed - the same reason an edit to a value clears this.
-        parent.source_fingerprint = None;
+        parent.set_source_fingerprint(None);
         Ok(())
     }
 
@@ -5044,7 +5001,7 @@ impl ActionExecutor {
         source.children.remove(from_pos);
         // Neither list matches its text any more, and a list that still does is replayed from it
         // with the entry in its old place - see `remove_from_list`.
-        source.source_fingerprint = None;
+        source.set_source_fingerprint(None);
         let target = Self::get_node_mut_by_indices(nodes, &to)
             .ok_or_else(|| OverseerError::ValidationError(format!("{} is not a list", to_list_path)))?;
         // Never above what the template gave, which stands first.
@@ -5053,7 +5010,7 @@ impl ActionExecutor {
             .min(target.children.len())
             .max(crate::resolver::given_entries(target));
         target.children.insert(at, item);
-        target.source_fingerprint = None;
+        target.set_source_fingerprint(None);
         Self::mark_field_explicit_override(nodes, &from);
         Self::mark_field_explicit_override(nodes, &to);
         let mut landed = to;
@@ -5163,7 +5120,7 @@ impl ActionExecutor {
             .min(target.children.len())
             .max(crate::resolver::given_entries(target));
         target.children.insert(at, item);
-        target.source_fingerprint = None;
+        target.set_source_fingerprint(None);
         Self::mark_field_explicit_override(nodes, &to);
         let mut landed = to;
         landed.push(at);
@@ -5797,19 +5754,8 @@ impl ActionExecutor {
                     let mut item = OverseerNode {
                         name: format!("{}__{}", type_name, ordinal),
                         node_type: type_name.clone(),
-                        template: None,
                         parameters: Default::default(),
-                        children: Vec::new(),
-                        is_hierarchy_transparent: false,
-                        param_order: Vec::new(),
-                        raw_value_literal: None,
-                        authored_dash: false,
-                        authored_plus: false,
-                        child_original_index: None,
-                        leading_blank_lines: 0,
-                        source_snapshot: None,
-                        source_id: None,
-                        source_fingerprint: None,
+                        ..Default::default()
                     };
                     item.parameters.insert("value".to_string(), val);
                     item
@@ -6158,7 +6104,7 @@ impl ActionExecutor {
                 }
                 if applied_any {
                     // Mark explicit override and clear template marker for value, if present
-                    child.source_fingerprint = None;
+                    child.set_source_fingerprint(None);
                     child.parameters.insert(
                         "_override_present".to_string(),
                         OverseerValue::Boolean(true),
@@ -6195,7 +6141,7 @@ impl ActionExecutor {
                     Self::apply_overrides_evaluated(child, &ov.children, owner_path, snapshot)?;
                     // If any descendant was explicitly overridden, ensure the container child itself is marked
                     if Self::has_explicit_override_descendant(child) {
-                        child.source_fingerprint = None;
+                        child.set_source_fingerprint(None);
                         child.parameters.insert(
                             "_override_present".to_string(),
                             OverseerValue::Boolean(true),
@@ -6225,19 +6171,9 @@ impl ActionExecutor {
                 let mut new_child = OverseerNode {
                     name: name.clone(),
                     node_type: ov.node_type.clone(),
-                    template: None,
                     parameters: Default::default(),
-                    children: Vec::new(),
-                    is_hierarchy_transparent: false,
-                    param_order: Vec::new(),
-                    raw_value_literal: None,
                     authored_dash: true,
-                    authored_plus: false,
-                    child_original_index: None,
-                    leading_blank_lines: 0,
-                    source_snapshot: None,
-                    source_id: None,
-                    source_fingerprint: None,
+                    ..Default::default()
                 };
                 // Copy/evaluate params
                 for (k, v) in ov.parameters.iter() {
@@ -6436,7 +6372,7 @@ impl ActionExecutor {
                 // As in `remove_from_list`: every entry still matches the text it was read
                 // from, so unless the list says it no longer does, the serializer replays it
                 // in its old order.
-                list_node.source_fingerprint = None;
+                list_node.set_source_fingerprint(None);
                 Self::mark_field_explicit_override(nodes, &from_indices);
             }
         } else {
@@ -6497,9 +6433,9 @@ impl ActionExecutor {
                 to_node.children.insert(idx, item);
                 // Neither list matches its text any more - see the reorder above. The one
                 // the entry left would otherwise be written back with it still inside.
-                to_node.source_fingerprint = None;
+                to_node.set_source_fingerprint(None);
                 if let Some(from_node) = Self::get_node_mut_by_indices(nodes, &from_indices) {
-                    from_node.source_fingerprint = None;
+                    from_node.set_source_fingerprint(None);
                 }
                 Self::mark_field_explicit_override(nodes, &from_indices);
                 Self::mark_field_explicit_override(nodes, &to_indices);
@@ -6602,7 +6538,7 @@ impl ActionExecutor {
 
         list_node.children.extend(entries.into_iter().map(|(_k, item, _i)| item));
         // The same entries in a new order still each match their text - see `move_in_list`.
-        list_node.source_fingerprint = None;
+        list_node.set_source_fingerprint(None);
         Self::mark_field_explicit_override(nodes, &indices);
         Ok(())
     }
@@ -7353,19 +7289,8 @@ mod tests_clone_from_template {
         let mut t = OverseerNode {
             name: "ComponentName".to_string(),
             node_type: "ComponentName".to_string(),
-            template: None,
             parameters: Default::default(),
-            children: vec![],
-            is_hierarchy_transparent: false,
-            param_order: Vec::new(),
-            raw_value_literal: None,
-            authored_dash: false,
-            authored_plus: false,
-            child_original_index: None,
-            leading_blank_lines: 0,
-            source_snapshot: None,
-            source_id: None,
-            source_fingerprint: None,
+            ..Default::default()
         };
         t.parameters.insert(
             "_original_type".to_string(),

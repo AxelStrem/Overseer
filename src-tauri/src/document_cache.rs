@@ -124,8 +124,7 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
         let mut total = nodes.len() * std::mem::size_of::<OverseerNode>();
         for node in nodes {
             total += node.name.capacity() + node.node_type.capacity();
-            total += node.template.as_ref().map_or(0, |s| s.capacity());
-            total += node.raw_value_literal.as_ref().map_or(0, |s| s.capacity());
+            total += node.extras_bytes();
             total += node.parameters.len() * entry;
             total += snapshot(node, seen, texts);
             for (key, value) in &node.parameters {

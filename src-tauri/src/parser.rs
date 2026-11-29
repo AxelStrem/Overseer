@@ -474,9 +474,9 @@ fn assign_snapshot(
     };
     // One copy, held by the node and the registry alike - see `OverseerNode::source_snapshot`.
     let snapshot = std::sync::Arc::new(snapshot);
-    node.source_id = Some(SourceRegistry::register(&snapshot));
+    node.set_source_id(Some(SourceRegistry::register(&snapshot)));
     node.source_snapshot = Some(snapshot);
-    node.source_fingerprint = Some(fingerprint);
+    node.set_source_fingerprint(Some(fingerprint));
 }
 
 fn finalize_parsed_node(
@@ -941,7 +941,7 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
     if unnamed_instance {
         node.is_hierarchy_transparent = true;
     }
-    node.template = template_path;
+    node.set_template(template_path);
     if let Some((param_map, order)) = parameters_with_order {
         node.param_order = order;
         node.parameters = param_map;
@@ -965,7 +965,7 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
         node.parameters.insert("value".to_string(), val);
     }
     if let Some(raw) = raw_value_literal {
-        node.raw_value_literal = Some(raw);
+        node.set_raw_value_literal(Some(raw));
     }
 
     debug_parser!(
@@ -1198,7 +1198,7 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
                 unread.passed_over(&mut children, at);
             }
             for (idx, ch) in children.iter_mut().enumerate() {
-                ch.child_original_index = Some(idx);
+                ch.set_child_original_index(Some(idx));
             }
             let close_start_ptr = after_comments.as_ptr() as usize;
             let close_end_ptr = rest.as_ptr() as usize;
@@ -1723,7 +1723,7 @@ mod tests {
         let (_, node) = result.unwrap();
         assert_eq!(node.node_type, "TaskTemplate");
         assert_eq!(node.name, "my_task");
-        assert_eq!(node.template, Some("../TaskTemplate".to_string()));
+        assert_eq!(node.template(), Some("../TaskTemplate"));
         assert_eq!(
             node.parameters.get("priority"),
             Some(&OverseerValue::Integer(5))
@@ -1870,9 +1870,9 @@ mod tests {
         assert!(root_snapshot.body_span.is_some());
         assert!(root_snapshot.trailing_span.is_some());
         assert!(root_snapshot.trailing_trivia.contains('\n'));
-        let root_id = root.source_id.as_ref().expect("root should have source id");
+        let root_id = root.source_id().expect("root should have source id");
         let fetched_root =
-            SourceRegistry::get(root_id).expect("root id should resolve in registry");
+            SourceRegistry::get(&root_id).expect("root id should resolve in registry");
         assert_eq!(fetched_root.full_text, root_snapshot.full_text);
 
         let child = root.children.get(0).expect("root should have child");
@@ -1903,12 +1903,11 @@ mod tests {
         assert!(child_body_span.1 > child_body_span.0);
         assert!(child_snapshot.trailing_span.is_some());
         let child_id = child
-            .source_id
-            .as_ref()
+            .source_id()
             .expect("child should have source id");
         assert_ne!(child_id, root_id, "child and root should have distinct ids");
         let fetched_child =
-            SourceRegistry::get(child_id).expect("child id should resolve in registry");
+            SourceRegistry::get(&child_id).expect("child id should resolve in registry");
         assert_eq!(fetched_child.full_text, child_snapshot.full_text);
 
         let next = nodes.into_iter().next().expect("expected second node");
@@ -1943,15 +1942,14 @@ mod tests {
         assert!(next_snapshot.body_span.is_some());
         assert!(next_snapshot.trailing_trivia.ends_with('\n'));
         let next_id = next
-            .source_id
-            .as_ref()
+            .source_id()
             .expect("second node should have source id");
         let fetched_next =
-            SourceRegistry::get(next_id).expect("second node id should resolve in registry");
+            SourceRegistry::get(&next_id).expect("second node id should resolve in registry");
         assert_eq!(fetched_next.full_text, next_snapshot.full_text);
 
         assert_eq!(
-            SourceRegistry::len_for_document(next_id),
+            SourceRegistry::len_for_document(&next_id),
             3,
             "this document's scope should track all of its parsed nodes"
         );

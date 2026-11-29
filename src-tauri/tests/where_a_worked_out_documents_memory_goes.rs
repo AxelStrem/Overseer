@@ -173,9 +173,7 @@ fn own_bytes(node: &OverseerNode) -> usize {
     let mut total = std::mem::size_of::<OverseerNode>()
         + node.name.capacity()
         + node.node_type.capacity()
-        + node.template.as_ref().map_or(0, |s| s.capacity())
-        + node.raw_value_literal.as_ref().map_or(0, |s| s.capacity())
-        + node.source_id.as_ref().map_or(0, |s| s.capacity())
+        + node.extras_bytes()
         + node.parameters.len() * entry
         + node.param_order.capacity() * std::mem::size_of::<String>();
     for (k, v) in &node.parameters {
@@ -192,7 +190,7 @@ fn walk_subtree(node: &OverseerNode, b: &mut Breakdown) -> (u64, usize) {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     node.node_type.hash(&mut h);
     node.name.hash(&mut h);
-    node.template.hash(&mut h);
+    node.template().hash(&mut h);
     for (k, v) in &node.parameters {
         k.hash(&mut h);
         format!("{:?}", v).hash(&mut h);
@@ -222,11 +220,11 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
         b.structs += std::mem::size_of::<OverseerNode>();
         b.names.add(node.name.capacity());
         b.types.add(node.node_type.capacity());
-        if let Some(t) = &node.template {
-            b.templates.add(t.capacity());
+        if let Some(t) = node.template() {
+            b.templates.add(t.len());
         }
-        for s in [&node.raw_value_literal, &node.source_id].into_iter().flatten() {
-            b.other_strings.add(s.capacity());
+        if let Some(s) = node.raw_value_literal() {
+            b.other_strings.add(s.len());
         }
         for (k, v) in &node.parameters {
             b.param_entries.add(entry);
@@ -250,17 +248,18 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
             }
         }
         for (field, set) in [
-            ("template", node.template.is_some()),
+            ("extras (template, raw_value_literal)", node.extras_bytes() > 0),
+            ("template", node.template().is_some()),
             ("param_order", !node.param_order.is_empty()),
-            ("raw_value_literal", node.raw_value_literal.is_some()),
+            ("raw_value_literal", node.raw_value_literal().is_some()),
             ("authored_dash", node.authored_dash),
             ("authored_plus", node.authored_plus),
             ("is_hierarchy_transparent", node.is_hierarchy_transparent),
-            ("child_original_index", node.child_original_index.is_some()),
+            ("child_original_index", node.child_original_index().is_some()),
             ("leading_blank_lines", node.leading_blank_lines > 0),
             ("source_snapshot", node.source_snapshot.is_some()),
-            ("source_id", node.source_id.is_some()),
-            ("source_fingerprint", node.source_fingerprint.is_some()),
+            ("source_id", node.source_id().is_some()),
+            ("source_fingerprint", node.source_fingerprint().is_some()),
             ("children", !node.children.is_empty()),
         ] {
             if set {
@@ -317,7 +316,7 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
     row("names", b.names, t);
     row("node types", b.types, t);
     row("template paths", b.templates, t);
-    row("raw literals, source ids", b.other_strings, t);
+    row("raw literals", b.other_strings, t);
     row("parameter entries (key+value slot)", b.param_entries, t);
     row("parameter keys", b.param_keys.all, t);
     row("formula text", b.formulas.all, t);
@@ -359,18 +358,21 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
     // at its default costs its size on all of them.
     {
         let n = OverseerNode::new(String::new());
-        let sizes: [(&str, usize); 12] = [
-            ("template", std::mem::size_of_val(&n.template)),
+        // The two rare strings share one boxed pointer; the box's own size is counted per node
+        // that has it, in `own_bytes`.
+        let sizes: [(&str, usize); 13] = [
+            ("extras (template, raw_value_literal)", std::mem::size_of::<Option<Box<u8>>>()),
+            ("template", 0),
             ("param_order", std::mem::size_of_val(&n.param_order)),
-            ("raw_value_literal", std::mem::size_of_val(&n.raw_value_literal)),
+            ("raw_value_literal", 0),
             ("authored_dash", 1),
             ("authored_plus", 1),
             ("is_hierarchy_transparent", 1),
-            ("child_original_index", std::mem::size_of_val(&n.child_original_index)),
+            ("child_original_index", std::mem::size_of::<Option<std::num::NonZeroU32>>()),
             ("leading_blank_lines", 1),
             ("source_snapshot", std::mem::size_of_val(&n.source_snapshot)),
-            ("source_id", std::mem::size_of_val(&n.source_id)),
-            ("source_fingerprint", std::mem::size_of_val(&n.source_fingerprint)),
+            ("source_id", std::mem::size_of::<Option<(std::num::NonZeroU64, u64)>>()),
+            ("source_fingerprint", std::mem::size_of::<Option<std::num::NonZeroU64>>()),
             ("children", std::mem::size_of_val(&n.children)),
         ];
         let listed: Vec<String> = sizes

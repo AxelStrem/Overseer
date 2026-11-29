@@ -108,9 +108,9 @@ impl FileOperations {
     /// source id found among the roots (or, failing that, anywhere in the tree - a document
     /// whose roots were all rebuilt still has original descendants).
     fn document_trailing_for(nodes: &[OverseerNode]) -> String {
-        fn first_id(nodes: &[OverseerNode]) -> Option<&str> {
+        fn first_id(nodes: &[OverseerNode]) -> Option<String> {
             for n in nodes {
-                if let Some(id) = n.source_id.as_deref() {
+                if let Some(id) = n.source_id() {
                     return Some(id);
                 }
             }
@@ -122,7 +122,7 @@ impl FileOperations {
             None
         }
         first_id(nodes)
-            .map(SourceRegistry::document_trailing_for_id)
+            .map(|id| SourceRegistry::document_trailing_for_id(&id))
             .unwrap_or_default()
     }
 
@@ -622,14 +622,14 @@ impl FileOperations {
         if let Some(snapshot) = node.source_snapshot.clone() {
             return Some(snapshot);
         }
-        let found = node.source_id.as_deref().and_then(SourceRegistry::get);
+        let found = node.source_id().and_then(|id| SourceRegistry::get(&id));
 
         // A node that carries an id but whose snapshot has gone is about to be reformatted:
         // it loses its braces, comments, indentation and parameter order. That is invisible
         // in the output - the document simply comes back slightly different - so make it
         // observable on demand. Set OVERSEER_DEBUG_SNAPSHOTS=1 to report each miss.
         if found.is_none() {
-            if let Some(id) = node.source_id.as_deref() {
+            if let Some(id) = node.source_id() {
                 if std::env::var("OVERSEER_DEBUG_SNAPSHOTS").is_ok() {
                     eprintln!(
                         "[SNAPSHOT MISS] id={} node={} type={} children={} - will be reformatted",
@@ -832,7 +832,7 @@ impl FileOperations {
         // and rebuilding the block from that lost every unnamed step, `+` and nested override in it.
         if Self::is_a_written_instance(node) {
             if let Some(snap) = snapshot.as_ref() {
-                let unchanged = node.source_fingerprint == Some(snap.fingerprint)
+                let unchanged = node.source_fingerprint() == Some(snap.fingerprint)
                     && Self::children_match_snapshots(node);
                 let indent = fallback_indent_unit.repeat(indent_level);
                 let rewritten = if unchanged {
@@ -939,7 +939,7 @@ impl FileOperations {
             return Ok(());
         }
 
-        if let (Some(snap), Some(fingerprint)) = (snapshot.as_ref(), node.source_fingerprint) {
+        if let (Some(snap), Some(fingerprint)) = (snapshot.as_ref(), node.source_fingerprint()) {
             if matches!(snap.origin, SnapshotOrigin::Parsed) && fingerprint == snap.fingerprint {
                 if Self::children_match_snapshots(node) {
                     // An entry dragged here from another depth of a tree reads the same, and
@@ -1085,7 +1085,7 @@ impl FileOperations {
                     output.push_str(&required_indent);
                 }
                 // Determine if this is a simple primitive list item (only when not template-derived)
-                let is_template_instance = node.template.is_some()
+                let is_template_instance = node.template().is_some()
                     || matches!(
                         node.parameters.get("_from_template"),
                         Some(OverseerValue::Boolean(true))
@@ -1121,7 +1121,7 @@ impl FileOperations {
                 }
                 let body_start = output.len();
                 // Suppress template-derived children for instances and emit concise overrides
-                let suppress_template_children = node.template.is_some()
+                let suppress_template_children = node.template().is_some()
                     || matches!(
                         node.parameters.get("_from_template"),
                         Some(OverseerValue::Boolean(true))
@@ -1475,7 +1475,7 @@ impl FileOperations {
                 output.push('-');
             } else {
                 // Handle node type or template path
-                if let Some(template_path) = &node.template {
+                if let Some(template_path) = node.template() {
                     output.push_str(&format!("<{}>", template_path));
                 } else if let Some(OverseerValue::Template(tpl)) =
                     node.parameters.get("_template_origin")
@@ -1786,7 +1786,7 @@ impl FileOperations {
                                         // the line as it was read lost the entry.
                                         let any_changed = inline_child_records.iter().any(|(idx, child_snap)| {
                                             let child = &node.children[*idx];
-                                            match child.source_fingerprint {
+                                            match child.source_fingerprint() {
                                                 Some(fp) => {
                                                     fp != child_snap.fingerprint
                                                         || !Self::children_match_snapshots(child)
@@ -1865,7 +1865,7 @@ impl FileOperations {
                 }
             }
             // Suppress template-derived children for any node that originated from a template (standalone instances or list entries)
-            let suppress_template_children = node.template.is_some()
+            let suppress_template_children = node.template().is_some()
                 || matches!(
                     node.parameters.get("_from_template"),
                     Some(OverseerValue::Boolean(true))
@@ -2198,7 +2198,7 @@ impl FileOperations {
         // matches holds what it was given, override flags and all: a template's own instances
         // set those too, and a copy of the template resolved after it was copied keeps them.
         let untouched = Self::snapshot_for(node)
-            .is_some_and(|snap| node.source_fingerprint == Some(snap.fingerprint));
+            .is_some_and(|snap| node.source_fingerprint() == Some(snap.fingerprint));
         if untouched {
             return false;
         }
@@ -2440,7 +2440,7 @@ impl FileOperations {
         if !matches!(snap.origin, SnapshotOrigin::Parsed) {
             return Ok(None);
         }
-        let unchanged_self = node.source_fingerprint == Some(snap.fingerprint);
+        let unchanged_self = node.source_fingerprint() == Some(snap.fingerprint);
         // An override whose value has been taken back - a viewer's day, kept out of the file -
         // says nothing any more, and goes.
         if !unchanged_self
@@ -3019,11 +3019,11 @@ impl FileOperations {
             return None;
         }
         for (idx, child) in node.children.iter().enumerate() {
-            if let Some(original_idx) = child.child_original_index {
+            if let Some(original_idx) = child.child_original_index() {
                 if original_idx != idx {
                     return None;
                 }
-            } else if child.source_fingerprint.is_none() {
+            } else if child.source_fingerprint().is_none() {
                 return None;
             }
         }
@@ -3039,7 +3039,7 @@ impl FileOperations {
                     return None;
                 }
             };
-            let child_changed = match child.source_fingerprint {
+            let child_changed = match child.source_fingerprint() {
                 Some(fp) => {
                     if fp != child_snap.fingerprint {
                         true
@@ -3216,7 +3216,7 @@ impl FileOperations {
             return;
         };
 
-        let changed = match node.source_fingerprint {
+        let changed = match node.source_fingerprint() {
             Some(fp) => fp != node_snap.fingerprint,
             None => true,
         };
@@ -3310,7 +3310,7 @@ impl FileOperations {
     fn children_match_snapshots(node: &OverseerNode) -> bool {
         node.children.iter().all(|child| {
             if let Some(child_snap) = Self::snapshot_for(child) {
-                match child.source_fingerprint {
+                match child.source_fingerprint() {
                     Some(fp) if fp == child_snap.fingerprint => Self::children_match_snapshots(child),
                     _ => false,
                 }
@@ -3421,7 +3421,7 @@ impl FileOperations {
         }
 
         let mut out = String::new();
-        if let Some(template_path) = &node.template {
+        if let Some(template_path) = node.template() {
             out.push_str(&format!("<{}>", template_path));
         } else if let Some(OverseerValue::Template(tpl)) = node.parameters.get("_template_origin")
         {
@@ -3818,7 +3818,7 @@ div T {
         field_b
             .parameters
             .insert("value".to_string(), OverseerValue::Integer(42));
-        field_b.source_fingerprint = None;
+        field_b.set_source_fingerprint(None);
 
         let output = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
         assert!(output.contains("// Header line 1"));
@@ -3856,14 +3856,14 @@ list L(entry=<T>) {
             .iter_mut()
             .find(|n| n.node_type == "list" && n.name == "L")
             .expect("list L not found");
-        list_l.source_fingerprint = None;
+        list_l.set_source_fingerprint(None);
         let entry = list_l.children.first_mut().expect("entry not found");
-        entry.source_fingerprint = None;
+        entry.set_source_fingerprint(None);
         if let Some(field_b) = entry.children.iter_mut().find(|child| child.name == "B") {
             field_b
                 .parameters
                 .insert("value".to_string(), OverseerValue::Integer(5));
-            field_b.source_fingerprint = None;
+            field_b.set_source_fingerprint(None);
         }
 
     let output = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
@@ -3887,10 +3887,10 @@ list L(entry=<T>) {
             .iter_mut()
             .find(|n| n.node_type == "list" && n.name == "FinalTemplate")
             .expect("list not found");
-        list.source_fingerprint = None;
+        list.set_source_fingerprint(None);
         let entry = list.children.first_mut().expect("entry not found");
         entry.name = "Entry1".to_string();
-        entry.source_fingerprint = None;
+        entry.set_source_fingerprint(None);
 
         let output = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
         assert!(
@@ -3915,13 +3915,13 @@ list L(entry=<T>) {
             .iter_mut()
             .find(|n| n.node_type == "chart" && n.name == "C")
             .expect("chart not found");
-        chart.source_fingerprint = None;
+        chart.set_source_fingerprint(None);
         if let Some(plot) = chart.children.iter_mut().find(|child| child.name == "P1") {
             plot.parameters.insert(
                 "color".to_string(),
                 OverseerValue::String("#00ff00".to_string()),
             );
-            plot.source_fingerprint = None;
+            plot.set_source_fingerprint(None);
         }
 
         let output = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");

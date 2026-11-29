@@ -31,7 +31,7 @@ fn fixture_lf() -> String {
 fn strip_snapshots(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
         node.source_snapshot = None;
-        node.source_fingerprint = None;
+        node.set_source_fingerprint(None);
         if !node.children.is_empty() {
             strip_snapshots(&mut node.children);
         }

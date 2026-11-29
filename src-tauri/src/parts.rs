@@ -696,7 +696,7 @@ pub fn written(nodes: &mut Vec<OverseerNode>, report: Option<&crate::actions::Ch
             list.parameters.insert(PROBLEM.to_string(), OverseerValue::String(problems.join("; ")));
         }
         if the_documents_entries_moved {
-            list.source_fingerprint = None;
+            list.set_source_fingerprint(None);
         }
         let name = list.name.clone();
         for (key, members) in groups {
@@ -722,7 +722,7 @@ pub fn written(nodes: &mut Vec<OverseerNode>, report: Option<&crate::actions::Ch
                     entry.parameters.remove(PART);
                     if from.is_some() {
                         forget_where_it_was_read(entry);
-                        list.source_fingerprint = None;
+                        list.set_source_fingerprint(None);
                     }
                 }
                 if !members.is_empty() {
@@ -767,12 +767,12 @@ pub fn written(nodes: &mut Vec<OverseerNode>, report: Option<&crate::actions::Ch
                 // The list is written again unless it holds exactly the entries it was read with:
                 // the writer gives a list back as it read it while each entry left says what it did.
                 if !same_entries {
-                    held.source_fingerprint = None;
+                    held.set_source_fingerprint(None);
                 }
                 if afresh {
                     held.source_snapshot = None;
-                    held.source_id = None;
-                    held.source_fingerprint = None;
+                    held.set_source_id(None);
+                    held.set_source_fingerprint(None);
                 }
                 held.children = entries;
                 // A list emptied is written as one made empty: the writer, given a list it read
@@ -929,8 +929,8 @@ fn entries_read(file: &Path) -> Option<usize> {
 /// Let go of where a node and everything in it were read, so it is written from what it holds.
 fn forget_where_it_was_read(node: &mut OverseerNode) {
     node.source_snapshot = None;
-    node.source_id = None;
-    node.source_fingerprint = None;
+    node.set_source_id(None);
+    node.set_source_fingerprint(None);
     for child in node.children.iter_mut() {
         forget_where_it_was_read(child);
     }

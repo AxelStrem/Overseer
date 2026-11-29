@@ -595,7 +595,7 @@ fn override_with(
     };
     worked_out.name = declaration.name.clone();
     worked_out.node_type = CONTEXT.to_string();
-    worked_out.template = None;
+    worked_out.set_template(None);
     worked_out.is_hierarchy_transparent = false;
     worked_out.parameters.remove("base");
     // What the walk of the block left on the merged nodes is the writer's, and this is never
@@ -631,8 +631,8 @@ fn take_refusal(nodes: &mut [OverseerNode]) -> Option<String> {
 /// though it were.
 fn forget_the_text(node: &mut OverseerNode) {
     node.source_snapshot = None;
-    node.source_id = None;
-    node.source_fingerprint = None;
+    node.set_source_id(None);
+    node.set_source_fingerprint(None);
     for child in node.children.iter_mut() {
         forget_the_text(child);
     }

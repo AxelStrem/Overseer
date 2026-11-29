@@ -121,7 +121,7 @@ fn parsing_a_second_document_leaves_the_first_ones_snapshots_intact() {
 
         let ids: Vec<String> = host_nodes
             .iter()
-            .filter_map(|n| n.source_id.clone())
+            .filter_map(|n| n.source_id())
             .collect();
         assert!(!ids.is_empty(), "host nodes should register snapshots");
         let before: Vec<_> = ids

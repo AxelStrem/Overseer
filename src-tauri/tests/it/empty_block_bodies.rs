@@ -33,7 +33,7 @@ fn round_trip_reformatted(source: &str) -> String {
     resolver::resolve_document(&mut nodes);
     fn drop_fingerprints(nodes: &mut [OverseerNode]) {
         for n in nodes.iter_mut() {
-            n.source_fingerprint = None;
+            n.set_source_fingerprint(None);
             drop_fingerprints(&mut n.children);
         }
     }

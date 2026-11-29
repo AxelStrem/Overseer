@@ -321,7 +321,7 @@ fn show_the_entry_shape() {
                                 "_materialized_from_template"]
             .iter().filter(|k| n.parameters.contains_key(**k)).cloned().collect();
         println!("{}{} {:?} transparent={} template={:?} {:?}", "  ".repeat(depth), n.node_type, n.name,
-                 n.is_hierarchy_transparent, n.template, marks);
+                 n.is_hierarchy_transparent, n.template(), marks);
         for c in &n.children { show(c, depth + 1); }
     }
     let rows = addressing::find(&nodes, "t/rows").expect("rows");

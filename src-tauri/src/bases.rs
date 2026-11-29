@@ -446,7 +446,7 @@ pub fn files_of(nodes: &[OverseerNode], beside: &Path) -> Vec<PathBuf> {
             if node.node_type == "mount" {
                 continue;
             }
-            if let Some(path) = &node.template {
+            if let Some(path) = node.template() {
                 named(path, beside, out);
             }
             for value in node.parameters.values() {
@@ -713,7 +713,7 @@ pub fn held(nodes: &[OverseerNode]) -> Vec<(String, String)> {
                     }
                 }
             }
-            if let Some(path) = &node.template {
+            if let Some(path) = node.template() {
                 named(path, out);
             }
             for value in node.parameters.values() {
@@ -794,9 +794,9 @@ fn settle(
                 .join(", "),
         )
     };
-    if let Some(path) = &node.template {
+    if let Some(path) = node.template() {
         if let Some(settled) = rewrite(path) {
-            node.template = Some(settled);
+            node.set_template(Some(settled));
         }
     }
     for (_key, value) in node.parameters.iter_mut() {

@@ -183,7 +183,7 @@ fn round_trip(source: &str, reformat: bool) -> String {
     let mut nodes = resolved(source);
     fn drop_fingerprints(nodes: &mut [OverseerNode]) {
         for n in nodes.iter_mut() {
-            n.source_fingerprint = None;
+            n.set_source_fingerprint(None);
             drop_fingerprints(&mut n.children);
         }
     }

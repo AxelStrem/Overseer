@@ -162,7 +162,7 @@ fn write_edited_value(node: &mut OverseerNode, value: OverseerValue) {
     // fingerprint is stored on the node and says nothing about the value now held in memory,
     // so an edited node would be written back out as the text it was read from. Clearing it
     // is how the rest of the codebase marks a node as no longer matching its source.
-    node.source_fingerprint = None;
+    node.set_source_fingerprint(None);
     node.parameters.insert(
         "_explicit_child_override".to_string(),
         OverseerValue::Boolean(true),
@@ -2769,7 +2769,7 @@ pub fn choose_settings(
                     OverseerValue::Template(format!("themes/{}.os/theme", theme)),
                 );
                 // Changed, for the writer, which otherwise gives back the line as it was read.
-                declaration.source_fingerprint = None;
+                declaration.set_source_fingerprint(None);
                 // Changed by hand rather than by an action, so said to have been: a change that
                 // reports nothing done is not written when the settings were already worked out.
                 crate::actions::note_acted();
@@ -3295,7 +3295,7 @@ pub fn save_document_from_text(content: String, guarded: Vec<GuardedRevert>) -> 
                     // The text this was parsed from holds the edited value, so the node no
                     // longer matches the source it would otherwise be replayed from. No
                     // override marker: this value belongs to the document, not to the user.
-                    node.source_fingerprint = None;
+                    node.set_source_fingerprint(None);
                 }
             }
             OverseerFileHandler::serialize_nodes(&nodes).map_err(|e| {

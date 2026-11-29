@@ -297,8 +297,8 @@ fn names_the_list(
             if found.is_some() || node.node_type == "on" {
                 continue;
             }
-            if let Some(template) = &node.template {
-                bases.push(template.clone());
+            if let Some(template) = node.template() {
+                bases.push(template.to_string());
             }
             // The elements of a `context vocabulary`'s block name lists as its value does.
             if crate::contexts::is_context(node) && node.name == crate::contexts::VOCABULARY {
@@ -1271,7 +1271,7 @@ pub fn has_a_window(nodes: &[OverseerNode]) -> bool {
     nodes.iter().any(|node| {
         (node.node_type == "list" && is_windowed(node))
             || (node.node_type == "calendar" && !node.children.is_empty())
-            || node.template.as_deref().is_some_and(|t| crate::bases::reference(t).file.is_some())
+            || node.template().is_some_and(|t| crate::bases::reference(t).file.is_some())
             || has_a_window(&node.children)
     })
 }
@@ -2531,7 +2531,7 @@ fn freeze_if_it_was_asked_for(node: &mut OverseerNode, asked_where_it_is_new: bo
         OverseerValue::Boolean(true),
     );
     node.parameters.remove("_computed_value");
-    node.source_fingerprint = None;
+    node.set_source_fingerprint(None);
 }
 
 /// Freezes, at once, each field under a node just created that asks to be frozen and has its
@@ -2740,7 +2740,7 @@ pub(crate) fn as_a_template(
     missed: &mut Vec<String>,
 ) -> OverseerNode {
     let key = crate::bases::short(path);
-    if template.template.is_none() || WORKING_OUT.with(|on| on.borrow().contains(&key)) {
+    if template.template().is_none() || WORKING_OUT.with(|on| on.borrow().contains(&key)) {
         return template;
     }
     WORKING_OUT.with(|on| on.borrow_mut().push(key));
@@ -2749,7 +2749,7 @@ pub(crate) fn as_a_template(
     WORKING_OUT.with(|on| {
         on.borrow_mut().pop();
     });
-    if worked.template.is_some() {
+    if worked.template().is_some() {
         return template;
     }
     if let Some(OverseerValue::String(original)) = worked.parameters.get("_original_type") {
@@ -2924,7 +2924,7 @@ fn what_an_entry_writes(entry: &OverseerNode) -> Vec<OverseerNode> {
             }
             if let Some(value) = value {
                 one.parameters.insert("value".to_string(), value);
-                one.raw_value_literal = child.raw_value_literal.clone();
+                one.set_raw_value_literal(child.raw_value_literal().map(str::to_string));
             }
             one.children = inside;
             out.push(one);
@@ -3001,12 +3001,12 @@ pub(crate) fn with_stacked(
 ) -> StackedTemplate {
     fn as_read_nowhere(node: &mut OverseerNode) {
         node.source_snapshot = None;
-        node.source_id = None;
-        node.source_fingerprint = None;
+        node.set_source_id(None);
+        node.set_source_fingerprint(None);
         node.leading_blank_lines = 0;
         node.param_order.clear();
         node.authored_dash = false;
-        node.child_original_index = None;
+        node.set_child_original_index(None);
         for child in node.children.iter_mut() {
             as_read_nowhere(child);
         }
@@ -3021,7 +3021,7 @@ pub(crate) fn with_stacked(
             ] {
                 child.parameters.remove(mark);
             }
-            child.child_original_index = Some(position);
+            child.set_child_original_index(Some(position));
             as_given(&mut child.children);
         }
     }
@@ -3251,7 +3251,6 @@ fn resolve_node_templates(
                                             }
                                         },
                                         node_type: template_node.name.clone(),
-                                        template: None,
                                         parameters: {
                                             // Start with template parameters as base, but mark them as template-derived
                                             let mut merged_params = crate::types::Params::new();
@@ -3289,15 +3288,7 @@ fn resolve_node_templates(
                                         children: template_node.children.clone(),
                                         is_hierarchy_transparent: template_node
                                             .is_hierarchy_transparent,
-                                        param_order: Vec::new(),
-                                        raw_value_literal: None,
-                                        authored_dash: false,
-                                        authored_plus: false,
-                                        child_original_index: None,
-                                        leading_blank_lines: 0,
-                                        source_snapshot: None,
-                                        source_id: None,
-                                        source_fingerprint: None,
+                                        ..Default::default()
                                     };
                                     resolved_item.adopt_template_snapshot(&template_node);
                                     if resolved_item.source_snapshot.is_none() {
@@ -3330,7 +3321,7 @@ fn resolve_node_templates(
                                             debug_resolver!("[RESOLVER] cleaned _override_present on clone child '{}')", child.name);
                                         }
                                         // Assign ordering index after authored children (authored indices assigned at parse time). Since these are cloned now, just use sequence.
-                                        child.child_original_index = Some(c_idx);
+                                        child.set_child_original_index(Some(c_idx));
                                     }
                                     // The walk is at the list here, and steps into the entry
                                     // only once every entry is made: stepped into for the
@@ -3350,8 +3341,8 @@ fn resolve_node_templates(
                                         matches!(snap.origin, crate::types::SnapshotOrigin::Parsed)
                                     }) {
                                         resolved_item.source_snapshot = Some(snap.clone());
-                                        resolved_item.source_fingerprint = list_item.source_fingerprint;
-                                        resolved_item.source_id = list_item.source_id.clone();
+                                        resolved_item.set_source_fingerprint(list_item.source_fingerprint());
+                                        resolved_item.source_key = list_item.source_key;
                                     }
                                     // After merging, recursively propagate authored_dash, explicit markers, and ordering from override tree
                                     fn propagate_override_metadata(
@@ -3380,8 +3371,8 @@ fn resolve_node_templates(
                                             );
                                         }
                                         // Preserve authored ordering index if present and destination not yet set or we want override precedence
-                                        if let Some(idx) = src.child_original_index {
-                                            dst.child_original_index = Some(idx);
+                                        if let Some(idx) = src.child_original_index() {
+                                            dst.set_child_original_index(Some(idx));
                                         }
                                         // Recurse for children: build map by name for dst
                                         if !src.children.is_empty() {
@@ -3463,7 +3454,6 @@ fn resolve_node_templates(
                                             }
                                         },
                                         node_type: template_node.name.clone(),
-                                        template: None,
                                         parameters: {
                                             // Start with template parameters as base
                                             let mut merged_params =
@@ -3477,18 +3467,9 @@ fn resolve_node_templates(
                                             merged_params.insert("value".to_string(), val.clone());
                                             merged_params
                                         },
-                                        children: Vec::new(),
                                         is_hierarchy_transparent: template_node
                                             .is_hierarchy_transparent,
-                                        param_order: Vec::new(),
-                                        raw_value_literal: None,
-                                        authored_dash: false,
-                                        authored_plus: false,
-                                        child_original_index: None,
-                                        leading_blank_lines: 0,
-                                        source_snapshot: None,
-                                        source_id: None,
-                                        source_fingerprint: None,
+                                        ..Default::default()
                                     };
                                     resolved_item.adopt_template_snapshot(&template_node);
                                     if resolved_item.source_snapshot.is_none() {
@@ -3519,7 +3500,6 @@ fn resolve_node_templates(
                                                 }
                                             },
                                             node_type: template_node.name.clone(),
-                                            template: None,
                                             parameters: {
                                                 let mut merged_params = crate::types::Params::new();
                                                 for (key, value) in &template_node.parameters {
@@ -3545,15 +3525,7 @@ fn resolve_node_templates(
                                             children: template_node.children.clone(),
                                             is_hierarchy_transparent: template_node
                                                 .is_hierarchy_transparent,
-                                            param_order: Vec::new(),
-                                            raw_value_literal: None,
-                                            authored_dash: false,
-                                            authored_plus: false,
-                                            child_original_index: None,
-                                            leading_blank_lines: 0,
-                                            source_snapshot: None,
-                                            source_id: None,
-                                            source_fingerprint: None,
+                                            ..Default::default()
                                         };
                                         resolved_item.adopt_template_snapshot(&template_node);
                                         if resolved_item.source_snapshot.is_none() {
@@ -3724,7 +3696,7 @@ fn resolve_node_templates(
     // If this node is a direct template instance (e.g., <Colorful> Instance { ... }),
     // clone the template's parameters and children, then merge overrides from the instance.
     let mut instantiating: Option<String> = None;
-    if let Some(template_path) = &node.template.clone() {
+    if let Some(template_path) = &node.template().map(str::to_string) {
         debug_resolver!(
             "[RESOLVER] Node {} has template: {}",
             node.name,
@@ -3879,7 +3851,7 @@ fn resolve_node_templates(
 
             // Important: clear template reference so this instance isn't reprocessed in subsequent passes.
             // Without this, later passes would treat inherited template children as explicit overrides.
-            node.template = None;
+            node.set_template(None);
 
             local_progress = true;
         } else {
@@ -4464,7 +4436,7 @@ fn view_parameters(
     let mut base = own.clone();
     let mut made_from = false;
     for _ in 0..16 {
-        let next = match &base.template {
+        let next = match base.template() {
             Some(path) => crate::bases::reference(path).name,
             None if base.parameters.contains_key("_original_type") => base.node_type.clone(),
             None => break,
@@ -5089,11 +5061,11 @@ fn adopt_source_metadata(target: &mut OverseerNode, source: &OverseerNode) {
     if let Some(snapshot) = source.source_snapshot.clone() {
         target.source_snapshot = Some(snapshot);
     }
-    if let Some(source_id) = source.source_id.clone() {
-        target.source_id = Some(source_id);
+    if source.source_key.is_some() {
+        target.source_key = source.source_key;
     }
-    if let Some(fp) = source.source_fingerprint {
-        target.source_fingerprint = Some(fp);
+    if let Some(fp) = source.source_fingerprint() {
+        target.set_source_fingerprint(Some(fp));
     }
     if source.leading_blank_lines > 0 {
         target.leading_blank_lines = source.leading_blank_lines;
@@ -5104,8 +5076,8 @@ fn adopt_source_metadata(target: &mut OverseerNode, source: &OverseerNode) {
     if source.authored_dash {
         target.authored_dash = true;
     }
-    if let Some(idx) = source.child_original_index {
-        target.child_original_index = Some(idx);
+    if let Some(idx) = source.child_original_index() {
+        target.set_child_original_index(Some(idx));
     }
 }
 
@@ -5194,7 +5166,7 @@ fn expand_unnamed_instances(
         if !crate::addressing::is_wrapper(child) {
             continue;
         }
-        if child.template.is_some() {
+        if child.template().is_some() {
             if resolve_node_templates(child, all_nodes, missed) {
                 progress = true;
             }
@@ -5393,8 +5365,8 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
             .parameters
             .insert("value".to_string(), val.clone());
         // Preserve original raw numeric/text literal formatting if present on override
-        if override_field.raw_value_literal.is_some() {
-            template_field.raw_value_literal = override_field.raw_value_literal.clone();
+        if override_field.raw_value_literal().is_some() {
+            template_field.set_raw_value_literal(override_field.raw_value_literal().map(str::to_string));
         }
         // Treat presence in source as an explicit override even if equal to template default
         template_field.parameters.insert(
@@ -5418,10 +5390,10 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
             template_field.authored_dash = true;
         }
         // Preserve original sibling ordering if override carried an index (use existing if already set)
-        if template_field.child_original_index.is_none()
-            && override_field.child_original_index.is_some()
+        if template_field.child_original_index().is_none()
+            && override_field.child_original_index().is_some()
         {
-            template_field.child_original_index = override_field.child_original_index;
+            template_field.set_child_original_index(override_field.child_original_index());
         }
     }
 
@@ -5528,10 +5500,10 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
         if override_field.authored_dash {
             template_field.authored_dash = true;
         }
-        if template_field.child_original_index.is_none()
-            && override_field.child_original_index.is_some()
+        if template_field.child_original_index().is_none()
+            && override_field.child_original_index().is_some()
         {
-            template_field.child_original_index = override_field.child_original_index;
+            template_field.set_child_original_index(override_field.child_original_index());
         }
         // Each child the block wrote takes its place in the block. Found by what the walk
         // marked rather than by name: unnamed nodes are named after their type, so every `div`
@@ -5542,14 +5514,14 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
                 if override_field.children.get(seq).is_some_and(|o| o.authored_dash) {
                     ch.authored_dash = true;
                 }
-                ch.child_original_index = Some(seq);
+                ch.set_child_original_index(Some(seq));
                 continue;
             }
-            if ch.child_original_index.is_none() {
-                ch.child_original_index = Some(next_idx);
+            if ch.child_original_index().is_none() {
+                ch.set_child_original_index(Some(next_idx));
                 next_idx += 1;
             } else {
-                ch.child_original_index = Some(ch.child_original_index.unwrap() + overridden);
+                ch.set_child_original_index(Some(ch.child_original_index().unwrap() + overridden));
             }
         }
     }
@@ -5560,11 +5532,11 @@ fn mark_template_child_recursive(node: &mut OverseerNode) {
     if let Some(existing_snapshot) = node.source_snapshot.clone() {
         let fingerprint = existing_snapshot.fingerprint;
         node.source_snapshot = Some(NodeSourceSnapshot::template_clone_of(&existing_snapshot));
-        node.source_fingerprint = Some(fingerprint);
+        node.set_source_fingerprint(Some(fingerprint));
     } else {
-        node.source_fingerprint = None;
+        node.set_source_fingerprint(None);
     }
-    node.source_id = None;
+    node.set_source_id(None);
     // What the template's own instances wrote is the template's now, not this instance's.
     node.parameters.remove("_written_at");
     node.parameters.remove("_written_up");

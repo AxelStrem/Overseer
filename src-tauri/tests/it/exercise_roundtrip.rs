@@ -30,7 +30,7 @@ fn load_os_file(path: &std::path::Path) -> String {
 fn strip_snapshots(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
         node.source_snapshot = None;
-        node.source_fingerprint = None;
+        node.set_source_fingerprint(None);
         if !node.children.is_empty() {
             strip_snapshots(&mut node.children);
         }
@@ -128,19 +128,19 @@ fn exercise_inline_edit_preserves_local_diff() {
     // Locate the inline plates block under the second list entry and tweak p2.
     let exercises_list = find_node_mut(&mut nodes, &|node: &OverseerNode| node.name == "Exercises")
         .expect("Exercises list should exist");
-    exercises_list.source_fingerprint = None;
+    exercises_list.set_source_fingerprint(None);
     let exercise_entry = exercises_list
         .children
         .iter_mut()
         .find(|child| child.name == "Exercise__2")
         .expect("second exercise entry should exist");
-    exercise_entry.source_fingerprint = None;
+    exercise_entry.set_source_fingerprint(None);
     let plates = exercise_entry
         .children
         .iter_mut()
         .find(|child| child.name == "plates")
         .expect("plates block present in exercise entry");
-    plates.source_fingerprint = None;
+    plates.set_source_fingerprint(None);
 
     let target = plates
         .children
@@ -151,7 +151,7 @@ fn exercise_inline_edit_preserves_local_diff() {
     target
         .parameters
         .insert("value".to_string(), overseer::types::OverseerValue::Integer(42));
-    target.source_fingerprint = None;
+    target.set_source_fingerprint(None);
     target.parameters.insert(
         "_override_present".to_string(),
         overseer::types::OverseerValue::Boolean(true),

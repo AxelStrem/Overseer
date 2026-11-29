@@ -39,12 +39,12 @@ fn prepend_duplicate_list_entry_preserves_existing_indentation() {
 
     let mut new_entry = template_entry.clone();
     new_entry.source_snapshot = None;
-    new_entry.source_fingerprint = None;
-    new_entry.child_original_index = None;
+    new_entry.set_source_fingerprint(None);
+    new_entry.set_child_original_index(None);
     for child in new_entry.children.iter_mut() {
         child.source_snapshot = None;
-        child.source_fingerprint = None;
-        child.child_original_index = None;
+        child.set_source_fingerprint(None);
+        child.set_child_original_index(None);
         if child.name == "eid" {
             child
                 .parameters

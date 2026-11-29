@@ -238,15 +238,15 @@ fn stored(text: String, base: Option<PathBuf>, seen: String, build: &str, held: 
     ) {
         for node in nodes {
             on_nodes.push(node.source_snapshot.as_ref().map(|s| snapshots.add(s)));
-            if let Some(id) = node.source_id.as_deref() {
-                if let Some((scope, number)) = SourceRegistry::split_id(id) {
+            if let Some(id) = node.source_id() {
+                if let Some((scope, number)) = node.source_id_parts() {
                     let entry = scopes.entry(scope).or_insert_with(|| StoredScope {
                         scope,
-                        trailing: SourceRegistry::document_trailing_for_id(id),
+                        trailing: SourceRegistry::document_trailing_for_id(&id),
                         snapshots: Vec::new(),
                     });
                     if let Some(registered) =
-                        SourceRegistry::get(id).or_else(|| node.source_snapshot.clone())
+                        SourceRegistry::get(&id).or_else(|| node.source_snapshot.clone())
                     {
                         entry.snapshots.push((number, snapshots.add(&registered)));
                     }
@@ -323,11 +323,9 @@ fn unpacked(stored: Stored) -> Option<Held> {
             if let Some(at) = on_nodes.next()? {
                 node.source_snapshot = Some(snapshots.get(*at)?.clone());
             }
-            if let Some(id) = node.source_id.as_deref() {
-                if let Some((scope, number)) = SourceRegistry::split_id(id) {
-                    let now = renumbered.get(&scope)?;
-                    node.source_id = Some(SourceRegistry::join_id(*now, number));
-                }
+            if let Some((scope, number)) = node.source_id_parts() {
+                let now = renumbered.get(&scope)?;
+                node.set_source_id(Some(SourceRegistry::join_id(*now, number)));
             }
             walk(&mut node.children, on_nodes, snapshots, renumbered)?;
         }

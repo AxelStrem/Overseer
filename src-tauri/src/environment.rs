@@ -759,7 +759,7 @@ fn describe(node: &OverseerNode, out: &mut String) {
     out.push_str(&node.node_type);
     out.push(' ');
     out.push_str(&node.name);
-    if let Some(template) = &node.template {
+    if let Some(template) = node.template() {
         out.push_str(" <");
         out.push_str(template);
         out.push('>');

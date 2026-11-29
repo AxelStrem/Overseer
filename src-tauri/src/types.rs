@@ -4,56 +4,310 @@ use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, OverseerError>;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// One node of a document.
+///
+/// A worked-out document is mostly nodes - a generated tracker of 1,200 items holds 144,000 of
+/// them - so what every node carries is paid many times over, and copied on every clone of the
+/// tree. Fields that few nodes set are kept out of the struct, the rare strings behind one box,
+/// `extras`; the index, the fingerprint and the source id are numbers, with a niche for none.
+/// That took a node from 240 bytes to 168.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct OverseerNode {
     pub name: String,
-    pub node_type: String, // The original type (tab, div, etc.)
-    // Every field below that is usually at its default is left out of the wire form rather than
-    // sent as `null`, `false`, `0` or `[]`. They all read back as their default, so nothing is
-    // lost - what is saved is a fixed toll on every node, and a document is mostly nodes.
-    //
-    // It is a fixed toll worth minding: opening tasks.os hands back 5801 nodes, and seven such
-    // fields at twenty-odd bytes each came to most of a megabyte of the four it sent. That is
-    // paid on every open, over whatever connection the person happens to be on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub template: Option<String>, // Path to a template node, e.g., "../TaskTemplate"
     pub parameters: Params,
-    #[serde(default, skip_serializing_if = "no_children_or_a_square", serialize_with = "children_out")]
     pub children: Vec<OverseerNode>,
+    pub node_type: String, // The original type (tab, div, etc.)
+    // Original child order index relative to its siblings as parsed (used for stable round-trip
+    // ordering), stored as one more than the index so that `None` costs no extra word.
+    pub(crate) child_original_index: Option<std::num::NonZeroU32>,
     // If true, children are accessible as if they belong to parent
-    #[serde(default, skip_serializing_if = "not_so")]
     pub is_hierarchy_transparent: bool,
-    // Parameter insertion order as authored (list of keys) - used to preserve ordering fidelity
-    #[serde(default, skip_serializing_if = "kept_from_the_page_or_empty")]
-    pub param_order: Vec<String>,
-    // Raw literal for this node's value (if it was an explicitly authored numeric with formatting such as trailing zeros)
-    #[serde(default, skip_serializing_if = "kept_from_the_page_or_none")]
-    pub raw_value_literal: Option<String>,
     // Whether this node's value line was authored using dash shorthand (- name = value)
-    #[serde(default, skip_serializing_if = "kept_from_the_page_or_not_so")]
     pub authored_dash: bool,
     // Whether this node was authored with `+` in the type's place: an element new to the template
     // instance it is in, placed where it is written rather than matched onto an inherited one.
-    #[serde(default, skip_serializing_if = "not_so")]
     pub authored_plus: bool,
-    // Original child order index relative to its siblings as parsed (used for stable round-trip ordering)
-    #[serde(default, skip_serializing_if = "kept_from_the_page_or_none")]
-    pub child_original_index: Option<usize>,
     // Number of blank (empty) lines that preceded this node in the source
-    #[serde(default, skip_serializing_if = "kept_from_the_page_or_none_of_them")]
     pub leading_blank_lines: u8,
+    // Parameter insertion order as authored (list of keys) - used to preserve ordering fidelity
+    pub param_order: Vec<String>,
+    // A fingerprint of the source the node was read from. A fingerprint of 0 is held as none: the
+    // node is then taken for changed and written out from its value, which is always correct.
+    pub(crate) source_fingerprint: Option<std::num::NonZeroU64>,
     // Snapshot of original source trivia and spans (runtime metadata only).
     //
     // Shared rather than owned. Every node carries one, and a template's instances carry copies
     // of the declaration's - so the food tracker held its 110 KB of text thirty-five times over,
     // 584 bytes of each node were this field, and every copy of a document copied all of it.
     // Read far more often than changed; a change makes the node its own copy, `Arc::make_mut`.
-    #[serde(skip)]
     pub source_snapshot: Option<std::sync::Arc<NodeSourceSnapshot>>,
-    #[serde(default, skip_serializing_if = "kept_from_the_page_or_none")]
-    pub source_id: Option<String>,
-    #[serde(default, skip_serializing_if = "kept_from_the_page_or_none")]
-    pub source_fingerprint: Option<u64>,
+    // What only a few nodes have; `None` whenever all of it is.
+    pub(crate) extras: Option<Box<NodeExtras>>,
+    // Which parse issued the node's snapshot, and its number in that parse: the id the source
+    // registry knows it by, `SourceRegistry::join_id`, held as its two numbers. Every node a parse
+    // reads has one, and the nodes of a part a formula reads are copied whole, so an id held as a
+    // string is an allocation on each copy. Behind the `extras` box it was two, and a cold open of
+    // a large tracker took 5% longer; held as numbers it is none.
+    pub(crate) source_key: Option<(std::num::NonZeroU64, u64)>,
+}
+
+/// The fields of a node that few nodes set: on a worked-out tracker, none of the template paths
+/// (they are resolved away) and 1% of the raw literals.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct NodeExtras {
+    // Path to a template node, e.g., "../TaskTemplate"
+    template: Option<String>,
+    // Raw literal for this node's value (if it was an explicitly authored numeric with formatting
+    // such as trailing zeros)
+    raw_value_literal: Option<String>,
+}
+
+impl NodeExtras {
+    fn is_empty(&self) -> bool {
+        self.template.is_none() && self.raw_value_literal.is_none()
+    }
+}
+
+impl OverseerNode {
+    pub fn template(&self) -> Option<&str> {
+        self.extras.as_ref()?.template.as_deref()
+    }
+
+    pub fn raw_value_literal(&self) -> Option<&str> {
+        self.extras.as_ref()?.raw_value_literal.as_deref()
+    }
+
+    /// The id the source registry knows this node's snapshot by - see `source_key`.
+    pub fn source_id(&self) -> Option<String> {
+        self.source_key.map(|(scope, node)| crate::source_registry::SourceRegistry::join_id(scope.get(), node))
+    }
+
+    /// The same id as the parse that issued it and the node's number in that parse.
+    pub fn source_id_parts(&self) -> Option<(u64, u64)> {
+        self.source_key.map(|(scope, node)| (scope.get(), node))
+    }
+
+    pub fn set_template(&mut self, template: Option<String>) {
+        self.set_extra(template, |e| &mut e.template);
+    }
+
+    pub fn set_raw_value_literal(&mut self, raw: Option<String>) {
+        self.set_extra(raw, |e| &mut e.raw_value_literal);
+    }
+
+    /// Set the id from its string form. Every id is made by `SourceRegistry::join_id` and has a
+    /// scope of at least 1, so none is lost; one that does not read as an id is held as none.
+    pub fn set_source_id(&mut self, id: Option<String>) {
+        self.source_key = id
+            .as_deref()
+            .and_then(crate::source_registry::SourceRegistry::split_id)
+            .and_then(|(scope, node)| Some((std::num::NonZeroU64::new(scope)?, node)));
+    }
+
+    /// Set one of the rare fields, making the box only for a value and dropping it once the last
+    /// value goes, so that a node with none of them is never told apart from one without the box.
+    fn set_extra(&mut self, value: Option<String>, field: fn(&mut NodeExtras) -> &mut Option<String>) {
+        match (&mut self.extras, value) {
+            (None, None) => {}
+            (Some(extras), None) => {
+                *field(extras) = None;
+                if extras.is_empty() {
+                    self.extras = None;
+                }
+            }
+            (extras, value) => *field(extras.get_or_insert_with(Default::default)) = value,
+        }
+    }
+
+    pub fn child_original_index(&self) -> Option<usize> {
+        self.child_original_index.map(|i| i.get() as usize - 1)
+    }
+
+    pub fn set_child_original_index(&mut self, index: Option<usize>) {
+        self.child_original_index = index.map(|i| {
+            let stored = u32::try_from(i).unwrap_or(u32::MAX - 1).min(u32::MAX - 1) + 1;
+            std::num::NonZeroU32::new(stored).expect("one more than an index is never 0")
+        });
+    }
+
+    pub fn source_fingerprint(&self) -> Option<u64> {
+        self.source_fingerprint.map(|f| f.get())
+    }
+
+    pub fn set_source_fingerprint(&mut self, fingerprint: Option<u64>) {
+        self.source_fingerprint = fingerprint.and_then(std::num::NonZeroU64::new);
+    }
+
+    /// The heap the rare fields hold, box and strings, for the caches' and harness's sums.
+    pub fn extras_bytes(&self) -> usize {
+        self.extras.as_ref().map_or(0, |e| {
+            std::mem::size_of::<NodeExtras>()
+                + [&e.template, &e.raw_value_literal]
+                    .into_iter()
+                    .flatten()
+                    .map(String::capacity)
+                    .sum::<usize>()
+        })
+    }
+}
+
+// The wire form is what it was while these were plain fields, written in the same order under the
+// same names, so the page, the disk cache and the tests read the same objects.
+//
+// Every field below that is usually at its default is left out of the wire form rather than
+// sent as `null`, `false`, `0` or `[]`. They all read back as their default, so nothing is
+// lost - what is saved is a fixed toll on every node, and a document is mostly nodes.
+//
+// It is a fixed toll worth minding: opening tasks.os hands back 5801 nodes, and seven such
+// fields at twenty-odd bytes each came to most of a megabyte of the four it sent. That is
+// paid on every open, over whatever connection the person happens to be on.
+impl Serialize for OverseerNode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        struct Children<'a>(&'a Vec<OverseerNode>);
+        impl Serialize for Children<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                children_out(self.0, serializer)
+            }
+        }
+        let page = writing_for_the_page();
+        let template = self.template();
+        let raw_value_literal = self.raw_value_literal().filter(|_| !page);
+        let child_original_index = self.child_original_index().filter(|_| !page);
+        let source_id = if page { None } else { self.source_id() };
+        let source_fingerprint = self.source_fingerprint().filter(|_| !page);
+        let children = !no_children_or_a_square(&self.children);
+        let param_order = !self.param_order.is_empty() && !page;
+        let authored_dash = self.authored_dash && !page;
+        let leading_blank_lines = self.leading_blank_lines != 0 && !page;
+        let len = 3
+            + [
+                template.is_some(),
+                children,
+                self.is_hierarchy_transparent,
+                param_order,
+                raw_value_literal.is_some(),
+                authored_dash,
+                self.authored_plus,
+                child_original_index.is_some(),
+                leading_blank_lines,
+                source_id.is_some(),
+                source_fingerprint.is_some(),
+            ]
+            .iter()
+            .filter(|on| **on)
+            .count();
+        let mut out = serializer.serialize_struct("OverseerNode", len)?;
+        out.serialize_field("name", &self.name)?;
+        out.serialize_field("node_type", &self.node_type)?;
+        match template {
+            Some(t) => out.serialize_field("template", t)?,
+            None => out.skip_field("template")?,
+        }
+        out.serialize_field("parameters", &self.parameters)?;
+        if children {
+            out.serialize_field("children", &Children(&self.children))?;
+        } else {
+            out.skip_field("children")?;
+        }
+        if self.is_hierarchy_transparent {
+            out.serialize_field("is_hierarchy_transparent", &true)?;
+        } else {
+            out.skip_field("is_hierarchy_transparent")?;
+        }
+        if param_order {
+            out.serialize_field("param_order", &self.param_order)?;
+        } else {
+            out.skip_field("param_order")?;
+        }
+        match raw_value_literal {
+            Some(raw) => out.serialize_field("raw_value_literal", raw)?,
+            None => out.skip_field("raw_value_literal")?,
+        }
+        if authored_dash {
+            out.serialize_field("authored_dash", &true)?;
+        } else {
+            out.skip_field("authored_dash")?;
+        }
+        if self.authored_plus {
+            out.serialize_field("authored_plus", &true)?;
+        } else {
+            out.skip_field("authored_plus")?;
+        }
+        match child_original_index {
+            Some(index) => out.serialize_field("child_original_index", &index)?,
+            None => out.skip_field("child_original_index")?,
+        }
+        if leading_blank_lines {
+            out.serialize_field("leading_blank_lines", &self.leading_blank_lines)?;
+        } else {
+            out.skip_field("leading_blank_lines")?;
+        }
+        match source_id {
+            Some(id) => out.serialize_field("source_id", &id)?,
+            None => out.skip_field("source_id")?,
+        }
+        match source_fingerprint {
+            Some(fingerprint) => out.serialize_field("source_fingerprint", &fingerprint)?,
+            None => out.skip_field("source_fingerprint")?,
+        }
+        out.end()
+    }
+}
+
+/// A node as it is read: the fields as they were declared, made into a node after.
+#[derive(Deserialize)]
+#[serde(rename = "OverseerNode")]
+struct NodeIn {
+    name: String,
+    node_type: String,
+    #[serde(default)]
+    template: Option<String>,
+    parameters: Params,
+    #[serde(default)]
+    children: Vec<OverseerNode>,
+    #[serde(default)]
+    is_hierarchy_transparent: bool,
+    #[serde(default)]
+    param_order: Vec<String>,
+    #[serde(default)]
+    raw_value_literal: Option<String>,
+    #[serde(default)]
+    authored_dash: bool,
+    #[serde(default)]
+    authored_plus: bool,
+    #[serde(default)]
+    child_original_index: Option<usize>,
+    #[serde(default)]
+    leading_blank_lines: u8,
+    #[serde(default)]
+    source_id: Option<String>,
+    #[serde(default)]
+    source_fingerprint: Option<u64>,
+}
+
+impl<'de> Deserialize<'de> for OverseerNode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let read = NodeIn::deserialize(deserializer)?;
+        let mut node = OverseerNode {
+            name: read.name,
+            node_type: read.node_type,
+            parameters: read.parameters,
+            children: read.children,
+            is_hierarchy_transparent: read.is_hierarchy_transparent,
+            param_order: read.param_order,
+            authored_dash: read.authored_dash,
+            authored_plus: read.authored_plus,
+            leading_blank_lines: read.leading_blank_lines,
+            ..Default::default()
+        };
+        node.set_template(read.template);
+        node.set_raw_value_literal(read.raw_value_literal);
+        node.set_source_id(read.source_id);
+        node.set_child_original_index(read.child_original_index);
+        node.set_source_fingerprint(read.source_fingerprint);
+        Ok(node)
+    }
 }
 
 /// A node's parameters: a short list of names and values, looked through in order.
@@ -298,16 +552,6 @@ impl<'de> Deserialize<'de> for Params {
     }
 }
 
-/// For `skip_serializing_if` on a flag that is usually off.
-fn not_so(flag: &bool) -> bool {
-    !*flag
-}
-
-/// The same, for a count that is usually nought.
-fn none_of_them(count: &u8) -> bool {
-    *count == 0
-}
-
 thread_local! {
     static FOR_THE_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -380,40 +624,23 @@ impl<T: Serialize> Serialize for ForThePage<T> {
     }
 }
 
-fn kept_from_the_page_or_empty<T>(list: &Vec<T>) -> bool {
-    list.is_empty() || writing_for_the_page()
-}
-
-fn kept_from_the_page_or_none<T>(value: &Option<T>) -> bool {
-    value.is_none() || writing_for_the_page()
-}
-
-fn kept_from_the_page_or_not_so(flag: &bool) -> bool {
-    not_so(flag) || writing_for_the_page()
-}
-
-fn kept_from_the_page_or_none_of_them(count: &u8) -> bool {
-    none_of_them(count) || writing_for_the_page()
-}
-
 impl OverseerNode {
     pub fn new(name: String) -> Self {
         Self {
             name: name.clone(),
             node_type: name.clone(),
-            template: None,
             parameters: Params::new(),
             children: Vec::new(),
             is_hierarchy_transparent: false,
             param_order: Vec::new(),
-            raw_value_literal: None,
             authored_dash: false,
             authored_plus: false,
-            child_original_index: None,
             leading_blank_lines: 0,
             source_snapshot: None,
-            source_id: None,
+            child_original_index: None,
             source_fingerprint: None,
+            extras: None,
+            source_key: None,
         }
     }
 
@@ -448,19 +675,18 @@ impl OverseerNode {
         Self {
             name: final_name,
             node_type,
-            template: None,
             parameters: Params::new(),
             children: Vec::new(),
             is_hierarchy_transparent: is_transparent,
             param_order: Vec::new(),
-            raw_value_literal: None,
             authored_dash: false,
             authored_plus: false,
-            child_original_index: None,
             leading_blank_lines: 0,
             source_snapshot: None,
-            source_id: None,
+            child_original_index: None,
             source_fingerprint: None,
+            extras: None,
+            source_key: None,
         }
     }
 
@@ -517,12 +743,12 @@ impl OverseerNode {
         if let Some(existing) = self.source_snapshot.clone() {
             let fingerprint = existing.fingerprint;
             self.source_snapshot = Some(NodeSourceSnapshot::template_clone_of(&existing));
-            self.source_fingerprint = Some(fingerprint);
+            self.set_source_fingerprint(Some(fingerprint));
         } else {
             self.source_snapshot = None;
-            self.source_fingerprint = None;
+            self.set_source_fingerprint(None);
         }
-        self.source_id = None;
+        self.set_source_id(None);
         for child in self.children.iter_mut() {
             child.mark_snapshot_as_template_clone();
         }
@@ -534,12 +760,12 @@ impl OverseerNode {
         if let Some(template_snapshot) = template.source_snapshot.as_ref() {
             let fingerprint = template_snapshot.fingerprint;
             self.source_snapshot = Some(NodeSourceSnapshot::template_clone_of(template_snapshot));
-            self.source_fingerprint = Some(fingerprint);
+            self.set_source_fingerprint(Some(fingerprint));
         } else {
             self.source_snapshot = None;
-            self.source_fingerprint = None;
+            self.set_source_fingerprint(None);
         }
-        self.source_id = None;
+        self.set_source_id(None);
         for (child, template_child) in self.children.iter_mut().zip(template.children.iter()) {
             child.adopt_template_snapshot(template_child);
         }
@@ -555,8 +781,8 @@ impl OverseerNode {
             indent_unit,
             newline,
         )));
-        self.source_fingerprint = None;
-        self.source_id = None;
+        self.set_source_fingerprint(None);
+        self.set_source_id(None);
     }
 
     /// Recursively apply style-only synthetic snapshots to this node and descendants.
@@ -806,6 +1032,67 @@ impl NodeSourceSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A worked-out document is mostly nodes, so a field added to every node is paid on all of
+    // them: one that few set belongs in `NodeExtras`.
+    #[test]
+    fn a_node_is_at_most_168_bytes() {
+        assert!(std::mem::size_of::<OverseerNode>() <= 168, "{}", std::mem::size_of::<OverseerNode>());
+    }
+
+    #[test]
+    fn a_node_without_rare_fields_holds_no_box_for_them() {
+        let mut n = OverseerNode::new("x".to_string());
+        n.set_template(Some("../T".to_string()));
+        n.set_raw_value_literal(Some("1.50".to_string()));
+        assert_eq!(n.template(), Some("../T"));
+        n.set_template(None);
+        assert!(n.extras.is_some());
+        n.set_raw_value_literal(None);
+        assert!(n.extras.is_none());
+        assert_eq!(n, OverseerNode::new("x".to_string()));
+    }
+
+    #[test]
+    fn a_source_id_reads_back_as_the_string_it_was_given() {
+        let mut n = OverseerNode::new("x".to_string());
+        n.set_source_id(Some("s12n345".to_string()));
+        assert_eq!(n.source_id().as_deref(), Some("s12n345"));
+        assert_eq!(n.source_id_parts(), Some((12, 345)));
+        n.set_source_id(None);
+        assert_eq!(n.source_id(), None);
+    }
+
+    #[test]
+    fn child_index_and_fingerprint_read_back_what_was_set() {
+        let mut n = OverseerNode::new("x".to_string());
+        n.set_child_original_index(Some(0));
+        n.set_source_fingerprint(Some(u64::MAX));
+        assert_eq!((n.child_original_index(), n.source_fingerprint()), (Some(0), Some(u64::MAX)));
+        n.set_child_original_index(None);
+        n.set_source_fingerprint(Some(0));
+        assert_eq!((n.child_original_index(), n.source_fingerprint()), (None, None));
+    }
+
+    #[test]
+    fn a_node_is_written_and_read_back_under_its_field_names() {
+        let mut n = OverseerNode::new_with_type("int".to_string(), Some("count".to_string()));
+        n.set_template(Some("../T".to_string()));
+        n.set_raw_value_literal(Some("1.50".to_string()));
+        n.set_source_id(Some("s3n4".to_string()));
+        n.set_child_original_index(Some(2));
+        n.set_source_fingerprint(Some(7));
+        n.leading_blank_lines = 1;
+        let text = serde_json::to_string(&n).unwrap();
+        assert_eq!(
+            text,
+            r#"{"name":"count","node_type":"int","template":"../T","parameters":{},"raw_value_literal":"1.50","child_original_index":2,"leading_blank_lines":1,"source_id":"s3n4","source_fingerprint":7}"#
+        );
+        let back: OverseerNode = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, n);
+        let for_the_page = serde_json::to_string(&ForThePage(&n)).unwrap();
+        assert_eq!(for_the_page, r#"{"name":"count","node_type":"int","template":"../T","parameters":{}}"#);
+    }
 
     #[test]
     fn unnamed_div_defaults_to_transparent_and_name_div() {

@@ -58,7 +58,7 @@ pub fn keep_template(list: &mut OverseerNode, template: &OverseerNode) {
 }
 
 fn without_parse_ids(node: &mut OverseerNode) {
-    node.source_id = None;
+    node.set_source_id(None);
     node.source_snapshot = None;
     node.children.iter_mut().for_each(without_parse_ids);
 }
@@ -470,7 +470,7 @@ mod on_disk {
 pub fn summary_of_held(chain: &str, entries: &[&OverseerNode], make: impl FnOnce() -> Summary) -> Arc<Summary> {
     let mut key = String::from(chain);
     for entry in entries {
-        match entry.source_fingerprint {
+        match entry.source_fingerprint() {
             Some(fingerprint) => key.push_str(&format!(" {:016x}", fingerprint)),
             None => return Arc::new(make()),
         }

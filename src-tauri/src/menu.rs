@@ -227,7 +227,7 @@ fn tab_label(node: &OverseerNode, beside: &Path, depth: usize) -> Option<Label> 
         Some(OverseerValue::Formula(_)) => Label::Formula,
         value => Label::Text(text_of(value).trim().to_string()),
     };
-    let Some(template) = &node.template else {
+    let Some(template) = node.template() else {
         return (node.node_type == "tab").then_some(own);
     };
     let base = crate::bases::find_beside(beside, template).filter(|_| depth > 0)?;

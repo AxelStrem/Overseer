@@ -63,8 +63,8 @@ fn clone_template_as_entry(nodes: &[OverseerNode], template: &str, key_value: &s
         None
     }
     fn strip(n: &mut OverseerNode) {
-        n.source_id = None;
-        n.source_fingerprint = None;
+        n.set_source_id(None);
+        n.set_source_fingerprint(None);
         n.source_snapshot = None;
         for c in n.children.iter_mut() {
             strip(c);
@@ -186,23 +186,8 @@ fn a_materialized_entry_still_records_what_was_added_to_it() {
                 .iter_mut()
                 .find(|c| c.name == "intake")
                 .expect("intake list on the cloned entry");
-            let mut meal = OverseerNode {
-                name: "Meal__1".to_string(),
-                node_type: "Meal".to_string(),
-                template: None,
-                parameters: Default::default(),
-                children: Vec::new(),
-                is_hierarchy_transparent: false,
-                param_order: Vec::new(),
-                raw_value_literal: None,
-                authored_dash: true,
-                authored_plus: false,
-                child_original_index: None,
-                leading_blank_lines: 0,
-                source_snapshot: None,
-                source_id: None,
-                source_fingerprint: None,
-            };
+            let mut meal = OverseerNode::new_with_type("Meal".to_string(), Some("Meal__1".to_string()));
+            meal.authored_dash = true;
             meal.parameters.insert(
                 "_from_template".to_string(),
                 OverseerValue::Boolean(true),
@@ -298,23 +283,8 @@ fn a_materialized_entry_does_not_restate_types_or_parameters() {
                 .iter_mut()
                 .find(|c| c.name == "intake")
                 .expect("intake list");
-            let mut meal = OverseerNode {
-                name: "Meal__1".to_string(),
-                node_type: "Meal".to_string(),
-                template: None,
-                parameters: Default::default(),
-                children: Vec::new(),
-                is_hierarchy_transparent: false,
-                param_order: Vec::new(),
-                raw_value_literal: None,
-                authored_dash: true,
-                authored_plus: false,
-                child_original_index: None,
-                leading_blank_lines: 0,
-                source_snapshot: None,
-                source_id: None,
-                source_fingerprint: None,
-            };
+            let mut meal = OverseerNode::new_with_type("Meal".to_string(), Some("Meal__1".to_string()));
+            meal.authored_dash = true;
             meal.parameters
                 .insert("_from_template".to_string(), OverseerValue::Boolean(true));
             let mut portions = meal.clone();

@@ -30,12 +30,12 @@ fn prepending_history_entry_only_adds_new_block() {
     // Create new entry with a timestamp guaranteed to sort to the top (future time)
     let mut new_entry = template_entry.clone();
     new_entry.source_snapshot = None;
-    new_entry.source_fingerprint = None;
-    new_entry.child_original_index = None;
+    new_entry.set_source_fingerprint(None);
+    new_entry.set_child_original_index(None);
     for child in new_entry.children.iter_mut() {
         child.source_snapshot = None;
-        child.source_fingerprint = None;
-        child.child_original_index = None;
+        child.set_source_fingerprint(None);
+        child.set_child_original_index(None);
     }
     // update time parameter; find param 'time'
     if let Some(v) = new_entry.parameters.get_mut("time") { *v = crate::ast::OverseerValue::Timestamp("2099-12-31T23:59:59.000000+00:00".to_string()); }

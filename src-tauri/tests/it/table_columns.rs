@@ -315,7 +315,7 @@ fn a_width_in_parts_is_written_back_as_it_was_given() {
     fn forget_source(nodes: &mut [OverseerNode]) {
         for node in nodes {
             node.source_snapshot = None;
-            node.source_fingerprint = None;
+            node.set_source_fingerprint(None);
             forget_source(&mut node.children);
         }
     }
@@ -376,7 +376,7 @@ fn a_negative_offset_is_written_back_as_it_was_given() {
     fn forget_source(nodes: &mut [OverseerNode]) {
         for node in nodes {
             node.source_snapshot = None;
-            node.source_fingerprint = None;
+            node.set_source_fingerprint(None);
             forget_source(&mut node.children);
         }
     }

@@ -138,7 +138,7 @@ fn kept(folder: &Path, name: &str) -> Option<PathBuf> {
 fn without_ids(nodes: &[OverseerNode]) -> Vec<OverseerNode> {
     fn strip(nodes: &mut [OverseerNode]) {
         for node in nodes {
-            node.source_id = None;
+            node.set_source_id(None);
             strip(&mut node.children);
         }
     }
