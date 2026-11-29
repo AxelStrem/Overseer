@@ -78,6 +78,13 @@ describe('an easing', () => {
     expect(options.duration).toBe(900)
   })
 
+  it('takes a duration without a unit as seconds, as every duration is', async () => {
+    await draw(theDocument('#00ff00', '100ms'))
+    await draw(theDocument('#000000', '2'))
+    await draw(theDocument('#00ff00', '120ms'))
+    expect(animate.mock.calls.map(([, options]) => options.duration)).toEqual([2000, 120])
+  })
+
   it('eases nothing when nothing it eases has changed', async () => {
     await draw(theDocument('#00ff00', '100ms'))
     await draw(theDocument('#00ff00', '100ms'))

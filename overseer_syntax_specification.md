@@ -3158,7 +3158,7 @@ div Cell (motion=$(open ? (mine ? "burst" : "fade") : (flagged ? "pop" : ""))) {
 
 `ease` makes a node's colours ease into their new values rather than change at once: its
 background, text and border colours, its `shadow` and its opacity, each time any of them changes,
-over the duration `ease` gives (`"900ms"`, `"0.9s"`, or a number of milliseconds). A change that
+over the duration `ease` gives (`"900ms"`, `"0.9s"`, or a number of seconds). A change that
 comes while one is still easing starts from where it had got to. Being a value like any other, it
 can differ by direction - a cell of a game of life that lights up at once and dims slowly as it
 dies. Size does not ease. The theme's `motion = none`, or a system set to reduce motion, turns it

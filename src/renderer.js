@@ -266,12 +266,10 @@ const MOTIONS_LOOPING = ['pulse']
 const EASED_PROPERTIES = ['backgroundColor', 'color', 'borderTopColor', 'borderRightColor',
     'borderBottomColor', 'borderLeftColor', 'boxShadow', 'opacity']
 
-/// An `ease=` value as milliseconds: `"900ms"`, `"0.9s"`, or a bare number of ms; 0 for none.
+/// An `ease=` value as milliseconds: `"900ms"`, `"0.9s"`, or a bare number of seconds, as every
+/// duration is; 0 for none.
 function easeDuration(value) {
-    const said = String(value ?? '').trim().toLowerCase()
-    const m = said.match(/^(\d+(?:\.\d+)?)\s*(ms|s)?$/)
-    if (!m) return 0
-    return Math.round(parseFloat(m[1]) * (m[2] === 's' ? 1000 : 1))
+    return Math.round(millisecondsSaid(value) ?? 0)
 }
 
 /// The eased properties of an element as it is drawn now.
