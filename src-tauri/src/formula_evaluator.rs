@@ -79,7 +79,6 @@ impl Drop for ListRead {
 #[derive(Debug, Clone)]
 pub struct EvaluationContext<'a> {
     pub current_node: &'a OverseerNode,
-    #[allow(dead_code)]
     pub parent_node: Option<&'a OverseerNode>,
     pub document_root: &'a [OverseerNode],
     pub node_path: Vec<String>, // Path from root to current node for debugging
@@ -450,7 +449,6 @@ impl FormulaEvaluator {
     /// - Path only: /A/B or Rel/Path -> returns children of the container
     /// - Method chain with filter/find on a container: /A/B.filter(|x| ...), /A/B.find(key)
     ///   Map/reduce/aggregates are not supported here (return error).
-    #[allow(dead_code)]
     pub fn evaluate_list_source_nodes<'a>(
         expr_src: &str,
         context: &'a EvaluationContext,
@@ -3672,7 +3670,7 @@ impl FormulaEvaluator {
     /// wall-clock time usually means their own - but UTC is what `same_day` has always assumed,
     /// and a silent change of meaning is worse than a documented guess. Anything writing a
     /// timestamp should include the offset; the guides say so.
-    fn to_utc(v: &OverseerValue) -> Option<chrono::DateTime<chrono::Utc>> {
+    pub(crate) fn to_utc(v: &OverseerValue) -> Option<chrono::DateTime<chrono::Utc>> {
         use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
         let text = match v {
             OverseerValue::Date(d) => d,
@@ -4734,9 +4732,9 @@ impl FormulaEvaluator {
         // Which node this list is the children of, so a filter over it can be answered from an
         // index. Only meaningful for the first call in the chain - after that the list has been
         // reshaped and no longer matches what any index was built against.
-        let mut came_from: Option<usize> = None;
+        let mut came_from: Option<usize>;
         // The node the chain runs over, and the read of it, recorded when the chain is done.
-        let mut base_node: Option<&OverseerNode> = None;
+        let base_node: Option<&OverseerNode>;
         let mut read = ListRead::default();
         let mut list: Vec<ListItem> = if let FormulaExpression::FunctionCall { .. } = base {
             let node = match Self::eval_expr_to_node(base, context) {

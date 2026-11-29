@@ -1,6 +1,5 @@
 use crate::formula_evaluator::{EvaluationContext, FormulaEvaluator};
-#[allow(unused_imports)]
-use crate::types::{Color, CssSize, NodeSourceSnapshot, OverseerNode, OverseerValue};
+use crate::types::{NodeSourceSnapshot, OverseerNode, OverseerValue};
 
 // Debug logging macro for resolver
 macro_rules! debug_resolver {
@@ -422,7 +421,7 @@ fn name_the_entries(list: &mut OverseerNode) {
     // Enumerated across every child, because that is the index instantiation counts with - a
     // list holding anything besides its entries would otherwise be numbered differently here.
     for (at, child) in list.children.iter_mut().enumerate() {
-        let is_entry = child.node_type == "list_item" || child.node_type == "-";
+        let is_entry = child.node_type == "-";
         if is_entry && (child.name.is_empty() || child.name == "-") {
             child.name = format!("{}__{}", template, at + 1);
         }
@@ -714,8 +713,7 @@ fn narrow(
         .iter()
         .enumerate()
         .filter(|(_, child)| {
-            child.node_type == "list_item"
-                || child.node_type == "-"
+            child.node_type == "-"
                 || (!template.is_empty() && child.node_type == template)
         })
         .map(|(at, _)| at)
@@ -913,7 +911,7 @@ fn make_entries(node: &mut OverseerNode, names: &[String], root: &[OverseerNode]
         let Some(slot) = node.children.iter_mut().find(|e| e.name == made.name) else {
             return false;
         };
-        if made.node_type == "list_item" || made.node_type == "-" {
+        if made.node_type == "-" {
             return false;
         }
         *slot = made;
@@ -2368,60 +2366,11 @@ unsafe fn recursively_compute_chart_series(
         }
     }
 
-    // Parse various timestamp string formats to epoch millis (as f64)
+    // Read the way a formula reads a timestamp, so that a plot and a formula agree on what a
+    // text means as an instant.
     fn parse_time_string_to_epoch_ms(s: &str) -> Option<f64> {
-        let txt = s.trim();
-        // 1) RFC3339 (supports timezone offsets and fractional seconds)
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(txt) {
-            return Some(dt.timestamp_millis() as f64);
-        }
-        // 2) Allow a space instead of 'T' (optionally with trailing Z)
-        //    e.g., "YYYY-MM-DD HH:MM:SSZ" or "YYYY-MM-DD HH:MM:SS"
-        {
-            let mut patched = txt.replace('T', " ");
-            // If there's a trailing 'Z' with a space format, drop it and treat as UTC naive
-            let had_z = patched.ends_with('Z');
-            if had_z {
-                patched = patched.trim_end_matches('Z').trim_end().to_string();
-            }
-            // Try with fractional seconds first
-            if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(&patched, "%Y-%m-%d %H:%M:%S%.f")
-            {
-                let dt =
-                    chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(ndt, chrono::Utc);
-                return Some(dt.timestamp_millis() as f64);
-            }
-            // Then without fractional
-            if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(&patched, "%Y-%m-%d %H:%M:%S") {
-                let dt =
-                    chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(ndt, chrono::Utc);
-                return Some(dt.timestamp_millis() as f64);
-            }
-        }
-        // 3) No timezone with 'T': treat as UTC
-        {
-            let patched = txt;
-            if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(patched, "%Y-%m-%dT%H:%M:%S%.f")
-            {
-                let dt =
-                    chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(ndt, chrono::Utc);
-                return Some(dt.timestamp_millis() as f64);
-            }
-            if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(patched, "%Y-%m-%dT%H:%M:%S") {
-                let dt =
-                    chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(ndt, chrono::Utc);
-                return Some(dt.timestamp_millis() as f64);
-            }
-        }
-        // 4) Date-only -> start of day UTC
-        if let Ok(nd) = chrono::NaiveDate::parse_from_str(txt, "%Y-%m-%d") {
-            if let Some(ndt) = nd.and_hms_opt(0, 0, 0) {
-                let dt =
-                    chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(ndt, chrono::Utc);
-                return Some(dt.timestamp_millis() as f64);
-            }
-        }
-        None
+        FormulaEvaluator::to_utc(&OverseerValue::String(s.to_string()))
+            .map(|dt| dt.timestamp_millis() as f64)
     }
 
     fn series_to_json(series: &Vec<(f64, f64)>) -> String {
@@ -2925,7 +2874,7 @@ fn what_an_entry_writes(entry: &OverseerNode) -> Vec<OverseerNode> {
         }
         out
     }
-    if entry.node_type == "-" || entry.node_type == "list_item" {
+    if entry.node_type == "-" {
         entry.children.clone()
     } else {
         written(&entry.children)
@@ -3210,8 +3159,7 @@ fn resolve_node_templates(
                                 list_item.name,
                                 list_item.node_type
                             );
-                            // Handle both old "list_item" type and new "-" type (after parse_list_item removal)
-                            if list_item.node_type == "list_item" || list_item.node_type == "-" {
+                            if list_item.node_type == "-" {
                                 // An entry with more stacked on the list's template is made
                                 // from the two together - see `with_stacked`.
                                 let stacked = stack_of_entry(list_item)
@@ -3343,9 +3291,6 @@ fn resolve_node_templates(
                                         src: &OverseerNode,
                                         dst: &mut OverseerNode,
                                     ) {
-                                        // Only act if names match (root call ensures this for children)
-                                        if src.name == dst.name || src.name.is_empty() { /* proceed */
-                                        }
                                         // If source was dash-authored and has a simple value override, mark destination
                                         if src.authored_dash && src.parameters.contains_key("value")
                                         {
@@ -3829,9 +3774,8 @@ fn resolve_node_templates(
                 if let Some(key) = &instantiating {
                     INSTANTIATING.with(|above| above.borrow_mut().push(key.clone()));
                 }
-                if expand_unnamed_instances(node, all_nodes, missed) {
-                    local_progress = true;
-                }
+                // Progress is claimed below whatever this expands, as the instance itself is made.
+                expand_unnamed_instances(node, all_nodes, missed);
                 if instantiating.is_some() {
                     INSTANTIATING.with(|above| {
                         above.borrow_mut().pop();
@@ -7038,6 +6982,7 @@ fn collect_sort_keys(
 mod tests {
     use super::*;
     use crate::parser::parse_document;
+    use crate::types::Color;
 
     #[test]
     fn test_layout_resolution_vertical() {
