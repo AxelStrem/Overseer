@@ -103,3 +103,26 @@ fn the_example_documents_read_whole() {
         assert!(errors.is_empty(), "{}: {errors:?}", file.display());
     }
 }
+
+#[test]
+fn a_line_with_a_character_of_several_bytes_that_cannot_be_read_inside_a_block_is_reported() {
+    let _shared = shared();
+    let text = "div Page {\n    string naïve = \"x\"\n    int b = 2\n}\n";
+    let errors = errors_of(text);
+    assert!(
+        errors.iter().any(|(_, why)| why.contains("line 2") && why.contains("naïve")),
+        "{errors:?}"
+    );
+    assert_eq!(app_api::canonicalize_document(text), text);
+}
+
+#[test]
+fn text_of_several_bytes_inside_a_block_is_read_whole() {
+    let _shared = shared();
+    let text = "div Page {\n    // ünïcode\n    string name = \"café ☕\"\n}\n";
+    assert!(errors_of(text).is_empty());
+    let nodes = app_api::load_document(text.to_string()).expect("opens");
+    let name = nodes[0].children.iter().find(|c| c.name == "name").expect("name is read");
+    assert_eq!(name.parameters.get("value"), Some(&OverseerValue::String("café ☕".to_string())));
+    assert_eq!(app_api::canonicalize_document(text), text);
+}

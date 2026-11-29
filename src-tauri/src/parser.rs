@@ -1243,7 +1243,10 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
                 if passing_over.is_none() && !after_comments.trim().is_empty() {
                     passing_over = Some(node_start_ptr);
                 }
-                cursor = &cursor[1..];
+                // One character on, not one byte: a byte inside a character of several (an
+                // accented letter in a name nothing could read) is no place to cut the text.
+                let step = cursor.chars().next().map_or(1, char::len_utf8);
+                cursor = &cursor[step..];
             }
         }
     }
