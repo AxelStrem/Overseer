@@ -141,7 +141,7 @@ tab tiers (label="Best Food, Ranked", mutable=true) {
         }
     }
 
-    text unranked_header (markdown=true) = "### Unranked"
+    text unranked_header = "### Unranked"
 
     list Unranked (entry=<Food>, key="name", layout="horizontal", spacing=6, movable=true) {
         - {

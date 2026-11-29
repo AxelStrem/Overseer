@@ -388,7 +388,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
 
         div Keys (label="Keys", foldable=true, folded=true, font-size=14px, padding="4px 8px", margin=0, border-style="none", shadow="none", background-color="transparent", mutable="guarded") {
             text (font-size=12px, font-color=$(theme/muted)) = "A key lets a program act as you through the API."
-            text (markdown=true, font-size=13px, hidden=$(me/keys.count() == 0)) = $(me/keys.reduce("", |all, x| all + (all == "" ? "" : ", ") + "**" + x/name + "** (" + (x/used == "" ? "never used" : "used " + day(x/used)) + ")"))
+            text (font-size=13px, hidden=$(me/keys.count() == 0)) = $(me/keys.reduce("", |all, x| all + (all == "" ? "" : ", ") + "**" + x/name + "** (" + (x/used == "" ? "never used" : "used " + day(x/used)) + ")"))
             div (layout="horizontal", alignment="center") {
                 textbox name (label="Name", placeholder="desktop bot", width=1fr) = ""
                 button make (label="Make a key") {

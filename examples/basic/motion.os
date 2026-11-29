@@ -45,5 +45,5 @@ tab motion (label="Motion", mutable="guarded") {
         }
     }
 
-    text letters (markdown=true) = "<motion=wave | Waving letters>, <motion=jitter | trembling ones>, <motion=pulse | a pulse>, <color=#E91E63 motion=rainbow | **every colour**>"
+    text letters = "<motion=wave | Waving letters>, <motion=jitter | trembling ones>, <motion=pulse | a pulse>, <color=#E91E63 motion=rainbow | **every colour**>"
 }

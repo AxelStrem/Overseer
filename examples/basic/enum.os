@@ -5,7 +5,7 @@
 // happens when it changes: here, choosing "finished" moves the task to Finished, which is what a
 // finish button would otherwise be for.
 tab stages (label="Stages", mutable=true) {
-    text intro (markdown=true) = "## A plan, by stage"
+    text intro = "## A plan, by stage"
 
     div (hidden=true) {
         div Stage (layout="horizontal") {
@@ -88,7 +88,7 @@ tab stages (label="Stages", mutable=true) {
         }
     }
 
-    text finished_header (markdown=true) = "### Finished"
+    text finished_header = "### Finished"
 
     list Finished (entry=<Done>, key="handle", layout="vertical") {
     }

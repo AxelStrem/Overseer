@@ -14,7 +14,7 @@
 
 tab diary (label="Diary", mutable=true) {
 
-    text header (markdown=true) = "# Diary"
+    text header = "# Diary"
 
     div (hidden=true) {
 
@@ -24,11 +24,11 @@ tab diary (label="Diary", mutable=true) {
 
             // The assistant's account, written the morning after. Long-form, so `text` rather than
             // `string` - it is read as prose, not as a field.
-            text recap (markdown=true) = ""
+            text recap = ""
 
             // Yours. Hidden until there is one: an empty box under every day would suggest a
             // chore, and there is no obligation to answer.
-            text mine (markdown=true, hidden=$(mine == ""),
+            text mine (hidden=$(mine == ""),
                        background-color="#1b2a1b", padding=8) = ""
 
             // Four numbers to fill in by hand, for whatever is worth counting at the time.

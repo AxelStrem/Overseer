@@ -74,7 +74,7 @@ tab board (label="Board", mutable=true) {
         }
     }
 
-    text finished_header (markdown=true) = "### Finished"
+    text finished_header = "### Finished"
 
     list Finished (entry=<Done>, key="handle", layout="vertical") {
     }

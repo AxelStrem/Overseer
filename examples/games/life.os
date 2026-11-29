@@ -85,7 +85,7 @@ div life (mutable="guarded", layout="vertical", alignment="center", tick=$(runni
         press (path="/life/step")
     }
 
-    text title (hide-labels=true, markdown=true, font-size=22px, font-weight="bold", font-color="#86efac") = "<motion=wave | Game of Life>"
+    text title (hide-labels=true, font-size=22px, font-weight="bold", font-color="#86efac") = "<motion=wave | Game of Life>"
 
     div (layout="horizontal", alignment="center", spacing=20) {
         string gen_shown (hide-labels=true, font-size=15px) = $("<icon=history> Generation " + generation)

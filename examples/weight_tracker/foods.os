@@ -18,7 +18,7 @@
 
 tab food_catalog (label="Food Catalog", mutable=true) {
 
-    text header (markdown=true) = "# Food Catalog"
+    text header = "# Food Catalog"
 
     div (hidden=true) {
 
@@ -119,7 +119,7 @@ tab food_catalog (label="Food Catalog", mutable=true) {
     // Editable draft for a new food. Fill it in, press Add, and it is appended to the
     // catalog below; the draft keeps its values so a near-identical food is quick to add.
     div NewFood (border-style=solid 1px gray, layout="vertical", margin=8) {
-        text new_header (markdown=true) = "### Add a food"
+        text new_header = "### Add a food"
         <Food> draft {
             - handle = "new_food"
             - name = "New Food"
@@ -133,7 +133,7 @@ tab food_catalog (label="Food Catalog", mutable=true) {
     }
 
 
-    text labels_header (markdown=true) = "## Tags"
+    text labels_header = "## Tags"
 
     // What a food can be marked as.
     //

@@ -16,7 +16,7 @@ tab bucket (label="Bucket list", mutable=true) {
                 }
             }
             div About (foldable=true, folded=true, margin=0) {
-                text about (label="", markdown=true, font-size=12px, padding=4) = ""
+                text about (label="", font-size=12px, padding=4) = ""
             }
         }
 
@@ -43,7 +43,7 @@ tab bucket (label="Bucket list", mutable=true) {
                 }
             }
             tags labels (label="", vocabulary="/bucket/Labels", font-size=12px, margin=0) = ""
-            text description (label="", markdown=true, font-size=13px, margin=0,
+            text description (label="", font-size=13px, margin=0,
                               hidden=$(description == "")) = ""
         }
     }

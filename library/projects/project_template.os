@@ -8,7 +8,7 @@ tab project (label=$(name), mutable=true) {
     // Raised whenever Stages, Complexities, Flags or the fields of an item change, so a program that reads projects can tell it was written against another.
     int template_version (hidden=true) = 3
     string name (label="", font-size=22px) = "Untitled project"
-    text description (markdown=true, font-size=14px, hidden=$(../description == "")) = ""
+    text description (font-size=14px, hidden=$(../description == "")) = ""
 
     div (hidden=true) {
         div people {
@@ -64,7 +64,7 @@ tab project (label=$(name), mutable=true) {
             string title (label="", placeholder="shown on hover", font-size=12px, font-color="#9ca3af", padding=0,
                           hover-text="Shown when a pointer rests on its chip") = ""
             div About (foldable=true, folded=true, margin=0) {
-                text about (label="", markdown=true, font-size=12px, padding=4) = ""
+                text about (label="", font-size=12px, padding=4) = ""
             }
         }
 
@@ -281,14 +281,14 @@ tab project (label=$(name), mutable=true) {
                                hidden=$(../status == "")) = ""
                 button drop (icon="trash-2", margin=0, hover-text="Remove this comment") {
                     on click {
-                        set (path="../../../../touched_at", mode="value") = $(now())
+                        set (path="../../../../touched_at") = $(now())
                         remove (from="../../Comments", keyField="at", keyValue=$(../at))
                     }
                 }
             }
-            text body (markdown=true, font-size=12px, margin=0) = "" {
+            text body (font-size=12px, margin=0) = "" {
                 on change {
-                    set (path="../../../../touched_at", mode="value") = $(now())
+                    set (path="../../../../touched_at") = $(now())
                 }
             }
         }
@@ -388,7 +388,7 @@ tab project (label=$(name), mutable=true) {
                 }
             }
 
-            text worker_chip (markdown=true, span="row", mutable=false,
+            text worker_chip (span="row", mutable=false,
                               font-size=11px, font-color="#22c55e", margin=0, padding=0, alignment="far",
                               hidden=$(!(working && worker_by != ""))) =
                 $((/project/people/People.filter(|p| p/tag == ../worker_by).count() > 0 ? "<@" + ../worker_by + ">" : ../worker_by)
@@ -414,7 +414,7 @@ tab project (label=$(name), mutable=true) {
                         hover-text=$("This item is at the <#" + ../stage + "> stage"),
                         withhold=$(open_kids > 0 ? "finished, cancelled" : "parts")) = "filed" {
                 on change {
-                    set (path="../touched_at", mode="value") = $(now())
+                    set (path="../touched_at") = $(now())
                     if (cond=$((../stage == "finished" || ../stage == "cancelled") && ../open_kids == 0)) {
                         if (cond=$(/project/Items.filter(|x| x/handle == ../parent && x/stage == "parts" && x/open_kids == 1).count() > 0)) {
                             set_in_list (list="/project/Items", keyField="handle", keyValue=$(../parent), field="stage") = "testing"
@@ -509,7 +509,7 @@ tab project (label=$(name), mutable=true) {
                 button add (label="add comment", icon="message-square-plus", margin-top=4, margin-bottom=8,
                             margin-left=0, margin-right=0) {
                     on click {
-                        set (path="../../touched_at", mode="value") = $(now())
+                        set (path="../../touched_at") = $(now())
                         append (list="../Comments") {
                             - at = $(now())
                             - author = $(me/handle == "" ? "owner" : me/handle)
@@ -605,7 +605,7 @@ tab project (label=$(name), mutable=true) {
                 button add (label="add comment", icon="message-square-plus", margin-top=4, margin-bottom=8,
                             margin-left=0, margin-right=0) {
                     on click {
-                        set (path="../../touched_at", mode="value") = $(now())
+                        set (path="../../touched_at") = $(now())
                         append (list="../Comments") {
                             - at = $(now())
                             - author = $(me/handle == "" ? "owner" : me/handle)
@@ -753,7 +753,7 @@ tab project (label=$(name), mutable=true) {
                                hover-text="How close it is to the project: proposed, wanted, accepted or discarded") =
                     "proposed" {
                     on change {
-                        set (path="../touched_at", mode="value") = $(now())
+                        set (path="../touched_at") = $(now())
                     }
                 }
             }
@@ -778,21 +778,21 @@ tab project (label=$(name), mutable=true) {
                               margin=0, padding=0, hidden=$(../../requires.count() > 0)) = "" {
                     on change {
                         set (path="../../requires") = $(../need)
-                        set (path="../../touched_at", mode="value") = $(now())
+                        set (path="../../touched_at") = $(now())
                     }
                 }
                 textbox exclude (label="excludes", vocabulary="/project/Features", limit=1,
                                  font-size=11px, margin=0, padding=0, hidden=$(../../incompatible.count() > 0)) = "" {
                     on change {
                         set (path="../../incompatible") = $(../exclude)
-                        set (path="../../touched_at", mode="value") = $(now())
+                        set (path="../../touched_at") = $(now())
                     }
                 }
                 textbox go_with (label="goes with", vocabulary="/project/Features", limit=1,
                                  font-size=11px, margin=0, padding=0, hidden=$(../../synergies.count() > 0)) = "" {
                     on change {
                         set (path="../../synergies") = $(../go_with)
-                        set (path="../../touched_at", mode="value") = $(now())
+                        set (path="../../touched_at") = $(now())
                     }
                 }
             }
@@ -834,18 +834,18 @@ tab project (label=$(name), mutable=true) {
             }
 
             div Detail (foldable=true, folded=true, layout="vertical", margin=0, spacing=4, overflow-x=auto) {
-                text description (label="", markdown=true, font-size=12px) = ""
-                text pros_header (markdown=true, margin=0) = "**Pros**"
-                text pros (label="", markdown=true, font-size=12px) = ""
-                text cons_header (markdown=true, margin=0) = "**Cons**"
-                text cons (label="", markdown=true, font-size=12px) = ""
+                text description (label="", font-size=12px) = ""
+                text pros_header (margin=0) = "**Pros**"
+                text pros (label="", font-size=12px) = ""
+                text cons_header (margin=0) = "**Cons**"
+                text cons (label="", font-size=12px) = ""
             }
             div Talk (foldable=true, folded=true, layout="vertical", margin=0, spacing=4) {
                 list Comments (entry=<Comment>, layout="vertical", spacing=4, border-style=none) { }
                 button add (label="add comment", icon="message-square-plus", margin-top=4, margin-bottom=8,
                             margin-left=0, margin-right=0) {
                     on click {
-                        set (path="../../touched_at", mode="value") = $(now())
+                        set (path="../../touched_at") = $(now())
                         append (list="../Comments") {
                             - at = $(now())
                             - author = $(me/handle == "" ? "owner" : me/handle)
@@ -1078,7 +1078,7 @@ tab project (label=$(name), mutable=true) {
             }
         }
 
-        text overview_header (markdown=true) = "### <icon=gauge> Overview"
+        text overview_header = "### <icon=gauge> Overview"
         div (layout="flow", min-width=140px, spacing=12) {
             <StatTile> {
                 int tasks_total (label="tasks", font-size=26px) = $(/project/Items.count() + /project/History.filter(|x| x/status != "cancelled").count())
@@ -1124,10 +1124,10 @@ tab project (label=$(name), mutable=true) {
             }
         }
 
-        text open_header (markdown=true) = "### <icon=chart-pie> Open work"
+        text open_header = "### <icon=chart-pie> Open work"
         div (layout="flow", min-width=280px, spacing=12) {
             <StatCard> {
-                text stages_header (markdown=true) = "**Open items by stage**"
+                text stages_header = "**Open items by stage**"
                 chart stages (kind="pie", height=180px) {
                     plot filed (label="filed", color=$(/project/Stages.find("filed")/colour),
                                 amount=$(/project/Items.filter(|x| x/stage == "filed").count()))
@@ -1145,7 +1145,7 @@ tab project (label=$(name), mutable=true) {
             }
 
             <StatCard> {
-                text complexities_header (markdown=true) = "**Open items by thinking**"
+                text complexities_header = "**Open items by thinking**"
                 chart complexities (kind="pie", height=180px) {
                     plot unassigned (label="unassigned", color=$(/project/Complexities.find("unassigned")/colour),
                                      amount=$(/project/Items.filter(|x| x/complexity == "unassigned").count()))
@@ -1161,7 +1161,7 @@ tab project (label=$(name), mutable=true) {
             }
 
             <StatCard> {
-                text owners_header (markdown=true) = "**Open items by owner**"
+                text owners_header = "**Open items by owner**"
                 chart owners (kind="pie", height=180px) {
                     plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/colour),
                                amount=$(|p| /project/Items.filter(|x| x/owner == p/tag).count()))
@@ -1170,7 +1170,7 @@ tab project (label=$(name), mutable=true) {
             }
 
             <StatCard> {
-                text last_authors_header (markdown=true) = "**Open items by who wrote last**"
+                text last_authors_header = "**Open items by who wrote last**"
                 chart last_authors (kind="pie", height=180px) {
                     plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/colour),
                                amount=$(|p| /project/Items.filter(|x| x/last_author == p/tag).count()))
@@ -1183,10 +1183,10 @@ tab project (label=$(name), mutable=true) {
 
         // A closed item's last author is worked out in each chain rather than kept in a field of
         // its own: a field worked out by a formula would have every part of History read.
-        text closed_header (markdown=true) = "### <icon=archive> Closed work"
+        text closed_header = "### <icon=archive> Closed work"
         div (layout="flow", min-width=280px, spacing=12) {
             <StatCard> {
-                text statuses_header (markdown=true) = "**Closed items by status**"
+                text statuses_header = "**Closed items by status**"
                 chart statuses (kind="pie", height=180px) {
                     plot each (source=$(/project/Statuses), label=$(|s| s/name == "" ? s/tag : s/name), color=$(|s| s/colour),
                                amount=$(|s| /project/History.filter(|x| x/status == s/tag).count()))
@@ -1194,7 +1194,7 @@ tab project (label=$(name), mutable=true) {
             }
 
             <StatCard> {
-                text closed_complexities_header (markdown=true) = "**Finished items by thinking**"
+                text closed_complexities_header = "**Finished items by thinking**"
                 chart closed_complexities (kind="pie", height=180px) {
                     plot each (source=$(/project/Complexities), label=$(|c| c/name == "" ? c/tag : c/name), color=$(|c| c/colour),
                                amount=$(|c| /project/History.filter(|x| x/status != "cancelled" && x/complexity == c/tag).count()))
@@ -1202,7 +1202,7 @@ tab project (label=$(name), mutable=true) {
             }
 
             <StatCard> {
-                text closed_owners_header (markdown=true) = "**Finished items by owner**"
+                text closed_owners_header = "**Finished items by owner**"
                 chart closed_owners (kind="pie", height=180px) {
                     plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/colour),
                                amount=$(|p| /project/History.filter(|x| x/status != "cancelled" && x/owner == p/tag).count()))
@@ -1212,7 +1212,7 @@ tab project (label=$(name), mutable=true) {
             }
 
             <StatCard> {
-                text closed_last_authors_header (markdown=true) = "**Finished items by who wrote last**"
+                text closed_last_authors_header = "**Finished items by who wrote last**"
                 chart closed_last_authors (kind="pie", height=180px) {
                     plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/colour),
                                amount=$(|p| /project/History.filter(|x| x/status != "cancelled"
@@ -1249,9 +1249,9 @@ tab project (label=$(name), mutable=true) {
                 x/Agents/Work.filter(|r| millis_since_epoch(r/at) >= millis_since_epoch(/project/work_since)).sum(|r| r/minutes)))
         }
 
-        text pace_header (markdown=true) = "### <icon=trending-up> Pace"
+        text pace_header = "### <icon=trending-up> Pace"
         <StatCard> {
-            text weeks_header (markdown=true) = "**Points by week, against the best**"
+            text weeks_header = "**Points by week, against the best**"
             chart weeks (kind="bar", height=180px) {
                 plot w7 (label=$(week(date_add_days(today(), -49))), amount=$(week_7), limit=$(best_week))
                 plot w6 (label=$(week(date_add_days(today(), -42))), amount=$(week_6), limit=$(best_week))
@@ -1265,12 +1265,12 @@ tab project (label=$(name), mutable=true) {
         }
 
         <StatCard> {
-            text activity_header (markdown=true) = "**Points by day, the last year**"
+            text activity_header = "**Points by day, the last year**"
             calendar Activity (entry=<ActivityDay>, from=$(date_add_days(today(), -364)), to=$(today()), view="year") { }
         }
 
-        text work_header (markdown=true) = "### <icon=bot> What the agents' work cost"
-        text work_all_header (markdown=true) = "**All told**"
+        text work_header = "### <icon=bot> What the agents' work cost"
+        text work_all_header = "**All told**"
         div (layout="flow", min-width=140px, spacing=12) {
             <StatTile> {
                 int work_sessions (label="sessions", font-size=26px) = $(/project/Items.sum(|x| x/Agents/Work.count())
@@ -1297,7 +1297,7 @@ tab project (label=$(name), mutable=true) {
             }
         }
 
-        text work_month_header (markdown=true) = "**The last thirty days**"
+        text work_month_header = "**The last thirty days**"
         div (layout="flow", min-width=140px, spacing=12) {
             <StatTile> {
                 int work_sessions_month (label="sessions", font-size=26px) = $(WorkDays.cells().sum(|d| d/sessions) + /project/Items.sum(|x|
@@ -1324,9 +1324,9 @@ tab project (label=$(name), mutable=true) {
             }
         }
 
-        text tags_section_header (markdown=true) = "### <icon=tags> Tags and milestones"
+        text tags_section_header = "### <icon=tags> Tags and milestones"
         <StatCard> {
-            text tags_header (markdown=true) = "**How much of each tag is done**"
+            text tags_header = "**How much of each tag is done**"
             chart tag_progress (kind="bar", height=220px, width=100%) {
                 plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/colour),
                            amount=$(|t| t/points_done), limit=$(|t| t/points_total), suffix=" pts")
@@ -1335,7 +1335,7 @@ tab project (label=$(name), mutable=true) {
 
         div (layout="flow", min-width=280px, spacing=12) {
             <StatCard> {
-                text milestones_progress_header (markdown=true) = "**How far each milestone is**"
+                text milestones_progress_header = "**How far each milestone is**"
                 chart milestone_progress (kind="bar", height=180px) {
                     plot each (source=$(/project/Milestones), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/colour),
                                amount=$(|t| t/points_done), limit=$(|t| t/points_total), suffix=" pts")
@@ -1343,7 +1343,7 @@ tab project (label=$(name), mutable=true) {
             }
 
             <StatCard> {
-                text tags_done_header (markdown=true) = "**Points finished by tag**"
+                text tags_done_header = "**Points finished by tag**"
                 chart tag_done (kind="pie", height=180px) {
                     plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/colour),
                                amount=$(|t| t/points_done), suffix=" pts")
@@ -1351,7 +1351,7 @@ tab project (label=$(name), mutable=true) {
             }
 
             <StatCard> {
-                text tags_cost_header (markdown=true) = "**$ spent by tag**"
+                text tags_cost_header = "**$ spent by tag**"
                 chart tag_cost (kind="pie", height=180px) {
                     plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/colour),
                                amount=$(|t| t/work_cost), suffix=" $")
@@ -1366,7 +1366,7 @@ tab project (label=$(name), mutable=true) {
         }
 
         <StatCard> {
-            text labels_header (markdown=true) = "### <icon=tags> Tags"
+            text labels_header = "### <icon=tags> Tags"
 
             list Labels (entry=<Tag>, key="tag", layout="flow", min-width=280px, spacing=8, border-style=none, padding=0) { }
 
@@ -1389,7 +1389,7 @@ tab project (label=$(name), mutable=true) {
         }
 
         <StatCard> {
-            text milestones_header (markdown=true) = "### <icon=flag> Milestones"
+            text milestones_header = "### <icon=flag> Milestones"
 
             list Milestones (entry=<Milestone>, key="tag", layout="flow", min-width=280px, spacing=8, border-style=none, padding=0) { }
 
@@ -1413,7 +1413,7 @@ tab project (label=$(name), mutable=true) {
 
         <StatCard> {
             div (foldable=true, folded=true, label="How this tracker works", margin=0) {
-                text help (markdown=true, font-size=14px, mutable=false) = "**Items:** the open list is in the owner's order: new items go on top, and an item can be dragged to another place. A pinned item stays on top, where it cannot be dragged, and the rest are dragged among themselves below it. A heading with a sort icon sorts the list by its column while the page is open, without changing the file, pinned items still first; a sorted list cannot be dragged. A larger piece of work is the parent of smaller ones, which stand under it, indented, and fold away under its chevron; an item dragged carries its parts with it, and carried right or left as it is let go it goes under another item or out from under one; a parent reads how much of its parts is done; points say how big each is, 1 the smallest thing worth writing down and 8 most of a day; think says how much thinking building it takes, from trivial, straightforward however much of it, through low and medium to high, which wants a good understanding of several parts of the project - unassigned until it is ready; after names the items one waits on, and it is drawn grey while any of them is still open; by names whose item it is - whoever added it, and for an item an agent filed, the owner of the item it came from. for names who is to work it, usually a bot account; either can be emptied again from its picker. An item an agent loop is working on has a green border and a turning green icon by its id, and a line over it naming the account at work, as its chip, and the model it runs; other loops leave it alone. **Stages:** an item starts filed; planning means its plan is being worked out; ready that nothing is left to decide; testing that it is done and waits to be confirmed; parts that nothing is left on it but its parts, and once the last of them is finished or cancelled it moves to testing by itself; later that it is decided against for now. Picking finished moves it to Closed, from where it reaches the task history. Picking cancelled moves it there too, marked cancelled: it counts as neither work done nor an open part of its parent, and never reaches the task history. Neither can be picked while any part of the item is still open. **Flags:** the same in every project, unlike the tags. manual marks an item for a person to work, which agents leave alone - an item added here starts with it, and taking it off hands the item to them; auto one an agent filed of its own accord; first one to take before anything else, whatever its stage; asked one whose note holds a question for the owner - once it is answered there, the flag comes off and work goes on; discuss one the owner wants an opinion on before anything is decided, which an agent gives in the note, moving the item at most to planning and flagging it asked. review one the owner wants to check: the agent loop finishes an item as soon as it reaches testing, unless it is flagged review, which leaves it at testing until a person has checked it. **Milestones:** the releases or goals an item counts towards, picked from the project's list of them as tags are, and drawn leaning so they read apart from the tags beside them. **Tags and milestones** are added on this tab, each with the name its chips show, the id items carry, a colour, a line shown on hover and, under its note button, what it is about; the cross removes one, once no open item carries it. **Discussion:** anything to talk over that is neither an item nor a feature - a question, an idea not yet a plan, a note for everyone. A topic has an id, whose it is, a title and its comments; it is pinned and dropped as an item is, and its id is never one an item has or had, so a chip naming it is never ambiguous. **Features:** what the project could become, kept apart from the plan: each is a card with a handle in capitals, so it is never taken for an item's, a line saying what it is, its description, pros and cons, and the features it needs, excludes or goes with - those that are set stay on the card, each with its + to add more, and the link button on the card opens a picker for each that is still empty - which the area draws as lines between the cards: an arrow to a feature it needs, a red dashed line to one it excludes, a green one to one it goes with. Its standing - proposed, wanted, accepted or discarded - colours the card. Cards are placed by dragging them anywhere on the area, so features that belong together can stand together; several are moved at once by picking them with Ctrl or Shift and a click, or with a band drawn on the bare area, and dragging one of them - Escape lets go of them; a new one starts at the area's top left corner, to be dragged where it belongs. Areas, added with + area, are drawn behind the cards to show which features belong together: each has a title and a colour of its own, is dragged by its title bar and resized by its bottom right corner, and dragged with Alt or Shift held it carries the features standing in it; its body is bare area, where a band starts. Text names a feature as <$HANDLE>, which draws its chip. Text names a person as <@username>, which draws their chip, an item as <#handle> and a topic as <:handle>. **Stats:** the project added up, worked out from the lists and writing nothing: how many tasks and points there are, open and finished, and the share finished; what holds open items up - other items they wait on, a question to the owner, a check at testing; the open items by stage and by how much thinking they take; the open items by owner, and by who wrote the last comment on them, where every comment not signed by a person counts as the agents'; the closed items by status, finished or cancelled, and the finished ones by thinking, by owner and by who wrote last, counted the same way; the points finished in each of the last eight weeks, against the best of them; the points finished on each of the last year's days, the darker the more; what the agents' work on the project cost - its sessions, the dollars spent, the thousands of tokens written out, read from the cache and written to it, and the hours worked - all told and in the last thirty days, where the thirty days count the runs on open items made in them and every run on an item finished in them; and how much of each tag is done, its points finished out of all its points, open and finished - an item with several tags counts in each; how far each milestone is, the same way; and the points finished by tag, where an item with several tags counts in each slice, so a slice is that tag's share of the tagged work rather than of all the points; and the dollars spent by tag, open and closed items alike, counted the same way. **Tabs:** the plan has two pages, Open, what is still to do, and Closed, what was finished or cancelled; Discussion is for what is neither an item nor a feature; Features is what the project could become; Stats is the project added up; Definition is what the project is, as the document beside the tracker says it, the tags and milestones items are given, where new ones are added, and this help. A tab beside the plan is the project's own."
+                text help (font-size=14px, mutable=false) = "**Items:** the open list is in the owner's order: new items go on top, and an item can be dragged to another place. A pinned item stays on top, where it cannot be dragged, and the rest are dragged among themselves below it. A heading with a sort icon sorts the list by its column while the page is open, without changing the file, pinned items still first; a sorted list cannot be dragged. A larger piece of work is the parent of smaller ones, which stand under it, indented, and fold away under its chevron; an item dragged carries its parts with it, and carried right or left as it is let go it goes under another item or out from under one; a parent reads how much of its parts is done; points say how big each is, 1 the smallest thing worth writing down and 8 most of a day; think says how much thinking building it takes, from trivial, straightforward however much of it, through low and medium to high, which wants a good understanding of several parts of the project - unassigned until it is ready; after names the items one waits on, and it is drawn grey while any of them is still open; by names whose item it is - whoever added it, and for an item an agent filed, the owner of the item it came from. for names who is to work it, usually a bot account; either can be emptied again from its picker. An item an agent loop is working on has a green border and a turning green icon by its id, and a line over it naming the account at work, as its chip, and the model it runs; other loops leave it alone. **Stages:** an item starts filed; planning means its plan is being worked out; ready that nothing is left to decide; testing that it is done and waits to be confirmed; parts that nothing is left on it but its parts, and once the last of them is finished or cancelled it moves to testing by itself; later that it is decided against for now. Picking finished moves it to Closed, from where it reaches the task history. Picking cancelled moves it there too, marked cancelled: it counts as neither work done nor an open part of its parent, and never reaches the task history. Neither can be picked while any part of the item is still open. **Flags:** the same in every project, unlike the tags. manual marks an item for a person to work, which agents leave alone - an item added here starts with it, and taking it off hands the item to them; auto one an agent filed of its own accord; first one to take before anything else, whatever its stage; asked one whose note holds a question for the owner - once it is answered there, the flag comes off and work goes on; discuss one the owner wants an opinion on before anything is decided, which an agent gives in the note, moving the item at most to planning and flagging it asked. review one the owner wants to check: the agent loop finishes an item as soon as it reaches testing, unless it is flagged review, which leaves it at testing until a person has checked it. **Milestones:** the releases or goals an item counts towards, picked from the project's list of them as tags are, and drawn leaning so they read apart from the tags beside them. **Tags and milestones** are added on this tab, each with the name its chips show, the id items carry, a colour, a line shown on hover and, under its note button, what it is about; the cross removes one, once no open item carries it. **Discussion:** anything to talk over that is neither an item nor a feature - a question, an idea not yet a plan, a note for everyone. A topic has an id, whose it is, a title and its comments; it is pinned and dropped as an item is, and its id is never one an item has or had, so a chip naming it is never ambiguous. **Features:** what the project could become, kept apart from the plan: each is a card with a handle in capitals, so it is never taken for an item's, a line saying what it is, its description, pros and cons, and the features it needs, excludes or goes with - those that are set stay on the card, each with its + to add more, and the link button on the card opens a picker for each that is still empty - which the area draws as lines between the cards: an arrow to a feature it needs, a red dashed line to one it excludes, a green one to one it goes with. Its standing - proposed, wanted, accepted or discarded - colours the card. Cards are placed by dragging them anywhere on the area, so features that belong together can stand together; several are moved at once by picking them with Ctrl or Shift and a click, or with a band drawn on the bare area, and dragging one of them - Escape lets go of them; a new one starts at the area's top left corner, to be dragged where it belongs. Areas, added with + area, are drawn behind the cards to show which features belong together: each has a title and a colour of its own, is dragged by its title bar and resized by its bottom right corner, and dragged with Alt or Shift held it carries the features standing in it; its body is bare area, where a band starts. Text names a feature as <$HANDLE>, which draws its chip. Text names a person as <@username>, which draws their chip, an item as <#handle> and a topic as <:handle>. **Stats:** the project added up, worked out from the lists and writing nothing: how many tasks and points there are, open and finished, and the share finished; what holds open items up - other items they wait on, a question to the owner, a check at testing; the open items by stage and by how much thinking they take; the open items by owner, and by who wrote the last comment on them, where every comment not signed by a person counts as the agents'; the closed items by status, finished or cancelled, and the finished ones by thinking, by owner and by who wrote last, counted the same way; the points finished in each of the last eight weeks, against the best of them; the points finished on each of the last year's days, the darker the more; what the agents' work on the project cost - its sessions, the dollars spent, the thousands of tokens written out, read from the cache and written to it, and the hours worked - all told and in the last thirty days, where the thirty days count the runs on open items made in them and every run on an item finished in them; and how much of each tag is done, its points finished out of all its points, open and finished - an item with several tags counts in each; how far each milestone is, the same way; and the points finished by tag, where an item with several tags counts in each slice, so a slice is that tag's share of the tagged work rather than of all the points; and the dollars spent by tag, open and closed items alike, counted the same way. **Tabs:** the plan has two pages, Open, what is still to do, and Closed, what was finished or cancelled; Discussion is for what is neither an item nor a feature; Features is what the project could become; Stats is the project added up; Definition is what the project is, as the document beside the tracker says it, the tags and milestones items are given, where new ones are added, and this help. A tab beside the plan is the project's own."
             }
         }
     }

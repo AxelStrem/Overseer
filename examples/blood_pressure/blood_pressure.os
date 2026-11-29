@@ -16,7 +16,7 @@
 
 tab blood_pressure (label="Blood Pressure", mutable=true) {
 
-    text header (markdown=true) = "# Blood Pressure"
+    text header = "# Blood Pressure"
 
     div (hidden=true) {
 

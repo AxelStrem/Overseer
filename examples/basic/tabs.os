@@ -5,11 +5,11 @@
 // the pages, or beside them when the parent lays its children out in a row. Which tab is showing
 // is the viewer's, remembered for the session and never written here.
 tab tabs (label="Tabs", mutable=true) {
-    text intro (markdown=true) = "## A project, in tabs"
+    text intro = "## A project, in tabs"
 
     // The bar above the pages. The text beside the tabs is drawn as usual, before them.
     div plan (layout="vertical") {
-        text note (markdown=true) = "Two tabs in a vertical div: the bar sits above the pages."
+        text note = "Two tabs in a vertical div: the bar sits above the pages."
 
         tab open (label="Open", hover-text="What is still to do") {
             string first = "Write the parser"

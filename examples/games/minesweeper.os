@@ -100,7 +100,7 @@ div game (mutable="guarded", layout="vertical", alignment="center", height=1fr) 
                 }
             }
         }
-        text status (hide-labels=true, markdown=true, font-size=16px)
+        text status (hide-labels=true, font-size=16px)
             = $(lost ? "<motion=jitter | Boom.> Tap the face to try again." : won ? "<motion=rainbow | Cleared!>" : "Tap to flag, hold to dig")
     }
 

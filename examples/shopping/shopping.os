@@ -18,7 +18,7 @@
 
 tab shopping (label="Shopping", mutable=true) {
 
-    text header (markdown=true) = "# Shopping"
+    text header = "# Shopping"
 
     div (hidden=true) {
 
@@ -162,7 +162,7 @@ tab shopping (label="Shopping", mutable=true) {
         }
     }
 
-    text types_header (markdown=true) = "## Types"
+    text types_header = "## Types"
 
     // What can be bought, and where. A handle is what an entry stores; everything else about
     // the thing is here, so renaming it or adding a shop reaches every entry at once.
@@ -189,7 +189,7 @@ tab shopping (label="Shopping", mutable=true) {
         }
     }
 
-    text history_header (markdown=true) = "## Bought"
+    text history_header = "## Bought"
 
     // Newest last, like every other history here.
     // Newest first. `sort_by` sorts ascending only, so the instant is negated - the same way

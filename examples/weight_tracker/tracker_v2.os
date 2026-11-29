@@ -413,7 +413,7 @@ tab tracker_v2 (label="Calories", mutable=true) {
     // of the Add buttons on the day below. Only the amount belonging to the button you press
     // is stored; the other is derived from the food's portion weight.
     div NewEntry (border-style=solid 1px gray, layout="vertical", margin=8) {
-        text new_entry_header (markdown=true) = "### New entry"
+        text new_entry_header = "### New entry"
         string draft_food (label="Food handle") = "apple"
         float draft_portions (label="Portions", precision=2) = 1
         float draft_grams (label="Weight", suffix=" g", precision=0) = 100

@@ -62,7 +62,7 @@ tab meals (label="Meals", mutable=true) {
         }
     }
 
-    text catalogue (markdown=true) = "### Catalogue"
+    text catalogue = "### Catalogue"
 
     list Catalog (entry=<Food>, key="handle", layout="vertical") {
         - {

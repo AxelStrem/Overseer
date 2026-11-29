@@ -38,15 +38,15 @@ div definition (layout="vertical", mutable=true) {
         }
     }
 
-    text description (markdown=true, font-size=14px) = "Say what the project is and what it holds to, then where its parts are, how work on it is checked, and what has bitten before."
+    text description (font-size=14px) = "Say what the project is and what it holds to, then where its parts are, how work on it is checked, and what has bitten before."
 
-    text repos_header (markdown=true) = "## Repositories"
+    text repos_header = "## Repositories"
     list Repos (entry=<Repo>, key="name", layout="vertical", spacing=2) { }
 
-    text places_header (markdown=true) = "## Places"
+    text places_header = "## Places"
     list Places (entry=<Place>, key="name", layout="vertical", spacing=2) { }
 
-    text tools_header (markdown=true) = "## Tools"
+    text tools_header = "## Tools"
     list Tools (entry=<Tool>, key="file", layout="vertical", spacing=2) { }
 
     tags systems (label="Runs on", vocabulary="/definition/Systems", hover-text="Every system, when none is picked") = ""

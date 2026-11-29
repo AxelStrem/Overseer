@@ -19,7 +19,7 @@
 
 tab tasks (label="Tasks", mutable=true) {
 
-    text header (markdown=true) = "# Tasks"
+    text header = "# Tasks"
 
     div (hidden=true) {
 
@@ -286,7 +286,7 @@ tab tasks (label="Tasks", mutable=true) {
                             - deadline = $(../has_due_time ? date_add_hours(now(), ../hours_until_due) :
                                           (../due_in_hours > 0 ? date_add_hours(now(), ../due_in_hours) : ""))
                         }
-                        set (path="../last_created", mode="value") = $(now())
+                        set (path="../last_created") = $(now())
                     }
                 }
             }
@@ -530,7 +530,7 @@ tab tasks (label="Tasks", mutable=true) {
         }
     }
 
-    text rules_header (markdown=true) = "## Rules"
+    text rules_header = "## Rules"
 
     list Rules (entry=<Rule>, key="handle", layout="vertical", spacing=6) {
         - {
@@ -585,7 +585,7 @@ tab tasks (label="Tasks", mutable=true) {
         }
     }
 
-    text history_header (markdown=true) = "## Done"
+    text history_header = "## Done"
 
     // Newest last, like every other history here.
     // Newest first. `sort_by` sorts ascending only, so the instant is negated - the same way
@@ -598,7 +598,7 @@ tab tasks (label="Tasks", mutable=true) {
     list History (entry=<Record>, layout="vertical",
                sort_by=$(|x| 0 - millis_since_epoch(x/done_at))) { }
 
-    text labels_header (markdown=true) = "## Tags"
+    text labels_header = "## Tags"
 
     // What kinds of thing there are.
     //
