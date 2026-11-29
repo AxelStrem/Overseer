@@ -1,31 +1,36 @@
-// Link Proxy Basics: demonstrate soft links (views), list ordinals, relative paths, and action-driven switching
+div (hidden=true) {
+    div Note (layout="horizontal") {
+        string title (label="Title") = ""
+        string body (label="Note") = ""
+        bool done (label="Done") = false
+    }
+}
 
-// Open this file and click the action button under ItemView to switch
-// the linked item from the 2nd list entry (-#1) to the 1st (-#0).
-
-tab Demo {
-    // Source data to link into
-    div Data {
-        string Title = "Hello"
-        list Items(entry=string) {
-            - "First"
-            - "Second"
+tab links (label="Links", mutable=true) {
+    list Notes (entry=<Note>, key="title", layout="vertical") {
+        - {
+            - title = "Groceries"
+            - body = "Milk, bread"
+            - done = true
+        }
+        - {
+            - title = "Call the bank"
+            - body = "About the card"
+        }
+        - {
+            - title = "Dentist"
         }
     }
 
-    // 1) Basic link to a field via absolute path
-    //    The container becomes a view into the target node; edits here update the source.
-    div TitleView (link="/Demo/Data") {}
+    div first (label="The first note", foldable=true, link="Notes[0]")
 
-    // 2) Link to a list item by index using bracket syntax. Items[1] is the second entry (0-based).
-    //    Click the action button to switch the link to the first item (Items[0]).
-    div ItemView (link="/Demo/Data/Items[1]") {
-        on click {
-            // Switch this view from second item to first item
-            set (path="/Demo/ItemView.link") = "/Demo/Data/Items[0]"
-        }
+    div open (label="The first note not done", foldable=true, link="Notes[done=false]") {
+        body (label="What to do")
     }
 
-    // 3) Relative path link: resolved from this container's parent (the tab root here).
-    div RelativeView (link="Data/Title") {}
+    div picker (label="Any note, by its title", foldable=true, layout="vertical") {
+        string picked (label="Title", mutable="guarded") = "Dentist"
+
+        div shown (link="/links/Notes[key=$(../picked)]", phantom-materialize="append-on-edit")
+    }
 }
