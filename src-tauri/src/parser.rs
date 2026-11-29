@@ -1274,9 +1274,27 @@ fn parse_value(input: &str) -> IResult<&str, OverseerValue> {
     ))(input)
 }
 
+/// A keyword is only a keyword as a whole word: `nullable`, `author` or `redish` is an unquoted
+/// word, read by `parse_unquoted_string_value`. A bare `tag` would match their first letters and
+/// leave the rest where the parameter list expects a `,` or `)`, losing every parameter of the
+/// node. The characters that continue a word are the ones `parse_identifier` runs on.
+fn whole_word<'a, O>(
+    mut parser: impl FnMut(&'a str) -> IResult<&'a str, O>,
+) -> impl FnMut(&'a str) -> IResult<&'a str, O> {
+    move |input: &'a str| {
+        let (rest, out) = parser(input)?;
+        match rest.chars().next() {
+            Some(c) if c.is_alphanumeric() || matches!(c, '_' | '.' | '/' | '-') => Err(
+                nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Tag)),
+            ),
+            _ => Ok((rest, out)),
+        }
+    }
+}
+
 /// Parse null literal
 fn parse_null_value(input: &str) -> IResult<&str, OverseerValue> {
-    map(tag("null"), |_| OverseerValue::Null)(input)
+    map(whole_word(tag("null")), |_| OverseerValue::Null)(input)
 }
 
 /// Parse formula like $(expression) with support for nested parentheses
@@ -1392,8 +1410,8 @@ fn parse_number_value(input: &str) -> IResult<&str, OverseerValue> {
 /// Parse boolean values
 fn parse_boolean_value(input: &str) -> IResult<&str, OverseerValue> {
     alt((
-        map(tag("true"), |_| OverseerValue::Boolean(true)),
-        map(tag("false"), |_| OverseerValue::Boolean(false)),
+        map(whole_word(tag("true")), |_| OverseerValue::Boolean(true)),
+        map(whole_word(tag("false")), |_| OverseerValue::Boolean(false)),
     ))(input)
 }
 
@@ -1445,8 +1463,10 @@ fn parse_rgb_color(input: &str) -> IResult<&str, OverseerValue> {
 
 /// Parse named colors like red, blue, green
 fn parse_named_color(input: &str) -> IResult<&str, OverseerValue> {
+    // No colour's name begins with another's, so checking the boundary once, after the
+    // alternatives, never rules out a longer name.
     map(
-        alt((
+        whole_word(alt((
             // Primary colors
             alt((
                 tag("red"),
@@ -1481,7 +1501,7 @@ fn parse_named_color(input: &str) -> IResult<&str, OverseerValue> {
             )),
             // Final colors
             alt((tag("aqua"), tag("fuchsia"), tag("transparent"))),
-        )),
+        ))),
         |color: &str| OverseerValue::Color(Color::Named(color.to_string())),
     )(input)
 }
@@ -1537,7 +1557,7 @@ fn parse_css_unit(input: &str) -> IResult<&str, &str> {
 
 /// Parse CSS size keywords like auto, fit-content
 fn parse_css_size_keywords(input: &str) -> IResult<&str, OverseerValue> {
-    map(alt((tag("auto"), tag("fit-content"))), |keyword: &str| {
+    map(whole_word(alt((tag("auto"), tag("fit-content")))), |keyword: &str| {
         let size = match keyword {
             "auto" => CssSize::Auto,
             "fit-content" => CssSize::FitContent,
@@ -1551,11 +1571,11 @@ fn parse_css_size_keywords(input: &str) -> IResult<&str, OverseerValue> {
 fn parse_border_style_value(input: &str) -> IResult<&str, OverseerValue> {
     alt((
         // Parse "none"
-        map(tag("none"), |_| {
+        map(whole_word(tag("none")), |_| {
             OverseerValue::BorderStyle(BorderStyle::None)
         }),
         // Parse "default"
-        map(tag("default"), |_| {
+        map(whole_word(tag("default")), |_| {
             OverseerValue::BorderStyle(BorderStyle::Default)
         }),
         // Parse "solid thickness color" format
@@ -2062,6 +2082,52 @@ mod tests {
         assert_eq!(
             result,
             Ok(("", OverseerValue::CssSize(CssSize::FitContent)))
+        );
+    }
+
+    #[test]
+    fn a_word_that_begins_with_a_keyword_is_a_word() {
+        for word in [
+            "defaultish", "author", "redish", "nonexistent", "truethy", "falsely", "nullable",
+            "auto-fill", "red/x", "teal.x", "fit-contents", "default_x",
+        ] {
+            assert_eq!(
+                parse_value(word),
+                Ok(("", OverseerValue::String(word.to_string()))),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn keywords_followed_by_a_separator_are_still_keywords() {
+        assert_eq!(parse_value("null)"), Ok((")", OverseerValue::Null)));
+        assert_eq!(parse_value("true, x"), Ok((", x", OverseerValue::Boolean(true))));
+        assert_eq!(
+            parse_value("red "),
+            Ok((" ", OverseerValue::Color(Color::Named("red".to_string()))))
+        );
+        assert_eq!(
+            parse_value("none\n"),
+            Ok(("\n", OverseerValue::BorderStyle(BorderStyle::None)))
+        );
+    }
+
+    #[test]
+    fn parameters_that_begin_with_a_keyword_keep_their_node_parameters() {
+        let input = r#"string s (label=defaultish, key=author, color=redish) = "x""#;
+        let (remaining, node) = parse_node(input).expect("parses");
+        assert_eq!(remaining, "");
+        for (param, word) in [("label", "defaultish"), ("key", "author"), ("color", "redish")] {
+            assert_eq!(
+                node.parameters.get(param),
+                Some(&OverseerValue::String(word.to_string())),
+                "{param}"
+            );
+        }
+        assert_eq!(
+            node.parameters.get("value"),
+            Some(&OverseerValue::String("x".to_string()))
         );
     }
 

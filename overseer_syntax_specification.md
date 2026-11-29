@@ -127,6 +127,10 @@ as lines, escaping only the rest, and any other - one written on one line, or on
 did not hold before, as in an entry an `append` adds - is written on one line, its line breaks
 as `\n`.
 
+A parameter's value may also be a word without quotes: `key=title`, `layout=horizontal`. The
+keywords - `true`, `false`, `null`, `none`, `default`, `auto`, `fit-content` and the colour
+names - are keywords only as whole words, so `key=author` and `label=redish` are words.
+
 `view="progress"` draws an `int` or a `float` as a bar, filled as far as its value goes: full at
 `limit=`, which is `1` for a float - a share - and `100` for an int - a percentage. A value
 outside 0 to the limit is drawn at the nearer end. The bar is the theme's `accent` on its `line`,
