@@ -4447,6 +4447,29 @@ fn method_call(input: &str) -> IResult<&str, MethodCall> {
     ))
 }
 
+/// Where the formula whose text follows `$(` ends: the index of the `)` that closes it, or None
+/// when nothing does. A bracket inside a quoted string is part of the string, and a string runs
+/// from `"` to the next `"` with no escapes, as `string_literal` reads it - so what the parser
+/// takes for a formula is what the evaluator reads, and `$("a)" + "b")` is one formula.
+pub(crate) fn formula_end(after_open: &str) -> Option<usize> {
+    let mut depth = 1;
+    let mut in_string = false;
+    for (i, c) in after_open.char_indices() {
+        match c {
+            '"' => in_string = !in_string,
+            '(' if !in_string => depth += 1,
+            ')' if !in_string => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Parse string literals: quoted strings or #HEX-like values used for colors
 fn string_literal(input: &str) -> IResult<&str, FormulaExpression> {
     // Quoted string

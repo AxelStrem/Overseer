@@ -1365,23 +1365,15 @@ fn reach_links_under<'a>(
 }
 
 /// A link with each `$(...)` in it worked out from the link's own node, so `../picked` is its
-/// sibling - the text the page follows. Brackets inside are counted, so `$(date_add_days(x, 1))`
-/// is one formula. None when one of them fails or gives what no key can be.
+/// sibling - the text the page follows. Brackets inside are counted, outside strings, so
+/// `$(date_add_days(x, 1))` is one formula. None when one of them fails or gives what no key can be.
 pub(crate) fn worked_out_link(link: &str, context: &crate::formula_evaluator::EvaluationContext) -> Option<String> {
     let mut said = String::new();
     let mut rest = link;
     while let Some(open) = rest.find("$(") {
         said.push_str(&rest[..open]);
         let inner = &rest[open + 2..];
-        let mut depth = 1;
-        let close = inner.char_indices().find_map(|(i, c)| {
-            match c {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                _ => {}
-            }
-            (depth == 0).then_some(i)
-        })?;
+        let close = crate::formula_evaluator::formula_end(inner)?;
         let value = crate::formula_evaluator::FormulaEvaluator::evaluate_formula(&inner[..close], context).ok()?;
         said.push_str(&plain_key(&value)?);
         rest = &inner[close + 1..];
