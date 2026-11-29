@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setupCalendarDOM, calendarDocument, calendarElement, drawnInOrder } from './helpers/calendar.js'
 
-// `layout="month"`: weeks as rows of seven columns, Monday first, the weekdays named above and
+// `view="month"`: weeks as rows of seven columns, Monday first, the weekdays named above and
 // each day's date above it. The days of the neighbouring months that fill the first and the last
 // week are blanks, their dates dimmed.
 
@@ -19,7 +19,7 @@ describe('a calendar drawn as a month', () => {
   beforeEach(() => setupCalendarDOM())
 
   // November 2026 begins on a Sunday and ends on a Monday: six weeks.
-  const november = (more = {}) => calendarDocument({ from: '2026-11-01', to: '2026-11-30', layout: 'month', ...more })
+  const november = (more = {}) => calendarDocument({ from: '2026-11-01', to: '2026-11-30', view: 'month', ...more })
 
   it('is seven columns, Monday first', () => {
     render(november())

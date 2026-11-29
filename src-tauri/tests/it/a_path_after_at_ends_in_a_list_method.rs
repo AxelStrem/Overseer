@@ -22,7 +22,7 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
         <Day> HeatDay (background-color=$(logged > 1000 ? "#e5534b" : "#30a14e")) { }
     }
 
-    calendar Days (entry=<Day>, span="day", at="2026-11-05", layout="day") {
+    calendar Days (entry=<Day>, period="day", at="2026-11-05", view="day") {
         - 2026-10-27 {
             - logged = 1500
             - meals {
@@ -45,7 +45,7 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
         }
     }
 
-    calendar Year (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", layout="year")
+    calendar Year (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", view="year")
 
     int copied = 0
 

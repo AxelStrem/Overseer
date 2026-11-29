@@ -26,7 +26,7 @@ const render = (app, doc) => {
   app._currentText = 'TEXT'
   app.renderer.renderDocument(app.currentDocument)
 }
-const year = () => calendarDocument({ from: '2025-11-22', to: '2026-11-21', layout: 'year' })
+const year = () => calendarDocument({ from: '2025-11-22', to: '2026-11-21', view: 'year' })
 const scrollBy = (el, to) => { el.scrollLeft = to; el.dispatchEvent(new window.Event('scroll')) }
 // The scroll event a scroll set by the page itself is followed by.
 const settle = (el) => el.dispatchEvent(new window.Event('scroll'))

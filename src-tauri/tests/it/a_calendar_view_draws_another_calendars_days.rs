@@ -22,7 +22,7 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
 
     date selected (mutable="guarded") = "2026-11-05"
 
-    calendar Days (entry=<Day>, span="day", at=$(../selected), layout="day") {
+    calendar Days (entry=<Day>, period="day", at=$(../selected), view="day") {
         - 2026-11-01 {
             - total = 2500
         }
@@ -32,8 +32,8 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
     }
 
     div (layout="horizontal") {
-        calendar Recent (of="../Days", from=$(date_add_days(../selected, -4)), to=$(../selected), layout="agenda")
-        calendar Heatmap (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", layout="year")
+        calendar Recent (of="../Days", from=$(date_add_days(../selected, -4)), to=$(../selected), view="agenda")
+        calendar Heatmap (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", view="year")
     }
 
     int recent = $(Recent.cells().sum(|d| d/total))
@@ -225,8 +225,8 @@ fn what_is_wrong_with_a_view_is_said_on_it() {
     )
     .contains("extra"));
     assert!(said(
-        "layout=\"year\")\n",
-        "layout=\"year\") {\n            - 2026-11-02 {\n                - total = 1\n            }\n        }\n"
+        "view=\"year\")\n",
+        "view=\"year\") {\n            - 2026-11-02 {\n                - total = 1\n            }\n        }\n"
     )
     .contains("holds none of its own"));
 }

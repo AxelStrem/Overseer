@@ -4122,7 +4122,7 @@ pub const CALENDAR_RANGE: &str = "_calendar_range";
 /// and not among `cells()`.
 pub const IN_VIEW: &str = "_in_view";
 
-/// On a cell of a calendar: that its day is drawn by a `layout="year"` alone - a square coloured
+/// On a cell of a calendar: that its day is drawn by a `view="year"` alone - a square coloured
 /// by its style - and nowhere in full. Only its own formulas are worked out then, the style among
 /// them, and nothing under it: a heatmap of a year of days cost a full day's formulas, charts and
 /// all, for each square. A formula reading a field of such a day works that field out where it
@@ -4172,7 +4172,13 @@ fn set_lists_aside(children: &mut [OverseerNode], day: Option<(&str, &str)>) {
 
 /// Whether a calendar draws its days as a year, each a square of its style.
 fn draws_a_year(calendar: &OverseerNode) -> bool {
-    matches!(calendar.parameters.get("layout"), Some(OverseerValue::String(s)) if s.trim().eq_ignore_ascii_case("year"))
+    matches!(calendar_param(calendar, "view", "layout"), Some(OverseerValue::String(s)) if s.trim().eq_ignore_ascii_case("year"))
+}
+
+/// What a calendar writes under its parameter's name, or else under the old one it is still read
+/// by (see `spellings.rs`).
+pub fn calendar_param<'a>(calendar: &'a OverseerNode, name: &str, old: &str) -> Option<&'a OverseerValue> {
+    calendar.parameters.get(name).or_else(|| calendar.parameters.get(old))
 }
 
 /// The most days a calendar shows at once: ten years. A range wider than that is a mistake, and
@@ -4224,10 +4230,10 @@ fn calendar_week_start(node: &OverseerNode, path: &[String], root: &[OverseerNod
         .ok_or_else(|| format!("calendar '{}': week_start is a day of the week, not '{}'", node.name, said))
 }
 
-/// The first and the last day a calendar shows: `from=` and `to=`, or the `span=` - a `day`, a
+/// The first and the last day a calendar shows: `from=` and `to=`, or the `period=` - a `day`, a
 /// `week` from the `week_start` (see `calendar_week_start`), a `month` or a `year` - that holds
 /// `at=`, today when it says nothing.
-/// `from=` and `to=` each win over what the span would give.
+/// `from=` and `to=` each win over what the period would give.
 pub fn calendar_range(
     node: &OverseerNode,
     path: &[String],
@@ -4236,9 +4242,9 @@ pub fn calendar_range(
     use chrono::Datelike;
     let from = calendar_date(node, "from", path, root)?;
     let to = calendar_date(node, "to", path, root)?;
-    let span = match node.parameters.get("span") {
+    let span = match calendar_param(node, "period", "span") {
         Some(OverseerValue::String(s)) => Some(s.trim().to_string()),
-        Some(_) => return Err(format!("calendar '{}': span= is day, week, month or year", node.name)),
+        Some(_) => return Err(format!("calendar '{}': period= is day, week, month or year", node.name)),
         None => None,
     };
     let spanned = match span.as_deref() {
@@ -4261,7 +4267,7 @@ pub fn calendar_range(
                 "year" => chrono::NaiveDate::from_ymd_opt(at.year(), 1, 1).expect("every year has a first"),
                 other => {
                     return Err(format!(
-                        "calendar '{}': span= is day, week, month or year, not {}",
+                        "calendar '{}': period= is day, week, month or year, not {}",
                         node.name, other
                     ))
                 }
@@ -4283,7 +4289,7 @@ pub fn calendar_range(
         (from, to, Some((first, last))) => (from.unwrap_or(first), to.unwrap_or(last)),
         _ => {
             return Err(format!(
-                "calendar '{}' needs from= and to=, or span=",
+                "calendar '{}' needs from= and to=, or period=",
                 node.name
             ))
         }

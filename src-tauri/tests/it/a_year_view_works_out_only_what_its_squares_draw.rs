@@ -1,4 +1,4 @@
-//! A day that only a `layout="year"` draws is a square coloured by its style. Its own formulas
+//! A day that only a `view="year"` draws is a square coloured by its style. Its own formulas
 //! are worked out, the style among them, and nothing under it; a formula reading a field of it
 //! works that field out where it reads it. A day picked into a range that draws it in full, or
 //! read over the server, is worked out in full.
@@ -22,7 +22,7 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
 
     date selected (mutable="guarded") = "2026-11-05"
 
-    calendar Days (entry=<Day>, span="day", at=$(../selected), layout="day") {
+    calendar Days (entry=<Day>, period="day", at=$(../selected), view="day") {
         - 2026-10-27 {
             - total = 1500
         }
@@ -31,11 +31,11 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
         }
     }
 
-    calendar Recent (of="Days", from=$(date_add_days(../selected, -1)), to=$(../selected), layout="agenda")
-    calendar Year (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", layout="year")
+    calendar Recent (of="Days", from=$(date_add_days(../selected, -1)), to=$(../selected), view="agenda")
+    calendar Year (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", view="year")
 
-    calendar Goals (entry=<Goal>, span="day", at=$(../selected))
-    calendar GoalYear (of="Goals", from="2026-10-26", to="2026-11-08", layout="year")
+    calendar Goals (entry=<Goal>, period="day", at=$(../selected))
+    calendar GoalYear (of="Goals", from="2026-10-26", to="2026-11-08", view="year")
 
     int far = $(Days.at("2026-10-27")/doubled)
 

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setupCalendarDOM, calendarDocument } from './helpers/calendar.js'
 
 // A view - a calendar with `of=` - draws the days of the calendar it shows, those in its own
-// range, at the days' own paths and in its own layout. What its own `entry=` gives a day, which
+// range, at the days' own paths and in its own view. What its own `entry=` gives a day, which
 // the server works out at the day as `_view@<view>@<parameter>`, is drawn in that view alone.
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
@@ -12,7 +12,7 @@ const view = (name, layout) => ({
   name, node_type: 'calendar', is_hierarchy_transparent: false,
   source_id: '', source_fingerprint: 1, param_order: [], authored_dash: false,
   parameters: {
-    of: { String: '../Days' }, layout: { String: layout },
+    of: { String: '../Days' }, view: { String: layout },
     _view_of: { String: 't/Days' }, _view_at: { String: `t/${name}` },
   },
 })
@@ -20,7 +20,7 @@ const view = (name, layout) => ({
 // Days from the 2nd to the 6th; the calendar shows the 6th, the agenda the 4th to the 6th, and
 // the heatmap all five, red where the value is over 3.
 const documentWithViews = () => {
-  const doc = calendarDocument({ from: '2026-11-02', to: '2026-11-06', layout: 'day', values: { '2026-11-03': 5 } })
+  const doc = calendarDocument({ from: '2026-11-02', to: '2026-11-06', view: 'day', values: { '2026-11-03': 5 } })
   const tab = doc[0]
   for (const day of tab.children[0].children) {
     const p = day.parameters
@@ -59,7 +59,7 @@ describe('a calendar view', () => {
     expect(days('.overseer-calendar:not([data-calendar-view])')).toEqual([['t', 'Days', '2026-11-06']])
   })
 
-  it('draws in its own layout', () => {
+  it('draws in its own view', () => {
     render(documentWithViews())
     expect(document.querySelector('[data-calendar-view="t/Recent"]').classList.contains('calendar-agenda')).toBe(true)
     expect(document.querySelector('[data-calendar-view="t/Heat"]').classList.contains('calendar-year')).toBe(true)

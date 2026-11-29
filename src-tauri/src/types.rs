@@ -316,7 +316,7 @@ thread_local! {
     static WRITING_A_SQUARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A day only a `layout="year"` draws goes to the page without what is under it - see
+/// A day only a `view="year"` draws goes to the page without what is under it - see
 /// `resolver::DRAWN_BY_STYLE`. The page draws it as a square of its style and reads nothing
 /// under it, and a year of such days, each with its charts and meals, was most of an open.
 ///

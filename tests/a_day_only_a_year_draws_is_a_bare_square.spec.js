@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setupCalendarDOM, calendarDocument } from './helpers/calendar.js'
 
-// A day that only a `layout="year"` draws comes from the server marked `_drawn_by_style`, with
+// A day that only a `view="year"` draws comes from the server marked `_drawn_by_style`, with
 // nothing under it worked out. It is drawn as a square of its style and nothing more: its hover
 // gives its date, and a field's value. A day drawn in full elsewhere is drawn as it always was.
 
@@ -35,10 +35,10 @@ const documentOfDivs = () => {
     }, [field('total', { value: { Integer: total } }), doubled]))
   }
   const heat = base('Heat', 'calendar', {
-    of: { String: 'Days' }, layout: { String: 'year' },
+    of: { String: 'Days' }, view: { String: 'year' },
     _view_of: { String: 't/Days' }, _view_at: { String: 't/Heat' },
   })
-  const calendar = base('Days', 'calendar', { entry: { Template: 'Day' }, span: { String: 'day' }, layout: { String: 'day' } }, days)
+  const calendar = base('Days', 'calendar', { entry: { Template: 'Day' }, period: { String: 'day' }, view: { String: 'day' } }, days)
   return [base('t', 'tab', {}, [calendar, heat])]
 }
 
@@ -82,7 +82,7 @@ describe('a day only a year draws', () => {
   })
 
   it('shows a field\'s value on hover', () => {
-    const doc = calendarDocument({ from: '2026-03-01', to: '2026-03-07', layout: 'year', values: { '2026-03-04': 7 } })
+    const doc = calendarDocument({ from: '2026-03-01', to: '2026-03-07', view: 'year', values: { '2026-03-04': 7 } })
     for (const day of doc[0].children[0].children) day.parameters._drawn_by_style = { Boolean: true }
     render(doc)
     const cell = square('.overseer-calendar', '2026-03-04')

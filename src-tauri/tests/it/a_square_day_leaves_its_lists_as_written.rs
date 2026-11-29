@@ -1,4 +1,4 @@
-//! A day that only a `layout="year"` draws leaves its lists as it wrote them: no entry is made
+//! A day that only a `view="year"` draws leaves its lists as it wrote them: no entry is made
 //! from its template, and nothing walks into them. A formula, a press or the server reaching into
 //! one gets the day made whole, and a write into one, the file it saves and an undo of it lose
 //! nothing.
@@ -25,7 +25,7 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
         <Day> MealDay (background-color=$(eaten > 500 ? "#e5534b" : "#30a14e")) { }
     }
 
-    calendar Days (entry=<Day>, span="day", at="2026-11-05", layout="day") {
+    calendar Days (entry=<Day>, period="day", at="2026-11-05", view="day") {
         - 2026-10-27 {
             - logged = 1500
             - meals {
@@ -55,7 +55,7 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
         }
     }
 
-    calendar Year (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", layout="year")
+    calendar Year (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", view="year")
 
     int copied = 0
 
@@ -145,7 +145,7 @@ fn a_formula_reading_a_squares_list_gets_the_day_made_whole() {
 #[test]
 fn a_style_reading_its_days_list_colours_by_it() {
     let _guard = serial();
-    let doc = with(r#"calendar Meals (of="Days", entry=<MealDay>, from="2026-10-26", to="2026-11-08", layout="year")"#);
+    let doc = with(r#"calendar Meals (of="Days", entry=<MealDay>, from="2026-10-26", to="2026-11-08", view="year")"#);
     let nodes = overseer::app_api::load_document(doc).unwrap();
     assert_eq!(colour(&nodes, "Meals", "2026-10-27"), Some(OverseerValue::String("#e5534b".into())));
     assert_eq!(colour(&nodes, "Meals", "2026-10-29"), Some(OverseerValue::String("#30a14e".into())));

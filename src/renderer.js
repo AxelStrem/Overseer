@@ -4593,7 +4593,7 @@ export class OverseerRenderer {
         }
     }
 
-    /// A calendar: its days in view, drawn as `layout=` says - `agenda` (one to a row, the date to
+    /// A calendar: its days in view, drawn as `view=` says - `agenda` (one to a row, the date to
     /// the left; the default), `day`, `week`, `month` or `year` (the heatmap). `header=false`
     /// leaves the headings out.
     ///
@@ -4681,7 +4681,7 @@ export class OverseerRenderer {
     setUpCalendar(element, node) {
         const header = this.getParameterValue(node, 'header')
         const headed = !(header === false || String(header).toLowerCase() === 'false')
-        const asked = String(this.getParameterValue(node, 'layout') || '').toLowerCase()
+        const asked = String(this.getParameterValue(node, 'view') || this.getParameterValue(node, 'layout') || '').toLowerCase()
         const layout = CALENDAR_LAYOUTS.includes(asked) ? asked : 'agenda'
         element.classList.add('overseer-calendar', `calendar-${layout}`)
 

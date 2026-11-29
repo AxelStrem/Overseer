@@ -25,9 +25,9 @@ const iso = (ms) => new Date(ms).toISOString().slice(0, 10)
 
 // `weekStart` puts a `week_start` in front of the tab's children, as the resolver puts the copy
 // of a context the tab sees.
-export function calendarDocument({ from, to, layout, header, weekStart, values = {} }) {
+export function calendarDocument({ from, to, view, header, weekStart, values = {} }) {
   const parameters = { entry: { String: 'int' }, from: { String: from }, to: { String: to } }
-  if (layout !== undefined) parameters.layout = { String: layout }
+  if (view !== undefined) parameters.view = { String: view }
   if (header !== undefined) parameters.header = { Boolean: header }
   const children = []
   for (let ms = Date.parse(from); ms <= Date.parse(to); ms += 86400000) {

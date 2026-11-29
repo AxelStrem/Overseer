@@ -11,7 +11,7 @@ tab food (label="Food", mutable=true) {
 
     date selected (label="Day", mutable="guarded") = $(today())
 
-    calendar Days (entry=<Day>, span="day", at=$(../selected), layout="day") {
+    calendar Days (entry=<Day>, period="day", at=$(../selected), view="day") {
         - 2026-11-03 {
             - kcal = 1850
         }
@@ -24,9 +24,9 @@ tab food (label="Food", mutable=true) {
         }
     }
 
-    calendar Recent (of="../Days", from=$(date_add_days(../selected, -6)), to=$(../selected), layout="agenda")
+    calendar Recent (of="../Days", from=$(date_add_days(../selected, -6)), to=$(../selected), view="agenda")
 
-    calendar Year (of="../Days", entry=<HeatDay>, from=$(date_add_days(today(), -364)), to=$(today()), layout="year")
+    calendar Year (of="../Days", entry=<HeatDay>, from=$(date_add_days(today(), -364)), to=$(today()), view="year")
 
     int week (label="Calories this week", mutable=false) = $(Recent.cells().sum(|d| d/kcal))
 }

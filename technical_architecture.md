@@ -74,7 +74,7 @@ its copies of them go last rather than first, so no node of the document moves. 
 whether or not the settings say it - the first weekday of the page's locale, Monday where none was
 reported. The server scopes each request to the settings beside its documents and to the scheme
 and first weekday the page sent; the desktop app keeps them for the process. A calendar's
-`span="week"` reads the `week_start` as it makes its cells, before the copies are put in, so it
+`period="week"` reads the `week_start` as it makes its cells, before the copies are put in, so it
 looks for a declaration on its way up and takes the environment's where it meets none.
 A mounted file is worked out on its own, without the environment, with its own mounts read from
 its folder; a file that comes round to one already being read has that mount refused. In its host,
@@ -187,7 +187,7 @@ knowing about because each has a cost:
   leaves view keeps what was worked out for it, and one that comes into view is made from the
   template then.
   A calendar's range is its window: a written day that neither its range nor any view's holds
-  is not worked out until something reaches it. A day that only a `layout="year"` draws is
+  is not worked out until something reaches it. A day that only a `view="year"` draws is
   marked `_drawn_by_style`: the formulas pass works out its own parameters - the view's style as
   `_view@<view>@<name>`, a field's value - and walks nothing under it, nor do the charts, sort
   keys and links; a read into it works out what it reaches on demand. A day held, wanted by an

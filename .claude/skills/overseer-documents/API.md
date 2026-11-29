@@ -232,7 +232,7 @@ For a person, `documents` is everything they can reach, by full name, and the sa
 everyone. Nobody signed in has no list.
 
 `GET /doc/<name>` gives the whole resolved document as `{"nodes": [...]}`, as the page draws it:
-a calendar day that only a `layout="year"` draws, marked `_drawn_by_style`, comes without its
+a calendar day that only a `view="year"` draws, marked `_drawn_by_style`, comes without its
 children, which a read of it by address gives. The routes below work on one part of it.
 
 A link to the page can name a node of the document after `#`, by its address as below:

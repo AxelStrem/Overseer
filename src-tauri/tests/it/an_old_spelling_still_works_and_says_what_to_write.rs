@@ -34,6 +34,9 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
     string bold_one (font-weight="bold", width="10em") = ""
     mount m (source="nowhere.os", preload=true)
     mount kept_mount (source="nowhere.os", lazy=false)
+    calendar Old (entry=int, span="day", at="2026-11-05", layout="day") {}
+    calendar Current (entry=int, period="day", at="2026-11-05", view="day") {}
+    string wide_cell (span="row") = ""
 
     button stamp {
         on click {
@@ -124,13 +127,25 @@ fn each_old_spelling_names_the_one_to_write() {
     says(&nodes, "heavier", "font-weight=\"bolder\"", "font-weight=\"bold\"");
     says(&nodes, "lighter_one", "font-weight=\"lighter\"", "font-weight=\"normal\"");
     says(&nodes, "m", "preload=", "lazy=false");
+    says(&nodes, "Old", "span=", "period");
+    says(&nodes, "Old", "layout=", "view");
+}
+
+#[test]
+fn an_old_calendar_spelling_draws_the_same_range() {
+    let _guard = serial();
+    let nodes = document();
+    let days = |name: &str| node(&nodes, name).children.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+    assert_eq!(days("Old"), days("Current"));
+    assert!(days("Old").contains(&"2026-11-05".to_string()), "the day is missing: {:?}", days("Old"));
+    assert!(days("Old").len() == 1, "more than the day: {:?}", days("Old"));
 }
 
 #[test]
 fn the_spellings_kept_carry_no_problem() {
     let _guard = serial();
     let nodes = document();
-    for name in ["Kept", "Items", "add_list", "front_kept", "kept_tick", "bold_one", "kept_mount", "later"] {
+    for name in ["Kept", "Items", "add_list", "front_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell"] {
         assert_eq!(problem(&nodes, name), None, "`{}` carries a problem", name);
     }
 }

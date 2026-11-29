@@ -16,12 +16,12 @@ div (hidden=true) {
     }
 }
 tab food (label="Food") {
-    calendar Days (entry=<Day>, span="day", at="2026-08-03", layout="day") {
+    calendar Days (entry=<Day>, period="day", at="2026-08-03", view="day") {
         - 2026-08-03 {
             - kcal = 1500
         }
     }
-    calendar Week (of="food/Days", span="week", at="2026-08-03") { }
+    calendar Week (of="food/Days", period="week", at="2026-08-03") { }
     int own_unwritten = $(Days.at("2026-08-01")/kcal)
 }
 "#;
@@ -124,7 +124,7 @@ const LOG: &str = r#"tab log {
             list intake (entry=<Meal>) { }
         }
     }
-    calendar Days (entry=<DayRecord>, span="day", at="2026-11-22") {
+    calendar Days (entry=<DayRecord>, period="day", at="2026-11-22") {
         - 2026-11-05 {
             - a = 4
             list intake {
@@ -150,7 +150,7 @@ const READER: &str = r#"tab reader {
         float b = $(FOOD/Days.at(date())/b)
         float eaten = $(FOOD/Days.at(date())/intake.map(|x| x/got).sum())
     }
-    calendar Days (entry=<Day>, span="month", at="2026-11-24", layout="month") { }
+    calendar Days (entry=<Day>, period="month", at="2026-11-24", view="month") { }
     float old_b = $(FOOD/Days.at("2026-11-05")/b)
     float old_eaten = $(FOOD/Days.at("2026-11-05")/intake.map(|x| x/got).sum())
 }

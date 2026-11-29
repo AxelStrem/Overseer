@@ -32,7 +32,7 @@ fn sandbox(tag: &str, files: &[(&str, &str)]) -> (Sandbox, DocumentRoot) {
 }
 
 /// A week holding Wednesday, 4 November 2026, and what the document reads of the first weekday.
-const WEEK: &str = "tab t (label=\"T\") {\r\n    string seen = $(week_start)\r\n    calendar Days (entry=int, span=\"week\", at=\"2026-11-04\") { }\r\n}\r\n";
+const WEEK: &str = "tab t (label=\"T\") {\r\n    string seen = $(week_start)\r\n    calendar Days (entry=int, period=\"week\", at=\"2026-11-04\") { }\r\n}\r\n";
 
 fn first_in_view(nodes: &[OverseerNode], address: &str) -> String {
     let calendar = overseer::addressing::find(nodes, address).expect("the calendar");
@@ -95,7 +95,7 @@ fn the_settings_choose_the_day_over_the_locale() {
 fn a_part_of_a_document_changes_the_day_for_what_is_inside_it() {
     let _serial = serial();
     let doc = format!(
-        "{}tab u (label=\"U\") {{\r\n    context week_start = \"saturday\"\r\n    calendar Days (entry=int, span=\"week\", at=\"2026-11-04\") {{ }}\r\n}}\r\n",
+        "{}tab u (label=\"U\") {{\r\n    context week_start = \"saturday\"\r\n    calendar Days (entry=int, period=\"week\", at=\"2026-11-04\") {{ }}\r\n}}\r\n",
         WEEK
     );
     let settings = "context week_start = \"tuesday\"\r\n";

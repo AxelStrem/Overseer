@@ -5,7 +5,7 @@ tab days (label="Days", mutable=true) {
         }
     }
 
-    calendar Contributions (entry=<Day>, from=$(date_add_days(today(), -364)), to=$(today()), layout="year") {
+    calendar Contributions (entry=<Day>, from=$(date_add_days(today(), -364)), to=$(today()), view="year") {
         - 2026-09-14 {
             - commits = 2
         }
@@ -35,7 +35,7 @@ tab days (label="Days", mutable=true) {
         }
     }
 
-    calendar Steps (entry=int, span="month", at=$(../showing), layout="month") {
+    calendar Steps (entry=int, period="month", at=$(../showing), view="month") {
         - 2026-11-02 = 8200
         - 2026-11-03 = 10400
     }

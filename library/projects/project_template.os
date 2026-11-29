@@ -1266,7 +1266,7 @@ tab project (label=$(name), mutable=true) {
 
         <StatCard> {
             text activity_header (markdown=true) = "**Points by day, the last year**"
-            calendar Activity (entry=<ActivityDay>, from=$(date_add_days(today(), -364)), to=$(today()), layout="year") { }
+            calendar Activity (entry=<ActivityDay>, from=$(date_add_days(today(), -364)), to=$(today()), view="year") { }
         }
 
         text work_header (markdown=true) = "### <icon=bot> What the agents' work cost"

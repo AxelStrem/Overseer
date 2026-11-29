@@ -1,5 +1,5 @@
 //! A calendar holds a cell for every day, each made from its `entry=` and named by its date
-//! (`2026-11-04`). Its range - `from=` and `to=`, or a `span=` around `at=` - is only which days
+//! (`2026-11-04`). Its range - `from=` and `to=`, or a `period=` around `at=` - is only which days
 //! are in view: a day written outside it is kept, with nothing said. Only what the block wrote is
 //! saved, and a cell set since is written into it, among the others in date order.
 
@@ -29,7 +29,7 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
         }
     }
 
-    calendar Steps (entry=int, span="month", at="2026-02-10") {
+    calendar Steps (entry=int, period="month", at="2026-02-10") {
         - 2026-02-03 = 4000
     }
 
@@ -280,7 +280,7 @@ fn a_span_holds_the_day_it_is_at() {
     let _guard = serial();
     let doc = |span: &str| {
         format!(
-            "div d {{\n    calendar C (entry=int, span=\"{}\", at=\"2026-11-05\") {{ }}\n}}\n",
+            "div d {{\n    calendar C (entry=int, period=\"{}\", at=\"2026-11-05\") {{ }}\n}}\n",
             span
         )
     };

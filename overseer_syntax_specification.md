@@ -899,7 +899,7 @@ calendar Days (entry=<Day>, from=$(date_add_days(today(), -364)), to=$(today()))
         - commits = 5
     }
 }
-calendar Steps (entry=int, span="month") {
+calendar Steps (entry=int, period="month") {
     - 2026-11-03 = 8200
 }
 ```
@@ -909,8 +909,8 @@ calendar Steps (entry=int, span="month") {
   calendar of a type), among the others in date order.
 - **The range** is which days are in view, not which days the calendar holds: every date is a
   cell it may hold. `from=` and `to=` name the first and the last day, and may be formulas. Or
-  `span=` - `"day"`, `"week"` (seven days from the `week_start`, see "The day a week starts on"),
-  `"month"` or `"year"` - names the one that holds `at=`, today when it says nothing; a `from=` or `to=` beside it wins over what the span gives.
+  `period=` - `"day"`, `"week"` (seven days from the `week_start`, see "The day a week starts on"),
+  `"month"` or `"year"` - names the one that holds `at=`, today when it says nothing; a `from=` or `to=` beside it wins over what the period gives.
   A day written outside the range stays in the file and is kept with nothing said - it is history
   - and comes into view when the range does. Until then it costs nothing: a written day that
   neither the range nor any view's range holds is not worked out, as an entry out of a list's
@@ -958,9 +958,9 @@ calendar Steps (entry=int, span="month") {
   ```overseer
   int before = $(Days.at(date_add_days(date(), -1))/commits)
   ```
-- **The page** draws the days in view as `layout=` says, each day from its template:
+- **The page** draws the days in view as `view=` says, each day from its template:
 
-  | layout | |
+  | view | |
   | --- | --- |
   | `agenda` | one day to a row, its date to the left - when it says nothing |
   | `day` | the first day in view, headed by its date |
@@ -972,7 +972,7 @@ calendar Steps (entry=int, span="month") {
   `div Day (background-color=$(commits > 3 ? "#30a14e" : "")) { int commits = 0 }`.
   `header=false` leaves the dates and names out.
 - **A view** is a calendar with `of=`, naming another calendar by path as a formula would: it
-  keeps no days of its own and draws that calendar's days with its own range, `layout=` and
+  keeps no days of its own and draws that calendar's days with its own range, `view=` and
   `header=`. The same days can so be drawn several ways at once - the day picked in full, the last
   week as an agenda, the year as a heatmap:
 
@@ -982,9 +982,9 @@ calendar Steps (entry=int, span="month") {
       <Day> HeatDay (background-color=$(kcal > ../../target ? "#e5534b" : "#30a14e")) { }
   }
 
-  calendar Days (entry=<Day>, span="day", at=$(../selected), layout="day") { }
-  calendar Recent (of="../Days", from=$(date_add_days(today(), -6)), to=$(today()), layout="agenda")
-  calendar Year (of="../Days", entry=<HeatDay>, from=$(date_add_days(today(), -364)), to=$(today()), layout="year")
+  calendar Days (entry=<Day>, period="day", at=$(../selected), view="day") { }
+  calendar Recent (of="../Days", from=$(date_add_days(today(), -6)), to=$(today()), view="agenda")
+  calendar Year (of="../Days", entry=<HeatDay>, from=$(date_add_days(today(), -364)), to=$(today()), view="year")
   ```
 
   A day in a view is the calendar's own: its address is `Days/2026-11-04`, an edit or a press in
@@ -998,7 +998,7 @@ calendar Steps (entry=int, span="month") {
 
   A day is worked out as it is drawn. One in the calendar's own range, or in the range of a
   view drawing it as an agenda, a day, a week or a month, is worked out in full. One that only a
-  `layout="year"` draws - the calendar's own or a view's - is a square of its style, and only its
+  `view="year"` draws - the calendar's own or a view's - is a square of its style, and only its
   own formulas are worked out: its style, and a field's value. Its lists are kept as the day
   wrote them, and no entry of them is made. A formula reading a field of such a day still finds
   it worked out; one reading into its lists has the day worked out in full first. A day read,
@@ -1650,14 +1650,14 @@ context week_start = "system"
 #### The day a week starts on
 
 `week_start` is a context of the environment beside the theme and the mode: the day a week starts
-on, `"monday"` to `"sunday"`. A calendar's `span="week"`, and the weeks its `week`, `month` and
-`year` layouts are drawn in, start on the `week_start` it sees, and a formula reads it as any
+on, `"monday"` to `"sunday"`. A calendar's `period="week"`, and the weeks its `week`, `month` and
+`year` views are drawn in, start on the `week_start` it sees, and a formula reads it as any
 name, `$(week_start)`:
 
 ```overseer
 tab (label="This week") {
     context week_start = "sunday"
-    calendar Steps (entry=int, span="week", layout="week") { }
+    calendar Steps (entry=int, period="week", view="week") { }
 }
 ```
 
@@ -3697,6 +3697,8 @@ spelling to write - on the button or field, for one written in an action. It wil
 | `border=` | `border-style=`, `border-top=`, `border-bottom=`, `border-left=`, `border-right=` |
 | `font-weight="bolder"` or `"lighter"` | `"bold"`, `"normal"` or a weight from `100` to `900` |
 | the type `checkbox` | `bool` (the theme's `checkbox` kind, a look, stays) |
+| `span=` on a calendar | `period=` (a table cell's `span="row"` stays) |
+| `layout=` on a calendar | `view=` (`layout` as a direction stays) |
 
 Only what the text writes is looked at: a formula that works out to an old value is not reported.
 
@@ -3709,7 +3711,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `kind` (`color`, on a `string` or `textbox`; `secret`, on a `textbox`), `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
 - **Values**: `precision`, `format`, `prefix`, `suffix`, `shown`, `mode` (`elapsed`, `remaining`, on a `timestamp`), `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`), `limit`, `color`
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `keyField`, `keyValue`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `clock`, `offset`, `cond`, `in`, `as`, `name`, `into`, `fromList`, `fromPath`
-- **Calendars**: `of`, `from`, `to`, `span`, `at`, `layout` (`agenda`, `year`)
+- **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`)
 - **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
 - **Lists**: `entry`, `key`, `keyPrecision`, `window`, `parts`, `sort_by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`

@@ -44,6 +44,8 @@ const OLD: &[Row] = &[
     Row { old: Old::Value("font-weight", "bolder"), on: &[], write: "font-weight=\"bold\" or a weight from 100 to 900" },
     Row { old: Old::Value("font-weight", "lighter"), on: &[], write: "font-weight=\"normal\" or a weight from 100 to 900" },
     Row { old: Old::Type("checkbox"), on: &[], write: "bool" },
+    Row { old: Old::Param("span"), on: &["calendar"], write: "period" },
+    Row { old: Old::Param("layout"), on: &["calendar"], write: "view" },
 ];
 
 /// What a node writes in an old spelling, said a sentence each.

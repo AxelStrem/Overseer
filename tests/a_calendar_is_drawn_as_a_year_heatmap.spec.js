@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setupCalendarDOM, calendarDocument, calendarElement, drawnInOrder } from './helpers/calendar.js'
 
-// `layout="year"`: the heatmap. Weeks are columns and weekdays rows, Monday on top, so the page
+// `view="year"`: the heatmap. Weeks are columns and weekdays rows, Monday on top, so the page
 // flows the days down a column and on to the next; each column starts with the name of the
 // month that begins in it, and the first column names Mon, Wed and Fri. A day shows its value on
 // hover.
@@ -17,7 +17,7 @@ const render = (doc) => {
 }
 
 // 2026-01-01 is a Thursday, so the year spans 53 weeks.
-const year = (more = {}) => calendarDocument({ from: '2026-01-01', to: '2026-12-31', layout: 'year', ...more })
+const year = (more = {}) => calendarDocument({ from: '2026-01-01', to: '2026-12-31', view: 'year', ...more })
 
 // The drawing cut into its columns: the weekday column, then one per week.
 const columns = (drawn, headed = true) => {

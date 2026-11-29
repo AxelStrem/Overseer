@@ -20,7 +20,7 @@ describe('a calendar drawn from its week_start', () => {
 
   it('starts a month on the week_start, the first day under its weekday', () => {
     // November 2026 begins on a Sunday: with weeks from Sunday there is no blank before it.
-    render(calendarDocument({ from: '2026-11-01', to: '2026-11-30', layout: 'month', weekStart: 'sunday' }))
+    render(calendarDocument({ from: '2026-11-01', to: '2026-11-30', view: 'month', weekStart: 'sunday' }))
     const drawn = drawnInOrder()
     expect(drawn.slice(0, 7)).toEqual(['#Sun', '#Mon', '#Tue', '#Wed', '#Thu', '#Fri', '#Sat'])
     expect(drawn.slice(7, 14)).toEqual(['#1', '#2', '#3', '#4', '#5', '#6', '#7'])
@@ -28,12 +28,12 @@ describe('a calendar drawn from its week_start', () => {
   })
 
   it('starts a week on the week_start', () => {
-    render(calendarDocument({ from: '2026-11-04', to: '2026-11-10', layout: 'week', weekStart: 'wednesday' }))
+    render(calendarDocument({ from: '2026-11-04', to: '2026-11-10', view: 'week', weekStart: 'wednesday' }))
     expect(drawnInOrder().slice(0, 7)).toEqual(['#Wed 4', '#Thu 5', '#Fri 6', '#Sat 7', '#Sun 8', '#Mon 9', '#Tue 10'])
   })
 
   it('runs a year\'s weekdays down from the week_start', () => {
-    render(calendarDocument({ from: '2026-01-01', to: '2026-12-31', layout: 'year', weekStart: 'sunday' }))
+    render(calendarDocument({ from: '2026-01-01', to: '2026-12-31', view: 'year', weekStart: 'sunday' }))
     const drawn = drawnInOrder()
     expect(drawn.slice(0, 8)).toEqual(['#', '#Sun', '#', '#Tue', '#', '#Thu', '#', '#'])
     // 1 January 2026 is a Thursday, the fifth day of a week from Sunday.
@@ -41,7 +41,7 @@ describe('a calendar drawn from its week_start', () => {
   })
 
   it('starts on Monday where it sees no week_start, or one that is no day', () => {
-    render(calendarDocument({ from: '2026-11-02', to: '2026-11-08', layout: 'month', weekStart: 'someday' }))
+    render(calendarDocument({ from: '2026-11-02', to: '2026-11-08', view: 'month', weekStart: 'someday' }))
     expect(drawnInOrder().slice(0, 7)).toEqual(['#Mon', '#Tue', '#Wed', '#Thu', '#Fri', '#Sat', '#Sun'])
   })
 })

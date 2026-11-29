@@ -1,4 +1,4 @@
-//! A day that only a `layout="year"` draws goes to the page as the square it is drawn as: its
+//! A day that only a `view="year"` draws goes to the page as the square it is drawn as: its
 //! own parameters, its style among them, and nothing under it. The tree the server keeps holds
 //! the day whole, so a write into it, a read of it by address and the saved file lose nothing.
 
@@ -19,13 +19,13 @@ const DOC: &str = r##"tab t (label="T", mutable=true) {
         <Day> HeatDay (background-color=$(total > 1000 ? "#e5534b" : "#30a14e")) { }
     }
 
-    calendar Days (entry=<Day>, span="day", at="2026-11-05", layout="day") {
+    calendar Days (entry=<Day>, period="day", at="2026-11-05", view="day") {
         - 2026-10-27 {
             - total = 1500
         }
     }
 
-    calendar Year (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", layout="year")
+    calendar Year (of="Days", entry=<HeatDay>, from="2026-10-26", to="2026-11-08", view="year")
 
     button eat (label="Eat") {
         on click {
