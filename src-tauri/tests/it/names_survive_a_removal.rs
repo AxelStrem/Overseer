@@ -21,7 +21,7 @@ const DOCUMENT: &str = r#"tab tasks (label="T", mutable=true) {
             string title = ""
             button done (label="done") {
                 on click {
-                    remove (from="/tasks/Open", key-field="added", key-value=$(../added))
+                    remove (list="/tasks/Open", key-field="added", key-value=$(../added))
                 }
             }
         }

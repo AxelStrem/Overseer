@@ -18,9 +18,9 @@ const DOCUMENT: &str = r#"tab b (label="B", mutable=true) {
                 text name (label="") = ""
                 button drop (label="x") {
                     on click {
-                        remove (from="/b/All", key-field="added", key-value=$(../added))
-                        remove (from="/b/Planned", key-field="added", key-value=$(../added))
-                        remove (from="/b/Done", key-field="added", key-value=$(../added))
+                        remove (list="/b/All", key-field="added", key-value=$(../added))
+                        remove (list="/b/Planned", key-field="added", key-value=$(../added))
+                        remove (list="/b/Done", key-field="added", key-value=$(../added))
                         set (path="/b/last") = $(../name)
                     }
                 }

@@ -87,7 +87,7 @@ tab shopping (label="Shopping", mutable=true) {
                     // situation it gets pressed in.
                     - shop = $(/shopping/Selected/selected_shop)
                 }
-                remove (from="/shopping/List", key-field="added", key-value=$(added))
+                remove (list="/shopping/List", key-field="added", key-value=$(added))
             }
         }
 

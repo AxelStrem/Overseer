@@ -77,7 +77,7 @@ tab project (label=$(name), mutable=true) {
                     if (cond=$(../open_count > 0)) {
                         refuse = "open items still carry this tag"
                     }
-                    remove (from="/project/Labels", key-field="tag", key-value=$(../tag))
+                    remove (list="/project/Labels", key-field="tag", key-value=$(../tag))
                 }
             }
             int points_done (hidden=true) = $(/project/History.filter(|x| x/status != "cancelled" && x/labels.filter(|t| t == ../tag).count() > 0).sum(|x| x/points))
@@ -95,7 +95,7 @@ tab project (label=$(name), mutable=true) {
                     if (cond=$(../open_count > 0)) {
                         refuse = "open items still carry this milestone"
                     }
-                    remove (from="/project/Milestones", key-field="tag", key-value=$(../tag))
+                    remove (list="/project/Milestones", key-field="tag", key-value=$(../tag))
                 }
             }
             int points_done (hidden=true) = $(/project/History.filter(|x| x/status != "cancelled" && x/milestones.filter(|t| t == ../tag).count() > 0).sum(|x| x/points))
@@ -282,7 +282,7 @@ tab project (label=$(name), mutable=true) {
                 button drop (icon="trash-2", margin=0, hover-text="Remove this comment") {
                     on click {
                         set (path="../../../../touched_at") = $(now())
-                        remove (from="../../Comments", key-field="at", key-value=$(../at))
+                        remove (list="../../Comments", key-field="at", key-value=$(../at))
                     }
                 }
             }
@@ -424,7 +424,7 @@ tab project (label=$(name), mutable=true) {
                             - finished_at = $(now())
                             - status = $(../stage)
                         }
-                        remove (from="/project/Items", key-field="handle", key-value=$(../handle))
+                        remove (list="/project/Items", key-field="handle", key-value=$(../handle))
                     }
                 }
             }
@@ -480,7 +480,7 @@ tab project (label=$(name), mutable=true) {
             }
             button drop (icon="cross", margin=0, width=36px, hidden=$(open_kids > 0)) {
                 on click {
-                    remove (from="/project/Items", key-field="handle", key-value=$(../handle))
+                    remove (list="/project/Items", key-field="handle", key-value=$(../handle))
                 }
             }
             // An agent loop takes the item by pressing this: a press is one write, so of two loops
@@ -596,7 +596,7 @@ tab project (label=$(name), mutable=true) {
             }
             button drop (icon="cross", margin=0, width=36px) {
                 on click {
-                    remove (from="/project/Discussion", key-field="handle", key-value=$(../handle))
+                    remove (list="/project/Discussion", key-field="handle", key-value=$(../handle))
                 }
             }
 
@@ -692,7 +692,7 @@ tab project (label=$(name), mutable=true) {
                             - complexity = "unassigned"
                             - touched_at = $(now())
                         }
-                        remove (from="/project/History", key-field="handle", key-value=$(../handle))
+                        remove (list="/project/History", key-field="handle", key-value=$(../handle))
                     }
                 }
             }
@@ -828,7 +828,7 @@ tab project (label=$(name), mutable=true) {
                 button drop (icon="cross", margin=0, width=32px, background-color="transparent", hover-color=#8882,
                              font-color="#6b7280", hover-text="Remove it") {
                     on click {
-                        remove (from="/project/Features", key-field="handle", key-value=$(../handle))
+                        remove (list="/project/Features", key-field="handle", key-value=$(../handle))
                     }
                 }
             }
@@ -873,7 +873,7 @@ tab project (label=$(name), mutable=true) {
                 button drop (icon="cross", margin=0, width=32px, background-color="transparent", hover-color=#8882,
                              font-color="#6b7280", hover-text="Remove the area, leaving its features where they are") {
                     on click {
-                        remove (from="/project/Areas", key-field="added", key-value=$(../added))
+                        remove (list="/project/Areas", key-field="added", key-value=$(../added))
                     }
                 }
             }

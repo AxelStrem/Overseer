@@ -41,7 +41,7 @@ const DOCUMENT: &str = r##"tab project (label="P", mutable=true) {
                             - finished_at = $(now())
                             - status = $(../stage)
                         }
-                        remove (from="/project/Items", key-field="handle", key-value=$(../handle))
+                        remove (list="/project/Items", key-field="handle", key-value=$(../handle))
                     }
                 }
             }
@@ -64,7 +64,7 @@ const DOCUMENT: &str = r##"tab project (label="P", mutable=true) {
             button reopen (icon="arrow-up") {
                 on click {
                     append (list="/project/Items", from="..")
-                    remove (from="/project/History", key-field="handle", key-value=$(../handle))
+                    remove (list="/project/History", key-field="handle", key-value=$(../handle))
                 }
             }
         }

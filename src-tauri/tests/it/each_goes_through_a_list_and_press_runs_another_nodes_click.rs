@@ -154,7 +154,7 @@ tab tasks (mutable=true) {
     button clear_done (label="Clear done") {
         on click {
             each (in=$(../Tasks.filter(|x| x/done)), as="t") {
-                remove (from="../Tasks", key-value=$(t/title))
+                remove (list="../Tasks", key-value=$(t/title))
             }
         }
     }

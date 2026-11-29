@@ -2168,8 +2168,15 @@ impl ActionExecutor {
                 Self::clear_value(nodes, owner_indices, owner_path, &target)
             }
             "clear_list" => {
-                // clear_list(path=...) empties the children of a list field
-                let target = Self::require_string(&action.parameters, "path")?;
+                // clear_list(list=...) empties the children of a list field
+                let target = match crate::spellings::param(&action.parameters, "list", &["path"]) {
+                    Some(OverseerValue::String(s)) => s.clone(),
+                    _ => {
+                        return Err(OverseerError::ValidationError(
+                            "clear_list.list required".to_string(),
+                        ))
+                    }
+                };
                 let (segments, _explicit_param, anchored) = Self::split_path_and_param(&target);
                 let indices = match Self::resolve_target_indices(
                     &nodes, owner_path, anchored, &segments,
@@ -2318,15 +2325,11 @@ impl ActionExecutor {
                 .map(|_| ())
             }
             "remove_from_list" | "remove" => {
-                let list_path = match action
-                    .parameters
-                    .get("list")
-                    .or(action.parameters.get("from"))
-                {
+                let list_path = match crate::spellings::param(&action.parameters, "list", &["from"]) {
                     Some(OverseerValue::String(s)) => s.clone(),
                     _ => {
                         return Err(OverseerError::ValidationError(
-                            "remove.list (or from) required".to_string(),
+                            "remove.list required".to_string(),
                         ))
                     }
                 };

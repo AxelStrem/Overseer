@@ -99,10 +99,10 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `append`, `prepend (list, template, with, value, from) { - f = v }` | a new entry; `value=` for plain lists; `from=` copies fields or a whole list |
 | `ensure_in_list (list, key-field, key-value, template, position)` | the entry with that key, made if missing |
 | `set_in_list (list, key-field, key-value, field) = v` | write one field of a keyed entry |
-| `remove (from, key-field, key-value)` | take an entry away; `list=` says the same |
+| `remove (list, key-field, key-value)` | take an entry away |
 | `move (from, key-field, key-value, to, at)` | to another list, or to place `at` |
 | `sort (list, by, order, stable)` | reorder and write the order: `by="$(x/title)"`, `order="desc"` |
-| `clear_list (path)` | empty a list |
+| `clear_list (list)` | empty a list |
 | `if (cond) { ... }` | run the inner actions when `cond` holds |
 | `each (in, as) { ... }` | once per item; `t/done` inside with `as="t"` (default `item`) |
 | `press (path)` | run another node's `on click` in the same change |
@@ -133,7 +133,7 @@ A path can go on after a method: `Items.find("parser")/points`.
 
 ## Spellings read for a while
 
-`key_precision`/`keyPrecision`, `sort_by`, `on_top`, `keyField`, `keyValue`, `fromList`, `fromPath`,
+`key_precision`/`keyPrecision`, `sort_by`, `on_top`, `keyField`, `keyValue`, `fromList`, `fromPath`, `from=` on `remove`, `path=` on `clear_list`,
 `offsetSeconds`, `to=` on append, `remove_from_list`, `preload=true`,
 `position="prepend"`, `horizontal-size`, `border`, `font-weight="bolder"`/`"lighter"` and the type
 `checkbox` still work, and show a problem naming the spelling to write - see the specification's

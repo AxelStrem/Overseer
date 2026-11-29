@@ -54,7 +54,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
                 }
                 button drop (label="Remove") {
                     on click {
-                        remove (from="../../..", key-field="name", key-value=$(../../name))
+                        remove (list="../../..", key-field="name", key-value=$(../../name))
                     }
                 }
             }

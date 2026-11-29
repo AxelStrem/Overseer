@@ -11,7 +11,7 @@ div exercise_tracker (border-style=none, layout="vertical", mutable=true) {
             timestamp time (margin=0, width=10%) = "2025-08-10T12:48:13.509010+00:00"
             button rem (icon="cross", margin=0, width=2%) {
                 on click {
-                    remove (from="/exercise_tracker/History", key-field="time", key-value=$(../time))
+                    remove (list="/exercise_tracker/History", key-field="time", key-value=$(../time))
                 }
             }
         }

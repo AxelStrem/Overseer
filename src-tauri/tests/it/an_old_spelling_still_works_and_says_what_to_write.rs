@@ -28,6 +28,12 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
         - { - name = "b" }
         - { - name = "a" }
     }
+    list Emptied (entry=<Item>, key="name") {
+        - { - name = "e" }
+    }
+    list EmptiedKept (entry=<Item>, key="name") {
+        - { - name = "e" }
+    }
     div copied {
         string name = ""
     }
@@ -83,6 +89,31 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
     button front_kept {
         on click {
             ensure_in_list (list="../Items", key-field="name", key-value="y", template="<Item>", position="first")
+        }
+    }
+    button take_from {
+        on click {
+            remove (from="../Items", key-field="name", key-value="b")
+        }
+    }
+    button empty {
+        on click {
+            clear_list (path="../Emptied")
+        }
+    }
+    button empty_kept {
+        on click {
+            clear_list (list="../EmptiedKept")
+        }
+    }
+    button move_kept {
+        on click {
+            move (from="../Items", key-field="name", key-value="a", to="../Emptied")
+        }
+    }
+    button copy_from_kept {
+        on click {
+            append (list="../Items", from="../source")
         }
     }
     button copy {
@@ -155,6 +186,9 @@ fn each_old_spelling_names_the_one_to_write() {
     says(&nodes, "take", "keyField=", "key-field");
     says(&nodes, "take", "keyValue=", "key-value");
     says(&nodes, "copy", "fromList=", "from-list");
+    says(&nodes, "take", "from=", "list");
+    says(&nodes, "take_from", "from=", "list");
+    says(&nodes, "empty", "path=", "list");
     says(&nodes, "copy_path", "fromPath=", "from-path");
     says(&nodes, "stamp", "offsetSeconds=", "offset");
     says(&nodes, "add_to", "to=", "list");
@@ -184,7 +218,7 @@ fn an_old_calendar_spelling_draws_the_same_range() {
 fn the_spellings_kept_carry_no_problem() {
     let _guard = serial();
     let nodes = document();
-    for name in ["Kept", "Items", "add_list", "front_kept", "SortedKept", "lifted_kept", "copy_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell"] {
+    for name in ["Kept", "Items", "add_list", "front_kept", "SortedKept", "lifted_kept", "copy_kept", "empty_kept", "move_kept", "copy_from_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell"] {
         assert_eq!(problem(&nodes, name), None, "`{}` carries a problem", name);
     }
 }
@@ -258,6 +292,18 @@ fn a_copy_by_the_old_spellings_copies_the_same_entry() {
     let mut kept = document();
     press(&mut kept, "copy_kept");
     assert_eq!(copied(&kept), "b");
+}
+
+#[test]
+fn remove_and_clear_list_by_their_old_spellings_take_the_same_entries() {
+    let _guard = serial();
+    let mut nodes = document();
+    press(&mut nodes, "take_from");
+    assert_eq!(names(&nodes), ["a"]);
+    press(&mut nodes, "empty");
+    press(&mut nodes, "empty_kept");
+    assert!(node(&nodes, "Emptied").children.is_empty(), "clear_list (path=) left entries");
+    assert!(node(&nodes, "EmptiedKept").children.is_empty(), "clear_list (list=) left entries");
 }
 
 #[test]

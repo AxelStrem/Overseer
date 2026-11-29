@@ -24,7 +24,7 @@ tab stages (label="Stages", mutable=true) {
                             - handle = $(../handle)
                             - title = $(../title)
                         }
-                        remove (from="/stages/Tasks", key-field="handle", key-value=$(../handle))
+                        remove (list="/stages/Tasks", key-field="handle", key-value=$(../handle))
                     }
                 }
             }

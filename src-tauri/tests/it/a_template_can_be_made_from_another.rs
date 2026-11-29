@@ -28,7 +28,7 @@ const DOCUMENT: &str = r#"tab t (mutable=true) {
             }
             button drop (label="Drop") {
                 on click {
-                    remove (from="/t/All", key-field="name", key-value=$(../name))
+                    remove (list="/t/All", key-field="name", key-value=$(../name))
                 }
             }
         }

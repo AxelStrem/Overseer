@@ -29,7 +29,7 @@ const DOCUMENT: &str = r##"tab project (label="Project", mutable=true) {
                         append (list="/project/History") {
                             - handle = $(../handle)
                         }
-                        remove (from="/project/Items", key-field="handle", key-value=$(../handle))
+                        remove (list="/project/Items", key-field="handle", key-value=$(../handle))
                     }
                 }
             }

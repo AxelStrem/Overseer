@@ -94,7 +94,7 @@ const BUTTONS: &str = r#"
 
     button drop (label="d") {
         on click {
-            remove (from="/t/p/Items", key-field="name", key-value="x")
+            remove (list="/t/p/Items", key-field="name", key-value="x")
         }
     }
 

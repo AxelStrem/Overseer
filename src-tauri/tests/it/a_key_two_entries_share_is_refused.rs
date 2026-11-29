@@ -37,7 +37,7 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
 
     button take_same (label="take") {
         on click {
-            remove (from="/t/Rows", key-field="id", key-value="same")
+            remove (list="/t/Rows", key-field="id", key-value="same")
         }
     }
 
@@ -55,7 +55,7 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
 
     button take_alone (label="take") {
         on click {
-            remove (from="/t/Rows", key-field="id", key-value="alone")
+            remove (list="/t/Rows", key-field="id", key-value="alone")
         }
     }
 }

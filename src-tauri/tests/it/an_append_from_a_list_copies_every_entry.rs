@@ -75,7 +75,7 @@ const DOCUMENT: &str = r##"tab shelf (label="Shelf", mutable=true) {
 
     button replace_all {
         on click {
-            clear_list (path="../Archive")
+            clear_list (list="../Archive")
             append (list="../Archive", from="../Books")
         }
     }

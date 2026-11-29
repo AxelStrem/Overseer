@@ -28,7 +28,7 @@ const DOCUMENT: &str = r##"tab t (label="T", mutable=true) {
                         append (list="/t/Done") {
                             - title = $(../title)
                         }
-                        remove (from="/t/Open", key-field="key", key-value=$(../key))
+                        remove (list="/t/Open", key-field="key", key-value=$(../key))
                     }
                 }
             }

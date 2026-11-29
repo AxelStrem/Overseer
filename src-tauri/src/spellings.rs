@@ -44,6 +44,8 @@ const OLD: &[Row] = &[
     Row { old: Old::Param("keyValue"), on: KEYED, write: "key-value" },
     Row { old: Old::Param("fromList"), on: &["set"], write: "from-list" },
     Row { old: Old::Param("fromPath"), on: &["set"], write: "from-path" },
+    Row { old: Old::Param("from"), on: &["remove", "remove_from_list"], write: "list" },
+    Row { old: Old::Param("path"), on: &["clear_list"], write: "list" },
     Row { old: Old::Param("offsetSeconds"), on: &["set_now_ts"], write: "offset" },
     Row { old: Old::Param("to"), on: &["append", "prepend"], write: "list" },
     Row { old: Old::Type("remove_from_list"), on: &[], write: "remove" },

@@ -353,7 +353,7 @@ string first_open = $(Items.filter(|x| x/stage != "done").map(|x| x/title).first
 ```
 
 Actions that change a list name their entry by a key field and value instead -
-`remove (from="/project/Items", key-field="handle", key-value=$(../handle))` - see "Actions and
+`remove (list="/project/Items", key-field="handle", key-value=$(../handle))` - see "Actions and
 Events".
 
 A list keyed by a date or a timestamp can say `key-precision="day"`: then two moments on the same
@@ -1919,10 +1919,10 @@ can be a formula.
 | `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front, made from the list's template (or `template=`), its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
 | `ensure_in_list (list, key-field, key-value, template, position)` | the entry holding that key, made from `template=`, which it needs, if there is none - at the end, or the front with `position="first"` |
 | `set_in_list (list, key-field, key-value, field) = value` | writes one field of the entry holding that key |
-| `remove (from, key-field, key-value)` | takes away the entry holding that key; `list=` says the same |
+| `remove (list, key-field, key-value)` | takes away the entry holding that key |
 | `move (from, key-field, key-value, to, at)` | moves the entry to another list, or to place `at` in its own |
 | `sort (list, by, order, stable)` | puts the entries in the order `by` gives, `by="$(x/title)"` or the same without `$( )`, `asc` or `desc`, and writes that order |
-| `clear_list (path)` | takes away every entry |
+| `clear_list (list)` | takes away every entry |
 | `if (cond) { ... }` | runs the actions inside when the condition holds (see below) |
 | `each (in, as) { ... }` | runs the actions inside once for each item of a list (see "Going through a list") |
 | `press (path)` | runs another node's `on click` as part of this press (see "Pressing another node") |
@@ -2154,7 +2154,7 @@ same press:
 ```overseer
 button archive (label="Archive all") {
     on click {
-        clear_list (path="/shelf/Archive")
+        clear_list (list="/shelf/Archive")
         append (list="/shelf/Archive", from="/shelf/Books") {
             - archived = $(today())
         }
@@ -2247,7 +2247,7 @@ div Item (layout="horizontal") {
             - handle = $(handle)
             - amount = $(amount)
         }
-        remove (from="/shopping/List", key-field="added", key-value=$(added))
+        remove (list="/shopping/List", key-field="added", key-value=$(added))
     }
 }
 ```
@@ -3058,7 +3058,7 @@ enum stage (vocabulary="/project/Stages") = "filed" {
             append (list="/project/History") {
                 - handle = $(../handle)
             }
-            remove (from="/project/Items", key-field="handle", key-value=$(../handle))
+            remove (list="/project/Items", key-field="handle", key-value=$(../handle))
         }
     }
 }
@@ -3564,7 +3564,7 @@ div (hidden=true) {
         }
         button drop (icon="cross") {
             on click {
-                remove (from="/dashboard/Tasks", key-value=$(../handle))
+                remove (list="/dashboard/Tasks", key-value=$(../handle))
             }
         }
     }
@@ -3759,6 +3759,8 @@ spelling to write - on the button or field, for one written in an action. It wil
 | `on_top=` | `on-top=` |
 | `keyField=` and `keyValue=` on `set`, `ensure_in_list`, `set_in_list`, `remove` or `move` | `key-field=` and `key-value=` |
 | `fromList=` and `fromPath=` on `set` | `from-list=` and `from-path=` |
+| `from=` on `remove` | `list=` (`from=` stays on `move`, and on `append` and `prepend` as the list to copy from) |
+| `path=` on `clear_list` | `list=` |
 | `offsetSeconds=` on `set_now_ts` | `offset=` |
 | `to=` on `append` or `prepend` | `list=` |
 | the action `remove_from_list` | `remove` |

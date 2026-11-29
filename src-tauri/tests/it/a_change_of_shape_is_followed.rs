@@ -34,7 +34,7 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
                         - added = $(../added)
                         - size = $(../size)
                     }
-                    remove (from="/t/open", key-field="added", key-value=$(../added))
+                    remove (list="/t/open", key-field="added", key-value=$(../added))
                 }
             }
         }

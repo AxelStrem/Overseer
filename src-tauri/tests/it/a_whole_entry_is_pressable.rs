@@ -28,7 +28,7 @@ const DOCUMENT: &str = r#"tab shopping (label="Shopping", mutable=true) {
                     - handle = $(handle)
                     - amount = $(amount)
                 }
-                remove (from="/shopping/List", key-field="added", key-value=$(added))
+                remove (list="/shopping/List", key-field="added", key-value=$(added))
             }
         }
 

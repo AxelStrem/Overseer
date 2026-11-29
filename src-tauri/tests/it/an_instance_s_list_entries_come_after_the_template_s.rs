@@ -78,13 +78,13 @@ const BUTTONS: &str = r#"
 
     button drop_given (label="d") {
         on click {
-            remove (from="/t/p/Items", key-field="name", key-value="a")
+            remove (list="/t/p/Items", key-field="name", key-value="a")
         }
     }
 
     button drop_own (label="d") {
         on click {
-            remove (from="/t/p/Items", key-field="name", key-value="x")
+            remove (list="/t/p/Items", key-field="name", key-value="x")
         }
     }
 

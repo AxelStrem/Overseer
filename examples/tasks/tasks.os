@@ -89,7 +89,7 @@ tab tasks (label="Tasks", mutable=true) {
                             - was_late = $(../overdue)
                             - comment = $(../comment)
                         }
-                        remove (from="/tasks/Open", key-field="added", key-value=$(../added))
+                        remove (list="/tasks/Open", key-field="added", key-value=$(../added))
                     }
                 }
 
@@ -114,7 +114,7 @@ tab tasks (label="Tasks", mutable=true) {
                             - comment = $(../comment)
                             - failed = true
                         }
-                        remove (from="/tasks/Open", key-field="added", key-value=$(../added))
+                        remove (list="/tasks/Open", key-field="added", key-value=$(../added))
                     }
                 }
             }

@@ -30,7 +30,7 @@ tab blood_pressure (label="Blood Pressure", mutable=true) {
 
             button rem (icon="cross", label="x", margin=0, width=8%) {
                 on click {
-                    remove (from="../../measurements", key-field="time", key-value=$(../time))
+                    remove (list="../../measurements", key-field="time", key-value=$(../time))
                 }
             }
         }
