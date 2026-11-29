@@ -1504,6 +1504,8 @@ pub fn resolve_structure(nodes: &mut Vec<OverseerNode>) {
     if profiling {
         eprintln!("[PHASE]   layout {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
     }
+    // After the templates, so that a spelling a template writes is said on each node made from it.
+    crate::spellings::report(nodes);
 }
 
 /// A number written in a field holds the field's type: `float x = 1` is the float 1, and

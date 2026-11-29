@@ -32,7 +32,7 @@ type name (param=value, ...) = value { children }
   (`layout="horizontal"`) or tabs to change how they look, and no formula breaks.
 - **Lists** hold entries made from a template, `list Books (entry=<Book>, key="title")`, or plain
   values, `list Names (entry=string) { - "a" }`. `grid`, `array` and `calendar` hold fixed cells.
-- **Interactive**: `button`, `checkbox`, `chart`, `mark`. Behaviour lives in `on click`,
+- **Interactive**: `button`, `chart`, `mark`. Behaviour lives in `on click`,
   `on change`, `on load`, `on tick` blocks inside the node.
 - `-` in the type's place means "the type the template says". In an entry you write
   `- field = value`.

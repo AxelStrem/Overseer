@@ -218,7 +218,6 @@ list Priorities (entry=int) {
 
 #### Interactive Types:
 - `button`: Clickable button with actions
-- `checkbox`: Boolean toggle with actions
 - `chart`: A line, pie or bar chart of what its `plot`s say (see "Charts")
 - `image`: A picture kept beside the document (see "Images")
 - `audio`: A sound kept beside the document, drawn as a player (see "Sounds")
@@ -1441,8 +1440,8 @@ context week_start = "system"
   one file, which a variable font fills with all its weights. A file missing, or outside those
   folders, is left out, and the next family `font` names is drawn instead.
 - **A key that holds keys says how one kind of element looks**, and a container overrides one of
-  them as it does any key: `context theme { - checkbox { - style = switch } }` draws the `bool` and
-  `checkbox` fields inside it as switches rather than boxes, and `style = box` inside that draws
+  them as it does any key: `context theme { - checkbox { - style = switch } }` draws the `bool`
+  fields inside it as switches rather than boxes, and `style = box` inside that draws
   them as boxes again. The kinds a theme says something about:
   - `checkbox`: `style`, `box` or `switch`.
   - `button`: `hover`, how it answers the pointer over it - `background` (its colour lights up),
@@ -1849,11 +1848,11 @@ can be a formula.
 | `toggle (path)` | turns a `bool` over |
 | `clear (path)` | removes what the field holds, so its template's or type's value stands |
 | `set_now (path, clock)` | today's date, by the `local` clock or `utc` |
-| `set_now_ts (path, offset)` | the moment now, `offset` seconds later (`offsetSeconds` says the same) |
-| `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front (`to=` names the list as `list=` does), made from the list's template (or `template=`), its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
-| `ensure_in_list (list, keyField, keyValue, template, position)` | the entry holding that key, made from `template=`, which it needs, if there is none - at the end, or the front with `position="first"` (or `"prepend"`) |
+| `set_now_ts (path, offset)` | the moment now, `offset` seconds later |
+| `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front, made from the list's template (or `template=`), its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
+| `ensure_in_list (list, keyField, keyValue, template, position)` | the entry holding that key, made from `template=`, which it needs, if there is none - at the end, or the front with `position="first"` |
 | `set_in_list (list, keyField, keyValue, field) = value` | writes one field of the entry holding that key |
-| `remove (from, keyField, keyValue)` | takes away the entry holding that key; `remove_from_list` and `list=` say the same |
+| `remove (from, keyField, keyValue)` | takes away the entry holding that key; `list=` says the same |
 | `move (from, keyField, keyValue, to, at)` | moves the entry to another list, or to place `at` in its own |
 | `sort (list, by, order, stable)` | puts the entries in the order `by` gives, `by="$(x/title)"` or the same without `$( )`, `asc` or `desc`, and writes that order |
 | `clear_list (path)` | takes away every entry |
@@ -3581,7 +3580,7 @@ string name = $(FOODS.filter(|f| f/handle == ../food).map(|f| f/name).first())
 | parameter | |
 | --- | --- |
 | `source` | the file, then the path to the node inside it |
-| `lazy` | resolve it when something asks rather than on open; a mount is lazy unless it says `lazy=false` (or `preload=true`, which says the same) |
+| `lazy` | resolve it when something asks rather than on open; a mount is lazy unless it says `lazy=false` |
 | `mutable` | `true` lets writes through the mount, to the mounted file |
 | `hidden` | mount it without drawing it, which is usual for a catalogue |
 
@@ -3680,6 +3679,27 @@ div Tasks {
 
 ---
 
+## Spellings read for a while
+
+When two spellings said the same thing, one was kept. The other is still read for a while, so that
+a document written with it goes on working, and the node that writes it shows a problem naming the
+spelling to write - on the button or field, for one written in an action. It will stop being read.
+
+| written | write instead |
+| --- | --- |
+| `key_precision=` on a list | `keyPrecision=` |
+| `offsetSeconds=` on `set_now_ts` | `offset=` |
+| `to=` on `append` or `prepend` | `list=` |
+| the action `remove_from_list` | `remove` |
+| `preload=true` on a mount | `lazy=false` |
+| `position="prepend"` on `ensure_in_list` | `position="first"` |
+| `horizontal-size=` | `width=` |
+| `border=` | `border-style=`, `border-top=`, `border-bottom=`, `border-left=`, `border-right=` |
+| `font-weight="bolder"` or `"lighter"` | `"bold"`, `"normal"` or a weight from `100` to `900` |
+| the type `checkbox` | `bool` (the theme's `checkbox` kind, a look, stays) |
+
+Only what the text writes is looked at: a formula that works out to an old value is not reported.
+
 ## Reserved Keywords
 
 - **Layout**: `layout` (`vertical`, `horizontal`, `flow`, `inherit`, `opposite`), `spacing`, `margin`, `margin-top`, `margin-bottom`, `margin-left`, `margin-right`, `alignment`, `min-width`, `max-width`, `offset-x`, `offset-y`, `on_top`, `anchor`
@@ -3694,13 +3714,13 @@ div Tasks {
 - **Lists**: `entry`, `key`, `keyPrecision`, `window`, `parts`, `sort_by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`
 - **Arrays**: `entry`, `length`, `header`, `layout`
-- **Mounts**: `source`, `lazy`, `preload`, `mutable`, `hidden`
+- **Mounts**: `source`, `lazy`, `mutable`, `hidden`
 - **Enums**: `vocabulary`, `withhold`, `placeholder`, `shape`, `chip`, `clearable`
 - **Tags**: `vocabulary`, `shape`, `chip` (on a `tags` or `enum` field, or a `textbox` that picks rather than takes typing)
 - **Events**: `on click`, `on hold`, `on dblclick`, `on change`, `on toggle`, `on check`, `on uncheck`, `on load`, `on unload`, `on tick`
 - **Nodes the engine reads by their type**: `on` (an event's block) and `plot` (a chart's series); a
   template of either name is taken for them
-- **Types** (not to be a template's name): `tab`, `div`, `list`, `grid`, `array`, `calendar`, `list_item`, `string`, `textbox`, `text`, `tags`, `enum`, `int`, `float`, `date`, `timestamp`, `bool`, `button`, `checkbox`, `chart`, `image`, `audio`, `mark`, `mount`, `context`
+- **Types** (not to be a template's name): `tab`, `div`, `list`, `grid`, `array`, `calendar`, `list_item`, `string`, `textbox`, `text`, `tags`, `enum`, `int`, `float`, `date`, `timestamp`, `bool`, `button`, `chart`, `image`, `audio`, `mark`, `mount`, `context`
 - **Contexts**: `context` (in a type's place), `base` (on a context, and `base=none` or `base=<node>` on an element of an override)
 
 ---

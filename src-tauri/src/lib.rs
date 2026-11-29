@@ -28,6 +28,7 @@ pub mod people;
 pub mod resolver;
 pub mod server;
 pub mod source_registry;
+pub mod spellings;
 pub mod types;
 pub mod undo;
 pub mod viewstate;

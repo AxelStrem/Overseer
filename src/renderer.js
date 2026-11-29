@@ -3239,6 +3239,7 @@ export class OverseerRenderer {
             // After the fold header, so the header stays first - see `drawInheritError`.
             try { this.drawInheritError(element, node, container) } catch (_) { /* drawn as written */ }
             try { this.drawInheritError(element, node, container, '_parse_error') } catch (_) { /* drawn as read */ }
+            try { this.drawInheritError(element, node, container, '_spelling_problem') } catch (_) { /* drawn as written */ }
 
             // Apply background-color with correct precedence:
             // 1) Own computed background-color when present
@@ -14309,6 +14310,8 @@ export class OverseerRenderer {
     ///
     /// The parser's `_parse_error` is drawn the same way: text it could not read and passed over,
     /// said on the node nearest to it, a line each.
+    ///
+    /// So is `_spelling_problem`: a spelling the engine still reads, and the one to write instead.
     drawInheritError(element, node, container, key = '_inherit_error') {
         const why = this.getParameterValue(node, key)
         if (why === null || why === undefined || why === '') return
@@ -14318,7 +14321,9 @@ export class OverseerRenderer {
         // An instance whose template is missing keeps the template's name as its kind, so it is
         // told for a container by what it holds.
         const kind = String(node.node_type || node.type || '').toLowerCase()
-        const holds = Array.isArray(node.children) && node.children.length > 0
+        // An event's block draws nothing, so a button holding only its `on click` has no room
+        // inside it either.
+        const holds = Array.isArray(node.children) && node.children.some(c => (c.node_type || c.type) !== 'on')
         if (holds || ['div', 'list', 'grid', 'array', 'calendar', 'tab', 'table'].includes(kind)) {
             const header = element.querySelector(':scope > .overseer-fold-header')
             element.insertBefore(line, header ? header.nextSibling : element.firstChild)

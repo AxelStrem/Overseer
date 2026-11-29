@@ -10,7 +10,7 @@ is right. The section names below are the specification's, for reading further.
 | `string`, `textbox` | one line of text; a textbox is a box to type into, with `placeholder`, `vocabulary`, `limit`, `kind="secret"` |
 | `text` | several lines; `markdown=true` draws it as markdown |
 | `int`, `float` | numbers; `inf`, `-inf`, `nan` are floats; `view="progress"` draws a bar up to `limit` |
-| `bool`, `checkbox` | true / false, drawn as a checkbox |
+| `bool` | true / false, drawn as a checkbox |
 | `date`, `timestamp` | `"2026-10-18"`; RFC 3339 with an offset, `"2026-10-18T09:30:00+04:00"` |
 | `enum` | one handle from `vocabulary="/path/List"` ("Enum") |
 | `tags` | several handles, `"perf, ui"`, from a `vocabulary` ("Tags") |
@@ -95,11 +95,11 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `inc`, `dec (path, by)` | add or subtract (1 by default) |
 | `toggle (path)` | flip a bool |
 | `clear (path)` | drop the value, back to the template's |
-| `set_now (path, clock)`, `set_now_ts (path, offset)` | today's date; the moment now (`offsetSeconds` is `offset` too) |
-| `append`, `prepend (list, template, with, value, from) { - f = v }` | a new entry; `to=` is `list=` too; `value=` for plain lists; `from=` copies fields or a whole list |
+| `set_now (path, clock)`, `set_now_ts (path, offset)` | today's date; the moment now, `offset` seconds later |
+| `append`, `prepend (list, template, with, value, from) { - f = v }` | a new entry; `value=` for plain lists; `from=` copies fields or a whole list |
 | `ensure_in_list (list, keyField, keyValue, template, position)` | the entry with that key, made if missing |
 | `set_in_list (list, keyField, keyValue, field) = v` | write one field of a keyed entry |
-| `remove (from, keyField, keyValue)` | take an entry away; `remove_from_list` and `list=` say the same |
+| `remove (from, keyField, keyValue)` | take an entry away; `list=` says the same |
 | `move (from, keyField, keyValue, to, at)` | to another list, or to place `at` |
 | `sort (list, by, order, stable)` | reorder and write the order: `by="$(x/title)"`, `order="desc"` |
 | `clear_list (path)` | empty a list |
@@ -129,3 +129,10 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `Grid/C5`, `Array/C`, `Calendar/2026-10-20` | a grid cell, an array element, a calendar day |
 | `MOUNT/Node/...` | through a mount |
 | `<file.os/node>`, `<Catalog/[key]>` | a template in another file; values from a keyed entry |
+
+## Spellings read for a while
+
+`key_precision`, `offsetSeconds`, `to=` on append, `remove_from_list`, `preload=true`,
+`position="prepend"`, `horizontal-size`, `border`, `font-weight="bolder"`/`"lighter"` and the type
+`checkbox` still work, and show a problem naming the spelling to write - see the specification's
+"Spellings read for a while". Never write them.

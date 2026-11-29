@@ -1,0 +1,113 @@
+//! Spellings the engine still reads for a while, each with the one to write instead.
+//!
+//! When two spellings said the same thing, one is kept and the other read on for a while, so that
+//! a document written with it goes on working while its author is told which to write. Every
+//! such spelling is a row of `OLD`: the places that read it go on reading it, and `report` puts a
+//! problem on each node that writes it, in `PROBLEM`, which the page draws on the node and the
+//! preview lists. Once a spelling has been reported for long enough, its row and the place that
+//! reads it go together.
+//!
+//! Only what the text writes is looked at: a formula that works out to an old value is not.
+
+use crate::types::{OverseerNode, OverseerValue};
+
+/// Where the page and the preview find what `report` found on a node.
+pub const PROBLEM: &str = "_spelling_problem";
+
+/// What an old spelling is.
+enum Old {
+    /// The node's own type.
+    Type(&'static str),
+    /// A parameter of that name.
+    Param(&'static str),
+    /// A parameter written with that value, as text.
+    Value(&'static str, &'static str),
+}
+
+/// One spelling read for a while: what it is, on which node types (any, when empty), and what to
+/// write instead.
+struct Row {
+    old: Old,
+    on: &'static [&'static str],
+    write: &'static str,
+}
+
+const OLD: &[Row] = &[
+    Row { old: Old::Param("key_precision"), on: &["list"], write: "keyPrecision" },
+    Row { old: Old::Param("offsetSeconds"), on: &["set_now_ts"], write: "offset" },
+    Row { old: Old::Param("to"), on: &["append", "prepend"], write: "list" },
+    Row { old: Old::Type("remove_from_list"), on: &[], write: "remove" },
+    Row { old: Old::Param("preload"), on: &["mount"], write: "lazy=false" },
+    Row { old: Old::Value("position", "prepend"), on: &["ensure_in_list"], write: "position=\"first\"" },
+    Row { old: Old::Param("horizontal-size"), on: &[], write: "width" },
+    Row { old: Old::Param("border"), on: &[], write: "border-style, border-top, border-bottom, border-left or border-right" },
+    Row { old: Old::Value("font-weight", "bolder"), on: &[], write: "font-weight=\"bold\" or a weight from 100 to 900" },
+    Row { old: Old::Value("font-weight", "lighter"), on: &[], write: "font-weight=\"normal\" or a weight from 100 to 900" },
+    Row { old: Old::Type("checkbox"), on: &[], write: "bool" },
+];
+
+/// What a node writes in an old spelling, said a sentence each.
+fn found_on(node: &OverseerNode) -> Vec<String> {
+    let mut found = Vec::new();
+    for row in OLD {
+        if !row.on.is_empty() && !row.on.contains(&node.node_type.as_str()) {
+            continue;
+        }
+        let said = match row.old {
+            Old::Type(old) => (node.node_type == old).then(|| format!("the type {}", old)),
+            Old::Param(old) => node.parameters.contains_key(old).then(|| format!("{}=", old)),
+            Old::Value(param, old) => match node.parameters.get(param) {
+                Some(OverseerValue::String(s)) if s.trim().eq_ignore_ascii_case(old) => {
+                    Some(format!("{}=\"{}\"", param, old))
+                }
+                _ => None,
+            },
+        };
+        if let Some(said) = said {
+            found.push(format!("{} is an old spelling, read for now: write {}", said, row.write));
+        }
+    }
+    found
+}
+
+/// Puts on each node what it writes in an old spelling, and takes it off one that no longer does.
+///
+/// An event's block and the actions in it draw nothing, so what they write is said on the node
+/// that holds the event - the button, the field - where a person sees it.
+pub fn report(nodes: &mut [OverseerNode]) {
+    for node in nodes.iter_mut() {
+        let mut found = found_on(node);
+        report_on(node, &mut found);
+        set(node, found);
+    }
+}
+
+/// The children of `node`, told what they write: an event block's findings go up into `found`.
+fn report_on(node: &mut OverseerNode, found: &mut Vec<String>) {
+    for child in node.children.iter_mut() {
+        if child.node_type == "on" {
+            child.parameters.remove(PROBLEM);
+            gather(child, found);
+        } else {
+            let mut own = found_on(child);
+            report_on(child, &mut own);
+            set(child, own);
+        }
+    }
+}
+
+/// Everything an event block and the actions in it write in an old spelling.
+fn gather(node: &OverseerNode, found: &mut Vec<String>) {
+    for child in &node.children {
+        found.extend(found_on(child));
+        gather(child, found);
+    }
+}
+
+fn set(node: &mut OverseerNode, found: Vec<String>) {
+    if found.is_empty() {
+        node.parameters.remove(PROBLEM);
+    } else {
+        node.parameters.insert(PROBLEM.to_string(), OverseerValue::String(found.join("; ")));
+    }
+}
