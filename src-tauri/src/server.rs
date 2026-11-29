@@ -671,10 +671,23 @@ fn from_value<T: serde::de::DeserializeOwned>(
         .map_err(|e| RequestError::Rejected(format!("'{}' is not what it should be: {}", name, e)))
 }
 
+/// An answer to the page as the JSON text it is sent as.
+///
+/// Written straight from what it answers with: a `serde_json::Value` of a worked-out document
+/// is about nineteen times the size of its text, and an open holding one for a moment peaks
+/// at that much more.
+pub type Answer = Box<serde_json::value::RawValue>;
+
 /// Every answer here goes to the page, so it is written without what only the serializer
 /// reads - see `ForThePage`.
-fn as_json<T: serde::Serialize>(value: T) -> std::result::Result<serde_json::Value, RequestError> {
-    serde_json::to_value(crate::types::ForThePage(value))
+fn as_json<T: serde::Serialize>(value: T) -> std::result::Result<Answer, RequestError> {
+    serde_json::value::to_raw_value(&crate::types::ForThePage(value))
+        .map_err(|e| RequestError::Failed(format!("could not encode the answer: {}", e)))
+}
+
+/// A small answer already built as a value.
+fn raw(value: serde_json::Value) -> std::result::Result<Answer, RequestError> {
+    serde_json::value::to_raw_value(&value)
         .map_err(|e| RequestError::Failed(format!("could not encode the answer: {}", e)))
 }
 
@@ -698,11 +711,10 @@ impl DocumentRoot {
         self.command_for("", document, cmd, args)
     }
 
-    /// The same, on behalf of one viewer.
+    /// The same, on behalf of one viewer, as a value to look into.
     ///
-    /// Only some commands care. What a viewer is looking at matters to anything that works the
-    /// document out or writes it; parsing a string the caller supplied does not know or need to
-    /// know who asked.
+    /// Read back from the text `command_raw_for` writes, so it costs a `Value` of the whole
+    /// answer; the server sends that text as it is and never builds one.
     pub fn command_for(
         &self,
         session: &str,
@@ -710,6 +722,23 @@ impl DocumentRoot {
         cmd: &str,
         args: &serde_json::Value,
     ) -> std::result::Result<serde_json::Value, RequestError> {
+        let text = self.command_raw_for(session, document, cmd, args)?;
+        serde_json::from_str(text.get())
+            .map_err(|e| RequestError::Failed(format!("could not read the answer back: {}", e)))
+    }
+
+    /// The answer on behalf of one viewer, as the JSON text it is sent as.
+    ///
+    /// Only some commands care. What a viewer is looking at matters to anything that works the
+    /// document out or writes it; parsing a string the caller supplied does not know or need to
+    /// know who asked.
+    pub fn command_raw_for(
+        &self,
+        session: &str,
+        document: Option<&str>,
+        cmd: &str,
+        args: &serde_json::Value,
+    ) -> std::result::Result<Answer, RequestError> {
         // The page's instructions write through `app_api`, which refuses a document shared only
         // to be read in words of its own, inside whatever the instruction failed with - see
         // `access`. Said here as the refusal it is.
@@ -727,7 +756,7 @@ impl DocumentRoot {
         document: Option<&str>,
         cmd: &str,
         args: &serde_json::Value,
-    ) -> std::result::Result<serde_json::Value, RequestError> {
+    ) -> std::result::Result<Answer, RequestError> {
         let _ = session;
         // Saving is the browser's way of writing: it runs the action, serializes the whole
         // document, and sends the text back. The write API the bot uses is finer-grained and
@@ -740,7 +769,7 @@ impl DocumentRoot {
         // it, so it is not one of these saves, whatever its name says; it is answered with the
         // reads below.
         if cmd.starts_with("save_") && cmd != "save_overseer_image" && cmd != "save_overseer_audio" {
-            return self.save(cmd, args);
+            return self.save(cmd, args).and_then(raw);
         }
 
         let dir = match document {
@@ -764,7 +793,7 @@ impl DocumentRoot {
                 let file = self.resolve(&path)?;
                 let text = std::fs::read_to_string(&file)
                     .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", path, e)))?;
-                Ok(serde_json::Value::String(text))
+                raw(serde_json::Value::String(text))
             }
             // The text an answer named by its version rather than sent - see
             // `app_api::for_the_page`. Nothing when it is no longer kept and the file says
@@ -775,7 +804,7 @@ impl DocumentRoot {
                 let version = arg_str(args, &["version"])
                     .ok_or_else(|| RequestError::Rejected("'version' is required".into()))?;
                 let file = self.resolve(&path)?;
-                Ok(app_api::text_of_version(file.to_string_lossy().as_ref(), &version)
+                raw(app_api::text_of_version(file.to_string_lossy().as_ref(), &version)
                     .map(serde_json::Value::String)
                     .unwrap_or(serde_json::Value::Null))
             }
@@ -793,6 +822,7 @@ impl DocumentRoot {
                         app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
                         app_api::IconRefused::Missing(m) => RequestError::NotFound(m),
                     })
+                    .and_then(raw)
             }
             // A raster image the document names beside it, checked as an icon is.
             "load_overseer_image" => {
@@ -805,6 +835,7 @@ impl DocumentRoot {
                     app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
                     app_api::IconRefused::Missing(m) => RequestError::NotFound(m),
                 })
+                .and_then(raw)
             }
             // A sound the document names beside it, checked as an image is.
             "load_overseer_audio" => {
@@ -817,6 +848,7 @@ impl DocumentRoot {
                     app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
                     app_api::IconRefused::Missing(m) => RequestError::NotFound(m),
                 })
+                .and_then(raw)
             }
             // A font the theme names, looked for in the folders themes are kept in - those of
             // this server's settings, not of any one document.
@@ -827,6 +859,7 @@ impl DocumentRoot {
                     app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
                     app_api::IconRefused::Missing(m) => RequestError::NotFound(m),
                 })
+                .and_then(raw)
             }
             // An image pasted into the document's text, kept beside it under a name picked
             // here; the answer is the path the text refers to it by.
@@ -844,6 +877,7 @@ impl DocumentRoot {
                         app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
                         app_api::IconRefused::Missing(m) => RequestError::Failed(m),
                     })
+                    .and_then(raw)
             }
             // A sound dropped into the document's text or recorded in its editor, kept beside
             // it as a pasted image is.
@@ -861,6 +895,7 @@ impl DocumentRoot {
                         app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
                         app_api::IconRefused::Missing(m) => RequestError::Failed(m),
                     })
+                    .and_then(raw)
             }
             "parse_overseer_content" => {
                 let content = arg_str(args, &["content"])
@@ -1213,7 +1248,7 @@ impl DocumentRoot {
                 let name = arg_str(args, &["path", "document"])
                     .or_else(|| document.map(|d| d.to_string()))
                     .ok_or_else(|| RequestError::Rejected("'path' is required".into()))?;
-                Ok(self.undo(&name)?)
+                raw(self.undo(&name)?)
             }
             "find_overseer_files" => as_json(self.list()),
             // Who is asking, and whether the open document is theirs to change, so the page can
@@ -1236,7 +1271,7 @@ impl DocumentRoot {
                 // the address its owner copies is the one whoever it is shared with can open.
                 // Only of a document the asker may open; already in full - see `answer`.
                 let full = document.filter(|_| can.is_some());
-                Ok(serde_json::json!({ "asker": asker, "can": can, "document": full }))
+                raw(serde_json::json!({ "asker": asker, "can": can, "document": full }))
             }
             // What a document calls itself - its first tab's label - for a drawer naming an entry
             // it is given only the path of. Only a document the asker may read tells them; any
@@ -1283,7 +1318,7 @@ impl DocumentRoot {
             }
             // A page reports its scheme with every request here - see the bridge - so there is
             // nothing to keep.
-            "report_color_scheme" => Ok(serde_json::Value::Null),
+            "report_color_scheme" => raw(serde_json::Value::Null),
             other => Err(RequestError::Rejected(format!("no command '{}'", other))),
         })
     }

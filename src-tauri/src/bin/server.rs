@@ -132,7 +132,7 @@ async fn command(
     Extension(caller): Extension<Caller>,
     Path(cmd): Path<String>,
     Json(body): Json<CommandBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let documents = service.documents.clone();
     let person = match &caller {
         Caller::Person(user) => Some(user.clone()),
@@ -167,7 +167,7 @@ async fn command(
                 overseer::environment::beside(open, || {
                     overseer::environment::seen_as(body.scheme.as_deref(), || {
                         overseer::environment::weeks_start_on(body.week_start.as_deref(), || {
-                            documents.command_for(
+                            documents.command_raw_for(
                                 session.as_deref().unwrap_or(""),
                                 body.document.as_deref(),
                                 &cmd,
@@ -182,14 +182,34 @@ async fn command(
     })
     .await
     .map_err(|e| respond(RequestError::Failed(format!("command panicked: {}", e))))?;
-    let mut result = outcome.map_err(respond)?;
-    // Who the person is lives in the accounts, which the documents know nothing of.
+    let result = outcome.map_err(respond)?;
+    // Who the person is lives in the accounts, which the documents know nothing of. A small
+    // answer, so it is read back to add them.
     if asked == "access" {
-        if let Some(answer) = result.as_object_mut() {
+        let mut answer: serde_json::Value = serde_json::from_str(result.get())
+            .map_err(|e| respond(RequestError::Failed(format!("could not read the answer back: {}", e))))?;
+        if let Some(answer) = answer.as_object_mut() {
             answer.insert("person".into(), json!(person));
         }
+        return json_bytes(&json!({ "result": answer }));
     }
-    Ok(Json(json!({ "result": result })))
+    #[derive(serde::Serialize)]
+    struct Answered<'a> {
+        result: &'a serde_json::value::RawValue,
+    }
+    json_bytes(&Answered { result: &result })
+}
+
+/// An answer written straight to the bytes it is sent as.
+///
+/// `Json(json!(..))` builds a `serde_json::Value` of the answer first, which for a worked-out
+/// document is about nineteen times the size of its text, all of it held at once.
+fn json_bytes<T: serde::Serialize>(
+    value: &T,
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
+    let bytes = serde_json::to_vec(value)
+        .map_err(|e| respond(RequestError::Failed(format!("could not encode the answer: {}", e))))?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response())
 }
 
 /// One address, two audiences: the rendered document for a browser, the data for a program.
@@ -1151,7 +1171,7 @@ async fn append_at(
     Extension(caller): Extension<Caller>,
     axum::extract::Query(target): axum::extract::Query<Target>,
     Json(body): Json<WriteBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let documents = service.documents.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         documents.as_asker(caller.asker(), || {
@@ -1161,7 +1181,7 @@ async fn append_at(
         .await
         .map_err(|e| respond(RequestError::Failed(format!("writing panicked: {}", e))))?
         .map_err(respond)?;
-    Ok(Json(json!(outcome)))
+    json_bytes(&outcome)
 }
 
 /// Set the value at an address.
@@ -1170,7 +1190,7 @@ async fn set_at(
     Extension(caller): Extension<Caller>,
     axum::extract::Query(target): axum::extract::Query<Target>,
     Json(body): Json<WriteBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let Some(value) = body.value else {
         return Err(respond(RequestError::Rejected("'value' is required".into())));
     };
@@ -1181,7 +1201,7 @@ async fn set_at(
         .await
         .map_err(|e| respond(RequestError::Failed(format!("writing panicked: {}", e))))?
         .map_err(respond)?;
-    Ok(Json(json!(outcome)))
+    json_bytes(&outcome)
 }
 
 
@@ -1193,7 +1213,7 @@ async fn remove_at(
     // Optional, and optional on purpose: a list with a key addresses its entries by that key
     // and cannot go stale, so insisting would be noise. Sent, it is checked - see `remove_at`.
     body: Option<Json<WriteBody>>,
-) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let documents = service.documents.clone();
     let expect = body.map(|Json(b)| b.fields).unwrap_or_default();
     let outcome = tokio::task::spawn_blocking(move || {
@@ -1204,7 +1224,7 @@ async fn remove_at(
         .await
         .map_err(|e| respond(RequestError::Failed(format!("writing panicked: {}", e))))?
         .map_err(respond)?;
-    Ok(Json(json!(outcome)))
+    json_bytes(&outcome)
 }
 
 
@@ -1219,7 +1239,7 @@ async fn run_event(
     Extension(caller): Extension<Caller>,
     axum::extract::Query(target): axum::extract::Query<Target>,
     Json(body): Json<EventBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let documents = service.documents.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         documents.as_asker(caller.asker(), || {
@@ -1229,7 +1249,7 @@ async fn run_event(
     .await
     .map_err(|e| respond(RequestError::Failed(format!("the event panicked: {}", e))))?
     .map_err(respond)?;
-    Ok(Json(json!(outcome)))
+    json_bytes(&outcome)
 }
 
 /// Take back the last write to a document.
@@ -1372,7 +1392,7 @@ async fn document(
     State(service): State<Service>,
     Extension(caller): Extension<Caller>,
     Path(name): Path<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     // Resolving is CPU work rather than IO, and long enough on a large document to block the
     // runtime thread it lands on, so it runs where blocking is expected.
     let documents = service.documents.clone();
@@ -1383,7 +1403,11 @@ async fn document(
         .map_err(|e| respond(RequestError::Failed(format!("resolving panicked: {}", e))))?
         .map_err(respond)?;
     // As the page has it, without what only writing the document back needs - see `ForThePage`.
-    Ok(Json(json!({ "nodes": overseer::types::ForThePage(resolved) })))
+    #[derive(serde::Serialize)]
+    struct Opened<T> {
+        nodes: T,
+    }
+    json_bytes(&Opened { nodes: overseer::types::ForThePage(resolved) })
 }
 
 /// Hand back to the operating system the memory a request stopped needing.
