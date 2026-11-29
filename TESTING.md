@@ -83,6 +83,26 @@ distinction matters:
 `serializer_golden.rs`; every `.os` file dropped there joins the golden corpus.
 Fixtures for a single test go directly in `fixtures/`.
 
+### The writer's golden texts
+
+An untouched save mostly gives back the text as it was read, so the round trip
+alone leaves the part of the writer that rebuilds a node from its value nearly
+unexercised. `the_writer_rebuilds_every_example_the_same_way.rs` loads every
+`.os` file under `examples/` and `library/` with the clock held at one moment,
+gives every plain field a new value of its type, appends an entry to every list
+and removes its first, saves, and compares the text with
+`src-tauri/tests/fixtures/writer_golden/<path with / as __>.os`. A missing text
+is written the first time. A change to the writer that changes one shows up as
+the first line that differs; read it, and when the difference is meant, write
+them afresh:
+
+```bash
+UPDATE_GOLDEN=1 cargo test --test it the_writer_rebuilds
+```
+
+Editing or adding an example changes its golden text too, so the same command
+follows such an edit; the diff of the golden is then the example's own.
+
 ### Your own documents
 
 `real_documents_round_trip.rs` also round-trips documents that are not in the

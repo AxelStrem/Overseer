@@ -31,3 +31,44 @@ pub fn serialised<T>(body: impl FnOnce() -> T) -> T {
     let _guard = serial();
     body()
 }
+
+/// Every `.os` file under a folder, at any depth, in a fixed order.
+pub fn documents_under(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("os") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The examples and the library, the documents that ship with the repository.
+pub fn shipped_documents() -> Vec<std::path::PathBuf> {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut all = documents_under(&here.join("../examples"));
+    all.extend(documents_under(&here.join("../library")));
+    all
+}
+
+/// The first line two texts differ on, said so a person can see it.
+pub fn first_difference(was: &str, now: &str) -> String {
+    let differs = was.lines().zip(now.lines()).enumerate().find(|(_, (a, b))| a != b);
+    match differs {
+        Some((n, (a, b))) => format!(
+            "line {} changed\n      was: {}\n      now: {}",
+            n + 1,
+            a.trim_end(),
+            b.trim_end()
+        ),
+        None => format!("same lines, different length: {} bytes became {}", was.len(), now.len()),
+    }
+}

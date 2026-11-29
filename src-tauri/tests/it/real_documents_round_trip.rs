@@ -9,7 +9,7 @@
 //! so the suite still runs for anyone who has only the repository; the examples and the library
 //! are round-tripped by the test below either way.
 
-use crate::common::shared;
+use crate::common::{first_difference, shared, shipped_documents};
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
 use overseer::file_ops::OverseerFileHandler;
@@ -28,35 +28,32 @@ fn documents(at: &std::path::Path) -> Vec<std::path::PathBuf> {
     found
 }
 
+/// The text a document is saved as, read and worked out in its own folder so that anything it
+/// mounts resolves against that folder rather than the working directory of the test.
+fn saved(text: &str, directory: Option<std::path::PathBuf>) -> Result<String, String> {
+    let nodes = DocumentManager::with_document(directory, || app_api::load_document(text.to_string()))
+        .map_err(|e| format!("could not load: {e:?}"))?;
+    OverseerFileHandler::serialize_nodes(&nodes).map_err(|e| format!("could not serialize: {e}"))
+}
+
+/// Saved once, the document is what it was read from; saved again from that, still the same.
+///
+/// The second save is not the first one again: the first is read from the author's text, the
+/// second from the writer's, and a writer that only gives back what it is handed by luck of the
+/// first text shows up there. Where the first already differs, its first differing line is the
+/// whole story - a diff of two 100 KB documents is unreadable.
 fn round_trips(path: &std::path::Path) -> Result<(), String> {
     let original = std::fs::read_to_string(path).map_err(|e| format!("could not read: {e}"))?;
-    // Named, so that anything it mounts resolves against its own directory rather than the
-    // working directory of the test.
     let directory = path.parent().map(|d| d.to_path_buf());
-    let nodes = DocumentManager::with_document(directory, || app_api::load_document(original.clone()))
-        .map_err(|e| format!("could not load: {e:?}"))?;
-    let written = OverseerFileHandler::serialize_nodes(&nodes)
-        .map_err(|e| format!("could not serialize: {e}"))?;
-    if written == original {
-        return Ok(());
+    let once = saved(&original, directory.clone())?;
+    if once != original {
+        return Err(first_difference(&original, &once));
     }
-    // Say where, not just that. A diff of two 100 KB documents is unreadable; the first line
-    // that differs is usually the whole story.
-    let mut lines = original.lines().zip(written.lines()).enumerate();
-    let differs = lines.find(|(_, (before, after))| before != after);
-    Err(match differs {
-        Some((n, (before, after))) => format!(
-            "line {} changed\n      was: {}\n      now: {}",
-            n + 1,
-            before.trim_end(),
-            after.trim_end()
-        ),
-        None => format!(
-            "same lines, different length: {} bytes became {}",
-            original.len(),
-            written.len()
-        ),
-    })
+    let twice = saved(&once, directory)?;
+    if twice != once {
+        return Err(format!("the second save differs from the first: {}", first_difference(&once, &twice)));
+    }
+    Ok(())
 }
 
 #[test]
@@ -105,41 +102,23 @@ const ALREADY_BROKEN: &[&str] = &[];
 #[test]
 fn the_examples_survive_a_round_trip() {
     let _shared = shared();
-    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-
     let mut checked = 0;
     let mut broken = Vec::new();
-    // The examples and the library's templates sit in a directory per document, plus a few loose
-    // at the top.
-    let mut places = Vec::new();
-    for folder in ["../examples", "../library"] {
-        let top = here.join(folder);
-        places.push(top.clone());
-        if let Ok(entries) = std::fs::read_dir(&top) {
-            for entry in entries.flatten() {
-                if entry.path().is_dir() {
-                    places.push(entry.path());
-                }
-            }
-        }
-    }
-    places.sort();
-
     let mut mended = Vec::new();
-    for place in &places {
-        for document in documents(place) {
-            let name = document
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            let known = ALREADY_BROKEN.contains(&name.as_str());
-            checked += 1;
-            match (round_trips(&document), known) {
-                (Err(why), false) => broken.push(format!("  {name}: {why}")),
-                (Ok(()), true) => mended.push(name),
-                _ => {}
-            }
+    // Found by walking the folders rather than listed, so that the next document added is checked
+    // without anyone remembering to.
+    for document in shipped_documents() {
+        let name = document
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let known = ALREADY_BROKEN.contains(&name.as_str());
+        checked += 1;
+        match (round_trips(&document), known) {
+            (Err(why), false) => broken.push(format!("  {name}: {why}")),
+            (Ok(()), true) => mended.push(name),
+            _ => {}
         }
     }
 

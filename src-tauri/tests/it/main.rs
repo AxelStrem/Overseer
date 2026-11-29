@@ -316,6 +316,7 @@ mod the_last_entry_of_a_list_can_be_removed;
 mod the_page_can_add_and_remove_entries;
 mod the_page_sends_an_instruction;
 mod the_viewers_day_stays_out_of_the_file;
+mod the_writer_rebuilds_every_example_the_same_way;
 mod tracker_records;
 mod undo_reaches_a_document_in_a_folder;
 mod undo_steps_are_real_changes;
