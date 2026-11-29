@@ -105,70 +105,60 @@ fn join(prefix: &str, segment: &str) -> String {
 /// Everything that differs between two resolved documents.
 ///
 /// An empty result means the two render identically.
+///
+/// Both documents are walked together, a node beside the one it was. A node is only compared
+/// below a parent whose children matched step for step, or as an entry kept from where it stood
+/// among a list's children, so the node it was is always at hand without looking it up. Looking
+/// every node up by its address, through maps of both whole documents, was most of what a press
+/// on a large tracker spent answering: ~230 ms on ~41,000 nodes, to find a handful of changes.
 pub fn diff(before: &[OverseerNode], after: &[OverseerNode]) -> Vec<DocumentChange> {
-    let mut previous: HashMap<String, &OverseerNode> = HashMap::new();
-    addressing::walk_drawn(before, &mut |address, node| {
-        previous.insert(address.to_string(), node);
-    });
-    let previous_paths = index_paths(before);
+    let mut walk = Walk { changes: Vec::new(), address: String::new(), path: Vec::new() };
+    walk.wrappers(before, after);
 
-    let mut changes = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut left_out: Vec<String> = Vec::new();
-    compare_wrappers(
-        before,
-        after,
-        "",
-        &[],
-        &mut Walk { seen: &mut seen, changes: &mut changes, left_out: &mut left_out },
-    );
-    compare(
-        None,
-        &addressing::drawn_roots(after),
-        "",
-        &[],
-        &previous,
-        &mut Walk { seen: &mut seen, changes: &mut changes, left_out: &mut left_out },
-    );
-
-    // Whatever the previous document had here and this one does not. A node inside a subtree
-    // that was replaced wholesale is already accounted for by that subtree, and an entry a list's
-    // new entries leave out, with everything inside it, by the list.
-    //
-    // Nothing else below a list reported by its entries can be gone: a node goes only from a
-    // parent whose children changed shape, and that parent is reported by its entries or whole.
-    // So every removal left is located where the lists above it have not moved.
-    let replaced: Vec<&str> = changes
-        .iter()
-        .filter(|c| matches!(c, DocumentChange::Subtree { .. }))
-        .map(|c| c.address())
-        .collect();
-    let mut gone: Vec<&String> = previous
-        .keys()
-        .filter(|address| !seen.contains(*address))
-        .filter(|address| {
-            !replaced
-                .iter()
-                .any(|parent| address.starts_with(&format!("{}/", parent)))
-        })
-        .filter(|address| {
-            !left_out
-                .iter()
-                .any(|entry| *address == entry || address.starts_with(&format!("{}/", entry)))
-        })
-        .collect();
-    gone.sort();
-    for address in gone {
-        // A removal is located in the document that still has the node - the recipient's.
-        let Some(path) = previous_paths.get(address) else {
-            continue;
-        };
-        changes.push(DocumentChange::Removed {
-            address: address.clone(),
-            path: path.clone(),
-        });
+    let old_roots = addressing::drawn_roots(before);
+    let new_roots = addressing::drawn_roots(after);
+    let old_segments = addressing::segments_for(None, &old_roots);
+    let new_segments = addressing::segments_for(None, &new_roots);
+    // The last of any two at one step, as a map of addresses kept them.
+    let stood: HashMap<&str, usize> =
+        old_segments.iter().enumerate().map(|(at, segment)| (segment.as_str(), at)).collect();
+    for (segment, (relative, node)) in new_segments.iter().zip(&new_roots) {
+        let was = stood.get(segment.as_str()).map(|&at| old_roots[at].1);
+        let mark = walk.enter(segment, relative);
+        walk.compare_one(was, node);
+        walk.leave(mark);
     }
-    changes
+
+    // Whatever the previous document had here and this one does not. Below the roots nothing can
+    // be gone without being accounted for: a node goes only from a parent whose children changed
+    // shape, and that parent is reported by its entries or whole. So only a root can go, and
+    // everything inside it with it, each located in the document that still has it - the
+    // recipient's.
+    let now: HashSet<&str> = new_segments.iter().map(String::as_str).collect();
+    let mut gone: HashMap<String, Vec<usize>> = HashMap::new();
+    for (segment, (relative, node)) in old_segments.iter().zip(&old_roots) {
+        if !now.contains(segment.as_str()) {
+            gone.insert(segment.clone(), relative.clone());
+            every_address_inside(node, segment, relative, &mut gone);
+        }
+    }
+    let mut gone: Vec<(String, Vec<usize>)> = gone.into_iter().collect();
+    gone.sort();
+    walk.changes
+        .extend(gone.into_iter().map(|(address, path)| DocumentChange::Removed { address, path }));
+    walk.changes
+}
+
+/// Every address below this node, with the child indices that reach it.
+fn every_address_inside(node: &OverseerNode, address: &str, path: &[usize], out: &mut HashMap<String, Vec<usize>>) {
+    let children = addressing::drawn_children(node);
+    for (segment, (relative, child)) in addressing::segments_for(Some(node), &children).iter().zip(&children) {
+        let inside = join(address, segment);
+        let mut here = path.to_vec();
+        here.extend(relative.iter().copied());
+        out.insert(inside.clone(), here.clone());
+        every_address_inside(child, &inside, &here, out);
+    }
 }
 
 /// The address of the node these child indices reach, if it has one - a wrapper has none.
@@ -242,130 +232,126 @@ fn index_paths(nodes: &[OverseerNode]) -> HashMap<String, Vec<usize>> {
     out
 }
 
-/// What a walk of the new document collects.
-struct Walk<'a> {
-    /// Every address the new document has that the old one had too.
-    seen: &'a mut HashSet<String>,
-    changes: &'a mut Vec<DocumentChange>,
-    /// The entries a list's new entries leave out, by their addresses in the old document.
-    left_out: &'a mut Vec<String>,
-}
-
-fn compare(
-    parent: Option<&OverseerNode>,
-    children: &[(Vec<usize>, &OverseerNode)],
-    prefix: &str,
-    path: &[usize],
-    previous: &HashMap<String, &OverseerNode>,
-    walk: &mut Walk,
-) {
-    let segments = addressing::segments_for(parent, children);
-    for (segment, (relative, node)) in segments.iter().zip(children) {
-        let mut here = path.to_vec();
-        here.extend(relative.iter().copied());
-        compare_one(join(prefix, segment), here, node, previous, walk);
-    }
-}
-
-fn compare_one(
+/// What a walk of both documents collects, and where it is.
+struct Walk {
+    changes: Vec<DocumentChange>,
+    /// The address of the node being compared. It grows and shrinks as the walk goes down and up,
+    /// and is copied only into a change, rather than built again for every node.
     address: String,
-    here: Vec<usize>,
-    node: &OverseerNode,
-    previous: &HashMap<String, &OverseerNode>,
-    walk: &mut Walk,
-) {
-    walk.seen.insert(address.clone());
+    /// The child indices that reach it, kept the same way.
+    path: Vec<usize>,
+}
 
-    let Some(was) = previous.get(&address) else {
-        // Nothing was here before, so there is nothing to compare against.
-        walk.changes.push(DocumentChange::Subtree { address, path: here, node: node.clone() });
-        return;
-    };
-
-    let before_children = addressing::drawn_child_segments(was);
-    let after_children = addressing::drawn_child_segments(node);
-    // Two entries at one address - a keyed list where two entries hold the same key - cannot be
-    // told apart by address, and address is how everything here is matched. Described entry by
-    // entry, all of them were matched to the same one: four project tasks sharing an `added`
-    // stamp drew as four copies of one of them after a fifth was added. So the node goes whole.
-    if repeats(&before_children) || repeats(&after_children) {
-        walk.changes.push(DocumentChange::Subtree { address, path: here, node: node.clone() });
-        return;
-    }
-    if before_children != after_children {
-        if let Some((entries, kept, left_out)) = entries_of(was, node, &before_children, &after_children) {
-            if was.parameters != node.parameters {
-                walk.changes.push(DocumentChange::Parameters {
-                    address: address.clone(),
-                    path: here.clone(),
-                    parameters: node.parameters.clone(),
-                });
-            }
-            walk.changes.push(DocumentChange::Entries {
-                address: address.clone(),
-                path: here.clone(),
-                entries,
-            });
-            walk.left_out.extend(left_out.iter().map(|segment| join(&address, segment)));
-            // What changed inside each entry kept, in the order the entries are in now.
-            for at in kept {
-                let mut inside = here.clone();
-                inside.push(at);
-                compare_one(join(&address, &after_children[at]), inside, &node.children[at], previous, walk);
-            }
-            return;
+impl Walk {
+    /// One step down: to the child at this segment, these child indices further on.
+    fn enter(&mut self, segment: &str, relative: &[usize]) -> (usize, usize) {
+        let mark = (self.address.len(), self.path.len());
+        if !self.address.is_empty() {
+            self.address.push('/');
         }
-        // The shape moved; send the subtree and stop descending. Its descendants stay out of
-        // `seen` on purpose - they are covered by the subtree, and the removal pass skips
-        // anything beneath a replaced address.
-        walk.changes.push(DocumentChange::Subtree { address, path: here, node: node.clone() });
-        return;
+        self.address.push_str(segment);
+        self.path.extend_from_slice(relative);
+        mark
     }
 
-    if was.parameters != node.parameters {
-        walk.changes.push(DocumentChange::Parameters {
-            address: address.clone(),
-            path: here.clone(),
-            parameters: node.parameters.clone(),
+    fn leave(&mut self, (address, path): (usize, usize)) {
+        self.address.truncate(address);
+        self.path.truncate(path);
+    }
+
+    fn whole(&mut self, node: &OverseerNode) {
+        self.changes.push(DocumentChange::Subtree {
+            address: self.address.clone(),
+            path: self.path.clone(),
+            node: node.clone(),
         });
     }
-    compare_wrappers(&was.children, &node.children, &address, &here, walk);
-    compare(Some(node), &addressing::drawn_children(node), &address, &here, previous, walk);
-}
 
-/// What changed on the wrappers among these children, and on wrappers inside those.
-///
-/// A wrapper has no address, so matching by address steps through it to what it holds and never
-/// compares the wrapper itself. But it carries worked-out parameters of its own - every style its
-/// parent hands down, worked out again on it - and the page paints it with them. A project item's
-/// colour handed into the unnamed row at the top of each comment stayed the old one after the
-/// item's `asked` was taken off, while everything around it changed. Matched by index instead,
-/// which is safe here: this is only reached where the addressed children matched, and reported
-/// under the parent's address, which is the one the page draws a wrapper with.
-fn compare_wrappers(
-    before: &[OverseerNode],
-    after: &[OverseerNode],
-    address: &str,
-    here: &[usize],
-    walk: &mut Walk,
-) {
-    for (index, node) in after.iter().enumerate() {
-        if !addressing::is_wrapper(node) {
-            continue;
-        }
-        let Some(was) = before.get(index).filter(|w| addressing::is_wrapper(w)) else {
-            continue;
-        };
-        let mut at = here.to_vec();
-        at.push(index);
+    fn parameters(&mut self, was: &OverseerNode, node: &OverseerNode) {
         if was.parameters != node.parameters {
-            walk.changes.push(DocumentChange::Parameters {
-                address: address.to_string(),
-                path: at.clone(),
+            self.changes.push(DocumentChange::Parameters {
+                address: self.address.clone(),
+                path: self.path.clone(),
                 parameters: node.parameters.clone(),
             });
         }
-        compare_wrappers(&was.children, &node.children, address, &at, walk);
+    }
+
+    /// What changed at the node here, `was` being what stood at its address before, if anything.
+    fn compare_one(&mut self, was: Option<&OverseerNode>, node: &OverseerNode) {
+        let Some(was) = was else {
+            // Nothing was here before, so there is nothing to compare against.
+            self.whole(node);
+            return;
+        };
+
+        let before_drawn = addressing::drawn_children(was);
+        let after_drawn = addressing::drawn_children(node);
+        let before_children = addressing::segments_for(Some(was), &before_drawn);
+        let after_children = addressing::segments_for(Some(node), &after_drawn);
+        // Two entries at one address - a keyed list where two entries hold the same key - cannot
+        // be told apart by address, and address is how everything here is matched. Described
+        // entry by entry, all of them were matched to the same one: four project tasks sharing an
+        // `added` stamp drew as four copies of one of them after a fifth was added. So the node
+        // goes whole.
+        if repeats(&before_children) || repeats(&after_children) {
+            self.whole(node);
+            return;
+        }
+        if before_children != after_children {
+            if let Some((entries, kept)) = entries_of(was, node, &before_children, &after_children) {
+                self.parameters(was, node);
+                self.changes.push(DocumentChange::Entries {
+                    address: self.address.clone(),
+                    path: self.path.clone(),
+                    entries,
+                });
+                // What changed inside each entry kept, in the order the entries are in now.
+                for (at, from) in kept {
+                    let mark = self.enter(&after_children[at], &[at]);
+                    self.compare_one(Some(&was.children[from]), &node.children[at]);
+                    self.leave(mark);
+                }
+                return;
+            }
+            // The shape moved; send the subtree and stop descending.
+            self.whole(node);
+            return;
+        }
+
+        self.parameters(was, node);
+        self.wrappers(&was.children, &node.children);
+        // The children matched step for step, so each stands beside the one it was.
+        for ((segment, (relative, child)), (_, child_was)) in after_children.iter().zip(&after_drawn).zip(&before_drawn) {
+            let mark = self.enter(segment, relative);
+            self.compare_one(Some(child_was), child);
+            self.leave(mark);
+        }
+    }
+
+    /// What changed on the wrappers among these children, and on wrappers inside those.
+    ///
+    /// A wrapper has no address, so matching by address steps through it to what it holds and
+    /// never compares the wrapper itself. But it carries worked-out parameters of its own - every
+    /// style its parent hands down, worked out again on it - and the page paints it with them. A
+    /// project item's colour handed into the unnamed row at the top of each comment stayed the old
+    /// one after the item's `asked` was taken off, while everything around it changed. Matched by
+    /// index instead, which is safe here: this is only reached where the addressed children
+    /// matched, and reported under the parent's address, which is the one the page draws a
+    /// wrapper with.
+    fn wrappers(&mut self, before: &[OverseerNode], after: &[OverseerNode]) {
+        for (index, node) in after.iter().enumerate() {
+            if !addressing::is_wrapper(node) {
+                continue;
+            }
+            let Some(was) = before.get(index).filter(|w| addressing::is_wrapper(w)) else {
+                continue;
+            };
+            self.path.push(index);
+            self.parameters(was, node);
+            self.wrappers(&was.children, &node.children);
+            self.path.pop();
+        }
     }
 }
 
@@ -380,14 +366,13 @@ fn repeats(segments: &[String]) -> bool {
 /// a list naming its entries by place an entry kept may be a neighbour of the one it was, with
 /// what differs following as changes of its own.
 ///
-/// The entries, the indices of those kept among the new children, and the old steps of those
-/// left out.
+/// The entries, and for each one kept its index among the new children and the old.
 fn entries_of(
     was: &OverseerNode,
     node: &OverseerNode,
     before: &[String],
     after: &[String],
-) -> Option<(Vec<Entry>, Vec<usize>, Vec<String>)> {
+) -> Option<(Vec<Entry>, Vec<(usize, usize)>)> {
     let plain = |n: &OverseerNode| !n.children.iter().any(addressing::is_wrapper);
     if !plain(was) || !plain(node) || before.len() != was.children.len() || after.len() != node.children.len() {
         return None;
@@ -395,12 +380,10 @@ fn entries_of(
     let stood: HashMap<&str, usize> = before.iter().enumerate().map(|(at, s)| (s.as_str(), at)).collect();
     let mut entries = Vec::with_capacity(after.len());
     let mut kept = Vec::new();
-    let mut taken: HashSet<usize> = HashSet::new();
     for (at, segment) in after.iter().enumerate() {
         match stood.get(segment.as_str()) {
             Some(&from) => {
-                taken.insert(from);
-                kept.push(at);
+                kept.push((at, from));
                 entries.push(Entry::Kept { kept: from, name: node.children[at].name.clone() });
             }
             None => entries.push(Entry::New { node: node.children[at].clone() }),
@@ -409,13 +392,7 @@ fn entries_of(
     if kept.is_empty() {
         return None;
     }
-    let left_out = before
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| !taken.contains(at))
-        .map(|(_, segment)| segment.clone())
-        .collect();
-    Some((entries, kept, left_out))
+    Some((entries, kept))
 }
 
 /// Apply changes to the document they were worked out against, as the page does.

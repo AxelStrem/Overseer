@@ -38,6 +38,7 @@ mod a_context_is_seen_by_everything_inside_it;
 mod a_copy_carries_an_entrys_lists;
 mod a_copy_holds_only_what_changed;
 mod a_day_keeps_what_it_was_aiming_at;
+mod a_described_change_is_the_same_however_it_is_found;
 #[cfg(feature = "server")]
 mod a_display_name_is_read_by_any_document;
 mod a_div_folds_away_and_comes_back;
