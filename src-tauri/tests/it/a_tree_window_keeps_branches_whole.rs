@@ -67,7 +67,7 @@ fn in_view(text: String) -> (Vec<String>, Option<OverseerValue>) {
     let shown = list
         .children
         .iter()
-        .filter(|c| c.node_type == "list_item" || c.node_type == "-" || c.node_type == "Item")
+        .filter(|c| c.node_type == "-" || c.node_type == "Item")
         .filter(|c| !matches!(c.parameters.get("_out_of_view"), Some(OverseerValue::Boolean(true))))
         .map(|c| value_of(c, "name"))
         .collect();

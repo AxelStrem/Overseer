@@ -3808,7 +3808,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Events**: `on click`, `on hold`, `on dblclick`, `on change`, `on load`, `on unload`, `on tick`
 - **Nodes the engine reads by their type**: `on` (an event's block) and `plot` (a chart's series); a
   template of either name is taken for them
-- **Types** (not to be a template's name): `tab`, `div`, `list`, `grid`, `array`, `calendar`, `list_item`, `string`, `textbox`, `text`, `tags`, `enum`, `int`, `float`, `date`, `timestamp`, `bool`, `button`, `chart`, `image`, `audio`, `mark`, `mount`, `context`
+- **Types** (not to be a template's name): `tab`, `div`, `list`, `grid`, `array`, `calendar`, `string`, `textbox`, `text`, `tags`, `enum`, `int`, `float`, `date`, `timestamp`, `bool`, `button`, `chart`, `image`, `audio`, `mark`, `mount`, `context`
 - **Contexts**: `context` (in a type's place), `base` (on a context, and `base=none` or `base=<node>` on an element of an override)
 
 ---

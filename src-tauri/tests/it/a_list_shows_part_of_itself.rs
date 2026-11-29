@@ -73,7 +73,7 @@ fn days(nodes: &[OverseerNode]) -> Vec<&OverseerNode> {
         .expect("no Days list")
         .children
         .iter()
-        .filter(|c| c.node_type == "list_item" || c.node_type == "-" || c.node_type == "Day")
+        .filter(|c| c.node_type == "-" || c.node_type == "Day")
         .collect()
 }
 

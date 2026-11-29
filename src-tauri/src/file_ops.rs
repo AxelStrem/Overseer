@@ -884,7 +884,6 @@ impl FileOperations {
 
         // Handle list-style items which start with '-'
     if in_list_body
-            || node.node_type == "list_item"
             || (indent_level > 0 && node.node_type == "-" && !node.authored_plus)
         {
             // Special handling for real list bodies vs non-list contexts
@@ -1339,7 +1338,7 @@ impl FileOperations {
                     } else {
                         // Use "-" for type-inferred nodes, otherwise use the actual type
                         if node.node_type == "-"
-                            || (node.name == "-" && node.node_type != "list_item")
+                            || node.name == "-"
                         {
                             output.push('-');
                         } else {
@@ -3142,7 +3141,7 @@ impl FileOperations {
                 out.push_str(original_type);
             }
         } else if node.node_type == "-"
-            || (node.name == "-" && node.node_type != "list_item")
+            || node.name == "-"
         {
             out.push('-');
         } else {

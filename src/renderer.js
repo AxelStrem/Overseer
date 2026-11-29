@@ -3852,8 +3852,6 @@ export class OverseerRenderer {
             case 'array':
             case 'calendar':
                 return this.createGridElement(node)
-            case 'list_item':
-                return this.createListItemElement(node)
             case 'string':
                 return this.createStringElement(node)
             case 'textbox':
@@ -16733,7 +16731,6 @@ try {
                     case 'grid':
                     case 'array':
                     case 'calendar': return 'overseer-grid'
-                    case 'list_item':
                     case '-': return 'overseer-list-item'
                     case 'div': return 'overseer-div'
                     default: return null // fall back to any element with matching data-path
@@ -17090,8 +17087,7 @@ try {
             const nodeType = (newNode.node_type || newNode.type || '').toLowerCase()
             
             switch (nodeType) {
-                case '-':
-                case 'list_item': {
+                case '-': {
                     // Simple list entries render a span.overseer-list-value inside the container
                     let holder = element.querySelector('.overseer-list-value')
                     const val = this.getNodeValue(newNode)

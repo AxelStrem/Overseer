@@ -2134,7 +2134,7 @@ fn follow_the_shape(
             let at = crate::addressing::indices_at_path(nodes, &path)?;
             crate::contexts::resolve_contexts_within(nodes, &at);
             let node = crate::addressing::node_at_path(nodes, &path)?;
-            if node.node_type == "list_item" || node.node_type == "-" {
+            if node.node_type == "-" {
                 return None;
             }
             targets.extend(resolver::paths_within(node, &path));
