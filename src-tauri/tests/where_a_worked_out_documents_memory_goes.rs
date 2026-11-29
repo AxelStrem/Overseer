@@ -101,6 +101,8 @@ struct Breakdown {
     nodes: usize,
     structs: usize,
     children_slack: usize,
+    params_slack: usize,
+    string_slack: usize,
     names: Tally,
     types: Tally,
     templates: Tally,
@@ -157,6 +159,14 @@ fn value_bytes(value: &OverseerValue) -> usize {
     }
 }
 
+fn value_len(value: &OverseerValue) -> usize {
+    use OverseerValue::*;
+    match value {
+        String(s) | Date(s) | Timestamp(s) | Formula(s) | Template(s) => s.len(),
+        _ => 0,
+    }
+}
+
 /// The bytes a node owns itself, leaving its children and its shared snapshot out.
 fn own_bytes(node: &OverseerNode) -> usize {
     let entry = std::mem::size_of::<(String, OverseerValue)>();
@@ -204,6 +214,11 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
     b.children_slack += (capacity - nodes.len()) * std::mem::size_of::<OverseerNode>();
     for node in nodes {
         b.nodes += 1;
+        b.params_slack += (node.parameters.capacity() - node.parameters.len()) * entry;
+        b.string_slack += node.name.capacity() - node.name.len() + node.node_type.capacity() - node.node_type.len();
+        for (k, v) in &node.parameters {
+            b.string_slack += k.capacity() - k.len() + value_bytes(v) - value_len(v);
+        }
         b.structs += std::mem::size_of::<OverseerNode>();
         b.names.add(node.name.capacity());
         b.types.add(node.node_type.capacity());
@@ -297,6 +312,8 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
     let t = measured;
     row("node structs", Tally { count: b.nodes, bytes: b.structs }, t);
     row("children Vec slack", Tally { count: 0, bytes: b.children_slack }, t);
+    row("parameters Vec slack", Tally { count: 0, bytes: b.params_slack }, t);
+    row("names, types, keys, values slack", Tally { count: 0, bytes: b.string_slack }, t);
     row("names", b.names, t);
     row("node types", b.types, t);
     row("template paths", b.templates, t);
