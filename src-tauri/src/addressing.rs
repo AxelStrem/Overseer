@@ -215,7 +215,7 @@ impl Level {
 }
 
 /// A step's name and which of that name it means: `name#2` is the third.
-fn split_step(segment: &str) -> (&str, usize) {
+pub(crate) fn split_step(segment: &str) -> (&str, usize) {
     if let Some((base, n)) = segment.rsplit_once('#') {
         if let Ok(k) = n.parse::<usize>() {
             return (base, k);

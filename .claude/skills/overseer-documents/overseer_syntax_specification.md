@@ -372,8 +372,8 @@ fields; in a list of plain values `x` is the value.
 | `filter(\|x\| condition)` | the entries the condition holds for |
 | `map(\|x\| expression)` | what the expression gives for each entry |
 | `find(key)` | the entry of a keyed list holding that key |
-| `first()`, `first(default)` | the first of them, or the default when there are none |
-| `count()` | how many there are |
+| `first()`, `first(default)` | the first of them, or the default when there are none - also when a path follows, `.first("")/title` |
+| `count()` | how many there are; it takes no lambda - `filter(...).count()` counts the ones that match |
 | `sum()`, `sum(\|x\| x/field)` | their sum, or the sum of what the lambda gives |
 | `avg()`, `average()`, and with a lambda | their mean |
 | `max()`, `min()` | the largest and smallest - numbers, dates, timestamps or text |
@@ -388,6 +388,9 @@ date latest = $(Readings.map(|x| x/day).max())
 
 `sum`, `avg` and `average` also take an expression without a lambda, worked out with each entry
 as the node it is read from: `Tasks.average(priority)` is `Tasks.average(|x| x/priority)`.
+
+What comes to nothing is empty, and joins as nothing: `first()`, `max()`, `min()` and `avg()` of
+no entries, a list that is not there, and what a `map` lambda gives for an entry it fails on.
 
 A `tags` field read by a formula is a list of its labels (see "Tags").
 

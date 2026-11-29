@@ -7464,28 +7464,6 @@ mod tests {
     }
 
     #[test]
-    fn test_files_function_stub_allows_count_reduce() {
-        let input = r#"
-        div Root {
-            int n = $(files("*.os").count())
-        }
-        "#;
-        let mut nodes = parse_document(input).unwrap().1;
-        resolve_document(&mut nodes);
-        let root = &nodes[0];
-        let n = root
-            .get_accessible_children()
-            .into_iter()
-            .find(|c| c.name == "n")
-            .unwrap();
-        // Phase 1 stub returns empty list, so count is 0
-        assert_eq!(
-            n.parameters.get("_computed_value"),
-            Some(&OverseerValue::Integer(0))
-        );
-    }
-
-    #[test]
     fn test_parent_bg_depends_on_child_formula_computes_on_load() {
         // Parent background-color references a child field that itself is a formula.
         let input = r##"

@@ -18,6 +18,26 @@ pub const PRESSED_ENTRY: &str = "@pressed";
 use std::cell::RefCell;
 use std::collections::HashSet;
 
+/// The child one step of a formula path names: `note`, or `note#1` for the second sibling of
+/// that name, as in an address - see `addressing::split_step`.
+trait FindStep<'a>: Iterator<Item = &'a OverseerNode> + Sized {
+    fn find_step(self, segment: &str) -> Option<&'a OverseerNode> {
+        let (name, which) = crate::addressing::split_step(segment);
+        self.filter(|c| c.name == name).nth(which)
+    }
+}
+
+impl<'a, I: Iterator<Item = &'a OverseerNode>> FindStep<'a> for I {}
+
+/// A step as a path of names writes it, `note` for the first of that name and `note#1` for the
+/// second - so a read through `note#1` is recorded against the node it reached.
+fn step_name(segment: &str) -> String {
+    match crate::addressing::split_step(segment) {
+        (name, 0) => name.to_string(),
+        (name, which) => format!("{}#{}", name, which),
+    }
+}
+
 // Debug logging macro for evaluator
 macro_rules! debug_evaluator {
     ($($arg:tt)*) => {
@@ -471,7 +491,7 @@ impl FormulaEvaluator {
                                 if candidate
                                     .get_accessible_children()
                                     .into_iter()
-                                    .any(|c| &c.name == &segments[0])
+                                    .find_step(&segments[0]).is_some()
                                 {
                                     start = candidate;
                                     p = ctx.node_path[..end].to_vec();
@@ -484,7 +504,7 @@ impl FormulaEvaluator {
                         let mut skip_first = false;
                         if !found {
                             if let Some(root_match) =
-                                FormulaEvaluator::top_level(ctx.document_root).find(|n| &n.name == &segments[0])
+                                FormulaEvaluator::top_level(ctx.document_root).find_step(&segments[0])
                             {
                                 start = root_match;
                                 p = vec![segments[0].clone()];
@@ -497,9 +517,9 @@ impl FormulaEvaluator {
                             if let Some(next) = current
                                 .get_accessible_children()
                                 .into_iter()
-                                .find(|c| &c.name == seg)
+                                .find_step(seg)
                             {
-                                p.push(next.name.clone());
+                                p.push(step_name(seg));
                                 current = next;
                             } else {
                                 return None;
@@ -518,9 +538,9 @@ impl FormulaEvaluator {
                             if let Some(next) = current
                                 .get_accessible_children()
                                 .into_iter()
-                                .find(|c| &c.name == seg)
+                                .find_step(seg)
                             {
-                                p.push(next.name.clone());
+                                p.push(step_name(seg));
                                 current = next;
                             } else {
                                 return None;
@@ -541,9 +561,9 @@ impl FormulaEvaluator {
                                     if let Some(next) = node
                                         .get_accessible_children()
                                         .into_iter()
-                                        .find(|c| &c.name == seg)
+                                        .find_step(seg)
                                     {
-                                        p.push(next.name.clone());
+                                        p.push(step_name(seg));
                                         node = next;
                                     } else {
                                         ok = false;
@@ -1902,6 +1922,17 @@ impl FormulaEvaluator {
                 let found = Self::eval_expr_to_nodes(base, context, true);
                 if let Some(matched) = &found {
                     if matched.is_empty() {
+                        // `first(default)` gives its default when there is nothing, whatever
+                        // path follows it: `.first("")/title` on an empty list is "".
+                        if let FormulaExpression::MethodChain { calls, .. } = base.as_ref() {
+                            if let Some(MethodCall { name, args }) = calls.last() {
+                                if name == "first" {
+                                    if let Some(default) = args.first() {
+                                        return Self::evaluate_expression(default, context);
+                                    }
+                                }
+                            }
+                        }
                         return Ok(OverseerValue::Null);
                     }
                     if matched.len() > 1 {
@@ -1918,9 +1949,9 @@ impl FormulaEvaluator {
                         if let Some(next) = cur
                             .get_accessible_children()
                             .into_iter()
-                            .find(|c| &c.name == seg)
+                            .find_step(seg)
                         {
-                            p.push(next.name.clone());
+                            p.push(step_name(seg));
                             cur = next;
                         } else {
                             return Err(OverseerError::FormulaError(format!(
@@ -2203,7 +2234,7 @@ impl FormulaEvaluator {
                     if candidate
                         .get_accessible_children()
                         .into_iter()
-                        .any(|c| &c.name == first_seg)
+                        .find_step(first_seg).is_some()
                     {
                         found_start = candidate;
                         base_path = context.node_path[..end].to_vec();
@@ -2222,7 +2253,7 @@ impl FormulaEvaluator {
             if !found {
                 // Fallback: treat as absolute root path if a top-level node matches first segment
                 if let Some(root_match) =
-                    FormulaEvaluator::top_level(context.document_root).find(|n| &n.name == first_seg)
+                    FormulaEvaluator::top_level(context.document_root).find_step(first_seg)
                 {
                     found_start = root_match;
                     base_path = vec![first_seg.clone()];
@@ -2242,9 +2273,9 @@ impl FormulaEvaluator {
                 if let Some(next) = current
                     .get_accessible_children()
                     .into_iter()
-                    .find(|c| &c.name == seg)
+                    .find_step(seg)
                 {
-                    p.push(next.name.clone());
+                    p.push(step_name(seg));
                     current = next;
                 } else {
                     return Err(OverseerError::FormulaError(format!(
@@ -2275,10 +2306,10 @@ impl FormulaEvaluator {
             if let Some(child) = current
                 .get_accessible_children()
                 .into_iter()
-                .find(|c| &c.name == last)
+                .find_step(last)
             {
                 // Return the child's effective value (handles computed, raw, and fallback-on-demand)
-                p.push(child.name.clone());
+                p.push(step_name(last));
                 crate::dependencies::note_read(&p);
                 return FormulaEvaluator::get_effective_value_for_node(
                     child,
@@ -2330,7 +2361,7 @@ impl FormulaEvaluator {
                     if let Some(next) = node
                         .get_accessible_children()
                         .into_iter()
-                        .find(|c| &c.name == seg)
+                        .find_step(seg)
                     {
                         node = next;
                     } else {
@@ -2426,7 +2457,7 @@ impl FormulaEvaluator {
                         if let Some(next) = node
                             .get_accessible_children()
                             .into_iter()
-                            .find(|c| &c.name == seg)
+                            .find_step(seg)
                         {
                             node = next;
                         } else {
@@ -2470,22 +2501,22 @@ impl FormulaEvaluator {
             }
             // Extra root-level fallback: if first segment matches a top-level node, start from there
             if let Some(first) = path.first() {
-                if let Some(mut node) = FormulaEvaluator::top_level(context.document_root).find(|n| &n.name == first) {
+                if let Some(mut node) = FormulaEvaluator::top_level(context.document_root).find_step(first) {
                     if path.len() == 1 {
                         return FormulaEvaluator::get_effective_value_for_node(
                             node,
-                            &[node.name.clone()],
+                            &[step_name(first)],
                             context.document_root,
                         );
                     }
-                    let mut p = vec![node.name.clone()];
+                    let mut p = vec![step_name(first)];
                     for (i, seg) in path.iter().enumerate().skip(1) {
                         if let Some(next) = node
                             .get_accessible_children()
                             .into_iter()
-                            .find(|c| &c.name == seg)
+                            .find_step(seg)
                         {
-                            p.push(next.name.clone());
+                            p.push(step_name(seg));
                             node = next;
                         } else {
                             if i == path.len() - 1 {
@@ -2552,7 +2583,7 @@ impl FormulaEvaluator {
             if let Some(next) = current
                 .get_accessible_children()
                 .into_iter()
-                .find(|c| &c.name == seg)
+                .find_step(seg)
             {
                 current = next;
             } else {
@@ -2581,14 +2612,14 @@ impl FormulaEvaluator {
         if let Some(child) = current
             .get_accessible_children()
             .into_iter()
-            .find(|c| &c.name == last)
+            .find_step(last)
         {
             // Return the child's effective value (supports fallback)
             let mut p = ancestor_segments.to_vec();
             if !remaining.is_empty() {
                 p.extend(remaining[..remaining.len() - 1].iter().cloned());
             }
-            p.push(child.name.clone());
+            p.push(step_name(last));
             return FormulaEvaluator::get_effective_value_for_node(
                 child,
                 &p,
@@ -2630,10 +2661,10 @@ impl FormulaEvaluator {
                 if let Some(child) = node
                     .get_accessible_children()
                     .into_iter()
-                    .find(|c| &c.name == last)
+                    .find_step(last)
                 {
                     let mut reached = anc.to_vec();
-                    reached.push(child.name.clone());
+                    reached.push(step_name(last));
                     return FormulaEvaluator::get_effective_value_for_node(
                         child,
                         &reached,
@@ -2701,7 +2732,7 @@ impl FormulaEvaluator {
                     if candidate
                         .get_accessible_children()
                         .into_iter()
-                        .any(|c| &c.name == first)
+                        .find_step(first).is_some()
                     {
                         start = candidate;
                         p = context.node_path[..end].to_vec();
@@ -2713,7 +2744,7 @@ impl FormulaEvaluator {
             }
             let mut skip_first = false;
             if !found {
-                if let Some(root_match) = FormulaEvaluator::top_level(context.document_root).find(|n| &n.name == first) {
+                if let Some(root_match) = FormulaEvaluator::top_level(context.document_root).find_step(first) {
                     start = root_match;
                     p = vec![first.clone()];
                     skip_first = true;
@@ -2730,9 +2761,9 @@ impl FormulaEvaluator {
                 if let Some(next) = node
                     .get_accessible_children()
                     .into_iter()
-                    .find(|c| &c.name == seg)
+                    .find_step(seg)
                 {
-                    p.push(next.name.clone());
+                    p.push(step_name(seg));
                     node = next;
                 } else {
                     return Err(OverseerError::FormulaError(format!(
@@ -2764,7 +2795,7 @@ impl FormulaEvaluator {
                     if let Some(next) = node
                         .get_accessible_children()
                         .into_iter()
-                        .find(|c| &c.name == seg)
+                        .find_step(seg)
                     {
                         node = next;
                     } else {
@@ -2822,7 +2853,7 @@ impl FormulaEvaluator {
                         if let Some(next) = node
                             .get_accessible_children()
                             .into_iter()
-                            .find(|c| &c.name == seg)
+                            .find_step(seg)
                         {
                             node = next;
                         } else {
@@ -2880,7 +2911,7 @@ impl FormulaEvaluator {
             if let Some(next) = current
                 .get_accessible_children()
                 .into_iter()
-                .find(|c| &c.name == seg)
+                .find_step(seg)
             {
                 current = next;
             } else {
@@ -4303,7 +4334,7 @@ fn unary_expression(input: &str) -> IResult<&str, FormulaExpression> {
     // Parse zero or more path tail segments like /child/grand after a method chain or any expr
     let (mut input, tail_segments) = many0(preceded(
         char('/'),
-        take_while1(|c: char| c.is_alphanumeric() || c == '_' || c == '-'),
+        path_segment,
     ))(input)?;
     let mut followed = !tail_segments.is_empty();
     if followed {
@@ -4322,7 +4353,7 @@ fn unary_expression(input: &str) -> IResult<&str, FormulaExpression> {
         expr = FormulaExpression::MethodChain { base: Box::new(expr), calls };
         let (rest, tail_segments) = many0(preceded(
             char('/'),
-            take_while1(|c: char| c.is_alphanumeric() || c == '_' || c == '-'),
+            path_segment,
         ))(rest)?;
         input = rest;
         followed = !tail_segments.is_empty();
@@ -4469,6 +4500,15 @@ fn field_reference(input: &str) -> IResult<&str, FormulaExpression> {
     )(input)
 }
 
+/// One step of a path: a name, and which of that name it means when siblings share it -
+/// `note#1` is the second `note`, as in an address.
+fn path_segment(input: &str) -> IResult<&str, &str> {
+    nom::combinator::recognize(pair(
+        take_while1(|c: char| c.is_alphanumeric() || c == '_' || c == '-'),
+        opt(pair(char('#'), nom::character::complete::digit1)),
+    ))(input)
+}
+
 /// Parse path references like ../field or ../../field
 fn path_reference(input: &str) -> IResult<&str, FormulaExpression> {
     map(
@@ -4478,7 +4518,7 @@ fn path_reference(input: &str) -> IResult<&str, FormulaExpression> {
                 char('/'),
                 alt((
                     tag(".."),
-                    take_while1(|c: char| c.is_alphanumeric() || c == '_' || c == '-'),
+                    path_segment,
                 )),
             )),
         ),
@@ -4501,7 +4541,7 @@ fn own_path_reference(input: &str) -> IResult<&str, FormulaExpression> {
     let (input, _) = tag("./")(input)?;
     let (input, segments) = separated_list1(
         char('/'),
-        take_while1(|c: char| c.is_alphanumeric() || c == '_' || c == '-'),
+        path_segment,
     )(input)?;
     let mut path = vec![".".to_string()];
     path.extend(segments.iter().map(|s| s.to_string()));
@@ -4514,7 +4554,7 @@ fn current_path_reference(input: &str) -> IResult<&str, FormulaExpression> {
     let (input, _) = char('/')(input)?;
     let (input, segments) = separated_list1(
         char('/'),
-        take_while1(|c: char| c.is_alphanumeric() || c == '_' || c == '-'),
+        path_segment,
     )(input)?;
     if segments.is_empty() {
         return Err(nom::Err::Error(nom::error::Error::new(
@@ -4532,7 +4572,7 @@ fn relative_path_reference(input: &str) -> IResult<&str, FormulaExpression> {
     use nom::multi::separated_list1;
     let (input, segments) = separated_list1(
         char('/'),
-        take_while1(|c: char| c.is_alphanumeric() || c == '_' || c == '-'),
+        path_segment,
     )(input)?;
     // Ensure first segment starts with alpha or underscore to avoid consuming numbers
     if segments.is_empty()
@@ -4693,24 +4733,19 @@ impl FormulaEvaluator {
         // The node the chain runs over, and the read of it, recorded when the chain is done.
         let mut base_node: Option<&OverseerNode> = None;
         let mut read = ListRead::default();
-        // Phase 1: special-case files(pattern) to support reducers without loading anything yet
-        let mut list: Vec<ListItem> = if let FormulaExpression::FunctionCall { name, args } = base {
-            if name == "files" {
-                // Evaluate pattern arg to ensure syntax is valid; ignore actual results (stub)
-                if let Some(arg0) = args.get(0) {
-                    let _ = Self::evaluate_expression(arg0, context).ok();
+        let mut list: Vec<ListItem> = if let FormulaExpression::FunctionCall { .. } = base {
+            let node = match Self::eval_expr_to_node(base, context) {
+                Some(n) => n,
+                None => {
+                    // A function that gives no list is nothing to go through, but one that is not
+                    // a function at all - a misspelling, `files(...)` - is a mistake to say.
+                    Self::evaluate_expression(base, context)?;
+                    return Ok(OverseerValue::Null);
                 }
-                Vec::new() // empty list stub; reducers will operate on empty list
-            } else {
-                // Fallback to node-based chaining
-                let node = match Self::eval_expr_to_node(base, context) {
-                    Some(n) => n,
-                    None => return Ok(OverseerValue::String("null".to_string())),
-                };
-                base_node = Some(node);
-                came_from = Some(node as *const OverseerNode as usize);
-                Self::items_of(node)
-            }
+            };
+            base_node = Some(node);
+            came_from = Some(node as *const OverseerNode as usize);
+            Self::items_of(node)
         } else {
             let found = match base {
                 FormulaExpression::PathReference(_)
@@ -4720,7 +4755,7 @@ impl FormulaEvaluator {
             };
             let (mut walked, node) = match found {
                 Some(found) => found,
-                None => return Ok(OverseerValue::String("null".to_string())),
+                None => return Ok(OverseerValue::Null),
             };
             // What is read through a view is read of the calendar it shows, whose days a change
             // reaches - see `calendar_pick`.
@@ -4844,7 +4879,7 @@ impl FormulaEvaluator {
                                 ListItem::Node(n) => Self::value_of_node(n),
                                 ListItem::Value(v) => Some(v.clone()),
                             })
-                            .unwrap_or_else(|| OverseerValue::String("null".to_string())));
+                            .unwrap_or_else(|| OverseerValue::Null));
                     }
                     came_from = None;
                     continue;
@@ -4868,7 +4903,7 @@ impl FormulaEvaluator {
                         match v_res {
                             Ok(v) => out.push(ListItem::Value(v)),
                             Err(_) => {
-                                out.push(ListItem::Value(OverseerValue::String("null".to_string())))
+                                out.push(ListItem::Value(OverseerValue::Null))
                             }
                         }
                     }
@@ -5151,6 +5186,13 @@ impl FormulaEvaluator {
                     }
                 }
                 "count" => {
+                    // A condition belongs in `filter`; a lambda here was once taken and ignored,
+                    // which gave the whole length as if it held for every entry.
+                    if !call.args.is_empty() {
+                        return Err(OverseerError::FormulaError(
+                            "count() takes no argument; filter(...).count() counts those that match".to_string(),
+                        ));
+                    }
                     let res = OverseerValue::Integer(list.len() as i64);
                     debug_evaluator!("[EVAL] count => {:?}", res);
                     return Ok(res);
@@ -5170,7 +5212,7 @@ impl FormulaEvaluator {
                             });
                         }
                     }
-                    let res = best.unwrap_or_else(|| OverseerValue::String("null".to_string()));
+                    let res = best.unwrap_or_else(|| OverseerValue::Null);
                     debug_evaluator!("[EVAL] max => {:?}", res);
                     return Ok(res);
                 }
@@ -5187,7 +5229,7 @@ impl FormulaEvaluator {
                             });
                         }
                     }
-                    let res = best.unwrap_or_else(|| OverseerValue::String("null".to_string()));
+                    let res = best.unwrap_or_else(|| OverseerValue::Null);
                     debug_evaluator!("[EVAL] min => {:?}", res);
                     return Ok(res);
                 }
@@ -5247,7 +5289,7 @@ impl FormulaEvaluator {
                             }
                         }
                         let res = if cnt == 0 {
-                            OverseerValue::String("null".to_string())
+                            OverseerValue::Null
                         } else {
                             OverseerValue::Float(sum / cnt as f64)
                         };
@@ -5266,7 +5308,7 @@ impl FormulaEvaluator {
                             }
                         }
                         let res = if cnt == 0 {
-                            OverseerValue::String("null".to_string())
+                            OverseerValue::Null
                         } else {
                             OverseerValue::Float(sum / cnt as f64)
                         };
@@ -5289,14 +5331,14 @@ impl FormulaEvaluator {
                                 if let Some(v) = Self::value_of_node(n) {
                                     v
                                 } else {
-                                    OverseerValue::String("null".to_string())
+                                    OverseerValue::Null
                                 }
                             }
                         };
                         debug_evaluator!("[EVAL] first => {:?}", v);
                         return Ok(v);
                     }
-                    let out = default.unwrap_or_else(|| OverseerValue::String("null".to_string()));
+                    let out = default.unwrap_or_else(|| OverseerValue::Null);
                     debug_evaluator!("[EVAL] first(empty) => {:?}", out);
                     return Ok(out);
                 }
@@ -5716,7 +5758,7 @@ impl FormulaEvaluator {
                     return None;
                 };
                 for seg in segments {
-                    cur = cur.get_accessible_children().into_iter().find(|c| &c.name == seg)?;
+                    cur = cur.get_accessible_children().into_iter().find_step(seg)?;
                 }
                 let walked = Self::path_in_pass(cur).map(|(_, real)| real).unwrap_or_default();
                 Some((walked, cur))
@@ -5973,7 +6015,7 @@ impl FormulaEvaluator {
                     if candidate
                         .get_accessible_children()
                         .into_iter()
-                        .any(|c| c.name == segments[0])
+                        .find_step(&segments[0]).is_some()
                     {
                         start = candidate;
                         walked = context.node_path[..p_end].to_vec();
@@ -5986,7 +6028,7 @@ impl FormulaEvaluator {
             let mut skip_first = false;
             if !found {
                 if let Some(root_match) =
-                    FormulaEvaluator::top_level(context.document_root).find(|n| n.name == segments[0])
+                    FormulaEvaluator::top_level(context.document_root).find_step(&segments[0])
                 {
                     start = root_match;
                     walked = vec![segments[0].clone()];
@@ -5999,8 +6041,8 @@ impl FormulaEvaluator {
                 current = current
                     .get_accessible_children()
                     .into_iter()
-                    .find(|c| &c.name == seg)?;
-                walked.push(current.name.clone());
+                    .find_step(seg)?;
+                walked.push(step_name(seg));
             }
             return Some((walked, current));
         }
@@ -6015,8 +6057,8 @@ impl FormulaEvaluator {
                 current = current
                     .get_accessible_children()
                     .into_iter()
-                    .find(|c| &c.name == seg)?;
-                walked.push(current.name.clone());
+                    .find_step(seg)?;
+                walked.push(step_name(seg));
             }
             return Some((walked, current));
         }
@@ -6028,7 +6070,7 @@ impl FormulaEvaluator {
                 current = current
                     .get_accessible_children()
                     .into_iter()
-                    .find(|c| &c.name == seg)?;
+                    .find_step(seg)?;
             }
             let walked = match list {
                 Some(list) => list
@@ -6059,10 +6101,10 @@ impl FormulaEvaluator {
                     if let Some(next) = node
                         .get_accessible_children()
                         .into_iter()
-                        .find(|c| &c.name == seg)
+                        .find_step(seg)
                     {
                         node = next;
-                        walked.push(node.name.clone());
+                        walked.push(step_name(seg));
                     } else {
                         ok = false;
                         break;
@@ -6091,8 +6133,8 @@ impl FormulaEvaluator {
             node = node
                 .get_accessible_children()
                 .into_iter()
-                .find(|c| &c.name == seg)?;
-            walked.push(node.name.clone());
+                .find_step(seg)?;
+            walked.push(step_name(seg));
         }
         Some((walked, node))
     }
@@ -6697,7 +6739,7 @@ impl FormulaEvaluator {
                     return None;
                 }
             } else {
-                item = ListItem::Value(got.unwrap_or_else(|_| OverseerValue::String("null".to_string())));
+                item = ListItem::Value(got.unwrap_or_else(|_| OverseerValue::Null));
             }
         }
         Some(match (&chain.projection, item) {
@@ -6859,7 +6901,7 @@ impl FormulaEvaluator {
         };
         let text = |value: &OverseerValue| match value {
             OverseerValue::Null => None,
-            value => Some(Self::value_to_string(value)).filter(|s| !s.is_empty() && s != "null"),
+            value => Some(Self::value_to_string(value)).filter(|s| !s.is_empty()),
         };
         let keyed = text(&written(key))?;
         let mut said = Vec::new();
@@ -6961,7 +7003,7 @@ impl FormulaEvaluator {
         }
         let text = |value: &OverseerValue| match value {
             OverseerValue::Null => None,
-            value => Some(Self::value_to_string(value)).filter(|s| !s.is_empty() && s != "null"),
+            value => Some(Self::value_to_string(value)).filter(|s| !s.is_empty()),
         };
         Ok(keys
             .iter()

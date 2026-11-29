@@ -251,10 +251,10 @@ fn worked_out_label(file: &Path) -> Option<String> {
     let first = nodes.first()?;
     let label = first.parameters.get("_computed_label").or_else(|| first.parameters.get("label"));
     match label {
-        Some(OverseerValue::Formula(_)) | None => None,
+        Some(OverseerValue::Formula(_)) | Some(OverseerValue::Null) | None => None,
         // What the resolver leaves in place of a formula it could not work out, or one that
         // came to nothing.
-        Some(OverseerValue::String(text)) if text == "invalid formula error" || text == "null" => None,
+        Some(OverseerValue::String(text)) if text == "invalid formula error" => None,
         value => Some(text_of(value).trim().to_string()),
     }
 }
