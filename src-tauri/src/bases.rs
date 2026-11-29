@@ -29,6 +29,126 @@ pub const FROM: &str = "_inherit_from";
 /// `<Card, Fancy>`, where it always kept the one.
 pub const STACKED: &str = "_stacked";
 
+/// What the disk said, for one piece of work - see `pin_the_disk`.
+#[derive(Default)]
+struct DiskMemo {
+    canonical: std::collections::HashMap<PathBuf, Option<PathBuf>>,
+    exists: std::collections::HashMap<PathBuf, bool>,
+    stamps: std::collections::HashMap<String, Option<Stamp>>,
+    libraries: Option<Vec<PathBuf>>,
+    /// How many times the disk was asked, and how many answers came from the memo instead.
+    asked: usize,
+    remembered: usize,
+}
+
+thread_local! {
+    static DISK: std::cell::RefCell<Option<DiskMemo>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Held for one piece of work - an open, a press, a write - so that the disk is asked about each
+/// path once: every instance and list made from another file's template looks that file up, and
+/// on a FUSE mount or a network share each question is a round trip, which some hundreds of
+/// entries turned into a second per open. Taken with the clock's pin, see
+/// `FormulaEvaluator::pin_the_clock`. A nested pin leaves the outer one's memo alone.
+///
+/// Not `Send`: the memo is the thread's, and a pin carried to another thread across an `await`
+/// would leave the first thread's memo standing for whatever it did next.
+pub struct DiskPin {
+    owned: bool,
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for DiskPin {
+    fn drop(&mut self) {
+        if !self.owned {
+            return;
+        }
+        let memo = DISK.with(|disk| disk.borrow_mut().take());
+        if let Some(memo) = memo {
+            if crate::resolver::profile_enabled() && memo.asked + memo.remembered > 0 {
+                eprintln!(
+                    "[PHASE]     bases disk calls {} (remembered {})",
+                    memo.asked, memo.remembered
+                );
+            }
+        }
+    }
+}
+
+/// See `DiskPin`.
+pub fn pin_the_disk() -> DiskPin {
+    let owned = DISK.with(|disk| {
+        let mut disk = disk.borrow_mut();
+        if disk.is_some() {
+            return false;
+        }
+        *disk = Some(DiskMemo::default());
+        true
+    });
+    DiskPin { owned, _thread: std::marker::PhantomData }
+}
+
+/// Let go of what the pin remembers, for a file this thread has just written: a base read after
+/// it in the same piece of work is read as it is now.
+pub fn forget_disk() {
+    DISK.with(|disk| {
+        if let Some(memo) = disk.borrow_mut().as_mut() {
+            let (asked, remembered) = (memo.asked, memo.remembered);
+            *memo = DiskMemo { asked, remembered, ..DiskMemo::default() };
+        }
+    });
+}
+
+/// How many times the disk was asked under the pin held now, for a test.
+#[cfg(test)]
+fn disk_asked() -> usize {
+    DISK.with(|disk| disk.borrow().as_ref().map_or(0, |memo| memo.asked))
+}
+
+/// The answer the pin remembers for `key`, or the disk's, remembered when a pin is held.
+fn remembered<K, V: Clone>(
+    table: impl Fn(&mut DiskMemo) -> &mut std::collections::HashMap<K, V>,
+    key: K,
+    ask: impl FnOnce(&K) -> V,
+) -> V
+where
+    K: std::hash::Hash + Eq,
+{
+    let known = DISK.with(|disk| {
+        let mut disk = disk.borrow_mut();
+        let memo = disk.as_mut()?;
+        let found = table(memo).get(&key).cloned();
+        match found {
+            Some(_) => memo.remembered += 1,
+            None => memo.asked += 1,
+        }
+        Some(found)
+    });
+    match known {
+        Some(Some(value)) => value,
+        Some(None) => {
+            let value = ask(&key);
+            DISK.with(|disk| {
+                if let Some(memo) = disk.borrow_mut().as_mut() {
+                    table(memo).insert(key, value.clone());
+                }
+            });
+            value
+        }
+        None => ask(&key),
+    }
+}
+
+/// `Path::canonicalize`, asked once per pin.
+pub fn canonical(path: &Path) -> Option<PathBuf> {
+    remembered(|memo| &mut memo.canonical, path.to_path_buf(), |path| path.canonicalize().ok())
+}
+
+/// `Path::exists`, asked once per pin.
+fn exists(path: &Path) -> bool {
+    remembered(|memo| &mut memo.exists, path.to_path_buf(), |path| path.exists())
+}
+
 /// A template reference, split into the file it names, if any, and the node's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
@@ -364,7 +484,7 @@ fn locate(file: &str, beside: Option<&Path>) -> PathBuf {
         return path.to_path_buf();
     }
     let near = nearby(file, beside);
-    if near.exists() {
+    if exists(&near) {
         return near;
     }
     in_library(file).unwrap_or(near)
@@ -381,7 +501,7 @@ fn nearby(file: &str, beside: Option<&Path>) -> PathBuf {
 /// The file in the first library that has it, if one does. A path that climbs out of a folder
 /// (`../x.os`) is written relative to the document and never means a library file.
 fn in_library(file: &str) -> Option<PathBuf> {
-    in_libraries(file).into_iter().find(|found| found.exists())
+    in_libraries(file).into_iter().find(|found| exists(found))
 }
 
 /// Where a file would be in each library, in the order they are looked in. Nothing for a path
@@ -497,9 +617,36 @@ pub fn libraries_file() -> Option<PathBuf> {
 /// `libraries.txt` names a folder a line - so that a program that ships bases of its own, as
 /// Brocessor does its patches', adds a line for its folder when it is installed and takes it off
 /// when it goes. A blank line and one that starts with `#` are passed over, and a folder not
-/// written in full is beside the file. It is read each time, as the files it lists are looked
-/// for each time.
+/// written in full is beside the file. It is read again for each piece of work, as the files it
+/// lists are looked for again - see `pin_the_disk`.
 pub fn libraries() -> Vec<PathBuf> {
+    let known = DISK.with(|disk| {
+        let mut disk = disk.borrow_mut();
+        let memo = disk.as_mut()?;
+        match &memo.libraries {
+            Some(folders) => {
+                memo.remembered += 1;
+                Some(Some(folders.clone()))
+            }
+            None => {
+                memo.asked += 1;
+                Some(None)
+            }
+        }
+    });
+    if let Some(Some(folders)) = known {
+        return folders;
+    }
+    let folders = libraries_read();
+    DISK.with(|disk| {
+        if let Some(memo) = disk.borrow_mut().as_mut() {
+            memo.libraries = Some(folders.clone());
+        }
+    });
+    folders
+}
+
+fn libraries_read() -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(file) = libraries_file() {
         if let Ok(text) = std::fs::read_to_string(&file) {
@@ -582,7 +729,7 @@ pub fn library() -> Option<PathBuf> {
 /// A path as a reference can carry it: absolute where the file is there to be found, and with
 /// forward slashes, which is what a reference is split on.
 fn as_key(path: &Path) -> String {
-    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path = canonical(path).unwrap_or_else(|| path.to_path_buf());
     let text = path.to_string_lossy().replace('\\', "/");
     // `canonicalize` on Windows gives the verbatim form, which nothing else here writes.
     text.strip_prefix("//?/").map(str::to_string).unwrap_or(text)
@@ -599,9 +746,11 @@ fn file_name(file: &str) -> String {
 type Stamp = (std::time::SystemTime, u64);
 
 fn stamp(path: &str) -> Option<Stamp> {
-    std::fs::metadata(path)
-        .ok()
-        .and_then(|m| m.modified().ok().map(|t| (t, m.len())))
+    remembered(|memo| &mut memo.stamps, path.to_string(), |path| {
+        std::fs::metadata(path)
+            .ok()
+            .and_then(|m| m.modified().ok().map(|t| (t, m.len())))
+    })
 }
 
 /// Bounded, so a base read once is not held for good - see `crate::bounded`.
@@ -814,6 +963,71 @@ fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn folder_with_a_base(test: &str, base: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("overseer_bases_{}_{}", std::process::id(), test));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("base.os"), base).unwrap();
+        root
+    }
+
+    const BASE: &str = "div (hidden=true) {\n    div Row {\n        string label = \"from the base\"\n    }\n}\n";
+
+    /// How many times the disk is asked while a document of `count` instances and as many list
+    /// entries, all made from the base, is worked out under one pin.
+    fn asked_for(root: &Path, count: usize) -> usize {
+        let base = format!("{}/base.os/Row", root.to_string_lossy().replace('\\', "/"));
+        let mut text = String::new();
+        for i in 0..count {
+            text.push_str(&format!("<{}> r{} {{\n}}\n", base, i));
+        }
+        text.push_str(&format!("list Rows (entry=<{}>) {{\n", base));
+        for _ in 0..count {
+            text.push_str("    - {\n    }\n");
+        }
+        text.push_str("}\n");
+        let (_, mut nodes) = crate::parser::parse_document(&text).unwrap();
+        let _pin = pin_the_disk();
+        crate::resolver::resolve_document(&mut nodes);
+        let label = |node: &OverseerNode| {
+            let field = node.children.iter().find(|c| c.name == "label").unwrap();
+            field.parameters.get("value").cloned()
+        };
+        assert_eq!(label(&nodes[0]), Some(OverseerValue::String("from the base".into())));
+        disk_asked()
+    }
+
+    #[test]
+    fn a_pinned_piece_of_work_asks_the_disk_about_a_base_as_often_however_many_use_it() {
+        let root = folder_with_a_base("count", BASE);
+        let few = asked_for(&root, 3);
+        let many = asked_for(&root, 120);
+        assert!(few > 0);
+        assert_eq!(few, many, "{} entries asked the disk {} times, {} asked {}", 3, few, 120, many);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_base_changed_between_two_pins_is_read_again() {
+        let root = folder_with_a_base("again", BASE);
+        let file = as_key(&root.join("base.os"));
+        let label = |nodes: &[OverseerNode]| {
+            let row = by_name(nodes, "Row").unwrap();
+            row.children[0].parameters.get("value").cloned()
+        };
+        {
+            let _pin = pin_the_disk();
+            assert_eq!(label(&load(&file).unwrap()), Some(OverseerValue::String("from the base".into())));
+        }
+        // Another length, so the stamp differs even where the clock is coarse.
+        std::fs::write(root.join("base.os"), BASE.replace("from the base", "changed on disk")).unwrap();
+        {
+            let _pin = pin_the_disk();
+            assert_eq!(label(&load(&file).unwrap()), Some(OverseerValue::String("changed on disk".into())));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_reference_may_be_several_and_may_name_an_entry() {

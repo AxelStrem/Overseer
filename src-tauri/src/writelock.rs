@@ -66,6 +66,8 @@ pub fn lock(path: &Path) -> Held {
 /// Written beside it and renamed over it. The name written to is this write's alone: two writers
 /// sharing one renamed it out from under each other, and the second rename found nothing there.
 pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // The file may be a base read again later in the same piece of work.
+    crate::bases::forget_disk();
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temporary = path.with_file_name(format!(

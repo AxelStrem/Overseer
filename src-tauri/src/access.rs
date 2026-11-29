@@ -107,7 +107,7 @@ pub fn may(file: &Path, need: Need) -> bool {
         let Some(asking) = held.as_ref() else {
             return true;
         };
-        let Ok(file) = file.canonicalize() else {
+        let Some(file) = crate::bases::canonical(file) else {
             return true;
         };
         let Ok(within_root) = file.strip_prefix(&asking.root) else {

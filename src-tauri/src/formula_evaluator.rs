@@ -113,6 +113,8 @@ impl Drop for PressScope {
 /// that took the reading and by no other.
 pub struct ClockPin {
     owned: bool,
+    /// The disk is asked once per path for the same piece of work - see `bases::pin_the_disk`.
+    _disk: crate::bases::DiskPin,
 }
 
 impl Drop for ClockPin {
@@ -404,10 +406,10 @@ impl FormulaEvaluator {
     /// a test has set stays the test's.
     pub fn pin_the_clock() -> ClockPin {
         if Self::get_time_override().is_some() {
-            return ClockPin { owned: false };
+            return ClockPin { owned: false, _disk: crate::bases::pin_the_disk() };
         }
         Self::set_time_override(Some(Utc::now()));
-        ClockPin { owned: true }
+        ClockPin { owned: true, _disk: crate::bases::pin_the_disk() }
     }
 
     /// What time it is for the work in hand - the pinned reading when there is one - without it
