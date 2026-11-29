@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
-// A string saying `kind=color` holds a colour, written `#rrggbb` - every tag list keeps one per
+// A string saying `view="color"` holds a colour, written `#rrggbb` - every tag list keeps one per
 // entry. It is shown as a colour beside its code, and picked with the browser's own picker rather
 // than typed. What is picked is written exactly as a typed code would be; a textbox saying the
 // same is a colour input, holding what is picked in the page like anything typed.
@@ -29,7 +29,7 @@ const base = (name, node_type, parameters = {}, children = []) => ({
   source_id: '', source_fingerprint: 1, param_order: [], authored_dash: false,
 })
 
-const colour = { kind: { String: 'color' } }
+const colour = { view: { String: 'color' } }
 
 const theDocument = ({ mutable = true } = {}) => [base('p', 'tab', { mutable: { Boolean: mutable } }, [
   base('Label', 'div', {}, [

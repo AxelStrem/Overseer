@@ -858,10 +858,13 @@ fn plain(value: &OverseerValue) -> serde_json::Value {
     }
 }
 
-/// A `textbox (kind="secret")`: a password, say, which the page keeps to itself.
+/// A `textbox (view="secret")`: a password, say, which the page keeps to itself.
 pub fn is_secret_box(node: &OverseerNode) -> bool {
     node.node_type == "textbox"
-        && matches!(node.parameters.get("kind"), Some(OverseerValue::String(kind)) if kind == "secret")
+        && matches!(
+            crate::spellings::param(&node.parameters, "view", &["kind"]),
+            Some(OverseerValue::String(view)) if view == "secret"
+        )
 }
 
 /// Whether the node at these indices, or anything above it, is `mutable="guarded"`.
@@ -7199,7 +7202,7 @@ div Ext {
                     div Entry1 { string when = "2024-01-01" }
                 }
             }
-            timestamp last_done (mode="elapsed")
+            timestamp last_done (format="elapsed")
             button Done { on click { set_now_ts(path="../last_done") } }
         }
         "#;

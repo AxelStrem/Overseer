@@ -2065,7 +2065,7 @@ catalogue's entries its picker finds in (see "Tags"), where by default it looks 
 textbox food (placeholder="food", vocabulary="/tracker_v2/FOODS/Catalog", limit=1, by="handle, name, sub_name") = ""
 ```
 
-A string or a textbox saying `kind="color"` holds a colour, written `#rrggbb` - the `colour` of
+A string or a textbox saying `view="color"` holds a colour, written `#rrggbb` - the `colour` of
 every tag list's entries. The string is drawn with a square of its colour before the code, and a
 tap on the square opens the browser's own colour picker; what is picked is written exactly as a
 typed code would be, so `mutable` and `on change` hold as they do for typing, and the code can
@@ -2073,10 +2073,10 @@ still be edited with a double tap. A value that is not a colour code draws an em
 textbox becomes the picker itself, and holds what is picked like anything typed.
 
 ```overseer
-string colour (label="", kind="color", width=30%) = "#6b7280"
+string colour (label="", view="color", width=30%) = "#6b7280"
 ```
 
-A textbox saying `kind="secret"` holds a password. It is drawn masked, and what is typed into it
+A textbox saying `view="secret"` holds a password. It is drawn masked, and what is typed into it
 goes with no press: a formula reading it sees only what the file says it starts with. Its one use
 is to be handed to an operation by a `call` that names it (see "Asking the host for an
 operation"), after which it is emptied.
@@ -2526,8 +2526,8 @@ this way refuses the press.
 
 ```overseer
 div (mutable="guarded") {
-    textbox current (placeholder="current password", kind="secret") = ""
-    textbox password (placeholder="new password", kind="secret") = ""
+    textbox current (placeholder="current password", view="secret") = ""
+    textbox password (placeholder="new password", view="secret") = ""
     string said = ""
 }
 
@@ -2902,13 +2902,20 @@ A `mark` of a type the page does not know draws nothing.
 A `timestamp` draws as an absolute moment by default, or as a duration either side of now:
 
 ```overseer
-timestamp last_done (mode="elapsed") = "2026-09-14T18:00:00+04:00"   // "4d 3h 05:12"
-timestamp deadline (mode="remaining") = "2026-09-20T09:00:00+04:00"  // "02:03:04"
+timestamp last_done (format="elapsed") = "2026-09-14T18:00:00+04:00"   // "4d 3h 05:12"
+timestamp deadline (format="remaining") = "2026-09-20T09:00:00+04:00"  // "02:03:04"
 ```
 
 The duration is drawn as a clock: `mm:ss`, with hours in front once there are any and `4d 3h` in
-front once there are days. `format` draws it otherwise - `seconds`, the seconds alone;
-`hh:mm:ss`, hours however many; `long`, `4 days 3 hours 05:12`. A moment on the other side of now
+front once there are days. `clock` draws it otherwise - `seconds`, the seconds alone;
+`hh:mm:ss`, hours however many; `long`, `4 days 3 hours 05:12`:
+
+```overseer
+timestamp since (format="elapsed", clock="long") = "2026-09-14T18:00:00+04:00"   // "4 days 3 hours 05:12"
+```
+
+`elapsed` and `remaining` are values of the same `format` that draws a moment as a `date`, a
+`time`, a `datetime` or `iso`, so a timestamp has one parameter saying how it is shown. A moment on the other side of now
 - one still to come for `elapsed`, one gone by for `remaining` - is drawn with a `-` in front.
 
 Both redraw once a second without the document changing, which is the point: the value stored
@@ -3770,6 +3777,8 @@ spelling to write - on the button or field, for one written in an action. It wil
 | the type `checkbox` | `bool` (the theme's `checkbox` kind, a look, stays) |
 | `span=` on a calendar | `period=` (a table cell's `span="row"` stays) |
 | `layout=` on a calendar | `view=` (`layout` as a direction stays) |
+| `kind=` on a `string` or `textbox` | `view=` (a chart's `kind` stays) |
+| `mode="elapsed"` or `"remaining"` on a `timestamp`, with a clock style in `format=` | `format="elapsed"` or `"remaining"`, with the clock style in `clock=` |
 
 Only what the text writes is looked at: a formula that works out to an old value is not reported.
 
@@ -3779,8 +3788,8 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Styling**: `background-color`, `font-size`, `font-weight`, `font-color`, `hide-labels`, `hover-text`, `width`, `height`, `overflow`, `overflow-x`, `overflow-y`, `shadow`, `motion`, `ease`, `value-padding`
 - **Borders**: `border-style`, `border-top`, `border-bottom`, `border-left`, `border-right`, `border-radius`
 - **Marks**: `type` (on a `mark`: `grip`, `separator`)
-- **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `kind` (`color`, on a `string` or `textbox`; `secret`, on a `textbox`), `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `link` and `phantom-materialize` (on a `div`: `none`, `append-on-edit`, `prepend-on-edit`, `append-on-access`, `prepend-on-access`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
-- **Values**: `precision`, `format`, `prefix`, `suffix`, `shown`, `mode` (`elapsed`, `remaining`, on a `timestamp`), `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`), `limit`, `color`
+- **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `link` and `phantom-materialize` (on a `div`: `none`, `append-on-edit`, `prepend-on-edit`, `append-on-access`, `prepend-on-access`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
+- **Values**: `precision`, `format` (`date`, `time`, `datetime`, `iso`, `elapsed`, `remaining`, on a `timestamp`), `clock` (`seconds`, `hh:mm:ss`, `mm:ss`, `long`, on an `elapsed` or `remaining` timestamp), `prefix`, `suffix`, `shown`, `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`; `color`, on a `string` or `textbox`; `secret`, on a `textbox`), `limit`, `color`
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
 - **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`)
 - **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`

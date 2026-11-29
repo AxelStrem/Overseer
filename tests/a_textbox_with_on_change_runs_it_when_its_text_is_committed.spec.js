@@ -35,7 +35,7 @@ const describing = () => base('change', 'on', {}, [base('call', 'call', { name: 
 const theDocument = () => [base('t', 'tab', { mutable: { String: 'guarded' } }, [
   base('path', 'textbox', { value: { String: '' } }, [describing()]),
   base('plain', 'textbox', { value: { String: '' } }),
-  base('secret', 'textbox', { value: { String: '' }, kind: { String: 'secret' } }, [describing()]),
+  base('secret', 'textbox', { value: { String: '' }, view: { String: 'secret' } }, [describing()]),
 ])]
 
 let app

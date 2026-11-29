@@ -43,8 +43,8 @@ tab calls (label="Calls", mutable="guarded") {
     }
 
     div (layout="horizontal") {
-        textbox current (placeholder="current password", kind="secret") = ""
-        textbox password (placeholder="new password", kind="secret") = ""
+        textbox current (placeholder="current password", view="secret") = ""
+        textbox password (placeholder="new password", view="secret") = ""
 
         button change (label="Change the password") {
             on click {

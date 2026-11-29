@@ -39,7 +39,7 @@ div exercise_tracker (border-style=none, layout="vertical", mutable=true) {
             float weight (fallback=$(1.1+plates/p1*1.0 + plates/p2*2.5 + plates/p3*5.0 + plates/p4*15.0), label="Weight", margin=0) = null
             int sets (label="Sets", margin=0) = 3
             int reps (label="Reps", margin=0) = 10
-            timestamp last_done (label="Last Done", margin=0, mode="elapsed", width=200px) = $(/exercise_tracker/History.filter(|x| x/eid == ../id).map(|x| x/time).max())
+            timestamp last_done (label="Last Done", margin=0, format="elapsed", width=200px) = $(/exercise_tracker/History.filter(|x| x/eid == ../id).map(|x| x/time).max())
             button done (label="Done", margin=0) {
                 on click {
                     append (list="/exercise_tracker/History") {

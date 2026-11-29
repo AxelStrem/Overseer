@@ -6,7 +6,7 @@ tab bucket (label="Bucket list", mutable=true) {
             div (layout="horizontal", margin=0, spacing=4, alignment="center") {
                 string name (label="", font-weight="bold", font-size=13px, padding=0, width=38%) = ""
                 string tag (label="", font-size=11px, font-color="#9ca3af", padding=0, width=24%) = ""
-                string colour (label="", kind="color", font-size=11px, font-color="#9ca3af", padding=0, width=28%) = "#6b7280"
+                string colour (label="", view="color", font-size=11px, font-color="#9ca3af", padding=0, width=28%) = "#6b7280"
                 button about (icon="note", margin=0, padding=0, width=10%, hover-text="What this tag is about",
                               background-color="transparent", hover-color=#8882,
                               font-color=$(../About/about == "" ? "#6b7280" : "inherit")) {
@@ -85,7 +85,7 @@ tab bucket (label="Bucket list", mutable=true) {
                 div NewTag (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none, padding=0) {
                     textbox tag (label="", placeholder="tag", width=120px) = ""
                     textbox name (label="", placeholder="shown as", width=200px) = ""
-                    textbox colour (label="", kind="color", width=56px) = "#6b7280"
+                    textbox colour (label="", view="color", width=56px) = "#6b7280"
                     button add (icon="plus", label="tag", margin=0) {
                         on click {
                             if (cond=$(../tag == "")) {

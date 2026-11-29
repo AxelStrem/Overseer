@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
-// `textbox (kind="secret")`: a password. It is drawn masked, no press sends what is typed into
+// `textbox (view="secret")`: a password. It is drawn masked, no press sends what is typed into
 // it, and a `call` that names it gets it from the page, which empties the box afterwards.
 
 function setupDOM() {
@@ -31,7 +31,7 @@ const base = (name, node_type, parameters = {}, children = [], transparent = fal
 const PASSWORD = [0, 0]
 
 const theDocument = () => [base('t', 'tab', { mutable: { String: 'guarded' } }, [
-  base('password', 'textbox', { kind: { String: 'secret' }, value: { String: '' } }),
+  base('password', 'textbox', { view: { String: 'secret' }, value: { String: '' } }),
   base('note', 'textbox', { value: { String: '' } }),
   base('go', 'button', { label: { String: 'Go' } }, [
     base('click', 'on', {}, [base('call', 'call', { name: { String: 'copy' } })]),

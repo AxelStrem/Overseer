@@ -61,7 +61,7 @@ tab tasks (label="Tasks", mutable=true) {
                 timestamp due_at (label="", format="datetime", precision="minutes",
                                   font-size=13px, width=12%,
                                   hidden=$(../has_deadline == false)) = $(../deadline)
-                timestamp left (label="", mode="remaining", font-size=13px, width=8%,
+                timestamp left (label="", format="remaining", font-size=13px, width=8%,
                                 hidden=$(../has_deadline == false)) = $(../deadline)
 
                 int difficulty (label="", format="trim", width=6%) = 1
@@ -156,7 +156,7 @@ tab tasks (label="Tasks", mutable=true) {
         div Label (layout="horizontal", margin=0, spacing=6, alignment="center") {
             string tag (hidden=true) = ""
             string name (label="", width=40%) = ""
-            string colour (label="", kind="color", width=30%) = "#6b7280"
+            string colour (label="", view="color", width=30%) = "#6b7280"
         }
 
         // Something done. Difficulty travels with it: the history is what any statistic about
@@ -385,7 +385,7 @@ tab tasks (label="Tasks", mutable=true) {
                 // When it last put something in the list. Shown because "why has this not
                 // fired" is nearly always answered by it - and hidden until there is one,
                 // because the epoch default renders as "20676d 17h" rather than as "never".
-                timestamp last_created (label="last", mode="elapsed",
+                timestamp last_created (label="last", format="elapsed",
                                         hidden=$(../ever_ran == false)) =
                     "1970-01-01T00:00:00Z"
             }

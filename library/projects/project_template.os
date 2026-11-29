@@ -50,7 +50,7 @@ tab project (label=$(name), mutable=true) {
                              hover-text="Shown as, on the chips of the items that carry it") = ""
                 string tag (label="", font-size=11px, font-color="#9ca3af", padding=0, width=20%,
                             hover-text="Its id, as items carry it") = ""
-                string colour (label="", kind="color", font-size=11px, font-color="#9ca3af", padding=0, width=34%,
+                string colour (label="", view="color", font-size=11px, font-color="#9ca3af", padding=0, width=34%,
                                hover-text="Its colour") = "#6b7280"
                 string glow (hidden=true) = ""
                 button about (icon="note", margin=0, padding=0, width=8%, hover-text="What it is about",
@@ -455,7 +455,7 @@ tab project (label=$(name), mutable=true) {
 
             timestamp touched_at (hidden=true) = "2026-01-01T00:00:00Z"
             mark (type="separator")
-            timestamp moved_at (label="moved", mode="elapsed", font-size=11px, width=5%,
+            timestamp moved_at (label="moved", format="elapsed", font-size=11px, width=5%,
                                hover-text="Time since last change") =
                 $(../said_at > ../touched_at ? ../said_at : ../touched_at)
 
@@ -576,7 +576,7 @@ tab project (label=$(name), mutable=true) {
 
             timestamp touched_at (hidden=true) = "2026-01-01T00:00:00Z"
             mark (type="separator")
-            timestamp moved_at (label="moved", mode="elapsed", font-size=11px, width=5%,
+            timestamp moved_at (label="moved", format="elapsed", font-size=11px, width=5%,
                                hover-text="Time since last change") =
                 $(../said_at > ../touched_at ? ../said_at : ../touched_at)
 
@@ -664,7 +664,7 @@ tab project (label=$(name), mutable=true) {
                              hover-text="How much thinking building it took") = "unassigned"
             timestamp touched_at (hidden=true) = "2026-01-01T00:00:00Z"
             mark (type="separator")
-            timestamp finished_at (label="closed", mode="elapsed", font-size=11px, width=6%,
+            timestamp finished_at (label="closed", format="elapsed", font-size=11px, width=6%,
                                    hover-text="Time since it was closed") = "2026-01-01T00:00:00Z"
 
             mark (type="separator")
@@ -822,7 +822,7 @@ tab project (label=$(name), mutable=true) {
                         toggle_fold (path="../Talk")
                     }
                 }
-                timestamp moved_at (label="", mode="elapsed", font-size=11px, font-color="#9ca3af", width=100px,
+                timestamp moved_at (label="", format="elapsed", font-size=11px, font-color="#9ca3af", width=100px,
                                    alignment="center", hover-text="Time since it last changed") =
                     $(../touched_at > ../added ? ../touched_at : ../added)
                 button drop (icon="cross", margin=0, width=32px, background-color="transparent", hover-color=#8882,
@@ -869,7 +869,7 @@ tab project (label=$(name), mutable=true) {
             div (layout="horizontal", margin=0, padding=6, spacing=4, alignment="center") {
                 mark (type="grip")
                 string title (label="", font-size=13px, font-weight="bold", font-color=$(../colour), padding=0) = "area"
-                string colour (label="", kind="color", font-size=11px, font-color="#9ca3af", padding=0, width=90px) = "#6b7280"
+                string colour (label="", view="color", font-size=11px, font-color="#9ca3af", padding=0, width=90px) = "#6b7280"
                 button drop (icon="cross", margin=0, width=32px, background-color="transparent", hover-color=#8882,
                              font-color="#6b7280", hover-text="Remove the area, leaving its features where they are") {
                     on click {
@@ -1373,7 +1373,7 @@ tab project (label=$(name), mutable=true) {
             div NewTag (layout="horizontal", margin=0, margin-top=8, spacing=6, alignment="center", border-style=none, padding=0) {
                 textbox tag (label="", placeholder="tag", width=120px, hover-text="Its id, as items carry it") = ""
                 textbox name (label="", placeholder="shown as", width=200px) = ""
-                textbox colour (label="", kind="color", width=56px) = "#6b7280"
+                textbox colour (label="", view="color", width=56px) = "#6b7280"
                 button add (icon="plus", label="tag", margin=0) {
                     on click {
                         if (cond=$(../tag == "")) {
@@ -1396,7 +1396,7 @@ tab project (label=$(name), mutable=true) {
             div NewMilestone (layout="horizontal", margin=0, margin-top=8, spacing=6, alignment="center", border-style=none, padding=0) {
                 textbox tag (label="", placeholder="milestone", width=120px, hover-text="Its id, as items carry it") = ""
                 textbox name (label="", placeholder="shown as", width=200px) = ""
-                textbox colour (label="", kind="color", width=56px) = "#6b7280"
+                textbox colour (label="", view="color", width=56px) = "#6b7280"
                 button add (icon="plus", label="milestone", margin=0) {
                     on click {
                         if (cond=$(../tag == "")) {

@@ -9412,9 +9412,15 @@ export class OverseerRenderer {
         return container
     }
 
-    /// A string or a textbox saying `kind=color`: what it holds is a colour, written `#rrggbb`.
+    /// How a string or a textbox is shown: its `view=`, else the old `kind=`, read on while it is
+    /// reported.
+    shownAs(node) {
+        return this.getParameterValue(node, 'view') ?? this.getParameterValue(node, 'kind')
+    }
+
+    /// A string or a textbox saying `view="color"`: what it holds is a colour, written `#rrggbb`.
     holdsAColour(node) {
-        return String(this.getParameterValue(node, 'kind') ?? '').trim().toLowerCase() === 'color'
+        return String(this.shownAs(node) ?? '').trim().toLowerCase() === 'color'
     }
 
     /// The colour a code names, as the browser's picker spells it, or null for anything else.
@@ -9634,10 +9640,10 @@ export class OverseerRenderer {
         return container
     }
 
-    /// A textbox saying `kind="secret"`.
+    /// A textbox saying `view="secret"`.
     isSecretBox(node) {
         return !!node && String(node.node_type || node.type || '').toLowerCase() === 'textbox'
-            && this.getParameterValue(node, 'kind') === 'secret'
+            && this.shownAs(node) === 'secret'
     }
 
     /// Everything typed, as a press sends it: each path once, in the one spelling the door takes.
@@ -10009,8 +10015,14 @@ export class OverseerRenderer {
     value.className = 'field-value'
         container.appendChild(value)
 
-        const mode = (this.getParameterValue(node, 'mode') || '').toString().toLowerCase()
-        const fmt = (this.getParameterValue(node, 'format') || '').toString().toLowerCase()
+        // `format="elapsed"` or `"remaining"` draws the time as a running duration, in the clock
+        // style `clock=` names. The old `mode=` said the same, with the style in `format=`; it is
+        // read on while it is reported, so a document written with it draws as it did.
+        const said = (name) => (this.getParameterValue(node, name) || '').toString().toLowerCase()
+        const format = said('format')
+        const relative = format === 'elapsed' || format === 'remaining'
+        const mode = relative ? format : said('mode')
+        const fmt = said('clock') || (relative ? '' : format)
 
         // Helper to extract a raw RFC3339 timestamp string from node
         const extractTs = () => {

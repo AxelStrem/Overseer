@@ -7514,7 +7514,7 @@ mod tests {
         // Use r## to allow embedded sequences like "#abcd" without terminating the raw string
         let input = r##"
         div D (background-color=$(days_since(test_date) >= 1 ? "#4b0a0aff" : "#bba0a0ff")) {
-            timestamp test_date(mode="elapsed") = "2025-08-10T19:33:55.706634+00:00"
+            timestamp test_date(format="elapsed") = "2025-08-10T19:33:55.706634+00:00"
         }
         "##;
         let mut nodes = parse_document(input).unwrap().1;

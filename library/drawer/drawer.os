@@ -341,7 +341,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
             textbox name (label="Display name") = $(me/written_name)
             text hint (font-size=12px, font-color=$(theme/muted)) = "Markdown and icons are drawn in it, as in any text."
             div (layout="horizontal", alignment="center") {
-                string colour (label="Chip colour", kind="color") = $(me/colour)
+                string colour (label="Chip colour", view="color") = $(me/colour)
                 enum preview (label="", vocabulary="/drawer/Chips", mutable=false) = "profile"
             }
             div (layout="horizontal", alignment="center") {
@@ -373,8 +373,8 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
                 }
             }
             string said (hidden=$(said == ""), font-size=12px, font-color=$(theme/muted)) = ""
-            textbox current (label="Current password", kind="secret") = ""
-            textbox password (label="New password", kind="secret") = ""
+            textbox current (label="Current password", view="secret") = ""
+            textbox password (label="New password", view="secret") = ""
             button change (label="Change the password") {
                 on click {
                     call (name="change_password", into="../changed") {

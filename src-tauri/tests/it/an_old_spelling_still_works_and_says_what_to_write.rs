@@ -81,6 +81,13 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
     calendar Old (entry=int, span="day", at="2026-11-05", layout="day") {}
     calendar Current (entry=int, period="day", at="2026-11-05", view="day") {}
     string wide_cell (span="row") = ""
+    string swatch (kind="color") = "teal"
+    string swatch_kept (view="color") = "teal"
+    textbox code (kind="secret") = ""
+    textbox code_kept (view="secret") = ""
+    timestamp since (mode="elapsed", format="long") = "2026-11-01T10:00:00Z"
+    timestamp since_kept (format="elapsed", clock="long") = "2026-11-01T10:00:00Z"
+    timestamp until_kept (format="remaining") = "2026-12-01T10:00:00Z"
 
     button stamp {
         on click {
@@ -249,6 +256,18 @@ fn each_old_spelling_names_the_one_to_write() {
     says(&nodes, "watched", "on toggle", "on change");
     says(&nodes, "ticked_on", "on check", "on change");
     says(&nodes, "ticked_on", "on uncheck", "on change");
+    says(&nodes, "swatch", "kind=", "view");
+    says(&nodes, "code", "kind=", "view");
+    says(&nodes, "since", "mode=", "format=\"elapsed\" or \"remaining\", with a clock style in clock=");
+}
+
+#[test]
+fn a_secret_by_either_spelling_is_a_secret() {
+    let _guard = serial();
+    let nodes = document();
+    assert!(overseer::actions::is_secret_box(node(&nodes, "code")));
+    assert!(overseer::actions::is_secret_box(node(&nodes, "code_kept")));
+    assert!(!overseer::actions::is_secret_box(node(&nodes, "swatch_kept")));
 }
 
 #[test]
@@ -265,7 +284,7 @@ fn an_old_calendar_spelling_draws_the_same_range() {
 fn the_spellings_kept_carry_no_problem() {
     let _guard = serial();
     let nodes = document();
-    for name in ["Kept", "Items", "add_list", "front_kept", "SortedKept", "lifted_kept", "copy_kept", "empty_kept", "move_kept", "copy_from_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell", "stamp_kept", "add_any", "watched_kept"] {
+    for name in ["Kept", "Items", "add_list", "front_kept", "SortedKept", "lifted_kept", "copy_kept", "empty_kept", "move_kept", "copy_from_kept", "kept_tick", "bold_one", "kept_mount", "later", "Current", "wide_cell", "stamp_kept", "add_any", "watched_kept", "swatch_kept", "code_kept", "since_kept", "until_kept"] {
         assert_eq!(problem(&nodes, name), None, "`{}` carries a problem", name);
     }
 }

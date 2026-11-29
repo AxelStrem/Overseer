@@ -1,4 +1,4 @@
-//! A `textbox (kind="secret")` holds a password. A `call` names it, `- current = <../current>`,
+//! A `textbox (view="secret")` holds a password. A `call` names it, `- current = <../current>`,
 //! and the page hands what is typed straight to the operation: the press's answer says which box,
 //! never what it holds, and the server never puts its text on the document, even for one press.
 
@@ -7,8 +7,8 @@ use overseer::app_api;
 use overseer::types::*;
 
 const DOCUMENT: &str = r#"tab t (label="T", mutable="guarded") {
-    textbox current (kind="secret") = ""
-    textbox password (kind="secret") = ""
+    textbox current (view="secret") = ""
+    textbox password (view="secret") = ""
     textbox plain = ""
     string said = ""
     string seen = ""

@@ -66,6 +66,12 @@ const OLD: &[Row] = &[
         on: &[],
         write: "set (path=...) = $(now()), or $(date_add_hours(now(), seconds / 3600)) for an offset",
     },
+    Row { old: Old::Param("kind"), on: &["string", "textbox"], write: "view" },
+    Row {
+        old: Old::Param("mode"),
+        on: &["timestamp"],
+        write: "format=\"elapsed\" or \"remaining\", with a clock style in clock=",
+    },
     Row { old: Old::Name("toggle"), on: &["on"], write: "on change" },
     Row { old: Old::Name("check"), on: &["on"], write: "on change with an if on the field's value" },
     Row { old: Old::Name("uncheck"), on: &["on"], write: "on change with an if on the field's value" },

@@ -7,7 +7,7 @@ is right. The section names below are the specification's, for reading further.
 
 | type | holds |
 | --- | --- |
-| `string`, `textbox` | one line of text; a textbox is a box to type into, with `placeholder`, `vocabulary`, `limit`, `kind="secret"` |
+| `string`, `textbox` | one line of text; a textbox is a box to type into, with `placeholder`, `vocabulary`, `limit`, `view="secret"` |
 | `text` | several lines; `markdown=true` draws it as markdown |
 | `int`, `float` | numbers; `inf`, `-inf`, `nan` are floats; `view="progress"` draws a bar up to `limit` |
 | `bool` | true / false, drawn as a checkbox |
