@@ -2220,9 +2220,14 @@ impl DocumentRoot {
                 name
             )));
         };
+        let undone = std::fs::read_to_string(&path).ok();
         crate::writelock::replace(&path, previous.as_bytes())
             .map_err(|e| RequestError::Failed(format!("could not replace '{}': {}", name, e)))?;
         crate::watch::wrote(&path);
+        if let Some(undone) = undone.filter(|undone| *undone != previous) {
+            let dir = Some(path.clone());
+            self.within(dir, || app_api::put_back_from(&path, undone));
+        }
         // What the step wrote through the document's mounts goes back with it.
         let left_alone = app_api::take_back_along(&path, along);
         self.journal(serde_json::json!({

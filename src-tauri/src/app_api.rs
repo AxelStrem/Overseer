@@ -2972,6 +2972,17 @@ pub(crate) fn keep_for_catching_up(was: &str, before: Option<Vec<OverseerNode>>)
     hand_out(was.to_string());
 }
 
+/// Let go of what is held for the text an undo has just taken back out of the file at `path`,
+/// keeping what a page that shows it needs to catch up from it - see
+/// `document_cache::put_back_from`. In the document's folder, as everything held for it is.
+pub(crate) fn put_back_from(path: &std::path::Path, undone: String) {
+    let listened = crate::watch::listened(path);
+    crate::document_cache::put_back_from(&undone, listened);
+    if listened {
+        hand_out(undone);
+    }
+}
+
 /// The text a version names: one handed out lately, or the file if that is what it says now.
 pub fn text_of_version(path: &str, version: &str) -> Option<String> {
     let kept = HANDED_OUT.lock().unwrap_or_else(|e| e.into_inner());
@@ -3248,9 +3259,13 @@ pub fn undo_document(path: &str) -> Result<(usize, Vec<String>)> {
             named
         )));
     };
+    let undone = std::fs::read_to_string(at).ok();
     crate::writelock::replace(at, previous.as_bytes())
         .map_err(|e| OverseerError::IoError(format!("could not write '{}': {}", named, e)))?;
     crate::watch::wrote(at);
+    if let Some(undone) = undone.filter(|undone| *undone != previous) {
+        put_back_from(at, undone);
+    }
     let left_alone = take_back_along(at, along);
     Ok((crate::undo::depth(&beside, &named), left_alone))
 }

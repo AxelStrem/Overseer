@@ -688,6 +688,29 @@ pub fn keep_superseded(text: &str, nodes: Vec<OverseerNode>) {
     supersede(entry);
 }
 
+/// Let go of what is held for a text the file has been put back from, worked out in this folder for
+/// anyone: an undo writes back the text before, and nothing works from the text it took back again.
+///
+/// Left in the store it pushed out what was still wanted, and was written to the disk cache when it
+/// went - see `let_go` - though no file held its text. Not written there now. A page that shows it
+/// still catches up from it, so while one listens it is kept as a write keeps the text it replaced -
+/// see `keep_superseded` - and otherwise dropped.
+pub fn put_back_from(text: &str, listened: bool) {
+    let base = here();
+    let gone: Vec<Entry> = with(|store| {
+        let (gone, kept) = std::mem::take(store)
+            .into_iter()
+            .partition(|entry| entry.text == text && entry.base == base);
+        *store = kept;
+        gone
+    });
+    if listened && !crate::access::refused_any() {
+        for entry in gone {
+            supersede(entry);
+        }
+    }
+}
+
 /// A copy of a tree kept by `keep_superseded` or `supersede` for this text in this folder, and,
 /// when `reads` names them, worked out from the mounts as they stood then - see
 /// `app_api::reads_version`.
