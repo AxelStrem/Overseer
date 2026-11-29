@@ -31,7 +31,8 @@
 //   changes(), fileText()      what the file gained and lost since the start; the file now
 //   problems(), log(...), wait(ms), settle(), resize({ width, height }), evaluate(fn, ...args)
 //
-// Each step waits for the page to settle - its writes landed and redrawn - before the next. A
+// Each step waits for the page to settle - its writes landed and redrawn - before the next, for
+// as long as a write takes up to two minutes; one that takes longer is named in problems(). A
 // node is named by its address, as in a formula: "project/Items/[parser]/stage", where [key]
 // is the entry with that key and [0] or [-1] one by its place - or by a CSS selector, as
 // { css: '.tab-button' }. See preview_example.mjs. Screenshots go to --out, or AGENT_SCRATCH,
@@ -478,9 +479,17 @@ async function main() {
             if (r.exceptionDetails) throw new Error('in the page: ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text))
             return r.result.value
         }
+        // What settling gave up on, for problems(): a step that went on before its write
+        // answered reads a file the write has not reached yet.
+        const unsettled = []
         // Quiet: no request open, and the page unchanged, for a while - so a write has landed
         // and what it redrew is drawn.
-        const settle = async (quiet = 400, most = 10000) => {
+        //
+        // `most` bounds only the wait for the page to stop changing, which a ticking clock or an
+        // animation may never do. A request still open is waited for up to `longest`: on a
+        // document too large for the server's cache a press takes over ten seconds, and going on
+        // without it made the press look lost.
+        const settle = async (quiet = 400, most = 10000, longest = 120000) => {
             await evaluate(() => {
                 window.__previewChanged = Date.now()
                 if (!window.__previewWatch) {
@@ -488,11 +497,19 @@ async function main() {
                     window.__previewWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
                 }
             })
-            const until = Date.now() + most
-            while (Date.now() < until) {
+            const started = Date.now()
+            while (true) {
                 await wait(100)
                 const changed = await evaluate('window.__previewChanged')
                 if (open.size === 0 && Date.now() - Math.max(changed, lastChange) >= quiet) return
+                const waited = Date.now() - started
+                if (open.size === 0 && waited >= most) return
+                if (open.size > 0 && waited >= longest) {
+                    const said = `settle: ${open.size} request${open.size === 1 ? '' : 's'} still open after ${Math.round(waited / 1000)} s`
+                    unsettled.push(said)
+                    console.log(said)
+                    return
+                }
             }
         }
         for (let i = 0; i < 300; i++) {
@@ -696,7 +713,7 @@ async function main() {
             /// What went wrong while drawing: the status line, templates and mounts that could
             /// not be had, and what the page threw.
             async problems() {
-                return [...await evaluate(() => window.__preview.problems()), ...exceptions]
+                return [...await evaluate(() => window.__preview.problems()), ...exceptions, ...unsettled]
             },
             /// Grow or shrink the window: { width, height }.
             async resize(size) {
