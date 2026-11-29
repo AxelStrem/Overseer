@@ -2,7 +2,7 @@ tab tiers (label="Best Food, Ranked", mutable=true) {
     div (hidden=true) {
         div Tier {
             string tag = ""
-            string colour = "#cbd5e1"
+            string color = "#cbd5e1"
         }
 
         div Food (layout="vertical", spacing=2, width=110px, background-color=#ffffff, border-style=solid 1px #e2e8f0, border-radius=8px) {
@@ -19,23 +19,23 @@ tab tiers (label="Best Food, Ranked", mutable=true) {
     list Tiers (entry=<Tier>, key="tag", hidden=true) {
         - {
             - tag = "A (golden)"
-            - colour = "#ffbf7f (golden)"
+            - color = "#ffbf7f (golden)"
         }
         - {
             - tag = "B (golden)"
-            - colour = "#ffdf7f (golden)"
+            - color = "#ffdf7f (golden)"
         }
         - {
             - tag = "C (golden)"
-            - colour = "#bfff7f (golden)"
+            - color = "#bfff7f (golden)"
         }
         - {
             - tag = "D (golden)"
-            - colour = "#7fdfff (golden)"
+            - color = "#7fdfff (golden)"
         }
         - {
             - tag = "F (golden)"
-            - colour = "#cbd5e1 (golden)"
+            - color = "#cbd5e1 (golden)"
         }
         - {
             - tag = "golden"

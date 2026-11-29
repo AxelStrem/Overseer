@@ -25,7 +25,8 @@ const DRAWER: &str = r#"tab drawer {
     string open_can = $(host/open/can)
     bool undoable = $(host/open/undoable)
     bool admin = $(me/admin)
-    string colour = $(me/colour)
+    string color = $(me/color)
+    string old_colour = $(me/colour)
     string icon = $(me/icon)
     string shape = $(me/shape)
     bool bot = $(me/bot)
@@ -334,7 +335,8 @@ fn me_carries_the_chip_the_directory_draws_and_the_keys_the_server_holds() {
     };
 
     let nodes = drawn("ap31", vec![key("laptop"), key("bot")]);
-    assert_eq!(text(&nodes, "colour"), "#ff8800");
+    assert_eq!(text(&nodes, "color"), "#ff8800");
+    assert_eq!(text(&nodes, "old_colour"), "#ff8800", "the old spelling, still read");
     assert_eq!(text(&nodes, "icon"), "bot");
     assert_eq!(text(&nodes, "shape"), "tag");
     assert_eq!(value(&nodes, "bot"), OverseerValue::Boolean(true));
@@ -348,7 +350,7 @@ fn me_carries_the_chip_the_directory_draws_and_the_keys_the_server_holds() {
 
     // Bob chose nothing: his chip is the template's colour, with no icon and no shape of its own.
     let nodes = drawn("bob", Vec::new());
-    assert_eq!(text(&nodes, "colour"), "#6b7280");
+    assert_eq!(text(&nodes, "color"), "#6b7280");
     assert_eq!(text(&nodes, "icon"), "");
     assert_eq!(text(&nodes, "shape"), "");
     assert_eq!(value(&nodes, "bot"), OverseerValue::Boolean(false));
@@ -359,7 +361,7 @@ fn me_carries_the_chip_the_directory_draws_and_the_keys_the_server_holds() {
         overseer::environment::with_keys(vec![key("laptop")], || documents.open("ap31/drawer.os").unwrap())
     });
     assert_eq!(value(&nodes, "keys"), OverseerValue::Integer(0));
-    assert_eq!(text(&nodes, "colour"), "");
+    assert_eq!(text(&nodes, "color"), "");
 }
 
 #[test]

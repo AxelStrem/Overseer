@@ -30,7 +30,7 @@ tab shopping (label="Shopping", mutable=true) {
             // What colour this shop's chip takes wherever it is shown. Read from here by any
             // `tags` field pointed at this list, so a shop is recoloured in one place and the
             // change reaches every item that is sold there.
-            string colour (label="", view="color", width=20%) = "#6b7280"
+            string color (label="", view="color", width=20%) = "#6b7280"
 
             // Selecting a shop is what filters the list below.
             button show (label="show", margin=0, width=20%) {
@@ -117,22 +117,22 @@ tab shopping (label="Shopping", mutable=true) {
             - {
                 - tag = "lidl"
                 - name = "Lidl"
-                - colour = "#0e8a16"
+                - color = "#0e8a16"
             }
             - {
                 - tag = "edeka"
                 - name = "Edeka"
-                - colour = "#1d76db"
+                - color = "#1d76db"
             }
             - {
                 - tag = "dm"
                 - name = "dm"
-                - colour = "#8250df"
+                - color = "#8250df"
             }
             - {
                 - tag = "ikea"
                 - name = "IKEA"
-                - colour = "#bf6b00"
+                - color = "#bf6b00"
             }
         }
     }

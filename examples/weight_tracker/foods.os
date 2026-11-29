@@ -28,7 +28,7 @@ tab food_catalog (label="Food Catalog", mutable=true) {
         div Label (layout="horizontal", margin=0, spacing=6, alignment="center") {
             string tag (label="", width=25%) = ""
             string name (label="", width=45%) = ""
-            string colour (label="", view="color", width=30%) = "#6b7280"
+            string color (label="", view="color", width=30%) = "#6b7280"
         }
 
         div Food (layout="vertical", margin=0) {
@@ -154,37 +154,37 @@ tab food_catalog (label="Food Catalog", mutable=true) {
         - {
             - tag = "vegetarian"
             - name = "vegetarian"
-            - colour = "#4caf50"
+            - color = "#4caf50"
         }
         - {
             - tag = "vegan"
             - name = "vegan"
-            - colour = "#0e8a16"
+            - color = "#0e8a16"
         }
         - {
             - tag = "meat"
             - name = "meat"
-            - colour = "#b71c1c"
+            - color = "#b71c1c"
         }
         - {
             - tag = "fish"
             - name = "fish"
-            - colour = "#0277bd"
+            - color = "#0277bd"
         }
         - {
             - tag = "dairy"
             - name = "dairy"
-            - colour = "#f9a825"
+            - color = "#f9a825"
         }
         - {
             - tag = "alcohol"
             - name = "alcohol"
-            - colour = "#6a1b9a"
+            - color = "#6a1b9a"
         }
         - {
             - tag = "caffeine"
             - name = "caffeine"
-            - colour = "#5d4037"
+            - color = "#5d4037"
         }
     }
 

@@ -24,6 +24,10 @@ enum Old {
     Value(&'static str, &'static str),
     /// The node's own name: an event, `on toggle`.
     Name(&'static str),
+    /// A key written `- name = ...` with that name: a field of a list entry, or of a theme's
+    /// backdrop layer. A field a template declares under the old name is not one, so a
+    /// document's own field of that name, which nothing reads for it, is left alone.
+    Key(&'static str),
 }
 
 /// One spelling read for a while: what it is, on which node types (any, when empty), and what to
@@ -75,6 +79,7 @@ const OLD: &[Row] = &[
     Row { old: Old::Name("toggle"), on: &["on"], write: "on change" },
     Row { old: Old::Name("check"), on: &["on"], write: "on change with an if on the field's value" },
     Row { old: Old::Name("uncheck"), on: &["on"], write: "on change with an if on the field's value" },
+    Row { old: Old::Key("colour"), on: &[], write: "- color, and color in the template the entry is made from" },
 ];
 
 /// The parameter `name`, or the first of its old spellings `old` the node writes when it does not
@@ -98,6 +103,7 @@ fn found_on(node: &OverseerNode) -> Vec<String> {
         let said = match row.old {
             Old::Type(old) => (node.node_type == old).then(|| format!("the type {}", old)),
             Old::Name(old) => (node.name == old).then(|| format!("on {}", old)),
+            Old::Key(old) => (node.name == old && node.authored_dash).then(|| format!("- {}", old)),
             Old::Param(old) => node.parameters.contains_key(old).then(|| format!("{}=", old)),
             Old::Value(param, old) => match node.parameters.get(param) {
                 Some(OverseerValue::String(s)) if s.trim().eq_ignore_ascii_case(old) => {

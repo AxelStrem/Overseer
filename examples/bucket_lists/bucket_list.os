@@ -45,17 +45,17 @@
         - {
             - tag = "classic"
             - name = "classic"
-            - colour = "#b45309"
+            - color = "#b45309"
         }
         - {
             - tag = "anime"
             - name = "anime"
-            - colour = "#db2777"
+            - color = "#db2777"
         }
         - {
             - tag = "friends"
             - name = "with friends"
-            - colour = "#0e8a16"
+            - color = "#0e8a16"
         }
     }
 }

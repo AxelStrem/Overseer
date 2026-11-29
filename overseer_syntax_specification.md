@@ -582,14 +582,14 @@ everything (the preview lists that among its problems, and `OVERSEER_PROFILE` pr
 the entry that a formula works out, read by the chain, has every part read too.
 
 A `vocabulary` naming the list, its own or a `context vocabulary` (its value, or an element of its block), does not have its parts read
-either. What a chip is drawn from - each entry's key, `name`, `title`, `colour`, `icon` and `shape` - is
+either. What a chip is drawn from - each entry's key, `name`, `title`, `color`, `icon` and `shape` - is
 summarised the same way for the parts not read, so a `<#key>` naming an old entry draws as it would
 with every part read. That entry is not in the page until its chip is pressed, which reads the list
 back as far as it and then shows it. A
 field the template works out by a formula is worked out again for each of those entries when the
 formula reads only the fields beside it (`../status`) and what it names from the document's top -
 a closed item's chip in its status's colour,
-`$(/project/Statuses.filter(|s| s/tag == ../status).map(|s| s/colour).first())`. Any other formula
+`$(/project/Statuses.filter(|s| s/tag == ../status).map(|s| s/color).first())`. Any other formula
 there has the vocabulary read every part.
 
 #### Moving entries by hand
@@ -1409,8 +1409,8 @@ tab project (label="Project") {
         }
         string title (background-color=$(theme/surface)) = "Inbox"
     }
-    string colour = "#e11d48"
-    context accent = $(colour)
+    string color = "#e11d48"
+    context accent = $(color)
 }
 ```
 
@@ -1618,7 +1618,7 @@ context week_start = "system"
 
   An `icon` draws one icon over the box: `source` is what `<icon=...>` takes - a library icon's
   name, or an SVG beside the document - and a formula like any key, so each entry of a list can
-  draw its own. `colour` is what the icon is drawn in (the theme's `text` where it says none, and
+  draw its own. `color` is what the icon is drawn in (the theme's `text` where it says none, and
   where that is `inherit`, the colour it inherits; an
   SVG of the document's keeps its own colours unless given one), `opacity` how strongly, `0` to `1`
   (`1`), `size` how high, of the box's height (`100%`; larger, and the box crops it), and
@@ -1638,7 +1638,7 @@ context week_start = "system"
   ```
 
   A `text` layer draws words over the box, on one line: `text` is what it says, a formula like any
-  key, and draws nothing when empty. `colour`, `opacity` and `position` are as an icon's; `size`
+  key, and draws nothing when empty. `color`, `opacity` and `position` are as an icon's; `size`
   is how high the line is (`1em`, as high as the box's own letters), and `weight` is `bold` or a
   number for bolder letters. A stamp in a card's corner, a watermark, or who is at work on an item:
 
@@ -1646,7 +1646,7 @@ context week_start = "system"
   - worker_mark {
       - kind = $(worker != "" ? "text" : "none")
       - text = $(worker)
-      - colour = "#22c55e"
+      - color = "#22c55e"
       - size = "11px"
       - position = "right 4px top 0"
   }
@@ -1745,7 +1745,7 @@ tab (label="This week") {
 `me` is a context of the environment beside the theme and the mode: `me/handle` is the username of
 whoever is looking, `me/name` what they are called, and `me/admin` whether they run the server -
 may invite others and give someone a new password. `me/written_name` is the name as they wrote
-it, markup and all, for a profile that changes it. `me/colour`, `me/icon` and `me/shape` are
+it, markup and all, for a profile that changes it. `me/color`, `me/icon` and `me/shape` are
 their chip as the directory of people below draws it - a colour they did not choose is the
 directory's own, and `me/bot` is whether the directory says their account is a bot. `me/keys` lists the keys they made to reach the server from scripts and bots, keyed
 by `name`, each with `made` and `used`, the timestamps it was made and last used - empty where it
@@ -1755,7 +1755,7 @@ out on its own reads it as empty and does not fail on it; a mounted document see
 place it is mounted at.
 
 A document names people by username and shows them by name through the server's directory,
-`people.os` at its root: a list `People` keyed by `tag`, one entry per account with its `name` - and its `colour`, `icon` and `shape`, where the person chose them, and
+`people.os` at its root: a list `People` keyed by `tag`, one entry per account with its `name` - and its `color`, `icon` and `shape`, where the person chose them, and
 `bot = true` for an account marked as a bot, so that a reader can tell bots from people. The
 server writes it from its accounts, everyone may read it, and nobody changes it through a document
 - a person changes their own name, chip colour, chip icon, chip shape and whether the account is a bot in their profile. The name is markdown, as any
@@ -2070,7 +2070,7 @@ catalogue's entries its picker finds in (see "Tags"), where by default it looks 
 textbox food (placeholder="food", vocabulary="/tracker_v2/FOODS/Catalog", limit=1, by="handle, name, sub_name") = ""
 ```
 
-A string or a textbox saying `view="color"` holds a colour, written `#rrggbb` - the `colour` of
+A string or a textbox saying `view="color"` holds a colour, written `#rrggbb` - the `color` of
 every tag list's entries. The string is drawn with a square of its colour before the code, and a
 tap on the square opens the browser's own colour picker; what is picked is written exactly as a
 typed code would be, so `mutable` and `on change` hold as they do for typing, and the code can
@@ -2078,7 +2078,7 @@ still be edited with a double tap. A value that is not a colour code draws an em
 textbox becomes the picker itself, and holds what is picked like anything typed.
 
 ```overseer
-string colour (label="", view="color", width=30%) = "#6b7280"
+string color (label="", view="color", width=30%) = "#6b7280"
 ```
 
 A textbox saying `view="secret"` holds a password. It is drawn masked, and what is typed into it
@@ -2509,7 +2509,7 @@ the desktop, a file from the disk in a browser - answers that it is not availabl
 | `open` | `path`, the document as the host names it - in a browser, every document there is to open where it names none; the address it goes to names the document in full, `/doc/<username>/tasks.os` for a person's own `tasks.os` | | both |
 | `undo` | | | both |
 | `look` | `theme`, `mode` (`light`, `dark`, `system`), `week_start` (a day, or `system`), any of them | | both |
-| `save_profile` | `name`, `colour`, `icon`, `shape`, `bot` - the account is a bot when it is `true`, a person otherwise, so a call that leaves it out makes the account a person's | `Saved.` | browser |
+| `save_profile` | `name`, `color`, `icon`, `shape`, `bot` - the account is a bot when it is `true`, a person otherwise, so a call that leaves it out makes the account a person's | `Saved.` | browser |
 | `change_password` | `current`, `password` | `Changed.` | browser |
 | `make_key` | `name` | the key, shown only this once | browser |
 | `drop_key` | `name` | `Revoked "name".` | browser |
@@ -2939,7 +2939,7 @@ longer listed — the field really does hold it.
 div Label (layout="horizontal") {          // the vocabulary: a handle, a name, a colour
     string tag = ""
     string name = ""
-    string colour = "#6b7280"
+    string color = "#6b7280"
 }
 list Labels (entry=<Label>, key="tag") { }
 
@@ -3045,7 +3045,7 @@ draws it as a tag.
 div Stage (layout="horizontal") {
     string tag = ""
     string name = ""
-    string colour = "#6b7280"
+    string color = "#6b7280"
 }
 list Stages (entry=<Stage>, key="tag") { }
 
@@ -3163,7 +3163,7 @@ place:
 
 ```overseer
 chart tags (kind="bar", height=200px, width=100%) {
-    plot each (source=$(/project/Labels), label=$(|t| t/name), color=$(|t| t/colour),
+    plot each (source=$(/project/Labels), label=$(|t| t/name), color=$(|t| t/color),
                amount=$(|t| t/points_done), limit=$(|t| t/points_total), suffix=" pts")
 }
 ```
@@ -3554,7 +3554,7 @@ div (hidden=true) {
     div Stage (layout="horizontal") {
         string tag = ""
         string name = ""
-        string colour = "#6b7280"
+        string color = "#6b7280"
     }
     div Task (layout="horizontal") {
         context hide-labels = true
@@ -3583,12 +3583,12 @@ tab dashboard (label="Tasks", mutable=true) {
         - {
             - tag = "open"
             - name = "Open"
-            - colour = "#2563eb"
+            - color = "#2563eb"
         }
         - {
             - tag = "done"
             - name = "Done"
-            - colour = "#10b981"
+            - color = "#10b981"
         }
     }
 
@@ -3784,6 +3784,7 @@ spelling to write - on the button or field, for one written in an action. It wil
 | `layout=` on a calendar | `view=` (`layout` as a direction stays) |
 | `kind=` on a `string` or `textbox` | `view=` (a chart's `kind` stays) |
 | `mode="elapsed"` or `"remaining"` on a `timestamp`, with a clock style in `format=` | `format="elapsed"` or `"remaining"`, with the clock style in `clock=` |
+| `- colour = ...` in a list entry or a backdrop layer, the colour of a chip or a layer | `- color = ...`, and `color` in the template the entry is made from; meanwhile a template that declares `color` draws an entry writing `colour` in the template's colour, and `me/colour` is still there beside `me/color` |
 
 Only what the text writes is looked at: a formula that works out to an old value is not reported.
 

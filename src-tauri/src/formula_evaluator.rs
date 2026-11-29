@@ -6796,7 +6796,7 @@ impl FormulaEvaluator {
     }
 
     /// The fields of an entry a vocabulary draws its chip from - see `readVocabulary` in the page.
-    pub const VOCABULARY_FIELDS: [&'static str; 6] = ["name", "title", "colour", "color", "icon", "shape"];
+    pub const VOCABULARY_FIELDS: [&'static str; 6] = ["name", "title", "color", "colour", "icon", "shape"];
 
     /// How the field `field` of an entry made from `template` can be had for an entry in a part
     /// not read, for a vocabulary: `None` when the template has no such field, `Some(None)` when
@@ -6806,7 +6806,7 @@ impl FormulaEvaluator {
     /// formula is worked out again for each entry, when the formula reads nothing of the entry
     /// but the fields beside it, by `../`, which are summarised, and nothing of the document but
     /// what it names from its top, `/`, which the list itself is not: a closed task's chip in the
-    /// colour of its status, `$(/project/Statuses.filter(|s| s/tag == ../status).map(|s| s/colour).first())`.
+    /// colour of its status, `$(/project/Statuses.filter(|s| s/tag == ../status).map(|s| s/color).first())`.
     pub fn vocabulary_reading(template: &OverseerNode, list: &str, field: &str) -> Option<Option<VocabularyReading>> {
         let found = Self::accessible_child(template, field)?;
         if !Self::worked_out(found) {

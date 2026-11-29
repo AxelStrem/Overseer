@@ -77,7 +77,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
             string tag = ""
             string name = ""
             string hover = ""
-            string colour = ""
+            string color = ""
             string icon = ""
             string shape = ""
         }
@@ -190,14 +190,14 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
             - {
                 - tag = "me"
                 - name = $(me/written_name)
-                - colour = $(me/colour)
+                - color = $(me/color)
                 - icon = $(me/icon)
                 - shape = $(me/shape)
             }
             - {
                 - tag = "profile"
                 - name = $(/drawer/Profile/name)
-                - colour = $(/drawer/Profile/colour)
+                - color = $(/drawer/Profile/color)
                 - icon = $(/drawer/Profile/icon)
                 - shape = $(/drawer/Profile/shape)
             }
@@ -345,7 +345,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
             textbox name (label="Display name") = $(me/written_name)
             text hint (font-size=12px, font-color=$(theme/muted)) = "Markdown and icons are drawn in it, as in any text. (golden)"
             div (layout="horizontal", alignment="center") {
-                string colour (label="Chip colour", view="color") = $(me/colour)
+                string color (label="Chip colour", view="color") = $(me/color)
                 enum preview (label="", vocabulary="/drawer/Chips", mutable=false) = ""
             }
             div (layout="horizontal", alignment="center") {
@@ -369,7 +369,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
                 on click {
                     call (name="save_profile", into="../said") {
                         - name = $(../name)
-                        - colour = $(../colour)
+                        - color = $(../color)
                         - icon = $(../icon)
                         - shape = $(../shape)
                         - bot = $(../bot)

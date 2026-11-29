@@ -4,7 +4,7 @@ div page (layout="vertical", alignment="center", height=1fr, border-style=none) 
             - eye {
                 - kind = "icon"
                 - source = "eye-closed"
-                - colour = $(muted)
+                - color = $(muted)
                 - opacity = 0.1
                 - size = "70%"
                 - motion = "appear"

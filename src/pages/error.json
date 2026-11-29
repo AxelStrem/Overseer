@@ -286,7 +286,7 @@
                       }
                     },
                     {
-                      "name": "colour",
+                      "name": "color",
                       "node_type": "-",
                       "parameters": {
                         "_computed_value": {
@@ -412,7 +412,7 @@
                       }
                     },
                     {
-                      "name": "colour",
+                      "name": "color",
                       "node_type": "-",
                       "parameters": {
                         "_label_layout": {
@@ -1235,6 +1235,18 @@
           }
         },
         {
+          "name": "color",
+          "node_type": "string",
+          "parameters": {
+            "_label_layout": {
+              "String": "horizontal"
+            },
+            "value": {
+              "String": ""
+            }
+          }
+        },
+        {
           "name": "colour",
           "node_type": "string",
           "parameters": {
@@ -1773,7 +1785,7 @@
                       }
                     },
                     {
-                      "name": "colour",
+                      "name": "color",
                       "node_type": "-",
                       "parameters": {
                         "_computed_value": {
@@ -1899,7 +1911,7 @@
                       }
                     },
                     {
-                      "name": "colour",
+                      "name": "color",
                       "node_type": "-",
                       "parameters": {
                         "_label_layout": {
@@ -2718,6 +2730,18 @@
             },
             "value": {
               "Boolean": false
+            }
+          }
+        },
+        {
+          "name": "color",
+          "node_type": "string",
+          "parameters": {
+            "_label_layout": {
+              "String": "horizontal"
+            },
+            "value": {
+              "String": ""
             }
           }
         },

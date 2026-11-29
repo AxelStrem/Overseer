@@ -45,7 +45,7 @@ pub fn text(people: &[Person]) -> String {
     out.push_str("    div Person (layout=\"horizontal\") {\r\n");
     out.push_str("        string tag = \"\"\r\n");
     out.push_str("        string name = \"\"\r\n");
-    out.push_str(&format!("        string colour = {}\r\n", quoted(DEFAULT_COLOUR)));
+    out.push_str(&format!("        string color = {}\r\n", quoted(DEFAULT_COLOUR)));
     out.push_str("        string icon = \"\"\r\n");
     out.push_str("        string shape = \"\"\r\n");
     out.push_str("        bool bot = false\r\n");
@@ -62,7 +62,7 @@ pub fn text(people: &[Person]) -> String {
         out.push_str(&format!("        - tag = {}\r\n", quoted(&person.tag)));
         out.push_str(&format!("        - name = {}\r\n", quoted(&person.name)));
         if let Some(colour) = &person.colour {
-            out.push_str(&format!("        - colour = {}\r\n", quoted(colour)));
+            out.push_str(&format!("        - color = {}\r\n", quoted(colour)));
         }
         if let Some(icon) = &person.icon {
             out.push_str(&format!("        - icon = {}\r\n", quoted(icon)));
@@ -220,7 +220,8 @@ fn collect(nodes: &[OverseerNode], out: &mut Vec<Person>) {
                     out.push(Person {
                         tag,
                         name: field("name").unwrap_or_default(),
-                        colour: field("colour"),
+                        // A directory written before `color` was the one spelling says `colour`.
+                        colour: field("color").or_else(|| field("colour")),
                         icon: field("icon"),
                         shape: field("shape"),
                         bot: matches!(value("bot"), Some(OverseerValue::Boolean(true))),
@@ -261,7 +262,7 @@ mod tests {
         // Only a colour, an icon or a shape someone chose is written; everyone else has the
         // template's.
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
-        assert_eq!(text.matches("- colour = ").count(), 1, "{}", text);
+        assert_eq!(text.matches("- color = ").count(), 1, "{}", text);
         assert_eq!(text.matches("- icon = ").count(), 1, "{}", text);
         assert_eq!(text.matches("- shape = \"tag\"").count(), 1, "{}", text);
         assert!(text.contains("string shape = \"\""), "{}", text);

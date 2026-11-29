@@ -8801,7 +8801,7 @@ export class OverseerRenderer {
                         // A name the entry gives is markdown; its key, standing in, is not -
                         // `__init__` names a thing, it does not ask for bold.
                         named: Boolean(name),
-                        colour: field('colour') || field('color') || null,
+                        colour: field('color') || field('colour') || null,
                         icon: field('icon') || null,
                         shape: field('shape') || null,
                         hover: field('title') || null,
@@ -8822,7 +8822,7 @@ export class OverseerRenderer {
                     found.set(String(tag), {
                         name: name || String(tag),
                         named: Boolean(name),
-                        colour: record.colour || record.color || null,
+                        colour: record.color || record.colour || null,
                         icon: record.icon || null,
                         shape: record.shape || null,
                         hover: record.title || null,
@@ -12461,13 +12461,13 @@ export class OverseerRenderer {
             if (kind === 'text') {
                 // Words have no copies to scatter, so a sparkle draws nothing, as it does still.
                 if (motion === 'sparkle') continue
-                const colour = paintable(this.contextValue(key('colour') || key('color'))) ?? paintable(textColour)
+                const colour = paintable(this.contextValue(key('color') || key('colour'))) ?? paintable(textColour)
                 const svg = this.backdropTextSvg(this.contextValue(key('text')), colour, opacity,
                     this.contextValue(key('weight')))
                 if (svg) paint(svg, sizeOf('1em'))
             } else {
                 const colourOf = (parts) => {
-                    const said = paintable(this.contextValue(key('colour') || key('color')) ?? parts.color)
+                    const said = paintable(this.contextValue(key('color') || key('colour')) ?? parts.color)
                     return said ?? (parts.key ? paintable(textColour) : null)
                 }
                 if (motion === 'sparkle') {

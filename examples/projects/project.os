@@ -93,34 +93,34 @@
         - {
             - tag = "bug"
             - name = "bug"
-            - colour = "#d73a4a"
+            - color = "#d73a4a"
         }
         - {
             - tag = "feature"
             - name = "feature"
-            - colour = "#0e8a16"
+            - color = "#0e8a16"
         }
         - {
             - tag = "ui"
             - name = "interface"
-            - colour = "#1d76db"
+            - color = "#1d76db"
         }
         - {
             - tag = "docs"
             - name = "docs"
-            - colour = "#7057ff"
+            - color = "#7057ff"
         }
     }
     - Milestones {
         - {
             - tag = "alpha"
             - name = "alpha"
-            - colour = "#d97706"
+            - color = "#d97706"
         }
         - {
             - tag = "beta"
             - name = "beta"
-            - colour = "#0891b2"
+            - color = "#0891b2"
         }
     }
     - Features {
@@ -186,7 +186,7 @@
         - {
             - added = "2026-09-02T11:00:00+04:00"
             - title = "history"
-            - colour = "#2563eb"
+            - color = "#2563eb"
             - x = 8
             - y = 8
             - w = 660
@@ -195,7 +195,7 @@
         - {
             - added = "2026-09-02T11:05:00+04:00"
             - title = "extending"
-            - colour = "#be123c"
+            - color = "#be123c"
             - x = 24
             - y = 336
             - w = 640

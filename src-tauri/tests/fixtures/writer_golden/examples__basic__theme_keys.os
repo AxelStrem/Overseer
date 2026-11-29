@@ -1,7 +1,7 @@
 div (hidden=true) {
     div Kind (layout="horizontal") {
         string tag = ""
-        string colour = "#6b7280"
+        string color = "#6b7280"
     }
     div Module (layout="horizontal") {
         string name (label="Module", width=30%) = ""
@@ -73,7 +73,7 @@ tab catalogue (label="Catalogue", mutable=true) {
     list Kinds (entry=<Kind>, key="tag", hidden=true) {
         - {
             - tag = "control (golden)"
-            - colour = "#3f7fb0 (golden)"
+            - color = "#3f7fb0 (golden)"
         }
         - {
             - tag = "golden"

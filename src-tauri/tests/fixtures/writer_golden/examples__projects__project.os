@@ -170,7 +170,7 @@
         - {
             - tag = "feature (golden)"
             - name = "feature (golden)"
-            - colour = "#0e8a16 (golden)"
+            - color = "#0e8a16 (golden)"
             - glow = " (golden)"
             - title = " (golden)"
             div About {
@@ -180,7 +180,7 @@
         - {
             - tag = "ui (golden)"
             - name = "interface (golden)"
-            - colour = "#1d76db (golden)"
+            - color = "#1d76db (golden)"
             - glow = " (golden)"
             - title = " (golden)"
             div About {
@@ -190,7 +190,7 @@
         - {
             - tag = "docs (golden)"
             - name = "docs (golden)"
-            - colour = "#7057ff (golden)"
+            - color = "#7057ff (golden)"
             - glow = " (golden)"
             - title = " (golden)"
             div About {
@@ -206,7 +206,7 @@
         - {
             - tag = "beta (golden)"
             - name = "beta (golden)"
-            - colour = "#0891b2 (golden)"
+            - color = "#0891b2 (golden)"
             - glow = " (golden)"
             - title = " (golden)"
             div About {
@@ -319,7 +319,7 @@
         - {
             - added = "2026-09-02T12:05:00+04:00"
             - title = "extending (golden)"
-            - colour = "#be123c (golden)"
+            - color = "#be123c (golden)"
             - x = 24.5
             - y = 336.5
             - w = 640.5

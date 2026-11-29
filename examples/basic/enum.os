@@ -11,7 +11,7 @@ tab stages (label="Stages", mutable=true) {
         div Stage (layout="horizontal") {
             string tag = ""
             string name = ""
-            string colour = "#6b7280"
+            string color = "#6b7280"
         }
 
         div Task (layout="horizontal", spacing=8, alignment="center") {
@@ -44,22 +44,22 @@ tab stages (label="Stages", mutable=true) {
         - {
             - tag = "asked"
             - name = "asked"
-            - colour = "#b45309"
+            - color = "#b45309"
         }
         - {
             - tag = "ready"
             - name = "ready"
-            - colour = "#1d4ed8"
+            - color = "#1d4ed8"
         }
         - {
             - tag = "testing"
             - name = "testing"
-            - colour = "#7c3aed"
+            - color = "#7c3aed"
         }
         - {
             - tag = "finished"
             - name = "finished"
-            - colour = "#15803d"
+            - color = "#15803d"
         }
     }
 

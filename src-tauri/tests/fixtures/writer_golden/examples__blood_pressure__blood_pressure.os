@@ -47,21 +47,21 @@ tab blood_pressure (label="Blood Pressure", mutable=true) {
             // that were flagged and the line below asks whether there were any.
             int flagged (hidden=true) = $(measurements.filter(|x| x/arrhythmia).count())
 
-            string colour (hidden=true) = $(category == "Crisis" ? "#e63e11" : (category == "Stage 2" ? "#ee8100" : (category == "Stage 1" ? "#fecb02" : (category == "Elevated" ? "#85bb2f" : "#038141"))))
+            string color (hidden=true) = $(category == "Crisis" ? "#e63e11" : (category == "Stage 2" ? "#ee8100" : (category == "Stage 1" ? "#fecb02" : (category == "Elevated" ? "#85bb2f" : "#038141"))))
 
             // The reading as it is read: when, what it came to, and how that rates. These are
             // the figures themselves rather than copies of them - a second set styled for the
             // card would be a second set for anything reading the document to disagree with.
             div (layout="horizontal", margin=0, alignment="center") {
                 timestamp first_at (format="datetime", width=20%) = $(measurements.map(|x| x/time).min())
-                float avg_systolic (font-size=30px, precision=0, width=13%, font-color=$(colour)) = $(measurements.map(|x| x/systolic).average())
-                float avg_diastolic (font-size=30px, precision=0, prefix="/", width=13%, font-color=$(colour)) = $(measurements.map(|x| x/diastolic).average())
+                float avg_systolic (font-size=30px, precision=0, width=13%, font-color=$(color)) = $(measurements.map(|x| x/systolic).average())
+                float avg_diastolic (font-size=30px, precision=0, prefix="/", width=13%, font-color=$(color)) = $(measurements.map(|x| x/diastolic).average())
                 float avg_pulse (precision=0, suffix=" bpm", width=13%) = $(measurements.map(|x| x/pulse).average())
                 // The categories on the back of every meter's leaflet, by the worse of
                 // the two figures: a diastolic of 95 is stage 2 whatever the systolic
                 // says. Tested from the top down, so the first that matches is the
                 // worst that applies.
-                string category (font-size=18px, width=16%, font-color=$(colour)) = $(avg_systolic >= 180 ? "Crisis" : (avg_diastolic >= 120 ? "Crisis" : (avg_systolic >= 140 ? "Stage 2" : (avg_diastolic >= 90 ? "Stage 2" : (avg_systolic >= 130 ? "Stage 1" : (avg_diastolic >= 80 ? "Stage 1" : (avg_systolic >= 120 ? "Elevated" : "Normal")))))))
+                string category (font-size=18px, width=16%, font-color=$(color)) = $(avg_systolic >= 180 ? "Crisis" : (avg_diastolic >= 120 ? "Crisis" : (avg_systolic >= 140 ? "Stage 2" : (avg_diastolic >= 90 ? "Stage 2" : (avg_systolic >= 130 ? "Stage 1" : (avg_diastolic >= 80 ? "Stage 1" : (avg_systolic >= 120 ? "Elevated" : "Normal")))))))
                 string irregular (font-size=14px, width=12%, font-color="#e63e11") = $(flagged > 0 ? "irregular" : "")
                 int count (label="taken", font-size=12px, width=8%) = $(measurements.count())
             }

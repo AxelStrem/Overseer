@@ -4,7 +4,7 @@ div (hidden=true) {
     div Person (layout="horizontal") {
         string tag = ""
         string name = ""
-        string colour = "#6b7280"
+        string color = "#6b7280"
     }
 }
 

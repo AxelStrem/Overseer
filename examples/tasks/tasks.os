@@ -156,7 +156,7 @@ tab tasks (label="Tasks", mutable=true) {
         div Label (layout="horizontal", margin=0, spacing=6, alignment="center") {
             string tag (hidden=true) = ""
             string name (label="", width=40%) = ""
-            string colour (label="", view="color", width=30%) = "#6b7280"
+            string color (label="", view="color", width=30%) = "#6b7280"
         }
 
         // Something done. Difficulty travels with it: the history is what any statistic about
@@ -614,32 +614,32 @@ tab tasks (label="Tasks", mutable=true) {
         - {
             - tag = "chores"
             - name = "chores"
-            - colour = "#0e8a16"
+            - color = "#0e8a16"
         }
         - {
             - tag = "practice"
             - name = "practice"
-            - colour = "#8250df"
+            - color = "#8250df"
         }
         - {
             - tag = "health"
             - name = "health"
-            - colour = "#d73a4a"
+            - color = "#d73a4a"
         }
         - {
             - tag = "projects"
             - name = "projects"
-            - colour = "#1d76db"
+            - color = "#1d76db"
         }
         - {
             - tag = "admin"
             - name = "admin"
-            - colour = "#bf6b00"
+            - color = "#bf6b00"
         }
         - {
             - tag = "misc"
             - name = "misc"
-            - colour = "#6b7280"
+            - color = "#6b7280"
         }
     }
 }

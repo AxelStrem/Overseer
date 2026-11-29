@@ -91,10 +91,11 @@ export const OPERATIONS = {
             await app.loadFile(app.currentFile)
         }
     },
-    save_profile: browser(async ({ name, colour, icon, shape, bot }, app) => {
+    // `colour` is the old spelling of `color`, taken for a while from a drawer not yet changed.
+    save_profile: browser(async ({ name, color, colour, icon, shape, bot }, app) => {
         if (!text(name).trim()) throw new Error('A name cannot be empty.')
         const person = await request('POST', '/account/me', {
-            name: text(name).trim(), colour: text(colour), icon: text(icon), shape: text(shape),
+            name: text(name).trim(), color: text(color ?? colour), icon: text(icon), shape: text(shape),
             bot: text(bot) === 'true'
         })
         if (app.account) app.account.person = person

@@ -161,8 +161,8 @@ fn a_styled_name_and_a_chosen_colour_reach_the_directory() {
         .change_own("ap31", Some(styled), Some("#0F766E"), None, None, None, None, chrono::Utc::now())
         .unwrap();
     let directory = std::fs::read_to_string(root.join("people.os")).unwrap();
-    assert!(directory.contains("- colour = \"#0f766e\""), "{}", directory);
-    assert_eq!(directory.matches("- colour = ").count(), 1, "bob chose none: {}", directory);
+    assert!(directory.contains("- color = \"#0f766e\""), "{}", directory);
+    assert_eq!(directory.matches("- color = ").count(), 1, "bob chose none: {}", directory);
     documents.as_asker(person("bob"), || {
         // Read through the vocabulary as written, for the page to draw...
         assert_eq!(text(&documents.open("ap31/card.os").unwrap(), "written_by"), styled);
@@ -177,7 +177,7 @@ fn a_styled_name_and_a_chosen_colour_reach_the_directory() {
         .change_own("ap31", None, Some(""), None, None, None, None, chrono::Utc::now())
         .unwrap();
     let directory = std::fs::read_to_string(root.join("people.os")).unwrap();
-    assert!(!directory.contains("- colour = "), "{}", directory);
+    assert!(!directory.contains("- color = "), "{}", directory);
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn saving_the_profile_with_the_default_colour_chooses_none() {
         .unwrap();
     assert_eq!(saved.colour, None);
     let directory = std::fs::read_to_string(root.join("people.os")).unwrap();
-    assert!(!directory.contains("- colour = "), "{}", directory);
+    assert!(!directory.contains("- color = "), "{}", directory);
 
     // An account that chose a colour can still choose the default's as its own.
     accounts
@@ -202,7 +202,7 @@ fn saving_the_profile_with_the_default_colour_chooses_none() {
         .unwrap();
     assert_eq!(saved.colour.as_deref(), Some("#6b7280"));
     let directory = std::fs::read_to_string(root.join("people.os")).unwrap();
-    assert!(directory.contains("- colour = \"#6b7280\""), "{}", directory);
+    assert!(directory.contains("- color = \"#6b7280\""), "{}", directory);
 }
 
 #[test]

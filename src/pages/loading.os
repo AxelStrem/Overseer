@@ -4,7 +4,7 @@ div page (layout="vertical", alignment="center", height=1fr, border-style=none) 
             - watchers {
                 - kind = "icon"
                 - source = "eye-*"
-                - colour = $(muted)
+                - color = $(muted)
                 - opacity = 0.35
                 - size = "3%"
                 - count = 24
@@ -14,7 +14,7 @@ div page (layout="vertical", alignment="center", height=1fr, border-style=none) 
             - eye {
                 - kind = "icon"
                 - source = "eye"
-                - colour = $(muted)
+                - color = $(muted)
                 - opacity = 0.12
                 - size = "70%"
                 - motion = "appear"

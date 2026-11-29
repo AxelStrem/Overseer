@@ -769,9 +769,20 @@ fn signed_in(caller: &Caller) -> Result<&User, (StatusCode, Json<serde_json::Val
     }
 }
 
+/// An account as `/account/me` answers it: its chip's colour as `color`, and as `colour`, the old
+/// spelling, for a while.
+fn account_json(user: &User) -> serde_json::Value {
+    let mut said = json!(user);
+    if let Some(fields) = said.as_object_mut() {
+        let colour = fields.get("colour").cloned().unwrap_or(serde_json::Value::Null);
+        fields.insert("color".to_string(), colour);
+    }
+    said
+}
+
 /// Who is signed in.
 async fn me(Extension(caller): Extension<Caller>) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    Ok(Json(json!(signed_in(&caller)?)))
+    Ok(Json(account_json(signed_in(&caller)?)))
 }
 
 #[derive(serde::Deserialize)]
@@ -779,6 +790,9 @@ struct OwnChange {
     #[serde(default)]
     name: Option<String>,
     /// The chip's colour, `#rrggbb` or `#rgb`; empty for the default.
+    #[serde(default)]
+    color: Option<String>,
+    /// The old spelling of `color`, taken for a while; `color` wins where both are given.
     #[serde(default)]
     colour: Option<String>,
     /// A library icon for the chip, such as `bot`; empty for none.
@@ -825,7 +839,7 @@ async fn change_me(
         .change_own(
             &user.username,
             body.name.as_deref(),
-            body.colour.as_deref(),
+            body.color.as_deref().or(body.colour.as_deref()),
             body.icon.as_deref(),
             body.shape.as_deref(),
             body.bot,
@@ -833,7 +847,7 @@ async fn change_me(
             chrono::Utc::now(),
         )
         .map_err(account_refusal)?;
-    Ok(Json(json!(changed)))
+    Ok(Json(account_json(&changed)))
 }
 
 fn keeps_accounts(service: &Service) -> Result<&Accounts, (StatusCode, Json<serde_json::Value>)> {

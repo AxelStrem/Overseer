@@ -279,3 +279,25 @@ fn only_the_token_may_act_for_someone() {
     let still_alice = get(server.port, "/account/me", &[cookie(&alice), as_admin]);
     assert!(still_alice.body.contains("\"username\":\"alice\""), "{}", still_alice.body);
 }
+
+#[test]
+fn a_chip_colour_is_answered_as_color_and_taken_in_either_spelling() {
+    let _shared = shared();
+    let server = start(4816, "chip_colour");
+    let session = join_admin(&server);
+    let json = |body: &str| {
+        ask(server.port, "POST", "/account/me", &[cookie(&session)], Some(("application/json", body)))
+    };
+
+    let changed = json(r##"{"color": "#ff8800"}"##);
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    assert!(changed.body.contains("\"color\":\"#ff8800\""), "{}", changed.body);
+    assert!(changed.body.contains("\"colour\":\"#ff8800\""), "the old spelling beside it: {}", changed.body);
+
+    assert_eq!(json(r##"{"colour": "#123456"}"##).status, 200, "the old spelling is still taken");
+    let me = get(server.port, "/account/me", &[cookie(&session)]);
+    assert!(me.body.contains("\"color\":\"#123456\""), "{}", me.body);
+
+    let both = json(r##"{"color": "#abcdef", "colour": "#000000"}"##);
+    assert!(both.body.contains("\"color\":\"#abcdef\""), "color wins: {}", both.body);
+}

@@ -41,7 +41,7 @@ fn a_project(tag: &str) -> String {
 fn read(nodes: &[OverseerNode], list: &str, handle: &str, field: &str) -> Option<OverseerValue> {
     fn seek<'a>(node: &'a OverseerNode, name: &str) -> Option<&'a OverseerNode> {
         // A context's keys are not the item's fields: the item's theme holds a backdrop layer with
-        // a `colour` of its own.
+        // a `color` of its own.
         node.children.iter()
             .filter(|c| c.node_type != "on" && c.node_type != "button" && !overseer::contexts::is_context(c))
             .find_map(|c| if c.name == name { Some(c) } else { seek(c, name) })
@@ -77,7 +77,7 @@ fn an_item_waits_while_what_it_names_is_open() {
 fn an_item_takes_its_stages_colour() {
     serialised(|| {
         let nodes = opened(EXAMPLE.to_string());
-        let colour = |list: &str, handle: &str| read(&nodes, list, handle, "colour");
+        let colour = |list: &str, handle: &str| read(&nodes, list, handle, "color");
         assert_eq!(colour("Items", "rows"), Some(OverseerValue::String("#6b7280".into())), "filed, by default");
         assert_eq!(colour("Items", "undo"), Some(OverseerValue::String("#eab308".into())), "later");
         assert_eq!(colour("History", "escape"), Some(OverseerValue::String("#15803d".into())), "finished");

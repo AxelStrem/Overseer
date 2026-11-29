@@ -523,12 +523,14 @@ fn me() -> OverseerNode {
         .unwrap_or_else(|| name.clone());
     let (colour, icon, shape, bot) = chip_of_whoever_is_looking();
     let mut text = format!(
-        "context {} {{\n    string handle = {}\n    string name = {}\n    string written_name = {}\n    bool admin = {}\n    string colour = {}\n    string icon = {}\n    string shape = {}\n    bool bot = {}\n",
+        "context {} {{\n    string handle = {}\n    string name = {}\n    string written_name = {}\n    bool admin = {}\n    string color = {}\n    string colour = {}\n    string icon = {}\n    string shape = {}\n    bool bot = {}\n",
         ME,
         quoted(&handle),
         quoted(&name),
         quoted(&written),
         admin(),
+        quoted(&colour),
+        // `colour` is the old spelling, still read for a while by documents written with it.
         quoted(&colour),
         quoted(&icon),
         quoted(&shape),

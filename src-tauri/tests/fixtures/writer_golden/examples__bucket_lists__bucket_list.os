@@ -42,7 +42,7 @@
         - {
             - tag = "anime (golden)"
             - name = "anime (golden)"
-            - colour = "#db2777 (golden)"
+            - color = "#db2777 (golden)"
             div About {
                 - about = " (golden)"
             }
@@ -50,7 +50,7 @@
         - {
             - tag = "friends (golden)"
             - name = "with friends (golden)"
-            - colour = "#0e8a16 (golden)"
+            - color = "#0e8a16 (golden)"
             div About {
                 - about = " (golden)"
             }

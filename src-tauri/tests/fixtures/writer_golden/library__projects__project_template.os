@@ -44,13 +44,13 @@ tab project (label=$(name), mutable=true) {
                       background-color=$(theme/surface)) { }
 
         div Label (layout="vertical", margin=0, spacing=2, padding=6, border-radius=10px,
-                   border-style=$("solid 1px " + colour + "66"), background-color=$(colour + "1f")) {
+                   border-style=$("solid 1px " + color + "66"), background-color=$(color + "1f")) {
             div (layout="horizontal", margin=0, margin-right=28px, spacing=4, alignment="center") {
                 string name (label="", font-weight="bold", font-size=13px, padding=0, width=34%,
                              hover-text="Shown as, on the chips of the items that carry it") = ""
                 string tag (label="", font-size=11px, font-color="#9ca3af", padding=0, width=20%,
                             hover-text="Its id, as items carry it") = ""
-                string colour (label="", view="color", font-size=11px, font-color="#9ca3af", padding=0, width=34%,
+                string color (label="", view="color", font-size=11px, font-color="#9ca3af", padding=0, width=34%,
                                hover-text="Its colour") = "#6b7280"
                 string glow (hidden=true) = ""
                 button about (icon="note", margin=0, padding=0, width=8%, hover-text="What it is about",
@@ -111,56 +111,56 @@ tab project (label=$(name), mutable=true) {
                 - tag = "filed"
                 - name = "filed"
                 - title = "Nothing done yet"
-                - colour = "#6b7280"
+                - color = "#6b7280"
                 - glow = "#9ca3af"
             }
             - {
                 - tag = "planning"
                 - name = "planning"
                 - title = "Its plan is being worked out"
-                - colour = "#0f766e"
+                - color = "#0f766e"
                 - glow = "#2dd4bf"
             }
             - {
                 - tag = "ready"
                 - name = "ready"
                 - title = "Nothing left to decide"
-                - colour = "#1d4ed8"
+                - color = "#1d4ed8"
                 - glow = "#60a5fa"
             }
             - {
                 - tag = "testing"
                 - name = "testing"
                 - title = "Done; waits to be confirmed"
-                - colour = "#7c3aed"
+                - color = "#7c3aed"
                 - glow = "#a78bfa"
             }
             - {
                 - tag = "parts"
                 - name = "parts"
                 - title = "Waits only on its parts"
-                - colour = "#c2410c"
+                - color = "#c2410c"
                 - glow = "#fb923c"
             }
             - {
                 - tag = "later"
                 - name = "later"
                 - title = "Decided against for now"
-                - colour = "#eab308"
+                - color = "#eab308"
                 - glow = "#facc15"
             }
             - {
                 - tag = "finished"
                 - name = "finished"
                 - title = "Done and confirmed"
-                - colour = "#15803d"
+                - color = "#15803d"
                 - glow = "#4ade80"
             }
             - {
                 - tag = "cancelled"
                 - name = "cancelled"
                 - title = "Dropped"
-                - colour = "#9f1239"
+                - color = "#9f1239"
                 - glow = "#fb7185"
             }
         }
@@ -170,31 +170,31 @@ tab project (label=$(name), mutable=true) {
                 - tag = "unassigned"
                 - name = "unassigned"
                 - title = "Not rated yet"
-                - colour = "#6b7280"
+                - color = "#6b7280"
             }
             - {
                 - tag = "trivial"
                 - name = "trivial"
                 - title = "Straightforward, however much of it"
-                - colour = "#15803d"
+                - color = "#15803d"
             }
             - {
                 - tag = "low"
                 - name = "low"
                 - title = "One part, a little care"
-                - colour = "#0f766e"
+                - color = "#0f766e"
             }
             - {
                 - tag = "medium"
                 - name = "medium"
                 - title = "A few parts, or real thought"
-                - colour = "#b45309"
+                - color = "#b45309"
             }
             - {
                 - tag = "high"
                 - name = "high"
                 - title = "Several parts, real analysis"
-                - colour = "#b91c1c"
+                - color = "#b91c1c"
             }
         }
 
@@ -202,13 +202,13 @@ tab project (label=$(name), mutable=true) {
             - {
                 - tag = "finished"
                 - name = "finished"
-                - colour = "#15803d"
+                - color = "#15803d"
                 - icon = "check"
             }
             - {
                 - tag = "cancelled"
                 - name = "cancelled"
-                - colour = "#9f1239"
+                - color = "#9f1239"
                 - icon = "cross"
             }
         }
@@ -218,37 +218,37 @@ tab project (label=$(name), mutable=true) {
                 - tag = "manual"
                 - name = "manual"
                 - title = "For a person to work"
-                - colour = "#78716c"
+                - color = "#78716c"
             }
             - {
                 - tag = "auto"
                 - name = "auto"
                 - title = "Filed by an agent"
-                - colour = "#6b7280"
+                - color = "#6b7280"
             }
             - {
                 - tag = "discuss"
                 - name = "discuss"
                 - title = "Only an opinion is wanted"
-                - colour = "#0369a1"
+                - color = "#0369a1"
             }
             - {
                 - tag = "first"
                 - name = "first"
                 - title = "Goes before everything else"
-                - colour = "#e11d48"
+                - color = "#e11d48"
             }
             - {
                 - tag = "asked"
                 - name = "asked"
                 - title = "A question waits on a person"
-                - colour = "#b45309"
+                - color = "#b45309"
             }
             - {
                 - tag = "review"
                 - name = "review"
                 - title = "Waits at testing for a person"
-                - colour = "#475569"
+                - color = "#475569"
             }
         }
 
@@ -258,7 +258,7 @@ tab project (label=$(name), mutable=true) {
                     - mark {
                         - kind = "icon"
                         - source = $(/project/people/People.find(author)/icon)
-                        - colour = $(/project/people/People.find(author)/colour)
+                        - color = $(/project/people/People.find(author)/color)
                         - opacity = 0.18
                         - size = "120px"
                         - position = "right 16px top 8px"
@@ -332,7 +332,7 @@ tab project (label=$(name), mutable=true) {
                     - working_mark {
                         - kind = $(working ? "icon" : "none")
                         - source = "cog"
-                        - colour = "#22c55e"
+                        - color = "#22c55e"
                         - opacity = 0.85
                         - size = "20px"
                         - position = $("left calc(14% - " + (34 + depth() * 16) + "px) top " + (worker_by != "" ? 33 : 12) + "px")
@@ -342,14 +342,14 @@ tab project (label=$(name), mutable=true) {
                     - worker_mark {
                         - kind = $(working && worker != "" && worker_by == "" ? "text" : "none")
                         - text = $(worker)
-                        - colour = "#22c55e"
+                        - color = "#22c55e"
                         - size = "14px"
                         - position = "right 8px top 1px"
                     }
                     - asked_mark {
                         - kind = $(asked && !working ? "icon" : "none")
                         - source = "message-circle-question"
-                        - colour = "#fcd34d"
+                        - color = "#fcd34d"
                         - size = "20px"
                         - position = $("left calc(14% - " + (34 + depth() * 16) + "px) top 12px")
                         - motion = "breathe"
@@ -535,8 +535,8 @@ tab project (label=$(name), mutable=true) {
                 + ../finished_weight)
             int waiting (hidden=true) =
                 $(../after.filter(|h| /project/Items.filter(|x| x/handle == h).count() > 0).count())
-            string colour (hidden=true) =
-                $(/project/Stages.filter(|s| s/tag == ../stage).map(|s| s/colour).first())
+            string color (hidden=true) =
+                $(/project/Stages.filter(|s| s/tag == ../stage).map(|s| s/color).first())
             string shape (hidden=true) = "ticket"
             string glow (hidden=true) =
                 $(/project/Stages.filter(|s| s/tag == ../stage).map(|s| s/glow).first())
@@ -703,8 +703,8 @@ tab project (label=$(name), mutable=true) {
             div Agents (foldable=true, folded=true, span="row", layout="vertical", margin=0) {
                 list Work (entry=<Run>, view="table", header=true, spacing=1) { }
             }
-            string colour (hidden=true) =
-                $(/project/Statuses.filter(|s| s/tag == ../status).map(|s| s/colour).first())
+            string color (hidden=true) =
+                $(/project/Statuses.filter(|s| s/tag == ../status).map(|s| s/color).first())
             string shape (hidden=true) = "ticket"
 
             on dblclick {
@@ -719,35 +719,35 @@ tab project (label=$(name), mutable=true) {
                 - tag = "proposed"
                 - name = "proposed"
                 - title = "Suggested, nothing decided"
-                - colour = "#6b7280"
+                - color = "#6b7280"
             }
             - {
                 - tag = "wanted"
                 - name = "wanted"
                 - title = "Worth having, not yet taken on"
-                - colour = "#2563eb"
+                - color = "#2563eb"
             }
             - {
                 - tag = "accepted"
                 - name = "accepted"
                 - title = "Part of the project's plan"
-                - colour = "#16a34a"
+                - color = "#16a34a"
             }
             - {
                 - tag = "discarded"
                 - name = "discarded"
                 - title = "Decided against"
-                - colour = "#be123c"
+                - color = "#be123c"
             }
         }
 
         div Feature (layout="vertical", width=fit-content, min-width=260px, max-width=420px, margin=0, spacing=2, padding=8, border-radius=10px,
-                     background-color=$(colour + "1a"),
-                     shadow=$("inset 0 3px 0 " + colour + ", 0 4px 12px -6px " + colour)) {
+                     background-color=$(color + "1a"),
+                     shadow=$("inset 0 3px 0 " + color + ", 0 4px 12px -6px " + color)) {
             timestamp added (hidden=true) = "2026-01-01T00:00:00Z"
             string shape (hidden=true) = "hex"
             div (layout="horizontal", margin=0, spacing=4, alignment="center") {
-                string handle (label="", font-size=11px, font-weight="bold", font-color=$(colour), padding=0,
+                string handle (label="", font-size=11px, font-weight="bold", font-color=$(color), padding=0,
                                width=136px) = ""
                 enum standing (label="", vocabulary="/project/Standings", font-size=11px, width=96px, alignment="center",
                                hover-text="How close it is to the project: proposed, wanted, accepted or discarded") =
@@ -854,12 +854,12 @@ tab project (label=$(name), mutable=true) {
                     }
                 }
             }
-            string colour (hidden=true) =
-                $(/project/Standings.filter(|s| s/tag == ../standing).map(|s| s/colour).first())
+            string color (hidden=true) =
+                $(/project/Standings.filter(|s| s/tag == ../standing).map(|s| s/color).first())
         }
 
         div Area (layout="vertical", margin=0, padding=0, border-radius=12px,
-                  background-color=$(colour + "14"), border-style=$("solid 1px " + colour + "80")) {
+                  background-color=$(color + "14"), border-style=$("solid 1px " + color + "80")) {
             timestamp added (hidden=true) = "2026-01-01T00:00:00Z"
             float x (hidden=true) = 0
             float y (hidden=true) = 0
@@ -868,8 +868,8 @@ tab project (label=$(name), mutable=true) {
 
             div (layout="horizontal", margin=0, padding=6, spacing=4, alignment="center") {
                 mark (type="grip")
-                string title (label="", font-size=13px, font-weight="bold", font-color=$(../colour), padding=0) = "area"
-                string colour (label="", view="color", font-size=11px, font-color="#9ca3af", padding=0, width=90px) = "#6b7280"
+                string title (label="", font-size=13px, font-weight="bold", font-color=$(../color), padding=0) = "area"
+                string color (label="", view="color", font-size=11px, font-color="#9ca3af", padding=0, width=90px) = "#6b7280"
                 button drop (icon="cross", margin=0, width=32px, background-color="transparent", hover-color=#8882,
                              font-color="#6b7280", hover-text="Remove the area, leaving its features where they are") {
                     on click {
@@ -1149,17 +1149,17 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text stages_header = "**Open items by stage** (golden)"
                 chart stages (kind="pie", height=180px) {
-                    plot filed (label="filed", color=$(/project/Stages.find("filed")/colour),
+                    plot filed (label="filed", color=$(/project/Stages.find("filed")/color),
                                 amount=$(/project/Items.filter(|x| x/stage == "filed").count()))
-                    plot planning (label="planning", color=$(/project/Stages.find("planning")/colour),
+                    plot planning (label="planning", color=$(/project/Stages.find("planning")/color),
                                    amount=$(/project/Items.filter(|x| x/stage == "planning").count()))
-                    plot ready (label="ready", color=$(/project/Stages.find("ready")/colour),
+                    plot ready (label="ready", color=$(/project/Stages.find("ready")/color),
                                 amount=$(/project/Items.filter(|x| x/stage == "ready").count()))
-                    plot testing (label="testing", color=$(/project/Stages.find("testing")/colour),
+                    plot testing (label="testing", color=$(/project/Stages.find("testing")/color),
                                   amount=$(/project/Items.filter(|x| x/stage == "testing").count()))
-                    plot parts (label="parts", color=$(/project/Stages.find("parts")/colour),
+                    plot parts (label="parts", color=$(/project/Stages.find("parts")/color),
                                 amount=$(/project/Items.filter(|x| x/stage == "parts").count()))
-                    plot later (label="later", color=$(/project/Stages.find("later")/colour),
+                    plot later (label="later", color=$(/project/Stages.find("later")/color),
                                 amount=$(/project/Items.filter(|x| x/stage == "later").count()))
                 }
             }
@@ -1167,15 +1167,15 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text complexities_header = "**Open items by thinking** (golden)"
                 chart complexities (kind="pie", height=180px) {
-                    plot unassigned (label="unassigned", color=$(/project/Complexities.find("unassigned")/colour),
+                    plot unassigned (label="unassigned", color=$(/project/Complexities.find("unassigned")/color),
                                      amount=$(/project/Items.filter(|x| x/complexity == "unassigned").count()))
-                    plot trivial (label="trivial", color=$(/project/Complexities.find("trivial")/colour),
+                    plot trivial (label="trivial", color=$(/project/Complexities.find("trivial")/color),
                                   amount=$(/project/Items.filter(|x| x/complexity == "trivial").count()))
-                    plot low (label="low", color=$(/project/Complexities.find("low")/colour),
+                    plot low (label="low", color=$(/project/Complexities.find("low")/color),
                               amount=$(/project/Items.filter(|x| x/complexity == "low").count()))
-                    plot medium (label="medium", color=$(/project/Complexities.find("medium")/colour),
+                    plot medium (label="medium", color=$(/project/Complexities.find("medium")/color),
                                  amount=$(/project/Items.filter(|x| x/complexity == "medium").count()))
-                    plot high (label="high", color=$(/project/Complexities.find("high")/colour),
+                    plot high (label="high", color=$(/project/Complexities.find("high")/color),
                                amount=$(/project/Items.filter(|x| x/complexity == "high").count()))
                 }
             }
@@ -1183,7 +1183,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text owners_header = "**Open items by owner** (golden)"
                 chart owners (kind="pie", height=180px) {
-                    plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/colour),
+                    plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/color),
                                amount=$(|p| /project/Items.filter(|x| x/owner == p/tag).count()))
                     plot nobody (label="nobody", color="#6b7280", amount=$(/project/Items.filter(|x| x/owner == "").count()))
                 }
@@ -1192,7 +1192,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text last_authors_header = "**Open items by who wrote last** (golden)"
                 chart last_authors (kind="pie", height=180px) {
-                    plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/colour),
+                    plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/color),
                                amount=$(|p| /project/Items.filter(|x| x/last_author == p/tag).count()))
                     plot agents (label="agents", color="#6b7280",
                                  amount=$(/project/Items.filter(|x| x/last_author != ""
@@ -1208,7 +1208,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text statuses_header = "**Closed items by status** (golden)"
                 chart statuses (kind="pie", height=180px) {
-                    plot each (source=$(/project/Statuses), label=$(|s| s/name == "" ? s/tag : s/name), color=$(|s| s/colour),
+                    plot each (source=$(/project/Statuses), label=$(|s| s/name == "" ? s/tag : s/name), color=$(|s| s/color),
                                amount=$(|s| /project/History.filter(|x| x/status == s/tag).count()))
                 }
             }
@@ -1216,7 +1216,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text closed_complexities_header = "**Finished items by thinking** (golden)"
                 chart closed_complexities (kind="pie", height=180px) {
-                    plot each (source=$(/project/Complexities), label=$(|c| c/name == "" ? c/tag : c/name), color=$(|c| c/colour),
+                    plot each (source=$(/project/Complexities), label=$(|c| c/name == "" ? c/tag : c/name), color=$(|c| c/color),
                                amount=$(|c| /project/History.filter(|x| x/status != "cancelled" && x/complexity == c/tag).count()))
                 }
             }
@@ -1224,7 +1224,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text closed_owners_header = "**Finished items by owner** (golden)"
                 chart closed_owners (kind="pie", height=180px) {
-                    plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/colour),
+                    plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/color),
                                amount=$(|p| /project/History.filter(|x| x/status != "cancelled" && x/owner == p/tag).count()))
                     plot nobody (label="nobody", color="#6b7280",
                                  amount=$(/project/History.filter(|x| x/status != "cancelled" && x/owner == "").count()))
@@ -1234,7 +1234,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text closed_last_authors_header = "**Finished items by who wrote last** (golden)"
                 chart closed_last_authors (kind="pie", height=180px) {
-                    plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/colour),
+                    plot each (source=$(/project/people/People), label=$(|p| p/name == "" ? p/tag : p/name), color=$(|p| p/color),
                                amount=$(|p| /project/History.filter(|x| x/status != "cancelled"
                                    && x/Talk/Comments.reduce("", |a, c| c/author) == p/tag).count()))
                     plot agents (label="agents", color="#6b7280",
@@ -1348,7 +1348,7 @@ tab project (label=$(name), mutable=true) {
         <StatCard> {
             text tags_header = "**How much of each tag is done** (golden)"
             chart tag_progress (kind="bar", height=220px, width=100%) {
-                plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/colour),
+                plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/color),
                            amount=$(|t| t/points_done), limit=$(|t| t/points_total), suffix=" pts")
             }
         }
@@ -1357,7 +1357,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text milestones_progress_header = "**How far each milestone is** (golden)"
                 chart milestone_progress (kind="bar", height=180px) {
-                    plot each (source=$(/project/Milestones), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/colour),
+                    plot each (source=$(/project/Milestones), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/color),
                                amount=$(|t| t/points_done), limit=$(|t| t/points_total), suffix=" pts")
                 }
             }
@@ -1365,7 +1365,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text tags_done_header = "**Points finished by tag** (golden)"
                 chart tag_done (kind="pie", height=180px) {
-                    plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/colour),
+                    plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/color),
                                amount=$(|t| t/points_done), suffix=" pts")
                 }
             }
@@ -1373,7 +1373,7 @@ tab project (label=$(name), mutable=true) {
             <StatCard> {
                 text tags_cost_header = "**$ spent by tag** (golden)"
                 chart tag_cost (kind="pie", height=180px) {
-                    plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/colour),
+                    plot each (source=$(/project/Labels), label=$(|t| t/name == "" ? t/tag : t/name), color=$(|t| t/color),
                                amount=$(|t| t/work_cost), suffix=" $")
                 }
             }
@@ -1397,7 +1397,7 @@ tab project (label=$(name), mutable=true) {
             div NewTag (layout="horizontal", margin=0, margin-top=8, spacing=6, alignment="center", border-style=none, padding=0) {
                 textbox tag (label="", placeholder="tag", width=120px, hover-text="Its id, as items carry it") = ""
                 textbox name (label="", placeholder="shown as", width=200px) = ""
-                textbox colour (label="", view="color", width=56px) = "#6b7280"
+                textbox color (label="", view="color", width=56px) = "#6b7280"
                 button add (icon="plus", label="tag", margin=0) {
                     on click {
                         if (cond=$(../tag == "")) {
@@ -1424,7 +1424,7 @@ tab project (label=$(name), mutable=true) {
             div NewMilestone (layout="horizontal", margin=0, margin-top=8, spacing=6, alignment="center", border-style=none, padding=0) {
                 textbox tag (label="", placeholder="milestone", width=120px, hover-text="Its id, as items carry it") = ""
                 textbox name (label="", placeholder="shown as", width=200px) = ""
-                textbox colour (label="", view="color", width=56px) = "#6b7280"
+                textbox color (label="", view="color", width=56px) = "#6b7280"
                 button add (icon="plus", label="milestone", margin=0) {
                     on click {
                         if (cond=$(../tag == "")) {
