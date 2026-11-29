@@ -1208,6 +1208,47 @@ pub enum BorderStyle {
     Dotted(CssSize, Color), // Dotted border
 }
 
+// The three below print as the document writes them, and every place that turns one into text -
+// the writer, a formula, a sort - goes through these, so none can drift from the others.
+impl std::fmt::Display for Color {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Color::Hex(hex) => f.write_str(hex),
+            Color::Named(name) => f.write_str(name),
+            Color::Rgb(r, g, b) => write!(f, "rgb({}, {}, {})", r, g, b),
+        }
+    }
+}
+
+impl std::fmt::Display for CssSize {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CssSize::Pixels(v) => write!(f, "{}px", v),
+            CssSize::Percentage(v) => write!(f, "{}%", v),
+            CssSize::Em(v) => write!(f, "{}em", v),
+            CssSize::Rem(v) => write!(f, "{}rem", v),
+            CssSize::ViewportWidth(v) => write!(f, "{}vw", v),
+            CssSize::ViewportHeight(v) => write!(f, "{}vh", v),
+            CssSize::Auto => f.write_str("auto"),
+            CssSize::FitContent => f.write_str("fit-content"),
+            CssSize::Fraction(v) => write!(f, "{}fr", v),
+        }
+    }
+}
+
+impl std::fmt::Display for BorderStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (style, thickness, color) = match self {
+            BorderStyle::None => return f.write_str("none"),
+            BorderStyle::Default => return f.write_str("default"),
+            BorderStyle::Solid(thickness, color) => ("solid", thickness, color),
+            BorderStyle::Dashed(thickness, color) => ("dashed", thickness, color),
+            BorderStyle::Dotted(thickness, color) => ("dotted", thickness, color),
+        };
+        write!(f, "{} {} {}", style, thickness, color)
+    }
+}
+
 #[derive(Error, Debug, Serialize, Deserialize)]
 pub enum OverseerError {
     #[error("Parse error: {0}")]

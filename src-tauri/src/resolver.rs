@@ -2627,17 +2627,7 @@ fn is_always_hidden(node: &OverseerNode) -> bool {
 
 fn css_size_text(value: &OverseerValue) -> Option<String> {
     match value {
-        OverseerValue::CssSize(size) => Some(match size {
-            crate::types::CssSize::Pixels(v) => format!("{}px", v),
-            crate::types::CssSize::Percentage(v) => format!("{}%", v),
-            crate::types::CssSize::Em(v) => format!("{}em", v),
-            crate::types::CssSize::Rem(v) => format!("{}rem", v),
-            crate::types::CssSize::ViewportWidth(v) => format!("{}vw", v),
-            crate::types::CssSize::ViewportHeight(v) => format!("{}vh", v),
-            crate::types::CssSize::Auto => "auto".to_string(),
-            crate::types::CssSize::FitContent => "fit-content".to_string(),
-            crate::types::CssSize::Fraction(v) => format!("{}fr", v),
-        }),
+        OverseerValue::CssSize(size) => Some(size.to_string()),
         OverseerValue::String(s) if !s.is_empty() => Some(s.clone()),
         OverseerValue::Integer(i) => Some(format!("{}px", i)),
         _ => None,

@@ -2941,31 +2941,9 @@ impl FormulaEvaluator {
     /// For parameter extraction, convert complex visual types to String for text fields
     fn value_for_param_extraction(v: &OverseerValue) -> OverseerValue {
         match v {
-            OverseerValue::Color(color) => OverseerValue::String(Self::color_to_string(color)),
-            OverseerValue::CssSize(size) => OverseerValue::String(Self::css_size_to_string(size)),
+            OverseerValue::Color(color) => OverseerValue::String(color.to_string()),
+            OverseerValue::CssSize(size) => OverseerValue::String(size.to_string()),
             _ => v.clone(),
-        }
-    }
-
-    fn color_to_string(color: &crate::types::Color) -> String {
-        match color {
-            crate::types::Color::Hex(hex) => hex.clone(),
-            crate::types::Color::Named(name) => name.clone(),
-            crate::types::Color::Rgb(r, g, b) => format!("rgb({}, {}, {})", r, g, b),
-        }
-    }
-
-    fn css_size_to_string(size: &crate::types::CssSize) -> String {
-        match size {
-            crate::types::CssSize::Pixels(px) => format!("{}px", px),
-            crate::types::CssSize::Percentage(p) => format!("{}%", p),
-            crate::types::CssSize::Em(em) => format!("{}em", em),
-            crate::types::CssSize::Rem(rem) => format!("{}rem", rem),
-            crate::types::CssSize::ViewportWidth(vw) => format!("{}vw", vw),
-            crate::types::CssSize::ViewportHeight(vh) => format!("{}vh", vh),
-            crate::types::CssSize::Auto => "auto".to_string(),
-            crate::types::CssSize::FitContent => "fit-content".to_string(),
-            crate::types::CssSize::Fraction(v) => format!("{}fr", v),
         }
     }
 
@@ -3753,9 +3731,9 @@ impl FormulaEvaluator {
             OverseerValue::Boolean(b) => b.to_string(),
             OverseerValue::Date(d) => d.clone(),
             OverseerValue::Timestamp(ts) => ts.clone(),
-            OverseerValue::Color(c) => format!("{:?}", c),
-            OverseerValue::CssSize(s) => format!("{:?}", s),
-            OverseerValue::BorderStyle(s) => format!("{:?}", s),
+            OverseerValue::Color(c) => c.to_string(),
+            OverseerValue::CssSize(s) => s.to_string(),
+            OverseerValue::BorderStyle(s) => s.to_string(),
             OverseerValue::Formula(s) => s.clone(),
             OverseerValue::Template(s) => s.clone(),
         }

@@ -6,9 +6,9 @@ use crate::types::{
 };
 use nom::{
     branch::alt,
-    bytes::complete::{tag, take_until},
+    bytes::complete::{tag, take_until, take_while1},
     character::complete::{alpha1, alphanumeric1, char, multispace0, multispace1},
-    combinator::{map, opt, recognize},
+    combinator::{map, map_opt, opt, recognize},
     multi::{many0, separated_list0},
     sequence::{delimited, pair, preceded, tuple},
     IResult,
@@ -1564,62 +1564,33 @@ fn parse_border_style_value(input: &str) -> IResult<&str, OverseerValue> {
         map(whole_word(tag("default")), |_| {
             OverseerValue::BorderStyle(BorderStyle::Default)
         }),
-        // Parse "solid thickness color" format
-        map(
+        // "solid 1px red": a style, a thickness and a colour.
+        map_opt(
             tuple((
-                tag("solid"),
+                alt((tag("solid"), tag("dashed"), tag("dotted"))),
                 preceded(multispace1, parse_css_size_value),
                 preceded(multispace1, parse_color_value),
             )),
-            |(_, thickness, color)| {
-                let thickness_size = match thickness {
-                    OverseerValue::CssSize(size) => size,
-                    _ => CssSize::Pixels(1.0), // fallback
-                };
-                let border_color = match color {
-                    OverseerValue::Color(color) => color,
-                    _ => Color::Named("black".to_string()), // fallback
-                };
-                OverseerValue::BorderStyle(BorderStyle::Solid(thickness_size, border_color))
+            |(style, thickness, color)| match (thickness, color) {
+                (OverseerValue::CssSize(size), OverseerValue::Color(color)) => {
+                    Some(OverseerValue::BorderStyle(match style {
+                        "solid" => BorderStyle::Solid(size, color),
+                        "dashed" => BorderStyle::Dashed(size, color),
+                        _ => BorderStyle::Dotted(size, color),
+                    }))
+                }
+                _ => None,
             },
         ),
-        // Parse "dashed thickness color" format
+        // The same shape with a colour that is not a `Color` - `#abcd`, say - is kept as the text
+        // it was written, which the page hands to CSS as it is.
         map(
-            tuple((
-                tag("dashed"),
+            recognize(tuple((
+                alt((tag("solid"), tag("dashed"), tag("dotted"))),
                 preceded(multispace1, parse_css_size_value),
-                preceded(multispace1, parse_color_value),
-            )),
-            |(_, thickness, color)| {
-                let thickness_size = match thickness {
-                    OverseerValue::CssSize(size) => size,
-                    _ => CssSize::Pixels(1.0), // fallback
-                };
-                let border_color = match color {
-                    OverseerValue::Color(color) => color,
-                    _ => Color::Named("black".to_string()), // fallback
-                };
-                OverseerValue::BorderStyle(BorderStyle::Dashed(thickness_size, border_color))
-            },
-        ),
-        // Parse "dotted thickness color" format
-        map(
-            tuple((
-                tag("dotted"),
-                preceded(multispace1, parse_css_size_value),
-                preceded(multispace1, parse_color_value),
-            )),
-            |(_, thickness, color)| {
-                let thickness_size = match thickness {
-                    OverseerValue::CssSize(size) => size,
-                    _ => CssSize::Pixels(1.0), // fallback
-                };
-                let border_color = match color {
-                    OverseerValue::Color(color) => color,
-                    _ => Color::Named("black".to_string()), // fallback
-                };
-                OverseerValue::BorderStyle(BorderStyle::Dotted(thickness_size, border_color))
-            },
+                preceded(multispace1, take_while1(|c: char| !c.is_whitespace() && !matches!(c, ',' | ')' | '}'))),
+            ))),
+            |text: &str| OverseerValue::String(text.to_string()),
         ),
     ))(input)
 }

@@ -6627,9 +6627,9 @@ impl ActionExecutor {
             OverseerValue::Boolean(b) => b.to_string(),
             OverseerValue::Date(d) => d.clone(),
             OverseerValue::Timestamp(ts) => ts.clone(),
-            OverseerValue::Color(c) => format!("{:?}", c),
-            OverseerValue::CssSize(s) => format!("{:?}", s),
-            OverseerValue::BorderStyle(s) => format!("{:?}", s),
+            OverseerValue::Color(c) => c.to_string(),
+            OverseerValue::CssSize(s) => s.to_string(),
+            OverseerValue::BorderStyle(s) => s.to_string(),
             OverseerValue::Formula(s) => s.clone(),
             OverseerValue::Template(s) => s.clone(),
         }
