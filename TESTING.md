@@ -114,6 +114,38 @@ The specs draw with jsdom against a fake backend, which has no layout and no rea
 person will see - a layout, a press and what it writes - is checked in the real page as well,
 with `scripts/preview.mjs` (see "Seeing a document" in `DEVELOPMENT.md`).
 
+## Speed and memory
+
+A change made for speed or memory is measured before and after it with `scripts/bench.mjs`, the
+same way each time. It is slow, and is part of neither suite. It needs the release server:
+
+```bash
+cd src-tauri && cargo build --release --features server --bin overseer-server && cd ..
+node scripts/bench.mjs --out before.json          # on the code before the change
+node scripts/bench.mjs --compare before.json      # after it: each number beside its change
+```
+
+It works on a copy of its documents: a project tracker it generates from the library's template,
+the same on every run (`--items` open items and `--history` finished ones in weekly parts, each
+with a long conversation), and the largest examples. On each one it times a cold open, on a
+server just started with an empty disk cache, as the median of five servers; an open after a
+restart, with the disk cache left by those; and a warm open. It also gives what the server's memory line says after
+the cold open: the heap, its peak during the open, the process, and what the document cache kept
+of the document. In a tracker it also times a comment appended, a stage moved as the page moves it,
+and a comment's text saved, each taken back before the next. `node scripts/bench.mjs --help`
+says what each column measures.
+
+`--docs DIR` adds every document directly in `DIR`, with the folder copied around it. To measure
+a live tracker, fetch it with `GET /v1/source` (see `API.md`) into `DIR` under its own name. Then
+fetch each file its answer's `parts` names into `DIR/<name>.parts/<list>/`, and the definition its
+text mounts beside it.
+
+The writes have a budget in the Rust suite too:
+`tests/it/a_write_to_a_large_tracker_stays_within_its_budget.rs` counts how many times each write
+works a tracker out whole, the passes it takes and the parts it parses, against what they cost
+when it was written. A regression in the incremental path fails it, where the benchmark would
+only show it as slower. A change that lowers a count lowers the budget with it.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `master` and every pull request. It runs both suites
