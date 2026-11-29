@@ -2487,10 +2487,12 @@ export class OverseerRenderer {
     // Link proxies whose target has moved.
     //
     // A proxy declares (link="/History[key=$(../selected_date)]") and resolves that at render
-    // time, so changing the date moves what it shows without changing the proxy node at all.
-    // The backend has nothing to report for it - the link is resolved here, not there - so a
-    // described change would repaint the date and leave the day's contents showing yesterday.
-    // Re-deriving costs one pass over a handful of proxies, against a full render otherwise.
+    // time. The server sends the link worked out (`_computed_link`), but a document worked out
+    // without it is read here, and then changing the date moves what it shows without changing
+    // the proxy node at all - a described change would repaint the date and leave the day's
+    // contents showing yesterday. So each proxy is followed again and compared with what it
+    // followed when drawn (`__overseer_link`): one pass over a handful of proxies, against a
+    // full render otherwise.
     linkProxiesThatMoved(doc) {
         const moved = []
         const rawLink = (p) => {
@@ -2505,9 +2507,8 @@ export class OverseerRenderer {
                 const link = rawLink(p)
                 if (link !== null && link !== undefined && Array.isArray(node.__overseer_path)) {
                     try {
-                        const { computedLink } = this.resolveLinkTarget(link, node.__overseer_path)
-                        const previous = p._computed_link && p._computed_link.String
-                        if (computedLink !== undefined && String(computedLink) !== String(previous)) {
+                        const { computedLink } = this.resolveLinkTarget(link, node.__overseer_path, this.workedOutLink(node))
+                        if (computedLink !== undefined && String(computedLink) !== String(node.__overseer_link)) {
                             moved.push(node)
                         }
                     } catch (_) { /* an unresolvable link is not a moved one */ }
@@ -3360,8 +3361,7 @@ export class OverseerRenderer {
                 // Special case: link proxy — render another subtree inside this container
                 // A container declaring (link="/path") acts as a view into that target.
                 // Edits and events should route to the target via dataset.path of the rendered subtree.
-                // Always read raw link; we'll compute a transient _computed_link each render.
-                // Always read the RAW link parameter; do not use _computed_link here
+                // The raw link, and the server's reading of its `$(...)` beside it when there is one.
                 let linkVal = null
                 try {
                     const p = node.parameters || {}
@@ -3376,12 +3376,11 @@ export class OverseerRenderer {
                 if (linkVal !== null && linkVal !== undefined) {
                     try {
                         // Resolve target path and node
-                        const { targetNode, targetPath, phantomPreviewNode, phantomMeta, computedLink } = this.resolveLinkTarget(linkVal, path)
-                        // Cache resolved/interpolated link into computed param to help dependency tracking/refresh
-                        try {
-                            if (!node.parameters) node.parameters = {}
-                            if (computedLink !== undefined) node.parameters._computed_link = { String: String(computedLink) }
-                        } catch(_) {}
+                        const { targetNode, targetPath, phantomPreviewNode, phantomMeta, computedLink } = this.resolveLinkTarget(linkVal, path, this.workedOutLink(node))
+                        // What was followed, for `linkProxiesThatMoved` to compare with. Kept off the
+                        // parameters, which are the server's: a parameter set here differed from every
+                        // change the server described, and drew the div again for nothing.
+                        if (computedLink !== undefined) node.__overseer_link = String(computedLink)
                         if (phantomPreviewNode && phantomMeta) {
                             // Flattened phantom rendering: behave like future materialized node root.
                             this._linkDepth = (this._linkDepth || 0) + 1
@@ -3891,20 +3890,46 @@ export class OverseerRenderer {
         }
     }
 
-    // Resolve a link value (string or object-wrapped String) to a target node and its disambiguated path array
-    resolveLinkTarget(linkParam, currentPathArray) {
+    // The link the server sent worked out - each `$(...)` in it evaluated as a formula - if it did.
+    workedOutLink(node) {
+        const v = node && node.parameters ? node.parameters._computed_link : undefined
+        if (v && typeof v === 'object' && typeof v.String === 'string') return v.String
+        return typeof v === 'string' ? v : undefined
+    }
+
+    // Resolve a link value (string or object-wrapped String) to a target node and its disambiguated path array.
+    // `workedOut` is the server's reading of the link, followed as it is when given.
+    resolveLinkTarget(linkParam, currentPathArray, workedOut) {
         try {
             let linkStr = (typeof linkParam === 'string') ? linkParam
                 : (linkParam && typeof linkParam === 'object' && linkParam.String !== undefined) ? linkParam.String
                 : String(linkParam)
             const doc = (this.app && this.app.currentDocument) ? this.app.currentDocument : null
             if (!doc || !linkStr) return { targetNode: null, targetPath: null }
-            // Support basic $(...) interpolation inside link strings, e.g.,
-            // "/Root/List[key=$(../selected_date)]". We evaluate inner expressions
-            // only for simple relative paths and field reads, returning their display string.
+            // Without the server's reading, each $(...) inside the link - e.g.
+            // "/Root/List[key=$(../selected_date)]" - is read here, as a path only: the page has
+            // no formula evaluator. Brackets inside are counted, as the server counts them, so a
+            // call is one $(...) that reads as nothing rather than a path cut at its own `)`.
+            const eachFormula = (s, read) => {
+                let out = ''
+                let rest = String(s)
+                for (let open = rest.indexOf('$('); open >= 0; open = rest.indexOf('$(')) {
+                    out += rest.slice(0, open)
+                    let depth = 1
+                    let close = open + 2
+                    for (; close < rest.length && depth > 0; close++) {
+                        if (rest[close] === '(') depth++
+                        else if (rest[close] === ')') depth--
+                    }
+                    if (depth > 0) return out + rest.slice(open)
+                    out += read(rest.slice(open + 2, close - 1))
+                    rest = rest.slice(close)
+                }
+                return out + rest
+            }
             const interpolate = (s) => {
                 try {
-                    return String(s).replace(/\$\(([^)]*)\)/g, (_m, expr) => {
+                    return eachFormula(s, (expr) => {
                         const e = String(expr || '').trim()
                         // Only support absolute/relative path reads for now
                         // e.g., ../selected_date or /Root/A/B
@@ -3936,8 +3961,7 @@ export class OverseerRenderer {
                     })
                 } catch(_) { return s }
             }
-            // Perform interpolation before resolution
-            linkStr = interpolate(linkStr)
+            linkStr = (typeof workedOut === 'string') ? workedOut : interpolate(linkStr)
             const resolved = this.resolvePathStringToNode(doc, currentPathArray, String(linkStr))
             if (resolved && resolved.phantomMeta) {
                 return { targetNode: null, targetPath: null, phantomPreviewNode: resolved.phantomPreviewNode, phantomMeta: resolved.phantomMeta, computedLink: linkStr }

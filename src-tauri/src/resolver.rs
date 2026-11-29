@@ -1346,20 +1346,10 @@ fn reach_links_under<'a>(
     }
 }
 
-/// The entry of a list a link's `List[key=...]` step names, if it has one.
-fn linked_entry<'a>(
-    link: &str,
-    node: &'a OverseerNode,
-    parent: Option<&'a OverseerNode>,
-    ancestors: &[&'a OverseerNode],
-    current_path: &[String],
-    document_root: &'a [OverseerNode],
-) -> Option<&'a OverseerNode> {
-    use crate::formula_evaluator::{EvaluationContext, FormulaEvaluator};
-    if !link.contains('[') {
-        return None;
-    }
-    // Each `$(...)` worked out from the link's node, so `../selected_date` is its sibling.
+/// A link with each `$(...)` in it worked out from the link's own node, so `../picked` is its
+/// sibling - the text the page follows. Brackets inside are counted, so `$(date_add_days(x, 1))`
+/// is one formula. None when one of them fails or gives what no key can be.
+pub(crate) fn worked_out_link(link: &str, context: &crate::formula_evaluator::EvaluationContext) -> Option<String> {
     let mut said = String::new();
     let mut rest = link;
     while let Some(open) = rest.find("$(") {
@@ -1374,13 +1364,29 @@ fn linked_entry<'a>(
             }
             (depth == 0).then_some(i)
         })?;
-        let context =
-            EvaluationContext::new_with_current_and_parent(node, parent, current_path.to_vec(), document_root);
-        let value = FormulaEvaluator::evaluate_formula(&inner[..close], &context).ok()?;
+        let value = crate::formula_evaluator::FormulaEvaluator::evaluate_formula(&inner[..close], context).ok()?;
         said.push_str(&plain_key(&value)?);
         rest = &inner[close + 1..];
     }
     said.push_str(rest);
+    Some(said)
+}
+
+/// The entry of a list a link's `List[key=...]` step names, if it has one.
+fn linked_entry<'a>(
+    link: &str,
+    node: &'a OverseerNode,
+    parent: Option<&'a OverseerNode>,
+    ancestors: &[&'a OverseerNode],
+    current_path: &[String],
+    document_root: &'a [OverseerNode],
+) -> Option<&'a OverseerNode> {
+    use crate::formula_evaluator::EvaluationContext;
+    if !link.contains('[') {
+        return None;
+    }
+    let context = EvaluationContext::new_with_current_and_parent(node, parent, current_path.to_vec(), document_root);
+    let said = worked_out_link(link, &context)?;
 
     // Followed as the page follows it: from the top when it starts with `/`, else from the link's
     // parent, `..` a step up.
@@ -6795,6 +6801,22 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                                 shadow_key,
                                 OverseerValue::String("invalid formula error".to_string()),
                             ));
+                        }
+                    }
+                }
+                // A link's `$(...)` is text inside a string rather than a formula of its own, so
+                // none of the above reaches it. Worked out here it is sent with the node, and the
+                // page follows what the server read - any formula, not only a path.
+                if stage == 2 {
+                    if let Some(OverseerValue::String(link)) = node.parameters.get("link") {
+                        if link.contains("$(") {
+                            let _recording = crate::dependencies::WorkingOut::value(&format!(
+                                "{}#_computed_link",
+                                current_path.join("/")
+                            ));
+                            if let Some(said) = worked_out_link(link, &context) {
+                                computed_params.push(("_computed_link".to_string(), OverseerValue::String(said)));
+                            }
                         }
                     }
                 }
