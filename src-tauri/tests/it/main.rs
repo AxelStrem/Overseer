@@ -140,6 +140,7 @@ mod a_save_adds_no_lines_between_an_entrys_divs;
 mod a_save_cannot_discard_someone_elses_write;
 mod a_save_keeps_the_blank_line_between_top_level_tabs;
 mod a_secret_textbox_is_never_sent_to_the_server;
+mod a_selective_pass_visits_only_the_targets_paths;
 mod a_sorted_list_keeps_its_order_after_an_edit;
 mod a_square_day_is_sent_without_what_is_under_it;
 mod a_square_day_leaves_its_lists_as_written;

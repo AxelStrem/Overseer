@@ -5784,34 +5784,44 @@ fn forget_worked_out_values_at(
     nodes: &mut [OverseerNode],
     targets: &std::collections::HashSet<String>,
 ) {
+    // Only along the targets' paths: nothing below a node whose path begins no target is one. A
+    // wrapper has its parent's path and is counted on its parent's `Level`, so it is always gone
+    // into - its parent's path begins a target, or the parent would not have been.
     fn walk(
         nodes: &mut [OverseerNode],
         trail: &mut Vec<String>,
         level: &mut crate::addressing::Level,
         targets: &std::collections::HashSet<String>,
+        ordered: &Targets,
     ) {
         for node in nodes.iter_mut() {
             let wrapper = crate::addressing::is_wrapper(node);
             if !wrapper {
                 trail.push(level.segment(&node.name));
             }
-            if targets.contains(&trail.join("/")) {
+            let path = trail.join("/");
+            if targets.contains(&path) {
                 node.parameters.retain(|key, _| !key.starts_with("_computed_"));
             }
             if wrapper {
-                walk(&mut node.children, trail, level, targets);
+                walk(&mut node.children, trail, level, targets, ordered);
             } else {
-                walk(&mut node.children, trail, &mut crate::addressing::Level::default(), targets);
+                if ordered.begins_one(&path) {
+                    walk(&mut node.children, trail, &mut crate::addressing::Level::default(), targets, ordered);
+                }
                 trail.pop();
             }
         }
     }
+    let ordered = Targets::new(targets);
     for node in nodes.iter_mut() {
         let mut trail = vec![node.name.clone()];
         if targets.contains(&node.name) {
             node.parameters.retain(|key, _| !key.starts_with("_computed_"));
         }
-        walk(&mut node.children, &mut trail, &mut crate::addressing::Level::default(), targets);
+        if ordered.begins_one(&node.name) {
+            walk(&mut node.children, &mut trail, &mut crate::addressing::Level::default(), targets, &ordered);
+        }
     }
 }
 
@@ -6516,6 +6526,36 @@ fn plot_depends_on_fields(
     false
 }
 
+/// The paths a pass works out, ordered so that whether any of them begins with a path is one
+/// lookup rather than a look at each.
+struct Targets<'a> {
+    ordered: std::collections::BTreeSet<&'a str>,
+}
+
+impl<'a> Targets<'a> {
+    fn new(paths: &'a std::collections::HashSet<String>) -> Self {
+        Targets { ordered: paths.iter().map(String::as_str).collect() }
+    }
+
+    /// Whether some target is `path` or begins with it. Every string that begins with `path`
+    /// sorts at or after it and before anything that does not, so the first target from `path`
+    /// on is the one to ask.
+    fn begins_one(&self, path: &str) -> bool {
+        self.ordered.range(path..).next().is_some_and(|t| t.starts_with(path))
+    }
+}
+
+thread_local! {
+    static SELECTIVE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many nodes the passes on this thread have visited, worked out or not, since it began. A
+/// selective pass visits the nodes on its targets' paths; one that visited the whole document to
+/// find them gave the same answer, only slower, and this is how a test tells the two apart.
+pub fn selective_visits() -> usize {
+    SELECTIVE_VISITS.with(|n| n.get())
+}
+
 /// One pass over the document, working out the formulas of `targets` and of what lies above them.
 /// True when anything came out different from what was stored.
 ///
@@ -6525,6 +6565,7 @@ fn plot_depends_on_fields(
 /// is taken from one, so the references made from them while a node is worked out and the writes
 /// made between are to the same document by the same route.
 fn one_pass_over(nodes: &mut Vec<OverseerNode>, targets: &std::collections::HashSet<String>) -> bool {
+    let targets = Targets::new(targets);
     let root: *mut [OverseerNode] = nodes.as_mut_slice();
     let mut moved = false;
     FormulaEvaluator::begin_pass_over(root);
@@ -6538,7 +6579,7 @@ fn one_pass_over(nodes: &mut Vec<OverseerNode>, targets: &std::collections::Hash
                 std::ptr::null(),
                 &mut current_path,
                 root as *const [OverseerNode],
-                targets,
+                &targets,
                 &mut crate::addressing::Level::default(),
             ) {
                 moved = true;
@@ -6564,10 +6605,11 @@ unsafe fn recursively_evaluate_node_formulas_selective(
     _parent_ptr: *const OverseerNode,
     current_path: &mut Vec<String>,
     document_root: *const [OverseerNode],
-    field_paths: &std::collections::HashSet<String>,
+    field_paths: &Targets,
     // Numbers this node's children in the path - its parent's, when this is a wrapper.
     level: &mut crate::addressing::Level,
 ) -> bool {
+    SELECTIVE_VISITS.with(|n| n.set(n.get() + 1));
     // Track whether any _computed_* param mutated in this subtree so caller can record progress
     let mut subtree_changed = false;
     {
@@ -6588,24 +6630,30 @@ unsafe fn recursively_evaluate_node_formulas_selective(
         }
     }
 
-    // Check if this node's path is in the fields we need to update
+    // Worked out when its path, as it is or with its empty steps left out, is a target or begins
+    // one - the target and everything above it, nothing below.
     let current_path_str = current_path.join("/");
-    // Normalization experiment: build alternate path stripping empty name segments for matching
-    let normalized_no_empty: String = current_path
-        .iter()
-        .filter(|s| !s.is_empty())
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("/");
-    let should_evaluate_this_node = field_paths.contains(&current_path_str)
-        || field_paths
+    let normalized_no_empty: String = if current_path.iter().any(|s| s.is_empty()) {
+        current_path
             .iter()
-            .any(|path| path.starts_with(&current_path_str))
-        || (!normalized_no_empty.is_empty()
-            && (field_paths.contains(&normalized_no_empty)
-                || field_paths
-                    .iter()
-                    .any(|p| p.starts_with(&normalized_no_empty))));
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("/")
+    } else {
+        current_path_str.clone()
+    };
+    let should_evaluate_this_node = field_paths.begins_one(&current_path_str)
+        || (!normalized_no_empty.is_empty() && field_paths.begins_one(&normalized_no_empty));
+    // Nor anything under it, then: a path below begins with this one, so it begins no target
+    // either - and with its empty steps left out it still begins with this one's, unless that is
+    // empty. Nor does a skipped child leave the numbering of same-named nodes wrong: what this
+    // node's children are counted on is a fresh `Level`, and a wrapper - counted on its parent's -
+    // has its parent's path, so it is only reached when its parent was gone into as well. Going on
+    // into every node regardless was a walk of the whole document for every edit, to reach a few.
+    if !should_evaluate_this_node && !normalized_no_empty.is_empty() {
+        return false;
+    }
     if should_evaluate_this_node {
         debug_resolver!(
             "[RESOLVER] selective match path='{}' normalized='{}'",
@@ -6775,7 +6823,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
         return subtree_changed;
     }
 
-    // Always recurse into children to check their paths. A wrapper is no step of the path - its
+    // Into the children, to find the ones on a target's path. A wrapper is no step of the path - its
     // children are named as its parent's, see `addressing::Level`.
     let child_len = (*node_ptr).children.len();
     for idx in 0..child_len {
