@@ -621,39 +621,11 @@ export class EditingMethods {
                         }
                     }
                 } catch(_) {}
-                // Prefer a direct update of the newly materialized target (exact node reference) to avoid any mis-targeting
-                let success = false
-                try {
-                } catch(_) { /* fall back to path-based below */ }
-                if (!success) {
-                    
-                    success = this.updateNodeValueByPath(this.app.currentDocument, fieldPath, newValue)
-                }
-                if (!success) {
-                    if (DEBUG_MODE) console.warn('⚠️ Failed to update node by path, attempting loose path resolution')
-                    try {
-                        const targetNode = this.resolveNodeByPathLoose(this.app.currentDocument, fieldPath)
-                        if (targetNode) {
-                            this.updateNodeValue(targetNode, newValue)
-                        } else {
-                            // Final fallback: use app-level robust resolver to locate the node
-                            try {
-                                const alt = (this.app && typeof this.app.getNodeByPath === 'function')
-                                    ? this.app.getNodeByPath(this.app.currentDocument, fieldPath)
-                                    : null
-                                if (alt) {
-                                    this.updateNodeValue(alt, newValue)
-                                } else {
-                                    if (DEBUG_MODE) console.warn('⚠️ Could not resolve target node via any resolver; falling back to local node update')
-                                    this.updateNodeValue(node, newValue)
-                                }
-                            } catch (_) {
-                                this.updateNodeValue(node, newValue)
-                            }
-                        }
-                    } catch (_) {
-                        this.updateNodeValue(node, newValue)
-                    }
+                // The node the edit was drawn from, at its path in the document in hand; the node
+                // the editor holds only when the document has nothing there.
+                if (!this.updateNodeValueByPath(this.app.currentDocument, fieldPath, newValue)) {
+                    if (DEBUG_MODE) console.warn('⚠️ No node at the edited path; updating the drawn node')
+                    this.updateNodeValue(node, newValue)
                 }
 
                 // If this was a guarded edit, mark the node so serializer can drop or revert the change
@@ -823,91 +795,6 @@ export class EditingMethods {
         // For a value set by other means than typing - a colour picked - which then travels the
         // same way a typed one does: the editor is given the value and finished at once.
         return { input, finish: finishEditing }
-    }
-
-    // Resolve a node by a canonical field path, tolerating instance suffixes ("__N") and ordinal segments ("#k"),
-    // and traversing through transparent wrappers when necessary.
-    resolveNodeByPathLoose(document, fieldPath) {
-        try {
-            const pathParts = String(fieldPath).split('/')
-            let currentNodes = document
-            let targetNode = null
-
-            const exactName = (n) => (n ?? '').toString()
-            const normalizeName = (n) => exactName(n)
-                .replace(/__\d+$/, '')   // drop instance suffix like __6
-                .replace(/#\d+$/, '')    // drop ordinal path suffix like #1
-            const segInfo = (part) => {
-                const idx = part.indexOf('#')
-                return idx >= 0 ? { base: part.slice(0, idx), ord: parseInt(part.slice(idx+1), 10) || 0 } : { base: part, ord: 0 }
-            }
-            const isTransparent = (node) => {
-                try {
-                    const nn = exactName(node.name)
-                    const nt = exactName(node.node_type || node.type)
-                    return node.is_hierarchy_transparent === true || !nn || nn.toLowerCase() === nt.toLowerCase()
-                } catch (_) { return false }
-            }
-            const findMatches = (nodes, wantBase, wantOrd) => {
-                const baseNorm = normalizeName(wantBase)
-                const hasInstanceSuffix = /__\d+$/.test(String(wantBase))
-                // 1) Exact name match first
-                const exactMatches = nodes.filter(n => exactName(n.name) === wantBase)
-                if (wantOrd === 0 && exactMatches.length > 0) return exactMatches[0]
-                if (exactMatches.length > wantOrd) return exactMatches[wantOrd]
-                // If the caller specified an explicit instance suffix (e.g., WeightRecord__5) but we didn't
-                // find an exact match, do NOT fall back to normalized or type-based matching — that could
-                // resolve to the wrong sibling. Force a miss so upstream logic can re-materialize or error.
-                if (hasInstanceSuffix) return null
-                // 2) Name normalized match (handles '#k' and '__N')
-                const normMatches = nodes.filter(n => normalizeName(n.name) === baseNorm)
-                if (normMatches.length > 0) return normMatches[wantOrd] || normMatches[0] || null
-                // 3) Fallback: match by node_type when names differ (e.g., '-' vs 'WeightRecord')
-                const typeMatches = nodes.filter(n => normalizeName(n.node_type || n.type) === baseNorm)
-                if (typeMatches.length > 0) return typeMatches[wantOrd] || typeMatches[0] || null
-                // 4) Fallback: match by _original_type parameter (templated list items)
-                const origMatches = nodes.filter(n => {
-                    try {
-                        const ot = n.parameters && (n.parameters._original_type || n.parameters._template_type)
-                        return ot && normalizeName(ot) === baseNorm
-                    } catch(_) { return false }
-                })
-                if (origMatches.length > 0) return origMatches[wantOrd] || origMatches[0] || null
-                return null
-            }
-
-            for (let i = 0; i < pathParts.length; i++) {
-                const part = pathParts[i]
-                const { base, ord } = segInfo(part)
-                // Try direct among current level
-                let nextNode = findMatches(currentNodes, base, ord)
-                // If not found, walk across transparent wrappers (BFS up to a small depth)
-                if (!nextNode) {
-                    let frontier = currentNodes.slice()
-                    let depth = 0
-                    const maxDepth = 4
-                    while (!nextNode && depth < maxDepth) {
-                        const childrenOfTransparents = []
-                        for (const n of frontier) {
-                            if (isTransparent(n) && Array.isArray(n.children)) {
-                                const candidate = findMatches(n.children, base, ord)
-                                if (candidate) { nextNode = candidate; break }
-                                childrenOfTransparents.push(...n.children)
-                            }
-                        }
-                        frontier = childrenOfTransparents
-                        depth++
-                    }
-                }
-
-                if (!nextNode) return null
-                targetNode = nextNode
-                if (i < pathParts.length - 1) {
-                    currentNodes = Array.isArray(targetNode.children) ? targetNode.children : []
-                }
-            }
-            return targetNode
-        } catch (_) { return null }
     }
 
     /// An image or a sound pasted or dropped into a markdown editor is kept beside the document -

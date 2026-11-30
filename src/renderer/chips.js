@@ -192,22 +192,8 @@ export class ChipMethods {
     pathOfAddress(address) {
         const doc = this.app && this.app.currentDocument
         if (!doc || typeof address !== 'string' || !address) return null
-        const unescaped = (s) => s.replace(/\\(.)/g, '$1')
-        const path = []
-        for (const step of address.split(/(?<!\\)\//)) {
-            if (step.startsWith('[') && step.endsWith(']')) {
-                const list = this.findNodeByPath(doc, path)
-                if (!list || list.node_type !== 'list') return null
-                const field = String(this.getParameterValue(list, 'key') || '')
-                const key = unescaped(step.slice(1, -1))
-                const entry = field && (list.children || []).find((e) => String(this.entryValue(e, field) ?? '') === key)
-                if (!entry) return null
-                path.push(entry.name)
-            } else {
-                path.push(unescaped(step))
-            }
-        }
-        return this.findNodeByPath(doc, path) ? path : null
+        const found = this.resolvePathStringToNode(doc, [], '/' + address.replace(/^\/+/, ''))
+        return found && found.node ? found.path : null
     }
 
     /// The entries of the lists a vocabulary names, by key - see `tagVocabulary`.

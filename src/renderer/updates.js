@@ -3,110 +3,13 @@ import { DEBUG_MODE } from './shared.js'
 // Updating the page after a change.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
 export class UpdateMethods {
-    // Helper function to update a node's value in the document structure by path
+    /// Writes a value to the node a drawn path names, joined with `/` - see `findNodeByPath`.
+    /// False when the document has no node there.
     updateNodeValueByPath(document, fieldPath, newValue) {
-        try {
-            const pathParts = fieldPath.split('/')
-            let currentNodes = document
-            let targetNode = null
-            
-            const exactName = (n) => (n ?? '').toString()
-            const normalizeName = (n) => exactName(n)
-                .replace(/__\d+$/, '')   // drop instance suffix like __6
-                .replace(/#\d+$/, '')    // drop ordinal path suffix like #1
-            const segInfo = (part) => {
-                const idx = part.indexOf('#')
-                return idx >= 0 ? { base: part.slice(0, idx), ord: parseInt(part.slice(idx+1), 10) || 0 } : { base: part, ord: 0 }
-            }
-            const isTransparent = (node) => {
-                try {
-                    const nn = exactName(node.name)
-                    const nt = exactName(node.node_type || node.type)
-                    return node.is_hierarchy_transparent === true || !nn || nn.toLowerCase() === nt.toLowerCase()
-                } catch (_) { return false }
-            }
-            const findMatches = (nodes, wantBase, wantOrd) => {
-                const baseNorm = normalizeName(wantBase)
-                const hasInstanceSuffix = /__\d+$/.test(String(wantBase))
-                // 1) Exact name match first
-                const exactMatches = nodes.filter(n => exactName(n.name) === wantBase)
-                if (wantOrd === 0 && exactMatches.length > 0) return exactMatches[0]
-                if (exactMatches.length > wantOrd) return exactMatches[wantOrd]
-                // If an explicit instance suffix was provided but no exact match, do not degrade to
-                // normalized or type-based matching. This avoids accidentally targeting another item.
-                if (hasInstanceSuffix) return null
-                // 2) Name normalized match (handles '#k' and '__N')
-                const normMatches = nodes.filter(n => normalizeName(n.name) === baseNorm)
-                if (normMatches.length > 0) return normMatches[wantOrd] || normMatches[0] || null
-                // 3) Fallback: match by node_type when names differ (e.g., '-' vs 'WeightRecord')
-                const typeMatches = nodes.filter(n => normalizeName(n.node_type || n.type) === baseNorm)
-                if (typeMatches.length > 0) return typeMatches[wantOrd] || typeMatches[0] || null
-                // 4) Fallback: match by _original_type parameter (templated list items)
-                const origMatches = nodes.filter(n => {
-                    try {
-                        const ot = n.parameters && (n.parameters._original_type || n.parameters._template_type)
-                        return ot && normalizeName(ot) === baseNorm
-                    } catch(_) { return false }
-                })
-                if (origMatches.length > 0) return origMatches[wantOrd] || origMatches[0] || null
-                return null
-            }
-            
-            // Navigate to the target node
-            for (let i = 0; i < pathParts.length; i++) {
-                const part = pathParts[i]
-                const { base, ord } = segInfo(part)
-
-                // 1) Try direct match among current level
-                let nextNode = findMatches(currentNodes, base, ord)
-
-                // 2) If not found, try searching through any transparent wrappers without consuming extra path segments
-                if (!nextNode) {
-                    // BFS across transparent wrapper layers (depth-limited)
-                    let frontier = currentNodes.slice()
-                    let depth = 0
-                    const maxDepth = 4
-                    while (!nextNode && depth < maxDepth) {
-                        const childrenOfTransparents = []
-                        for (const n of frontier) {
-                            if (isTransparent(n) && Array.isArray(n.children)) {
-                                // Check among these children for a match first (at this depth)
-                                const candidate = findMatches(n.children, base, ord)
-                                if (candidate) { nextNode = candidate; break }
-                                // Otherwise, continue to expand
-                                childrenOfTransparents.push(...n.children)
-                            }
-                        }
-                        frontier = childrenOfTransparents
-                        depth++
-                    }
-                }
-
-                if (!nextNode) {
-                    if (DEBUG_MODE) console.warn('❌ Could not find node at path:', fieldPath, 'missing:', part)
-                    return false
-                }
-
-                targetNode = nextNode
-
-                // If not the last part, move to children for next iteration
-                if (i < pathParts.length - 1) {
-                    currentNodes = Array.isArray(targetNode.children) ? targetNode.children : []
-                }
-            }
-            
-            if (targetNode) {
-                if (DEBUG_MODE) console.log('✅ Found target node:', targetNode.name, 'updating value to:', newValue)
-                this.updateNodeValue(targetNode, newValue)
-                return true
-            } else {
-                if (DEBUG_MODE) console.warn('❌ Target node not found at path:', fieldPath)
-                return false
-            }
-        } catch (e) {
-                console.warn('❌ Error updating node by path:', e)
-            return false
-        }
+        const target = this.findNodeByPath(document, String(fieldPath).split('/'))
+        if (!target) return false
+        this.updateNodeValue(target, newValue)
+        return true
     }
 
     // Helper function to update a node's value in the document structure
@@ -257,30 +160,12 @@ export class UpdateMethods {
         return false
     }
 
-    /**
-     * Find a node in the document by its path array
-     */
+    /// The node a drawn path names: the path `childPathFor` gave it, a step for each named node
+    /// on the way down. A step is a name, or a node's type where it has none, and `name#k` is the
+    /// k-th node of that name across the level, wrappers looked through - as the engine reads it.
+    /// Nothing is guessed: a step the level does not have finds nothing, rather than some other
+    /// node of that name further down, which is how a press once reached the wrong card.
     findNodeByPath(document, pathArray) {
-        const matchAt = (nodes, baseName, index) => {
-            const matches = nodes.filter(child => child.name === baseName)
-            return index < matches.length ? matches[index] : null
-        }
-
-        // Unnamed wrapper divs are hierarchy-transparent: they contribute no segment to a
-        // rendered path, so resolution has to look through them too. Without this, fields
-        // grouped inside such a wrapper (a common layout idiom) resolve to null, which in
-        // turn makes the mutability walk fall back to the default and blocks editing.
-        const isTransparent = (node) => {
-            if (!node) return false
-            if (node.is_hierarchy_transparent === true) return true
-            const name = String(node.name || '').trim()
-            const type = String(node.node_type || node.type || '').trim()
-            return !name || name.toLowerCase() === type.toLowerCase()
-        }
-
-        // A step names the index-th node of its name across the level, wrappers looked through,
-        // as `childPathFor` numbers it and the engine reads it: the second of two cards each in
-        // a row of its own is `card#1`.
         const matchInLevel = (nodes, baseName, index) => {
             let seen = 0
             let found = null
@@ -289,7 +174,7 @@ export class UpdateMethods {
                     if (!node) continue
                     if (this.isWrapperNode(node)) {
                         if (Array.isArray(node.children) && walk(node.children)) return true
-                    } else if (node.name === baseName) {
+                    } else if ((node.name || node.node_type || node.type) === baseName) {
                         if (seen === index) { found = node; return true }
                         seen += 1
                     }
@@ -298,26 +183,6 @@ export class UpdateMethods {
             }
             walk(nodes)
             return found
-        }
-
-        const matchThroughTransparent = (nodes, baseName, index) => {
-            const inLevel = matchInLevel(nodes, baseName, index)
-            if (inLevel) return inLevel
-            const direct = matchAt(nodes, baseName, index)
-            if (direct) return direct
-            // Breadth-first across transparent wrappers only, bounded like the other resolvers.
-            let frontier = nodes.slice()
-            for (let depth = 0; depth < 4 && frontier.length; depth++) {
-                const next = []
-                for (const n of frontier) {
-                    if (!isTransparent(n) || !Array.isArray(n.children)) continue
-                    const candidate = matchAt(n.children, baseName, index)
-                    if (candidate) return candidate
-                    next.push(...n.children)
-                }
-                frontier = next
-            }
-            return null
         }
 
         let current = { children: document }
@@ -329,7 +194,7 @@ export class UpdateMethods {
             const [baseName, ordinal] = pathSegment.includes('#') ?
                 pathSegment.split('#') : [pathSegment, '0']
 
-            const next = matchThroughTransparent(current.children, baseName, parseInt(ordinal, 10))
+            const next = matchInLevel(current.children, baseName, parseInt(ordinal, 10))
             if (!next) return null
             current = next
         }

@@ -180,7 +180,7 @@ describe('Link proxy rendering', () => {
       { name: 'Root', node_type: 'div', parameters: {}, children: [
         { name: 'Data', node_type: 'list', parameters: {}, children: [
           { name: '-', node_type: '-', parameters: { value: { String: 'First' } }, children: [] },
-          { name: '-#1', node_type: '-', parameters: { value: { String: 'Second' } }, children: [] }
+          { name: '-', node_type: '-', parameters: { value: { String: 'Second' } }, children: [] }
         ] },
         { name: 'View', node_type: 'div', parameters: { link: '/Root/Data/-#1' }, children: [] }
       ]}
@@ -200,7 +200,7 @@ describe('Link proxy rendering', () => {
 
     // Verify updated value in the underlying list item
     const dataList = app.currentDocument[0].children.find(n=>n.name==='Data')
-    const item2 = dataList.children.find(n=>n.name==='-#1')
+    const item2 = dataList.children[1]
     const txt = (item2.parameters && item2.parameters.value && (item2.parameters.value.String || item2.parameters.value))
     expect(txt).toBe('Second-Edited')
 

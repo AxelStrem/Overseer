@@ -658,10 +658,7 @@ tab Main {
                     for (const [p, rec] of this._pendingUserEdits.entries()) {
                         if (!rec) continue
                         if ((now - (rec.ts||0)) > ttlMs) { this._pendingUserEdits.delete(p); continue }
-                        let n = this.getNodeByPath(this.currentDocument, p)
-                        if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                            try { n = this.renderer.resolveNodeByPathLoose(this.currentDocument, p) } catch(_) { n = null }
-                        }
+                        const n = this.nodeAtDrawnPath(p)
                         if (n) {
                             // Skip merge if this node is under a guarded edit; its value should not persist to disk
                             try {
@@ -727,89 +724,11 @@ tab Main {
         }
     }
 
-    // Robust node resolver by canonical field path, tolerant to instance suffixes ("__N"),
-    // ordinal segments ("#k"), and transparent wrappers.
-    getNodeByPath(document, fieldPath) {
-        try {
-            const pathParts = String(fieldPath).split('/')
-            let currentNodes = document
-            let targetNode = null
-
-            const exactName = (n) => (n ?? '').toString()
-            const normalizeName = (n) => exactName(n)
-                .replace(/__\d+$/, '')   // drop instance suffix like __6
-                .replace(/#\d+$/, '')    // drop ordinal path suffix like #1
-            const segInfo = (part) => {
-                const idx = part.indexOf('#')
-                return idx >= 0 ? { base: part.slice(0, idx), ord: parseInt(part.slice(idx+1), 10) || 0 } : { base: part, ord: 0 }
-            }
-            const isTransparent = (node) => {
-                try {
-                    const nn = exactName(node.name)
-                    const nt = exactName(node.node_type || node.type)
-                    return node.is_hierarchy_transparent === true || !nn || nn.toLowerCase() === nt.toLowerCase()
-                } catch (_) { return false }
-            }
-            const findMatches = (nodes, wantBase, wantOrd) => {
-                const baseNorm = normalizeName(wantBase)
-                const hasInstanceSuffix = /__\d+$/.test(String(wantBase))
-                // 1) Exact name match first
-                const exactMatches = nodes.filter(n => exactName(n.name) === wantBase)
-                if (wantOrd === 0 && exactMatches.length > 0) return exactMatches[0]
-                if (exactMatches.length > wantOrd) return exactMatches[wantOrd]
-                // If an explicit instance suffix was provided but no exact match, do not degrade to
-                // normalized or type-based matching. This avoids accidentally targeting another item.
-                if (hasInstanceSuffix) return null
-                // 2) Name normalized match (handles '#k' and '__N')
-                const normMatches = nodes.filter(n => normalizeName(n.name) === baseNorm)
-                if (normMatches.length > 0) return normMatches[wantOrd] || normMatches[0] || null
-                // 3) Fallback: match by node_type when names differ (e.g., '-' vs 'WeightRecord')
-                const typeMatches = nodes.filter(n => normalizeName(n.node_type || n.type) === baseNorm)
-                if (typeMatches.length > 0) return typeMatches[wantOrd] || typeMatches[0] || null
-                // 4) Fallback: match by _original_type parameter (templated list items)
-                const origMatches = nodes.filter(n => {
-                    try {
-                        const ot = n.parameters && (n.parameters._original_type || n.parameters._template_type)
-                        return ot && normalizeName(ot) === baseNorm
-                    } catch(_) { return false }
-                })
-                if (origMatches.length > 0) return origMatches[wantOrd] || origMatches[0] || null
-                return null
-            }
-
-            for (let i = 0; i < pathParts.length; i++) {
-                const part = pathParts[i]
-                const { base, ord } = segInfo(part)
-                if (!Array.isArray(currentNodes)) return null
-                // 1) Try direct among current level
-                let nextNode = findMatches(currentNodes, base, ord)
-                // 2) If not found, walk across transparent wrappers (BFS up to a small depth)
-                if (!nextNode) {
-                    let frontier = currentNodes.slice()
-                    let depth = 0
-                    const maxDepth = 4
-                    while (!nextNode && depth < maxDepth) {
-                        const childrenOfTransparents = []
-                        for (const n of frontier) {
-                            if (isTransparent(n) && Array.isArray(n.children)) {
-                                const candidate = findMatches(n.children, base, ord)
-                                if (candidate) { nextNode = candidate; break }
-                                childrenOfTransparents.push(...n.children)
-                            }
-                        }
-                        frontier = childrenOfTransparents
-                        depth++
-                    }
-                }
-
-                if (!nextNode) return null
-                targetNode = nextNode
-                if (i < pathParts.length - 1) {
-                    currentNodes = Array.isArray(targetNode.children) ? targetNode.children : []
-                }
-            }
-            return targetNode
-        } catch(_) { return null }
+    /// The node of the document in hand at a drawn path joined with `/`, as the page's edits name
+    /// it - see `OverseerRenderer.findNodeByPath`.
+    nodeAtDrawnPath(fieldPath) {
+        if (!this.renderer || !this.currentDocument || fieldPath == null) return null
+        return this.renderer.findNodeByPath(this.currentDocument, String(fieldPath).split('/'))
     }
 
     // Coerce a plain JS value/string to an OverseerValue based on node_type when possible
@@ -987,10 +906,7 @@ tab Main {
             try {
                 for (const ch of fieldChanges || []) {
                     if (!ch || !ch.path) continue
-                    let n = this.getNodeByPath(this.currentDocument, ch.path)
-                    if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                        try { n = this.renderer.resolveNodeByPathLoose(this.currentDocument, ch.path) } catch(_) { n = null }
-                    }
+                    const n = this.nodeAtDrawnPath(ch.path)
                     if (n) {
                         const ov = this.coerceToOverseerValue(n, ch.newValue)
                         if (!n.parameters) n.parameters = {}
@@ -1048,10 +964,7 @@ tab Main {
                         // Writing it would put a computed number where the formula is.
                         if (ch._aggregateSynthetic) continue
                         // Find node to know its type, then coerce value
-                        let n = this.getNodeByPath(this.currentDocument, ch.path)
-                        if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                            try { n = this.renderer.resolveNodeByPathLoose(this.currentDocument, ch.path) } catch(_) { n = null }
-                        }
+                        const n = this.nodeAtDrawnPath(ch.path)
                         if (n) {
                             map[ch.path] = this.coerceToOverseerValue(n, ch.newValue)
                         }

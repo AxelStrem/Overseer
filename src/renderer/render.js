@@ -1148,8 +1148,14 @@ export class RenderMethods {
     // - ordinal suffixes using name#k (existing)
     // - list indexing via bracket syntax: List[2] -> selects the 3rd list item (0-based)
     // - list key selection via bracket syntax: List[id=foo] -> selects item whose field 'id' equals 'foo'
+    // - an entry of a keyed list by its key, as a step of its own: List/[foo], as the API writes it,
+    //   with `\` escaping a `/`, `[` or `]` in a step
+    //
+    // A step names the node of that name across its level, wrappers looked through, and `name#k`
+    // the k-th of them; a step the level does not have finds nothing.
     resolvePathStringToNode(documentArray, currentPathArray, pathStr) {
-        const segsRaw = String(pathStr).split('/').filter(s => s.length > 0)
+        const unescaped = (s) => s.replace(/\\(.)/g, '$1')
+        const segsRaw = String(pathStr).split(/(?<!\\)\//).filter(s => s.length > 0)
         let startNodes = documentArray
         let basePath = []
         if (String(pathStr).startsWith('/')) {
@@ -1227,6 +1233,22 @@ export class RenderMethods {
             }
             currentNodes = this.namedLevel(currentNodes)
 
+            // An entry of the list reached so far, by what its key field holds.
+            if (typeof raw === 'string' && raw.startsWith('[') && raw.endsWith(']')) {
+                const listNode = currentNode
+                if (!listNode || (listNode.node_type || listNode.type) !== 'list') return { node: null, path: null }
+                const field = String(this.getParameterValue(listNode, 'key') || '')
+                const key = unescaped(raw.slice(1, -1))
+                const entries = Array.isArray(listNode.children) ? listNode.children : []
+                const entry = field ? entries.find((e) => String(this.entryValue(e, field) ?? '') === key) : null
+                if (!entry) return { node: null, path: null }
+                outPath = this.childPathFor(listNode, entry, outPath)
+                currentNode = entry
+                currentNodes = Array.isArray(entry.children) ? entry.children : []
+                continue
+            }
+            raw = unescaped(raw)
+
             // Support bracket syntax on this segment: Name[expr]
             // expr can be a numeric index (0-based) or key selection key=value
             const bracket = (typeof raw === 'string') ? raw.match(/^(.*)\[(.+)\]$/) : null
@@ -1238,7 +1260,8 @@ export class RenderMethods {
                 // First pick the base node among currentNodes
                 const baseMatches = currentNodes.filter(n => (n && n.name === baseName))
                 if (baseMatches.length === 0) return { node: null, path: null }
-                const basePicked = baseMatches[baseOrd] || baseMatches[0]
+                const basePicked = baseMatches[baseOrd]
+                if (!basePicked) return { node: null, path: null }
                 // Canonicalize base segment with its actual ordinal
                 const idxBase = currentNodes.findIndex(n => n === basePicked)
                 const actualBaseOrd = currentNodes.slice(0, idxBase).filter(n => n && n.name === baseName).length
@@ -1352,7 +1375,8 @@ export class RenderMethods {
             // Choose among children by exact base name match and ordinal
             const matches = currentNodes.filter(n => (n && (n.name === base)))
             if (matches.length === 0) return { node: null, path: null }
-            const picked = matches[ord] || matches[0]
+            const picked = matches[ord]
+            if (!picked) return { node: null, path: null }
             // Determine actual ordinal of picked among siblings with same base name
             const idxOfPicked = currentNodes.findIndex(n => n === picked)
             const actualOrd = currentNodes.slice(0, idxOfPicked).filter(n => n && n.name === base).length
