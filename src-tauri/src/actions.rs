@@ -1864,9 +1864,7 @@ impl ActionExecutor {
         action: &OverseerNode,
     ) -> Result<Option<(Vec<usize>, Vec<String>, Box<OverseerNode>)>, OverseerError> {
         let target = Self::require_string(&action.parameters, "path")?;
-        let (segments, _param, anchored) = Self::split_path_and_param(&target);
-        let indices = Self::resolve_target_indices(nodes, owner_path, anchored, &segments)
-            .ok_or_else(|| OverseerError::ValidationError(format!("Target not found: {}", target)))?;
+        let indices = Self::target_at(nodes, owner_path, &target)?;
         let block = Self::node_by_indices(nodes, &indices)
             .and_then(|node| node.children.iter().find(|c| c.node_type == "on" && c.name == "click").cloned())
             .ok_or_else(|| OverseerError::ValidationError(format!("{} has no on click to press", target)))?;
@@ -1884,7 +1882,8 @@ impl ActionExecutor {
         Ok(Some((indices, pressed_path, Box::new(block))))
     }
 
-    /// Every action that holds no others - see `execute_action`.
+    /// Every action that holds no others - see `execute_action`. Each action's work is a function
+    /// of its own below; this only says which.
     #[inline(never)]
     fn execute_leaf_action(
         nodes: &mut Vec<OverseerNode>,
@@ -1893,817 +1892,549 @@ impl ActionExecutor {
         action: &OverseerNode,
     ) -> Result<(), OverseerError> {
         Self::make_days_named(nodes, owner_path, action);
+        let path = || Self::require_string(&action.parameters, "path");
         match action.node_type.as_str() {
-            // Opens a field for editing, as though it had been double-tapped.
-            //
-            // For the field that is not there to tap: a comment that takes no room until it has
-            // something to say is hidden while it is empty, so a button beside it opens it. The
-            // page does the opening; this finds the field by the same rules as every other
-            // action's path, so `../comment` means here what it means to `set`, and names it in
-            // the answer. Nothing is written, and a field that is not there is refused like any
-            // other target.
-            "start_editing" => {
-                let target = Self::require_string(&action.parameters, "path")?;
-                let (segments, _param, anchored) = Self::split_path_and_param(&target);
-                let indices = Self::resolve_target_indices(nodes, owner_path, anchored, &segments)
-                    .ok_or_else(|| OverseerError::ValidationError(format!("Target not found: {}", target)))?;
-                let address = crate::delta::address_at(nodes, &indices).ok_or_else(|| {
-                    OverseerError::ValidationError(format!("{} names nothing that can be shown", target))
-                })?;
-                note_start_editing(address);
-                Ok(())
-            }
-            // Folds a div away, brings it back, or turns it over - see `foldable`.
-            //
-            // Found the way `start_editing` finds its field, and for the same reason left to the
-            // page: what is folded is how somebody is looking at the document, not something the
-            // document says, so nothing is written and nothing is worked out again. Only a div
-            // that says it can fold is a target; anything else is refused, so a mistyped path
-            // says so rather than doing nothing.
-            "fold" | "unfold" | "toggle_fold" => {
-                let target = Self::require_string(&action.parameters, "path")?;
-                let (segments, _param, anchored) = Self::split_path_and_param(&target);
-                let indices = Self::resolve_target_indices(nodes, owner_path, anchored, &segments)
-                    .ok_or_else(|| OverseerError::ValidationError(format!("Target not found: {}", target)))?;
-                let foldable = Self::node_by_indices(nodes, &indices).is_some_and(|node| {
-                    node.node_type == "div" && node.parameters.get("foldable").is_some_and(Self::to_bool)
-                });
-                if !foldable {
-                    return Err(OverseerError::ValidationError(format!("{} is not a div that can fold", target)));
-                }
-                let address = crate::delta::address_at(nodes, &indices).ok_or_else(|| {
-                    OverseerError::ValidationError(format!("{} names nothing that can be shown", target))
-                })?;
-                let how = match action.node_type.as_str() {
-                    "fold" => FoldHow::Fold,
-                    "unfold" => FoldHow::Unfold,
-                    _ => FoldHow::Toggle,
-                };
-                note_fold(address, how);
-                Ok(())
-            }
-            // Puts a value in a textbox that narrows a list - see "Narrowing a list". What such a
-            // box holds is a view, so like a fold this writes nothing and is the page's to do; the
-            // page empties the box instead when it holds that value already, which only it knows.
-            // Anything but such a box is refused, so a mistyped path says so.
-            "narrow" => {
-                let target = Self::require_string(&action.parameters, "path")?;
-                let (segments, _param, anchored) = Self::split_path_and_param(&target);
-                let indices = Self::resolve_target_indices(nodes, owner_path, anchored, &segments)
-                    .ok_or_else(|| OverseerError::ValidationError(format!("Target not found: {}", target)))?;
-                let narrows = Self::node_by_indices(nodes, &indices).is_some_and(|node| {
-                    node.node_type == "textbox" && node.parameters.contains_key("narrows")
-                });
-                if !narrows {
-                    return Err(OverseerError::ValidationError(format!("{} is not a box that narrows a list", target)));
-                }
-                let address = crate::delta::address_at(nodes, &indices).ok_or_else(|| {
-                    OverseerError::ValidationError(format!("{} names nothing that can be shown", target))
-                })?;
-                let value = match action.parameters.get("value") {
-                    Some(OverseerValue::Formula(expr)) => {
-                        let ctx = Self::action_context(owner_path, nodes);
-                        Self::evaluate(expr, &ctx)?
-                    }
-                    Some(value) => value.clone(),
-                    None => OverseerValue::String(String::new()),
-                };
-                note_narrow(address, as_text(&value).unwrap_or_default());
-                Ok(())
-            }
-            // Asks whoever shows the document for one operation: `call (name="open") { - path =
-            // "tasks.os" }`. Opening a document, signing out, changing a password are the host's
-            // to do, never the document's, so like a fold the action only names the operation
-            // and the page runs it once the press is answered - nothing is written and nothing
-            // joins the undo. The host checks each request as it would one made by hand, so a
-            // document can ask for nothing its viewer could not already do.
-            //
-            // The arguments are worked out here, where the press is, so a formula reads the
-            // document as the actions before it left it. `into=` names a guarded field for the
-            // answer - a sentence, a key, a link - which belongs to whoever asked, never to the
-            // document.
-            "call" => {
-                let name = Self::require_string(&action.parameters, "name")?;
-                if !OPERATIONS.contains(&name.as_str()) {
-                    return Err(OverseerError::ValidationError(format!("call: no operation \"{}\"", name)));
-                }
-                let mut args = std::collections::BTreeMap::new();
-                for arg in &action.children {
-                    let Some(value) = arg.parameters.get("value") else { continue };
-                    // A secret textbox is passed by naming it, `- current = <../current>`: the
-                    // page reads what is typed into it and hands that to the operation itself,
-                    // so a password never reaches the server. The answer says which box.
-                    if let OverseerValue::Template(target) = value {
-                        let address = Self::secret_box_at(nodes, owner_path, target)?;
-                        args.insert(arg.name.clone(), serde_json::json!({ "secret": address }));
-                        continue;
-                    }
-                    let value = Self::evaluate_in_context(value, owner_path, nodes)?;
-                    args.insert(arg.name.clone(), plain(&value));
-                }
-                let into = match action.parameters.get("into") {
-                    None => None,
-                    Some(_) => {
-                        let target = Self::require_string(&action.parameters, "into")?;
-                        let (segments, _param, anchored) = Self::split_path_and_param(&target);
-                        let indices = Self::resolve_target_indices(nodes, owner_path, anchored, &segments)
-                            .ok_or_else(|| OverseerError::ValidationError(format!("Target not found: {}", target)))?;
-                        if !is_the_viewers(nodes, &indices) {
-                            return Err(OverseerError::ValidationError(format!(
-                                "call: {} is not a guarded field, and what an operation answers is the viewer's",
-                                target
-                            )));
-                        }
-                        Some(crate::delta::address_at(nodes, &indices).ok_or_else(|| {
-                            OverseerError::ValidationError(format!("{} names nothing that can be shown", target))
-                        })?)
-                    }
-                };
-                note_call(Call { name, args, into });
-                Ok(())
-            }
-            // Says no to the press, with a sentence for whoever pressed: `refuse = "this id is
-            // taken, say another"`, usually inside an `if`. Nothing the press did is written, the
-            // actions before it included, since a press that fails is refused whole; the page
-            // shows the sentence beside what was pressed, and the bot is told it.
-            "refuse" => {
-                let said = match action.parameters.get("value") {
-                    Some(v) => Self::value_to_string(&Self::evaluate_in_context(v, owner_path, nodes)?),
-                    None => String::new(),
-                };
-                let said = if said.trim().is_empty() { "refused".to_string() } else { said };
-                Err(OverseerError::Refused(said))
-            }
+            "start_editing" => Self::run_start_editing(nodes, owner_path, action),
+            "fold" | "unfold" | "toggle_fold" => Self::run_fold(nodes, owner_path, action),
+            "narrow" => Self::run_narrow(nodes, owner_path, action),
+            "call" => Self::run_call(nodes, owner_path, action),
+            "refuse" => Self::run_refuse(nodes, owner_path, action),
             "load_mount" => {
                 // What a mount brings in is part of the document's shape.
                 note_structural();
-                Self::execute_load_mount(nodes, owner_indices, owner_path, action)?;
-                Ok(())
+                Self::execute_load_mount(nodes, owner_indices, owner_path, action)
             }
             "unload_mount" => {
                 note_structural();
-                Self::execute_unload_mount(nodes, owner_indices, owner_path, action)?;
-                Ok(())
+                Self::execute_unload_mount(nodes, owner_indices, owner_path, action)
             }
-            "set" => {
-                let target = Self::require_string(&action.parameters, "path")?;
-                // New: support cloning entire nodes into the target node when specifying a source
-                // - from-list + key-field + key-value [+ template?] -> find item by key and clone
-                // - or from-path -> clone node at path
-                // Only applies when no explicit parameter was specified (i.e., path points to a node, not node.param)
-                let (segments, explicit_param, anchored) = Self::split_path_and_param(&target);
-                if explicit_param.is_none()
-                    && (crate::spellings::param(&action.parameters, "from-list", &["fromList"]).is_some()
-                        || crate::spellings::param(&action.parameters, "from-path", &["fromPath"]).is_some())
-                {
-                    // Whole nodes copied in: a change of shape, not of a value.
-                    note_structural();
-                    // Use a snapshot for all reads to avoid &mut conflicts
-                    let snapshot = nodes.clone();
-                    // Resolve target indices using snapshot first
-                    let target_indices = match Self::resolve_target_indices(
-                        &snapshot, owner_path, anchored, &segments,
-                    ) {
-                        Some(ix) => ix,
-                        None => {
-                            #[cfg(feature = "debug-resolver")]
-                            eprintln!("[ACTIONS] set(from*): Target not found: {} (owner_path={:?}, anchored={}, segments={:?})", target, owner_path, anchored, segments);
-                            return Err(OverseerError::ValidationError(format!(
-                                "Target not found: {}",
-                                target
-                            )));
-                        }
-                    };
-
-                    // Determine source node to clone
-                    let source_node_opt: Option<OverseerNode> = if let Some(from_list_val) =
-                        crate::spellings::param(&action.parameters, "from-list", &["fromList"])
-                    {
-                        // from-list path + key-field + key-value required
-                        let from_list_path =
-                            Self::evaluate_in_context(from_list_val, owner_path, &snapshot)?;
-                        let list_path_str = match from_list_path {
-                            OverseerValue::String(s) => s,
-                            other => {
-                                return Err(OverseerError::ValidationError(format!(
-                                    "from-list must evaluate to string path, got {:?}",
-                                    other
-                                )))
-                            }
-                        };
-                        let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
-                            Some(OverseerValue::String(s)) => s.clone(),
-                            _ => {
-                                return Err(OverseerError::ValidationError(
-                                    "Missing key-field".to_string(),
-                                ))
-                            }
-                        };
-                        let key_val_raw = crate::spellings::param(&action.parameters, "key-value", &["keyValue"])
-                            .ok_or_else(|| {
-                                OverseerError::ValidationError("Missing key-value".to_string())
-                            })?
-                            .clone();
-                        let key_value =
-                            Self::evaluate_in_context(&key_val_raw, owner_path, &snapshot)?;
-                        let (list_segments, _exp, list_anchored) =
-                            Self::split_path_and_param(&list_path_str);
-                        let list_indices = match Self::resolve_target_indices(
-                            &snapshot,
-                            owner_path,
-                            list_anchored,
-                            &list_segments,
-                        ) {
-                            Some(ix) => ix,
-                            None => {
-                                return Err(OverseerError::ValidationError(format!(
-                                    "List not found: {}",
-                                    list_path_str
-                                )))
-                            }
-                        };
-                        let list_node = Self::get_node_ref_by_indices(&snapshot, &list_indices)
-                                .ok_or_else(|| {
-                                    OverseerError::ValidationError(format!(
-                                        "List not found: {}",
-                                        list_path_str
-                                    ))
-                                })?;
-                        if list_node.node_type != "list" {
-                            return Err(OverseerError::ValidationError(
-                                "set(from-list): target is not a list".to_string(),
-                            ));
-                        }
-                        // Find the first item matching key-field == key-value
-                        let mut found: Option<OverseerNode> = None;
-                        'search: for it in &list_node.children {
-                            if let Some(v) = Self::get_field_value(it, &key_field) {
-                                if Self::value_equals_with_key_precision(list_node, v, &key_value)
-                                {
-                                    found = Some(it.clone());
-                                    break 'search;
-                                }
-                            }
-                        }
-                        found
-                    } else if let Some(from_path_val) = crate::spellings::param(&action.parameters, "from-path", &["fromPath"]) {
-                        let from_path_eval =
-                            Self::evaluate_in_context(from_path_val, owner_path, &snapshot)?;
-                        let from_path = match from_path_eval {
-                            OverseerValue::String(s) => s,
-                            other => {
-                                return Err(OverseerError::ValidationError(format!(
-                                    "from-path must evaluate to string path, got {:?}",
-                                    other
-                                )))
-                            }
-                        };
-                        let (src_segments, _exp, src_anchored) =
-                            Self::split_path_and_param(&from_path);
-                        let src_indices = match Self::resolve_target_indices(
-                            &snapshot,
-                            owner_path,
-                            src_anchored,
-                            &src_segments,
-                        ) {
-                            Some(ix) => ix,
-                            None => {
-                                return Err(OverseerError::ValidationError(format!(
-                                    "Source not found: {}",
-                                    from_path
-                                )))
-                            }
-                        };
-                        let src_node = Self::get_node_ref_by_indices(&snapshot, &src_indices)
-                                .cloned()
-                                .ok_or_else(|| {
-                                    OverseerError::ValidationError(format!(
-                                        "Source not found: {}",
-                                        from_path
-                                    ))
-                                })?;
-                        Some(src_node)
-                    } else {
-                        None
-                    };
-
-                    if let Some(mut source_node) = source_node_opt {
-                        // Clear any computed shadows so values recompute in the new context
-                        Self::clear_computed_recursive(&mut source_node);
-                        // Finally borrow target node mutably in the real tree and apply
-                        let target_node = Self::get_node_mut_by_indices(nodes, &target_indices)
-                            .ok_or_else(|| {
-                                OverseerError::ValidationError(format!(
-                                    "Target not found: {}",
-                                    target
-                                ))
-                            })?;
-                        // Clone parameters and children into the target, preserving target name/type
-                        // and what it was made from. Which of its children were written comes
-                        // with the source, `_explicit_overrides` and all.
-                        let own: Vec<(&str, Option<OverseerValue>)> = WHAT_A_NODE_IS_MADE_FROM
-                            .iter()
-                            .map(|k| (*k, target_node.parameters.get(*k).cloned()))
-                            .collect();
-                        target_node.parameters = source_node.parameters.clone();
-                        for (k, v) in own {
-                            match v {
-                                Some(v) => {
-                                    target_node.parameters.insert(k.to_string(), v);
-                                }
-                                None => {
-                                    target_node.parameters.remove(k);
-                                }
-                            }
-                        }
-                        target_node.children = source_node.children.clone();
-                        // The children came with the source's text; it is not where they are now.
-                        Self::forget_where_the_template_came_from(target_node);
-                        // What the source wrote, the copy has written here.
-                        Self::mark_copied_values_written(target_node);
-                        Self::record_written(target_node, "value", Written::Holds);
-                        target_node.authored_dash = true;
-                        Self::invalidate_source_fingerprints(nodes, &target_indices);
-                        Self::name_on_the_instance_above(nodes, &target_indices);
-                        return Ok(());
-                    } else {
-                        return Err(OverseerError::ValidationError(
-                            "Source item not found for set(from*)".to_string(),
-                        ));
-                    }
-                }
-                // Optional mode: "value" (default) evaluates and writes the result; "formula" copies raw formula
-                // Any other word refuses: a misspelt `formla` quietly writing the value instead
-                // is a button that does something else than it says.
-                let mode = match action.parameters.get("mode") {
-                    None => "value".to_string(),
-                    Some(OverseerValue::String(s))
-                        if s.eq_ignore_ascii_case("value") || s.eq_ignore_ascii_case("formula") =>
-                    {
-                        s.to_lowercase()
-                    }
-                    Some(other) => {
-                        let word = match other {
-                            OverseerValue::String(s) => s.clone(),
-                            other => format!("{:?}", other),
-                        };
-                        return Err(OverseerError::ValidationError(format!(
-                            "set.mode must be value or formula, not {}",
-                            word
-                        )))
-                    }
-                };
-                let value = if mode == "formula" {
-                    // Copy raw value exactly as provided
-                    Self::require_value(&action.parameters, "value")?
-                } else {
-                    // Always evaluate a Formula now in the owner's context to avoid stale _computed_value
-                    if let Some(OverseerValue::Formula(expr)) = action.parameters.get("value") {
-                        // Read where it is: nothing is written while it is worked out, and a copy
-                        // of the whole document to read one value from was over twenty
-                        // milliseconds - `done` on a task paid it for the key of its `remove`.
-                        let ctx = Self::action_context(owner_path, nodes);
-                        Self::evaluate(expr, &ctx)?
-                    } else if let Some(v) = action.parameters.get("value") {
-                        v.clone()
-                    } else if let Some(v) = Self::get_effective(&action.parameters, "value") {
-                        // Fallback to any precomputed value if present
-                        v.clone()
-                    } else {
-                        return Err(OverseerError::ValidationError(
-                            "Missing parameter 'value'".to_string(),
-                        ));
-                    }
-                };
-                Self::set_value(nodes, owner_indices, owner_path, &target, value)
-            }
+            "set" => Self::run_set(nodes, owner_path, action),
             "inc" => {
-                let target = Self::require_string(&action.parameters, "path")?;
                 let by = Self::step_of(nodes, owner_path, action, "inc")?;
-                Self::inc_value(nodes, owner_indices, owner_path, &target, by)
+                Self::inc_value(nodes, owner_path, &path()?, by)
             }
             "dec" => {
-                let target = Self::require_string(&action.parameters, "path")?;
                 let by = Self::step_of(nodes, owner_path, action, "dec")?;
-                Self::inc_value(nodes, owner_indices, owner_path, &target, -by)
+                Self::inc_value(nodes, owner_path, &path()?, -by)
             }
-            "toggle" => {
-                let target = Self::require_string(&action.parameters, "path")?;
-                Self::toggle_value(nodes, owner_indices, owner_path, &target)
-            }
-            "clear" => {
-                let target = Self::require_string(&action.parameters, "path")?;
-                Self::clear_value(nodes, owner_indices, owner_path, &target)
-            }
-            "clear_list" => {
-                // clear_list(list=...) empties the children of a list field
-                let target = match crate::spellings::param(&action.parameters, "list", &["path"]) {
-                    Some(OverseerValue::String(s)) => s.clone(),
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "clear_list.list required".to_string(),
-                        ))
-                    }
-                };
-                let (segments, _explicit_param, anchored) = Self::split_path_and_param(&target);
-                let indices = match Self::resolve_target_indices(
-                    &nodes, owner_path, anchored, &segments,
-                ) {
-                    Some(ix) => ix,
-                    None => {
-                        #[cfg(feature = "debug-resolver")]
-                        eprintln!("[ACTIONS] clear_list: Target not found: {} (owner_path={:?}, anchored={}, segments={:?})", target, owner_path, anchored, segments);
-                        return Err(OverseerError::ValidationError(format!(
-                            "Target not found: {}",
-                            target
-                        )));
-                    }
-                };
-                let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-                    OverseerError::ValidationError(format!("Target not found: {}", target))
-                })?;
-                if node.node_type != "list" {
-                    return Err(OverseerError::ValidationError(
-                        "clear_list target must be a list".to_string(),
-                    ));
-                }
-                node.children.clear();
-                // Shape, not value - see `note_structural`. Unsaid, what reached the resolver looked like a
-                // change to values: the graph was asked about a document whose entries had moved, and the
-                // survivors kept names their text no longer gives them.
-                note_structural();
-                // Mark explicit so serializer persists empty explicit list on template instance
-                Self::mark_field_explicit_override(nodes, &indices);
-                Ok(())
-            }
-            "set_now" => {
-                let target = Self::require_string(&action.parameters, "path")?;
-                let clock = match action.parameters.get("clock") {
-                    Some(OverseerValue::String(s)) => s.as_str(),
-                    _ => "local",
-                };
-                let now = if clock == "utc" {
-                    if let Some(ovr) =
-                        crate::formula_evaluator::FormulaEvaluator::get_time_override()
-                    {
-                        ovr.date_naive()
-                    } else {
-                        Utc::now().date_naive()
-                    }
-                } else {
-                    if let Some(ovr) =
-                        crate::formula_evaluator::FormulaEvaluator::get_time_override()
-                    {
-                        let local_dt: chrono::DateTime<Local> =
-                            chrono::DateTime::<Local>::from(ovr);
-                        local_dt.date_naive()
-                    } else {
-                        Local::now().date_naive()
-                    }
-                };
-                let val = OverseerValue::Date(now.to_string());
-                Self::set_value(nodes, owner_indices, owner_path, &target, val)
-            }
-            "set_now_ts" => {
-                // set_now_ts(path=..., offset=seconds?) -> sets RFC3339 Timestamp
-                // path can be either a node field (sets its value) or a specific parameter via trailing .param (e.g., ../after_10s.at)
-                let target = Self::require_string(&action.parameters, "path")?;
-                let offset_secs: i64 = match action
-                    .parameters
-                    .get("offset")
-                    .or(action.parameters.get("offsetSeconds"))
-                {
-                    Some(OverseerValue::Integer(i)) => *i,
-                    Some(OverseerValue::Float(f)) => *f as i64,
-                    Some(OverseerValue::String(s)) => s.parse::<i64>().unwrap_or(0),
-                    _ => 0,
-                };
-                let base = if let Some(ovr) =
-                    crate::formula_evaluator::FormulaEvaluator::get_time_override()
-                {
-                    ovr
-                } else {
-                    Utc::now()
-                };
-                let ts = (base + Duration::seconds(offset_secs)).to_rfc3339();
-                let val = OverseerValue::Timestamp(ts);
-                // A trailing `.param` on the path sets that parameter, as `set_value` reads it.
-                Self::set_value(nodes, owner_indices, owner_path, &target, val)
-            }
-            // Increment 3: list identity and mutations (MVP subset)
-            "ensure_in_list" => {
-                let list_path = Self::require_string(&action.parameters, "list")?;
-                let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
-                    Some(OverseerValue::String(s)) => s.clone(),
-                    _ => "".to_string(),
-                };
-                let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
-                    Some(OverseerValue::Formula(expr)) => {
-                        // Read where it is: nothing is written while it is worked out, and a copy
-                        // of the whole document to read one value from was over twenty
-                        // milliseconds - `done` on a task paid it for the key of its `remove`.
-                        let ctx = Self::action_context(owner_path, nodes);
-                        Self::evaluate(expr, &ctx)?
-                    }
-                    Some(OverseerValue::String(s)) => OverseerValue::String(s.clone()),
-                    Some(OverseerValue::Integer(i)) => OverseerValue::Integer(*i),
-                    Some(OverseerValue::Float(f)) => OverseerValue::Float(*f),
-                    Some(OverseerValue::Boolean(b)) => OverseerValue::Boolean(*b),
-                    Some(OverseerValue::Date(d)) => OverseerValue::Date(d.clone()),
-                    Some(OverseerValue::Timestamp(ts)) => OverseerValue::Timestamp(ts.clone()),
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "ensure_in_list.key-value required".to_string(),
-                        ))
-                    }
-                };
-                // Template to clone
-                let template_name = match action.parameters.get("template") {
-                    Some(OverseerValue::Template(t)) => {
-                        crate::bases::short(t)
-                    }
-                    Some(OverseerValue::String(s)) => {
-                        crate::bases::short(s)
-                    }
-                    // None named: the list's own, as `append` takes it.
-                    _ => String::new(),
-                };
-                let goes = WhereItGoes::from_said(match action.parameters.get("position") {
-                    Some(OverseerValue::String(s)) => Some(s.as_str()),
-                    _ => None,
-                });
-                Self::ensure_in_list(
-                    nodes,
-                    owner_path,
-                    &list_path,
-                    &template_name,
-                    &key_field,
-                    key_value,
-                    goes,
-                )
-                .map(|_| ())
-            }
-            "remove_from_list" | "remove" => {
-                let list_path = match crate::spellings::param(&action.parameters, "list", &["from"]) {
-                    Some(OverseerValue::String(s)) => s.clone(),
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "remove.list required".to_string(),
-                        ))
-                    }
-                };
-                let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
-                    Some(OverseerValue::String(s)) => s.clone(),
-                    _ => "".to_string(),
-                };
-                let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
-                    Some(OverseerValue::Formula(expr)) => {
-                        // Read where it is: nothing is written while it is worked out, and a copy
-                        // of the whole document to read one value from was over twenty
-                        // milliseconds - `done` on a task paid it for the key of its `remove`.
-                        let ctx = Self::action_context(owner_path, nodes);
-                        Self::evaluate(expr, &ctx)?
-                    }
-                    Some(OverseerValue::String(s)) => OverseerValue::String(s.clone()),
-                    Some(OverseerValue::Integer(i)) => OverseerValue::Integer(*i),
-                    Some(OverseerValue::Float(f)) => OverseerValue::Float(*f),
-                    Some(OverseerValue::Boolean(b)) => OverseerValue::Boolean(*b),
-                    Some(OverseerValue::Date(d)) => OverseerValue::Date(d.clone()),
-                    Some(OverseerValue::Timestamp(ts)) => OverseerValue::Timestamp(ts.clone()),
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "remove.key-value required".to_string(),
-                        ))
-                    }
-                };
-                Self::remove_from_list(nodes, owner_path, &list_path, &key_field, &key_value)
-            }
-            "set_in_list" => {
-                // set_in_list(list=/path, key-field=..., key-value=..., field=..., value=...)
-                let list_path = Self::require_string(&action.parameters, "list")?;
-                let key_field =
-                    match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
-                        Some(OverseerValue::String(s)) => s.clone(),
-                        _ => String::new(),
-                    };
-                let field_name = Self::require_string(&action.parameters, "field")?;
-                // Evaluate key-value and value in the owner's context (if provided as formulas) -
-                // read where they are, before anything is written; see the key of `remove`.
-                let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
-                    Some(v) => Self::evaluate_in_context(v, owner_path, nodes)?,
-                    None => {
-                        return Err(OverseerError::ValidationError(
-                            "set_in_list.key-value required".to_string(),
-                        ))
-                    }
-                };
-                let new_value = match action.parameters.get("value") {
-                    Some(v) => Self::evaluate_in_context(v, owner_path, nodes)?,
-                    None => {
-                        return Err(OverseerError::ValidationError(
-                            "set_in_list.value required".to_string(),
-                        ))
-                    }
-                };
-                // Resolve the list by path, then mutate it
-                let (segments, _explicit_param, anchored) = Self::split_path_and_param(&list_path);
-                let indices = match Self::resolve_target_indices(
-                    nodes, owner_path, anchored, &segments,
-                ) {
-                    Some(ix) => ix,
-                    None => {
-                        return Err(OverseerError::ValidationError(format!(
-                            "List not found: {}",
-                            list_path
-                        )))
-                    }
-                };
-                let list_node =
-                    Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-                        OverseerError::ValidationError(format!("List not found: {}", list_path))
-                    })?;
-                if list_node.node_type != "list" {
-                    return Err(OverseerError::ValidationError(
-                        "set_in_list target must be a list".to_string(),
-                    ));
-                }
-                // Determine effective key field (prefer explicit, else list.key)
-                let effective_key_field = if !key_field.is_empty() {
-                    key_field
-                } else if let Some(OverseerValue::String(s)) = list_node.parameters.get("key") {
-                    s.clone()
-                } else {
-                    return Err(OverseerError::ValidationError(
-                        "set_in_list.key-field missing and list has no key".to_string(),
-                    ));
-                };
-                // Find matching item and set field value
-                let at = Self::the_entry_holding(list_node, &effective_key_field, &key_value, &list_path, "change", |v| {
-                    Self::value_equals(v, &key_value)
-                })?;
-                if let Some(item) = list_node.children.get_mut(at) {
-                    Self::set_field_value_on_item(item, &field_name, new_value, Written::Value);
-                }
-                // Said, as every write of one field is: what follows the write - the graph, a
-                // list's parts - goes by what the report names.
-                let mut entry = indices.clone();
-                entry.push(at);
-                let address = Self::build_disambiguated_path(nodes, &entry).join("/");
-                note_field(format!("{}/{}", address, field_name));
-                Ok(())
-            }
-            "append" => {
-                // append(list=/path, template=<...>?){ overrides... } for template lists
-                // or append(list=/path, value=...) for simple-type lists
-                let list_path = Self::require_string(&action.parameters, "list")
-                    .or_else(|_| Self::require_string(&action.parameters, "to"))?;
-                // Optional template override
-                let template_name_opt: Option<String> = match action.parameters.get("template") {
-                    Some(OverseerValue::Template(t)) => {
-                        Some(crate::bases::short(t))
-                    }
-                    Some(OverseerValue::String(s)) => {
-                        Some(crate::bases::short(s))
-                    }
-                    _ => None,
-                };
-                let template_name_opt =
-                    Self::with_what_is_stacked(template_name_opt, action, owner_path, nodes)?;
-                let value_opt = action.parameters.get("value").cloned();
-                // Pass action block overrides to append semantics
-                let overrides = action.children.clone();
-                Self::append_to_list_from(
-                    nodes,
-                    owner_path,
-                    &list_path,
-                    template_name_opt.as_deref(),
-                    value_opt,
-                    &overrides,
-                    action.parameters.get("from"),
-                )
-            }
-            "prepend" => {
-                // prepend(list=/path, template=<...>?){ overrides... } or value=... for simple lists
-                let list_path = Self::require_string(&action.parameters, "list")
-                    .or_else(|_| Self::require_string(&action.parameters, "to"))?;
-                let template_name_opt: Option<String> = match action.parameters.get("template") {
-                    Some(OverseerValue::Template(t)) => {
-                        Some(crate::bases::short(t))
-                    }
-                    Some(OverseerValue::String(s)) => {
-                        Some(crate::bases::short(s))
-                    }
-                    _ => None,
-                };
-                let template_name_opt =
-                    Self::with_what_is_stacked(template_name_opt, action, owner_path, nodes)?;
-                let value_opt = action.parameters.get("value").cloned();
-                let overrides = action.children.clone();
-                Self::prepend_to_list(
-                    nodes,
-                    owner_path,
-                    &list_path,
-                    template_name_opt.as_deref(),
-                    value_opt,
-                    &overrides,
-                    action.parameters.get("from"),
-                )
-            }
-            "move" => {
-                // move(from=/list, key-field=..., key-value=..., to=/targetList?, at=index?)
-                let from_path = Self::require_string(&action.parameters, "from")?;
-                let to_path = match action.parameters.get("to") {
-                    None => from_path.clone(),
-                    Some(to) => match Self::evaluate_in_context(to, owner_path, nodes)? {
-                        OverseerValue::String(s) => s,
-                        other => {
-                            return Err(OverseerError::ValidationError(format!(
-                                "move.to must name a list, not {:?}",
-                                other
-                            )))
-                        }
-                    },
-                };
-                let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
-                    Some(OverseerValue::String(s)) => s.clone(),
-                    _ => "".to_string(),
-                };
-                let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
-                    Some(OverseerValue::Formula(expr)) => {
-                        // Read where it is: nothing is written while it is worked out, and a copy
-                        // of the whole document to read one value from was over twenty
-                        // milliseconds - `done` on a task paid it for the key of its `remove`.
-                        let ctx = Self::action_context(owner_path, nodes);
-                        Self::evaluate(expr, &ctx)?
-                    }
-                    Some(OverseerValue::String(s)) => OverseerValue::String(s.clone()),
-                    Some(OverseerValue::Integer(i)) => OverseerValue::Integer(*i),
-                    Some(OverseerValue::Float(f)) => OverseerValue::Float(*f),
-                    Some(OverseerValue::Boolean(b)) => OverseerValue::Boolean(*b),
-                    Some(OverseerValue::Date(d)) => OverseerValue::Date(d.clone()),
-                    Some(OverseerValue::Timestamp(ts)) => OverseerValue::Timestamp(ts.clone()),
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "move.key-value required".to_string(),
-                        ))
-                    }
-                };
-                let at_index = match action.parameters.get("at") {
-                    None => None,
-                    Some(at) => match Self::evaluate_in_context(at, owner_path, nodes)? {
-                        OverseerValue::Integer(i) => Some(i),
-                        OverseerValue::Float(f) if f.fract() == 0.0 => Some(f as i64),
-                        other => {
-                            return Err(OverseerError::ValidationError(format!(
-                                "move.at must be a whole number, not {:?}",
-                                other
-                            )))
-                        }
-                    },
-                };
-                Self::move_in_list(
-                    nodes, owner_path, &from_path, &to_path, &key_field, &key_value, at_index,
-                )
-            }
-            "sort" => {
-                // sort(list=/path, by=$(...), order=asc|desc, stable=true)
-                let list_path = Self::require_string(&action.parameters, "list")?;
-                let mut by_expr = match action.parameters.get("by") {
-                    Some(OverseerValue::Formula(s)) => s.clone(),
-                    Some(OverseerValue::String(s)) => s.clone(),
-                    _ => {
-                        return Err(OverseerError::ValidationError(
-                            "sort.by must be a formula string".to_string(),
-                        ))
-                    }
-                };
-                // Allow passing with $(...) wrapper; strip it if present
-                let trimmed = by_expr.trim();
-                if trimmed.starts_with("$(") && trimmed.ends_with(')') {
-                    let inner = &trimmed[2..trimmed.len() - 1];
-                    by_expr = inner.trim().to_string();
-                }
-                let order = match action.parameters.get("order") {
-                    Some(OverseerValue::String(s)) => s.to_lowercase(),
-                    _ => "asc".to_string(),
-                };
-                let stable = match action.parameters.get("stable") {
-                    Some(OverseerValue::Boolean(b)) => *b,
-                    _ => true,
-                };
-                Self::sort_list(nodes, owner_path, &list_path, &by_expr, &order, stable)
-            }
+            "toggle" => Self::toggle_value(nodes, owner_path, &path()?),
+            "clear" => Self::clear_value(nodes, owner_path, &path()?),
+            "clear_list" => Self::run_clear_list(nodes, owner_path, action),
+            "set_now" => Self::set_value(nodes, owner_path, &path()?, Self::today_on(action)),
+            // A trailing `.param` on the path sets that parameter, as `set_value` reads it.
+            "set_now_ts" => Self::set_value(nodes, owner_path, &path()?, Self::now_with_offset(action)),
+            "ensure_in_list" => Self::run_ensure_in_list(nodes, owner_path, action),
+            "remove_from_list" | "remove" => Self::run_remove(nodes, owner_path, action),
+            "set_in_list" => Self::run_set_in_list(nodes, owner_path, action),
+            "append" | "prepend" => Self::run_put(nodes, owner_path, action),
+            "move" => Self::run_move(nodes, owner_path, action),
+            "sort" => Self::run_sort(nodes, owner_path, action),
             // A misspelt `sett` would otherwise be a button that does nothing, and says nothing.
             other => Err(OverseerError::ValidationError(format!("no action called {}", other))),
         }
     }
 
+    /// The address the page knows the node at `indices` by, for the actions that only ask the
+    /// page to do something to it.
+    fn shown_address(nodes: &Vec<OverseerNode>, indices: &[usize], target: &str) -> Result<String, OverseerError> {
+        crate::delta::address_at(nodes, indices)
+            .ok_or_else(|| OverseerError::ValidationError(format!("{} names nothing that can be shown", target)))
+    }
+
+    /// start_editing (path) - opens a field for editing, as though it had been double-tapped.
+    ///
+    /// For the field that is not there to tap: a comment that takes no room until it has
+    /// something to say is hidden while it is empty, so a button beside it opens it. The page
+    /// does the opening; this finds the field by the same rules as every other action's path,
+    /// so `../comment` means here what it means to `set`, and names it in the answer. Nothing is
+    /// written, and a field that is not there is refused like any other target.
+    fn run_start_editing(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let target = Self::require_string(&action.parameters, "path")?;
+        let indices = Self::target_at(nodes, owner_path, &target)?;
+        note_start_editing(Self::shown_address(nodes, &indices, &target)?);
+        Ok(())
+    }
+
+    /// fold, unfold, toggle_fold (path) - folds a div away, brings it back, or turns it over -
+    /// see `foldable`.
+    ///
+    /// Found the way `start_editing` finds its field, and for the same reason left to the page:
+    /// what is folded is how somebody is looking at the document, not something the document
+    /// says, so nothing is written and nothing is worked out again. Only a div that says it can
+    /// fold is a target; anything else is refused, so a mistyped path says so rather than doing
+    /// nothing.
+    fn run_fold(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let target = Self::require_string(&action.parameters, "path")?;
+        let indices = Self::target_at(nodes, owner_path, &target)?;
+        let foldable = Self::node_by_indices(nodes, &indices).is_some_and(|node| {
+            node.node_type == "div" && node.parameters.get("foldable").is_some_and(Self::to_bool)
+        });
+        if !foldable {
+            return Err(OverseerError::ValidationError(format!("{} is not a div that can fold", target)));
+        }
+        let address = Self::shown_address(nodes, &indices, &target)?;
+        let how = match action.node_type.as_str() {
+            "fold" => FoldHow::Fold,
+            "unfold" => FoldHow::Unfold,
+            _ => FoldHow::Toggle,
+        };
+        note_fold(address, how);
+        Ok(())
+    }
+
+    /// narrow (path, value) - puts a value in a textbox that narrows a list - see "Narrowing a
+    /// list". What such a box holds is a view, so like a fold this writes nothing and is the
+    /// page's to do; the page empties the box instead when it holds that value already, which
+    /// only it knows. Anything but such a box is refused, so a mistyped path says so.
+    fn run_narrow(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let target = Self::require_string(&action.parameters, "path")?;
+        let indices = Self::target_at(nodes, owner_path, &target)?;
+        let narrows = Self::node_by_indices(nodes, &indices).is_some_and(|node| {
+            node.node_type == "textbox" && node.parameters.contains_key("narrows")
+        });
+        if !narrows {
+            return Err(OverseerError::ValidationError(format!("{} is not a box that narrows a list", target)));
+        }
+        let address = Self::shown_address(nodes, &indices, &target)?;
+        let value = match action.parameters.get("value") {
+            Some(OverseerValue::Formula(expr)) => {
+                let ctx = Self::action_context(owner_path, nodes);
+                Self::evaluate(expr, &ctx)?
+            }
+            Some(value) => value.clone(),
+            None => OverseerValue::String(String::new()),
+        };
+        note_narrow(address, as_text(&value).unwrap_or_default());
+        Ok(())
+    }
+
+    /// call (name, into?) { - argument = value } - asks whoever shows the document for one
+    /// operation: `call (name="open") { - path = "tasks.os" }`. Opening a document, signing out,
+    /// changing a password are the host's to do, never the document's, so like a fold the action
+    /// only names the operation and the page runs it once the press is answered - nothing is
+    /// written and nothing joins the undo. The host checks each request as it would one made by
+    /// hand, so a document can ask for nothing its viewer could not already do.
+    ///
+    /// The arguments are worked out here, where the press is, so a formula reads the document as
+    /// the actions before it left it. `into=` names a guarded field for the answer - a sentence,
+    /// a key, a link - which belongs to whoever asked, never to the document.
+    fn run_call(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let name = Self::require_string(&action.parameters, "name")?;
+        if !OPERATIONS.contains(&name.as_str()) {
+            return Err(OverseerError::ValidationError(format!("call: no operation \"{}\"", name)));
+        }
+        let mut args = std::collections::BTreeMap::new();
+        for arg in &action.children {
+            let Some(value) = arg.parameters.get("value") else { continue };
+            // A secret textbox is passed by naming it, `- current = <../current>`: the page reads
+            // what is typed into it and hands that to the operation itself, so a password never
+            // reaches the server. The answer says which box.
+            if let OverseerValue::Template(target) = value {
+                let address = Self::secret_box_at(nodes, owner_path, target)?;
+                args.insert(arg.name.clone(), serde_json::json!({ "secret": address }));
+                continue;
+            }
+            let value = Self::evaluate_in_context(value, owner_path, nodes)?;
+            args.insert(arg.name.clone(), plain(&value));
+        }
+        let into = match action.parameters.get("into") {
+            None => None,
+            Some(_) => {
+                let target = Self::require_string(&action.parameters, "into")?;
+                let indices = Self::target_at(nodes, owner_path, &target)?;
+                if !is_the_viewers(nodes, &indices) {
+                    return Err(OverseerError::ValidationError(format!(
+                        "call: {} is not a guarded field, and what an operation answers is the viewer's",
+                        target
+                    )));
+                }
+                Some(Self::shown_address(nodes, &indices, &target)?)
+            }
+        };
+        note_call(Call { name, args, into });
+        Ok(())
+    }
+
+    /// refuse = sentence - says no to the press, with a sentence for whoever pressed: `refuse =
+    /// "this id is taken, say another"`, usually inside an `if`. Nothing the press did is
+    /// written, the actions before it included, since a press that fails is refused whole; the
+    /// page shows the sentence beside what was pressed, and the bot is told it.
+    fn run_refuse(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let said = match action.parameters.get("value") {
+            Some(v) => Self::value_to_string(&Self::evaluate_in_context(v, owner_path, nodes)?),
+            None => String::new(),
+        };
+        let said = if said.trim().is_empty() { "refused".to_string() } else { said };
+        Err(OverseerError::Refused(said))
+    }
+
+    /// set (path, value, mode?) - writes a value, or with `from-list=` or `from-path=` copies a
+    /// whole node over the one the path names (see `set_from`).
+    fn run_set(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let target = Self::require_string(&action.parameters, "path")?;
+        // Copying a whole node in only applies when the path names a node, not `node.param`.
+        let (_, explicit_param, _) = Self::split_path_and_param(&target);
+        if explicit_param.is_none()
+            && (crate::spellings::param(&action.parameters, "from-list", &["fromList"]).is_some()
+                || crate::spellings::param(&action.parameters, "from-path", &["fromPath"]).is_some())
+        {
+            return Self::set_from(nodes, owner_path, action, &target);
+        }
+        // Optional mode: "value" (default) evaluates and writes the result; "formula" copies raw formula
+        // Any other word refuses: a misspelt `formla` quietly writing the value instead
+        // is a button that does something else than it says.
+        let mode = match action.parameters.get("mode") {
+            None => "value".to_string(),
+            Some(OverseerValue::String(s))
+                if s.eq_ignore_ascii_case("value") || s.eq_ignore_ascii_case("formula") =>
+            {
+                s.to_lowercase()
+            }
+            Some(other) => {
+                let word = match other {
+                    OverseerValue::String(s) => s.clone(),
+                    other => format!("{:?}", other),
+                };
+                return Err(OverseerError::ValidationError(format!(
+                    "set.mode must be value or formula, not {}",
+                    word
+                )))
+            }
+        };
+        let value = if mode == "formula" {
+            // Copy raw value exactly as provided
+            Self::require_value(&action.parameters, "value")?
+        } else {
+            // Always evaluate a Formula now in the owner's context to avoid stale _computed_value
+            if let Some(OverseerValue::Formula(expr)) = action.parameters.get("value") {
+                // Read where it is: nothing is written while it is worked out, and a copy
+                // of the whole document to read one value from was over twenty
+                // milliseconds - `done` on a task paid it for the key of its `remove`.
+                let ctx = Self::action_context(owner_path, nodes);
+                Self::evaluate(expr, &ctx)?
+            } else if let Some(v) = action.parameters.get("value") {
+                v.clone()
+            } else if let Some(v) = Self::get_effective(&action.parameters, "value") {
+                // Fallback to any precomputed value if present
+                v.clone()
+            } else {
+                return Err(OverseerError::ValidationError(
+                    "Missing parameter 'value'".to_string(),
+                ));
+            }
+        };
+        Self::set_value(nodes, owner_path, &target, value)
+    }
+
+    /// set (path, from-list, key-field, key-value) or set (path, from-path) - copies a whole
+    /// node over the one at `target`: the entry of a list holding a key, or the node at a path.
+    fn set_from(
+        nodes: &mut Vec<OverseerNode>,
+        owner_path: &[String],
+        action: &OverseerNode,
+        target: &str,
+    ) -> Result<(), OverseerError> {
+        // Whole nodes copied in: a change of shape, not of a value.
+        note_structural();
+        let target_indices = Self::target_at(nodes, owner_path, target)?;
+        let mut source_node = if let Some(from_list) =
+            crate::spellings::param(&action.parameters, "from-list", &["fromList"])
+        {
+            let list_path = match Self::evaluate_in_context(from_list, owner_path, nodes)? {
+                OverseerValue::String(s) => s,
+                other => {
+                    return Err(OverseerError::ValidationError(format!(
+                        "from-list must evaluate to string path, got {:?}",
+                        other
+                    )))
+                }
+            };
+            let key_field = match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
+                Some(OverseerValue::String(s)) => s.clone(),
+                _ => return Err(OverseerError::ValidationError("Missing key-field".to_string())),
+            };
+            let key_value = crate::spellings::param(&action.parameters, "key-value", &["keyValue"])
+                .ok_or_else(|| OverseerError::ValidationError("Missing key-value".to_string()))?;
+            let key_value = Self::evaluate_in_context(key_value, owner_path, nodes)?;
+            let list_indices = Self::list_at(nodes, owner_path, &list_path, "set(from-list)")?;
+            let list_node = Self::get_node_ref_by_indices(nodes, &list_indices)
+                .ok_or_else(|| Self::not_found("List", &list_path))?;
+            // The first entry holding key-value in key-field.
+            list_node
+                .children
+                .iter()
+                .find(|it| {
+                    Self::get_field_value(it, &key_field)
+                        .is_some_and(|v| Self::value_equals_with_key_precision(list_node, v, &key_value))
+                })
+                .cloned()
+        } else if let Some(from_path) = crate::spellings::param(&action.parameters, "from-path", &["fromPath"]) {
+            let from_path = match Self::evaluate_in_context(from_path, owner_path, nodes)? {
+                OverseerValue::String(s) => s,
+                other => {
+                    return Err(OverseerError::ValidationError(format!(
+                        "from-path must evaluate to string path, got {:?}",
+                        other
+                    )))
+                }
+            };
+            let (src_indices, _) = Self::found_at(nodes, owner_path, &from_path, "Source not found")?;
+            Self::get_node_ref_by_indices(nodes, &src_indices).cloned()
+        } else {
+            None
+        }
+        .ok_or_else(|| OverseerError::ValidationError("Source item not found for set(from*)".to_string()))?;
+
+        // Clear any computed shadows so values recompute in the new context
+        Self::clear_computed_recursive(&mut source_node);
+        let target_node = Self::get_node_mut_by_indices(nodes, &target_indices)
+            .ok_or_else(|| Self::not_found("Target", target))?;
+        // Clone parameters and children into the target, preserving target name/type and what it
+        // was made from. Which of its children were written comes with the source,
+        // `_explicit_overrides` and all.
+        let own: Vec<(&str, Option<OverseerValue>)> = WHAT_A_NODE_IS_MADE_FROM
+            .iter()
+            .map(|k| (*k, target_node.parameters.get(*k).cloned()))
+            .collect();
+        target_node.parameters = source_node.parameters;
+        for (k, v) in own {
+            match v {
+                Some(v) => {
+                    target_node.parameters.insert(k.to_string(), v);
+                }
+                None => {
+                    target_node.parameters.remove(k);
+                }
+            }
+        }
+        target_node.children = source_node.children;
+        // The children came with the source's text; it is not where they are now.
+        Self::forget_where_the_template_came_from(target_node);
+        // What the source wrote, the copy has written here.
+        Self::mark_copied_values_written(target_node);
+        Self::record_written(target_node, "value", Written::Holds);
+        target_node.authored_dash = true;
+        Self::invalidate_source_fingerprints(nodes, &target_indices);
+        Self::name_on_the_instance_above(nodes, &target_indices);
+        Ok(())
+    }
+
+    /// clear_list (list) - empties a list.
+    fn run_clear_list(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let target = match crate::spellings::param(&action.parameters, "list", &["path"]) {
+            Some(OverseerValue::String(s)) => s.clone(),
+            _ => return Err(OverseerError::ValidationError("clear_list.list required".to_string())),
+        };
+        let indices = Self::list_at(nodes, owner_path, &target, "clear_list")?;
+        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", &target))?;
+        node.children.clear();
+        // Shape, not value - see `note_structural`. Unsaid, what reached the resolver looked like a
+        // change to values: the graph was asked about a document whose entries had moved, and the
+        // survivors kept names their text no longer gives them.
+        note_structural();
+        // Mark explicit so serializer persists empty explicit list on template instance
+        Self::mark_field_explicit_override(nodes, &indices);
+        Ok(())
+    }
+
+    /// The day `set_now` writes: today by the local clock, or by UTC with `clock="utc"`.
+    fn today_on(action: &OverseerNode) -> OverseerValue {
+        let utc = matches!(action.parameters.get("clock"), Some(OverseerValue::String(s)) if s == "utc");
+        let now = crate::formula_evaluator::FormulaEvaluator::get_time_override().unwrap_or_else(Utc::now);
+        let day = if utc { now.date_naive() } else { chrono::DateTime::<Local>::from(now).date_naive() };
+        OverseerValue::Date(day.to_string())
+    }
+
+    /// The moment `set_now_ts` writes: now, moved by `offset=` seconds.
+    fn now_with_offset(action: &OverseerNode) -> OverseerValue {
+        let offset_secs: i64 = match action.parameters.get("offset").or(action.parameters.get("offsetSeconds")) {
+            Some(OverseerValue::Integer(i)) => *i,
+            Some(OverseerValue::Float(f)) => *f as i64,
+            Some(OverseerValue::String(s)) => s.parse::<i64>().unwrap_or(0),
+            _ => 0,
+        };
+        let base = crate::formula_evaluator::FormulaEvaluator::get_time_override().unwrap_or_else(Utc::now);
+        OverseerValue::Timestamp((base + Duration::seconds(offset_secs)).to_rfc3339())
+    }
+
+    /// The `key-field=` a list action names, or nothing for the list's own key.
+    fn key_field_of(action: &OverseerNode) -> String {
+        match crate::spellings::param(&action.parameters, "key-field", &["keyField"]) {
+            Some(OverseerValue::String(s)) => s.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// The `key-value=` a list action names, a formula worked out where the action is. Read
+    /// where it is: nothing is written while it is worked out, and a copy of the whole document
+    /// to read one value from was over twenty milliseconds - `done` on a task paid it for the key
+    /// of its `remove`.
+    fn key_value_of(
+        nodes: &Vec<OverseerNode>,
+        owner_path: &[String],
+        action: &OverseerNode,
+        doing: &str,
+    ) -> Result<OverseerValue, OverseerError> {
+        match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
+            Some(OverseerValue::Formula(expr)) => {
+                let ctx = Self::action_context(owner_path, nodes);
+                Self::evaluate(expr, &ctx)
+            }
+            Some(
+                v @ (OverseerValue::String(_)
+                | OverseerValue::Integer(_)
+                | OverseerValue::Float(_)
+                | OverseerValue::Boolean(_)
+                | OverseerValue::Date(_)
+                | OverseerValue::Timestamp(_)),
+            ) => Ok(v.clone()),
+            _ => Err(OverseerError::ValidationError(format!("{}.key-value required", doing))),
+        }
+    }
+
+    /// The template a list action names with `template=`, by its short name.
+    fn template_named(action: &OverseerNode) -> Option<String> {
+        match action.parameters.get("template") {
+            Some(OverseerValue::Template(t)) | Some(OverseerValue::String(t)) => Some(crate::bases::short(t)),
+            _ => None,
+        }
+    }
+
+    /// ensure_in_list (list, key-field?, key-value, template?, position?) - see `ensure_in_list`.
+    fn run_ensure_in_list(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let list_path = Self::require_string(&action.parameters, "list")?;
+        let key_field = Self::key_field_of(action);
+        let key_value = Self::key_value_of(nodes, owner_path, action, "ensure_in_list")?;
+        // None named: the list's own, as `append` takes it.
+        let template_name = Self::template_named(action).unwrap_or_default();
+        let goes = WhereItGoes::from_said(match action.parameters.get("position") {
+            Some(OverseerValue::String(s)) => Some(s.as_str()),
+            _ => None,
+        });
+        Self::ensure_in_list(nodes, owner_path, &list_path, &template_name, &key_field, key_value, goes).map(|_| ())
+    }
+
+    /// remove (list, key-field?, key-value) - see `remove_from_list`.
+    fn run_remove(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let list_path = match crate::spellings::param(&action.parameters, "list", &["from"]) {
+            Some(OverseerValue::String(s)) => s.clone(),
+            _ => return Err(OverseerError::ValidationError("remove.list required".to_string())),
+        };
+        let key_field = Self::key_field_of(action);
+        let key_value = Self::key_value_of(nodes, owner_path, action, "remove")?;
+        Self::remove_from_list(nodes, owner_path, &list_path, &key_field, &key_value)
+    }
+
+    /// set_in_list (list, key-field?, key-value, field, value) - writes one field of the entry
+    /// holding a key.
+    fn run_set_in_list(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let list_path = Self::require_string(&action.parameters, "list")?;
+        let field_name = Self::require_string(&action.parameters, "field")?;
+        // Evaluate key-value and value in the owner's context (if provided as formulas) - read
+        // where they are, before anything is written; see the key of `remove`.
+        let key_value = match crate::spellings::param(&action.parameters, "key-value", &["keyValue"]) {
+            Some(v) => Self::evaluate_in_context(v, owner_path, nodes)?,
+            None => return Err(OverseerError::ValidationError("set_in_list.key-value required".to_string())),
+        };
+        let new_value = match action.parameters.get("value") {
+            Some(v) => Self::evaluate_in_context(v, owner_path, nodes)?,
+            None => return Err(OverseerError::ValidationError("set_in_list.value required".to_string())),
+        };
+        let (indices, key_field) =
+            Self::keyed_list_at(nodes, owner_path, &list_path, &Self::key_field_of(action), "set_in_list")?;
+        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", &list_path))?;
+        let at = Self::the_entry_holding(list_node, &key_field, &key_value, &list_path, "change", |v| {
+            Self::value_equals(v, &key_value)
+        })?;
+        if let Some(item) = list_node.children.get_mut(at) {
+            Self::set_field_value_on_item(item, &field_name, new_value, Written::Value);
+        }
+        // Said, as every write of one field is: what follows the write - the graph, a list's
+        // parts - goes by what the report names.
+        let mut entry = indices.clone();
+        entry.push(at);
+        let address = Self::build_disambiguated_path(nodes, &entry).join("/");
+        note_field(format!("{}/{}", address, field_name));
+        Ok(())
+    }
+
+    /// append, prepend (list, template?, with?, value?, from?) { overrides } - an entry made from
+    /// the list's template, or a value for a list of plain values, at the end or the start - see
+    /// `put_entry_in`.
+    fn run_put(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let list_path = Self::require_string(&action.parameters, "list")
+            .or_else(|_| Self::require_string(&action.parameters, "to"))?;
+        let template_name = Self::with_what_is_stacked(Self::template_named(action), action, owner_path, nodes)?;
+        let goes = if action.node_type == "prepend" { WhereItGoes::First } else { WhereItGoes::Last };
+        Self::put_entry_in(
+            nodes,
+            owner_path,
+            &list_path,
+            template_name.as_deref(),
+            action.parameters.get("value").cloned(),
+            &action.children,
+            action.parameters.get("from"),
+            goes,
+        )
+    }
+
+    /// move (from, key-field?, key-value, to?, at?) - see `move_in_list`.
+    fn run_move(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let from_path = Self::require_string(&action.parameters, "from")?;
+        let to_path = match action.parameters.get("to") {
+            None => from_path.clone(),
+            Some(to) => match Self::evaluate_in_context(to, owner_path, nodes)? {
+                OverseerValue::String(s) => s,
+                other => {
+                    return Err(OverseerError::ValidationError(format!("move.to must name a list, not {:?}", other)))
+                }
+            },
+        };
+        let key_field = Self::key_field_of(action);
+        let key_value = Self::key_value_of(nodes, owner_path, action, "move")?;
+        let at_index = match action.parameters.get("at") {
+            None => None,
+            Some(at) => match Self::evaluate_in_context(at, owner_path, nodes)? {
+                OverseerValue::Integer(i) => Some(i),
+                OverseerValue::Float(f) if f.fract() == 0.0 => Some(f as i64),
+                other => {
+                    return Err(OverseerError::ValidationError(format!(
+                        "move.at must be a whole number, not {:?}",
+                        other
+                    )))
+                }
+            },
+        };
+        Self::move_in_list(nodes, owner_path, &from_path, &to_path, &key_field, &key_value, at_index)
+    }
+
+    /// sort (list, by, order?, stable?) - see `sort_list`.
+    fn run_sort(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let list_path = Self::require_string(&action.parameters, "list")?;
+        let by_expr = match action.parameters.get("by") {
+            Some(OverseerValue::Formula(s)) | Some(OverseerValue::String(s)) => s.trim(),
+            _ => return Err(OverseerError::ValidationError("sort.by must be a formula string".to_string())),
+        };
+        // Allow passing with $(...) wrapper; strip it if present
+        let by_expr = match by_expr.strip_prefix("$(").and_then(|s| s.strip_suffix(')')) {
+            Some(inner) => inner.trim().to_string(),
+            None => by_expr.to_string(),
+        };
+        let order = match action.parameters.get("order") {
+            Some(OverseerValue::String(s)) => s.to_lowercase(),
+            _ => "asc".to_string(),
+        };
+        let stable = match action.parameters.get("stable") {
+            Some(OverseerValue::Boolean(b)) => *b,
+            _ => true,
+        };
+        Self::sort_list(nodes, owner_path, &list_path, &by_expr, &order, stable)
+    }
+
     /// The address of the secret textbox a `call` argument names, `<../current>`, or why it
     /// cannot be passed that way. Only a secret box: anything else is read with `$(...)`.
     fn secret_box_at(nodes: &Vec<OverseerNode>, owner_path: &[String], target: &str) -> Result<String, OverseerError> {
-        let (segments, _param, anchored) = Self::split_path_and_param(target);
-        let indices = Self::resolve_target_indices(nodes, owner_path, anchored, &segments)
-            .ok_or_else(|| OverseerError::ValidationError(format!("Target not found: {}", target)))?;
+        let indices = Self::target_at(nodes, owner_path, target)?;
         let mut level: &[OverseerNode] = nodes;
         let mut node = None;
         for &index in &indices {
@@ -2717,8 +2448,7 @@ impl ActionExecutor {
                 target
             )));
         }
-        crate::delta::address_at(nodes, &indices)
-            .ok_or_else(|| OverseerError::ValidationError(format!("{} names nothing that can be shown", target)))
+        Self::shown_address(nodes, &indices, target)
     }
 
     fn require_string(
@@ -2930,6 +2660,75 @@ impl ActionExecutor {
                 crate::resolver::freeze_what_asks_in(cell);
                 note_acted();
             }
+        }
+    }
+
+    /// What an action says when a path it names leads nowhere: `Target not found: ../done`, and
+    /// the same with `List` or `Source`.
+    fn not_found(what: &str, path: &str) -> OverseerError {
+        OverseerError::ValidationError(format!("{} not found: {}", what, path))
+    }
+
+    /// Where a path an action names leads, from the node the action belongs to, and the parameter
+    /// a trailing `.param` picks - or `missing: path` when it leads nowhere. Every action finds
+    /// what it works on this way, so a path means the same to each of them.
+    fn found_at(
+        nodes: &Vec<OverseerNode>,
+        owner_path: &[String],
+        path: &str,
+        missing: &str,
+    ) -> Result<(Vec<usize>, Option<String>), OverseerError> {
+        let (segments, param, anchored) = Self::split_path_and_param(path);
+        match Self::resolve_target_indices(nodes, owner_path, anchored, &segments) {
+            Some(indices) => Ok((indices, param)),
+            None => {
+                #[cfg(feature = "debug-resolver")]
+                eprintln!("[ACTIONS] {}: {} (owner_path={:?}, anchored={}, segments={:?})", missing, path, owner_path, anchored, segments);
+                Err(OverseerError::ValidationError(format!("{}: {}", missing, path)))
+            }
+        }
+    }
+
+    /// The node a path an action names leads to - see `found_at`.
+    fn target_at(nodes: &Vec<OverseerNode>, owner_path: &[String], path: &str) -> Result<Vec<usize>, OverseerError> {
+        Self::found_at(nodes, owner_path, path, "Target not found").map(|(indices, _)| indices)
+    }
+
+    /// The list a path an action names leads to, refused when there is nothing there or it is no
+    /// list. `doing` is the action, for the refusal.
+    fn list_at(
+        nodes: &Vec<OverseerNode>,
+        owner_path: &[String],
+        path: &str,
+        doing: &str,
+    ) -> Result<Vec<usize>, OverseerError> {
+        let (indices, _) = Self::found_at(nodes, owner_path, path, "List not found")?;
+        let list = Self::get_node_ref_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", path))?;
+        if list.node_type != "list" {
+            return Err(OverseerError::ValidationError(format!("{}: {} is not a list", doing, path)));
+        }
+        Ok(indices)
+    }
+
+    /// `list_at`, and the field the list's entries are known by: `key_field` when the action says
+    /// one, else the list's own `key`, refused when there is neither.
+    fn keyed_list_at(
+        nodes: &Vec<OverseerNode>,
+        owner_path: &[String],
+        path: &str,
+        key_field: &str,
+        doing: &str,
+    ) -> Result<(Vec<usize>, String), OverseerError> {
+        let indices = Self::list_at(nodes, owner_path, path, doing)?;
+        if !key_field.is_empty() {
+            return Ok((indices, key_field.to_string()));
+        }
+        match Self::get_node_ref_by_indices(nodes, &indices).and_then(|list| list.parameters.get("key")) {
+            Some(OverseerValue::String(key)) => Ok((indices, key.clone())),
+            _ => Err(OverseerError::ValidationError(format!(
+                "{}: no key-field said, and {} has no key",
+                doing, path
+            ))),
         }
     }
 
@@ -3273,23 +3072,11 @@ impl ActionExecutor {
 
     fn set_value(
         nodes: &mut Vec<OverseerNode>,
-        _owner_indices: &[usize],
         owner_path: &[String],
         target: &str,
         value: OverseerValue,
     ) -> Result<(), OverseerError> {
-        let (segments, explicit_param, anchored) = Self::split_path_and_param(target);
-        let indices = match Self::resolve_target_indices(&nodes, owner_path, anchored, &segments) {
-            Some(ix) => ix,
-            None => {
-                #[cfg(feature = "debug-resolver")]
-                eprintln!("[ACTIONS] set: Target not found: {} (owner_path={:?}, anchored={}, segments={:?})", target, owner_path, anchored, segments);
-                return Err(OverseerError::ValidationError(format!(
-                    "Target not found: {}",
-                    target
-                )));
-            }
-        };
+        let (indices, explicit_param) = Self::found_at(nodes, owner_path, target, "Target not found")?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         // Named before the borrow, in the form the dependency graph uses, so whatever reads
         // this value can be found without working the document out again.
@@ -3299,9 +3086,7 @@ impl ActionExecutor {
         // is nowhere near the file. Doing this here rather than at the caller is what keeps the
         // document untouched: there is nothing to undo afterwards, and nothing to serialize.
         let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-            OverseerError::ValidationError(format!("Target not found: {}", target))
-        })?;
+        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         // Equality-aware override: don't mark as override if value is unchanged
         let same = node.parameters.get(&key).map_or(false, |v| v == &value);
@@ -3860,29 +3645,15 @@ impl ActionExecutor {
 
     fn inc_value(
         nodes: &mut Vec<OverseerNode>,
-        _owner_indices: &[usize],
         owner_path: &[String],
         target: &str,
         by: f64,
     ) -> Result<(), OverseerError> {
-        let (segments, explicit_param, anchored) = Self::split_path_and_param(target);
-        let indices = match Self::resolve_target_indices(&nodes, owner_path, anchored, &segments) {
-            Some(ix) => ix,
-            None => {
-                #[cfg(feature = "debug-resolver")]
-                eprintln!("[ACTIONS] inc: Target not found: {} (owner_path={:?}, anchored={}, segments={:?})", target, owner_path, anchored, segments);
-                return Err(OverseerError::ValidationError(format!(
-                    "Target not found: {}",
-                    target
-                )));
-            }
-        };
+        let (indices, explicit_param) = Self::found_at(nodes, owner_path, target, "Target not found")?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-            OverseerError::ValidationError(format!("Target not found: {}", target))
-        })?;
+        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         let cur_val = Self::get_effective(&node.parameters, &key)
             .or_else(|| node.parameters.get(&key))
@@ -4015,29 +3786,15 @@ impl ActionExecutor {
 
     fn toggle_value(
         nodes: &mut Vec<OverseerNode>,
-        _owner_indices: &[usize],
         owner_path: &[String],
         target: &str,
     ) -> Result<(), OverseerError> {
-        let (segments, explicit_param, anchored) = Self::split_path_and_param(target);
-        let indices = match Self::resolve_target_indices(&nodes, owner_path, anchored, &segments) {
-            Some(ix) => ix,
-            None => {
-                #[cfg(feature = "debug-resolver")]
-                eprintln!("[ACTIONS] toggle: Target not found: {} (owner_path={:?}, anchored={}, segments={:?})", target, owner_path, anchored, segments);
-                return Err(OverseerError::ValidationError(format!(
-                    "Target not found: {}",
-                    target
-                )));
-            }
-        };
+        let (indices, explicit_param) = Self::found_at(nodes, owner_path, target, "Target not found")?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         Self::invalidate_source_fingerprints(nodes, &indices);
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-            OverseerError::ValidationError(format!("Target not found: {}", target))
-        })?;
+        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         let cur_val = Self::get_effective(&node.parameters, &key)
             .or_else(|| node.parameters.get(&key))
@@ -4077,28 +3834,14 @@ impl ActionExecutor {
 
     fn clear_value(
         nodes: &mut Vec<OverseerNode>,
-        _owner_indices: &[usize],
         owner_path: &[String],
         target: &str,
     ) -> Result<(), OverseerError> {
-        let (segments, explicit_param, anchored) = Self::split_path_and_param(target);
-        let indices = match Self::resolve_target_indices(&nodes, owner_path, anchored, &segments) {
-            Some(ix) => ix,
-            None => {
-                #[cfg(feature = "debug-resolver")]
-                eprintln!("[ACTIONS] clear: Target not found: {} (owner_path={:?}, anchored={}, segments={:?})", target, owner_path, anchored, segments);
-                return Err(OverseerError::ValidationError(format!(
-                    "Target not found: {}",
-                    target
-                )));
-            }
-        };
+        let (indices, explicit_param) = Self::found_at(nodes, owner_path, target, "Target not found")?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-            OverseerError::ValidationError(format!("Target not found: {}", target))
-        })?;
+        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         node.parameters.remove(&key);
         // Same fault `inc` had: without clearing the fingerprint the serializer writes the node
@@ -4374,11 +4117,8 @@ impl ActionExecutor {
         key_value: OverseerValue,
         goes: WhereItGoes,
     ) -> Result<String, OverseerError> {
-        let (segments, _explicit_param, anchored) = Self::split_path_and_param(list_path);
-        let indices = Self::resolve_target_indices(nodes, owner_path, anchored, &segments)
-            .ok_or_else(|| {
-                OverseerError::ValidationError(format!("List not found: {}", list_path))
-            })?;
+        let (indices, effective_key_field) =
+            Self::keyed_list_at(nodes, owner_path, list_path, key_field, "ensure_in_list")?;
         // Named before the entry is made, as the graph names the list - see `Shape`.
         let list_address = Self::build_disambiguated_path(nodes, &indices).join("/");
 
@@ -4388,25 +4128,8 @@ impl ActionExecutor {
         // milliseconds of making the first entry of a day.
         let new_item = {
             let document: &Vec<OverseerNode> = nodes;
-            let list_node = Self::get_node_ref_by_indices(document, &indices).ok_or_else(|| {
-                OverseerError::ValidationError(format!("List not found: {}", list_path))
-            })?;
-            if list_node.node_type != "list" {
-                return Err(OverseerError::ValidationError(
-                    "ensure_in_list.target is not a list".to_string(),
-                ));
-            }
-
-            // Derive key field from list parameters if not provided
-            let effective_key_field = if !key_field.is_empty() {
-                key_field.to_string()
-            } else if let Some(OverseerValue::String(s)) = list_node.parameters.get("key") {
-                s.clone()
-            } else {
-                return Err(OverseerError::ValidationError(
-                    "ensure_in_list.key-field missing and list has no key".to_string(),
-                ));
-            };
+            let list_node = Self::get_node_ref_by_indices(document, &indices)
+                .ok_or_else(|| Self::not_found("List", list_path))?;
 
             // Already there: nothing to make, and the caller is told which one it is. Saying so
             // rather than just "done" is what lets one instruction mean "make sure of this entry
@@ -4466,7 +4189,7 @@ impl ActionExecutor {
 
         let made = new_item.name.clone();
         let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-            OverseerError::ValidationError(format!("List not found: {}", list_path))
+            Self::not_found("List", list_path)
         })?;
         match goes {
             // First after what the template gave, which stands first.
@@ -4652,32 +4375,10 @@ impl ActionExecutor {
         key_field: &str,
         key_value: &OverseerValue,
     ) -> Result<(), OverseerError> {
-        let (segments, _explicit_param, anchored) = Self::split_path_and_param(list_path);
-        let indices = Self::resolve_target_indices(&nodes, owner_path, anchored, &segments)
-            .ok_or_else(|| {
-                OverseerError::ValidationError(format!("List not found: {}", list_path))
-            })?;
+        let (indices, effective_key_field) = Self::keyed_list_at(nodes, owner_path, list_path, key_field, "remove")?;
         // As the graph names the list - see `Shape`.
         let list_address = Self::build_disambiguated_path(nodes, &indices).join("/");
-        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-            OverseerError::ValidationError(format!("List not found: {}", list_path))
-        })?;
-        if list_node.node_type != "list" {
-            return Err(OverseerError::ValidationError(
-                "remove.target is not a list".to_string(),
-            ));
-        }
-
-        // Determine key field
-        let effective_key_field = if !key_field.is_empty() {
-            key_field.to_string()
-        } else if let Some(OverseerValue::String(s)) = list_node.parameters.get("key") {
-            s.clone()
-        } else {
-            return Err(OverseerError::ValidationError(
-                "remove.key-field missing and list has no key".to_string(),
-            ));
-        };
+        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
 
         let pos = Self::the_entry_holding(list_node, &effective_key_field, key_value, list_path, "remove", |v| {
             Self::value_equals_with_key_precision(list_node, v, key_value)
@@ -4687,7 +4388,7 @@ impl ActionExecutor {
             let entry: Vec<usize> = indices.iter().copied().chain([pos]).collect();
             Self::keep_if_pressed(nodes, owner_path, &entry);
             let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-                OverseerError::ValidationError(format!("List not found: {}", list_path))
+                Self::not_found("List", list_path)
             })?;
             let gone = list_node.children.remove(pos);
             // Shape, not value - and only when something was taken out.
@@ -4781,11 +4482,7 @@ impl ActionExecutor {
         entry_path: &str,
     ) -> Result<(), OverseerError> {
         note_acted();
-        let (segments, _explicit_param, anchored) = Self::split_path_and_param(entry_path);
-        let indices = Self::resolve_target_indices(&nodes, &[], anchored, &segments)
-            .ok_or_else(|| {
-                OverseerError::ValidationError(format!("Nothing at: {}", entry_path))
-            })?;
+        let (indices, _) = Self::found_at(nodes, &[], entry_path, "Nothing at")?;
 
         let (last, parent_indices) = indices
             .split_last()
@@ -4841,9 +4538,7 @@ impl ActionExecutor {
         before: Option<&str>,
     ) -> Result<Vec<usize>, OverseerError> {
         let find = |nodes: &Vec<OverseerNode>, path: &str| {
-            let (segments, _explicit_param, anchored) = Self::split_path_and_param(path);
-            Self::resolve_target_indices(nodes, &[], anchored, &segments)
-                .ok_or_else(|| OverseerError::ValidationError(format!("Nothing at: {}", path)))
+            Self::found_at(nodes, &[], path, "Nothing at").map(|(at, _)| at)
         };
         let entry = find(nodes, entry_path)?;
         let mut to = find(nodes, to_list_path)?;
@@ -4982,9 +4677,7 @@ impl ActionExecutor {
         before: Option<&str>,
     ) -> Result<Vec<usize>, OverseerError> {
         let find = |nodes: &Vec<OverseerNode>, path: &str| {
-            let (segments, _explicit_param, anchored) = Self::split_path_and_param(path);
-            Self::resolve_target_indices(nodes, &[], anchored, &segments)
-                .ok_or_else(|| OverseerError::ValidationError(format!("Nothing at: {}", path)))
+            Self::found_at(nodes, &[], path, "Nothing at").map(|(at, _)| at)
         };
         let entry = find(nodes, entry_path)?;
         let to = find(nodes, to_list_path)?;
@@ -5111,9 +4804,7 @@ impl ActionExecutor {
         let mut path = Self::build_disambiguated_path(nodes, entry);
         path.extend(field.iter().cloned());
         let target = format!("/{}", path.join("/"));
-        let (segments, _, anchored) = Self::split_path_and_param(&target);
-        let at = Self::resolve_target_indices(nodes, &[], anchored, &segments)
-            .ok_or_else(|| OverseerError::ValidationError(format!("Target not found: {}", target)))?;
+        let (at, _) = Self::found_at(nodes, &[], &target, "Target not found")?;
         // Reordered within its own lane: the value is what it was, and nothing changed it.
         let held = Self::get_node_ref_by_indices(nodes, &at).and_then(|n| n.parameters.get("value"));
         if held == Some(&value) {
@@ -5137,9 +4828,7 @@ impl ActionExecutor {
         field: &[String],
         value: OverseerValue,
     ) -> Result<(), OverseerError> {
-        let (segments, _, anchored) = Self::split_path_and_param(entry_path);
-        let at = Self::resolve_target_indices(nodes, &[], anchored, &segments)
-            .ok_or_else(|| OverseerError::ValidationError(format!("Nothing at: {}", entry_path)))?;
+        let (at, _) = Self::found_at(nodes, &[], entry_path, "Nothing at")?;
         Self::set_in_entry(nodes, &at, field, value)
     }
 
@@ -5303,7 +4992,7 @@ impl ActionExecutor {
         // day made written notes itself. A value written again moves nothing, and said to have
         // acted it reached nothing through the graph and had the document worked out whole.
         Self::make_days_written(nodes, &[], target);
-        Self::set_value(nodes, &[], &[], target, value)
+        Self::set_value(nodes, &[], target, value)
     }
 
     /// The node a copy from `from` reads, found from the action's own place.
@@ -5327,11 +5016,8 @@ impl ActionExecutor {
                 )))
             }
         };
-        let (segments, _param, anchored) = Self::split_path_and_param(&from_path);
-        Self::resolve_target_indices(snapshot, owner_path, anchored, &segments)
-            .and_then(|at| Self::get_node_ref_by_indices(snapshot, &at))
-            .cloned()
-            .ok_or_else(|| OverseerError::ValidationError(format!("Source not found: {}", from_path)))
+        let (at, _) = Self::found_at(snapshot, owner_path, &from_path, "Source not found")?;
+        Self::get_node_ref_by_indices(snapshot, &at).cloned().ok_or_else(|| Self::not_found("Source", &from_path))
     }
 
     /// What a copy from `source` puts into an entry made from this template: the overrides for its
@@ -5479,31 +5165,7 @@ impl ActionExecutor {
         value_opt: Option<OverseerValue>,
         overrides: &Vec<OverseerNode>,
     ) -> Result<(), OverseerError> {
-        Self::append_to_list_from(nodes, owner_path, list_path, template_name, value_opt, overrides, None)
-    }
-
-    fn append_to_list_from(
-        nodes: &mut Vec<OverseerNode>,
-        owner_path: &[String],
-        list_path: &str,
-        template_name: Option<&str>,
-        value_opt: Option<OverseerValue>,
-        overrides: &Vec<OverseerNode>,
-        from: Option<&OverseerValue>,
-    ) -> Result<(), OverseerError> {
-        Self::put_entry_in(nodes, owner_path, list_path, template_name, value_opt, overrides, from, WhereItGoes::Last)
-    }
-
-    fn prepend_to_list(
-        nodes: &mut Vec<OverseerNode>,
-        owner_path: &[String],
-        list_path: &str,
-        template_name: Option<&str>,
-        value_opt: Option<OverseerValue>,
-        overrides: &Vec<OverseerNode>,
-        from: Option<&OverseerValue>,
-    ) -> Result<(), OverseerError> {
-        Self::put_entry_in(nodes, owner_path, list_path, template_name, value_opt, overrides, from, WhereItGoes::First)
+        Self::put_entry_in(nodes, owner_path, list_path, template_name, value_opt, overrides, None, WhereItGoes::Last)
     }
 
     /// Make an entry for a list and put it at one end - what `append` and `prepend` do.
@@ -5524,11 +5186,7 @@ impl ActionExecutor {
         from: Option<&OverseerValue>,
         goes: WhereItGoes,
     ) -> Result<(), OverseerError> {
-        let (segments, _explicit_param, anchored) = Self::split_path_and_param(list_path);
-        let indices = Self::resolve_target_indices(nodes, owner_path, anchored, &segments)
-            .ok_or_else(|| {
-                OverseerError::ValidationError(format!("List not found: {}", list_path))
-            })?;
+        let (indices, _) = Self::found_at(nodes, owner_path, list_path, "List not found")?;
         let source = match from {
             Some(from) => Some(Self::source_of_a_copy(nodes, owner_path, from)?),
             None => None,
@@ -5603,7 +5261,7 @@ impl ActionExecutor {
         let (new_item, style_guide) = {
             let document: &Vec<OverseerNode> = nodes;
             let list_node = Self::get_node_ref_by_indices(document, &indices).ok_or_else(|| {
-                OverseerError::ValidationError(format!("List not found: {}", list_path))
+                Self::not_found("List", list_path)
             })?;
             if list_node.node_type != "list" {
                 return Err(OverseerError::ValidationError(format!(
@@ -5729,7 +5387,7 @@ impl ActionExecutor {
 
         let made = new_item.name.clone();
         let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-            OverseerError::ValidationError(format!("List not found: {}", list_path))
+            Self::not_found("List", list_path)
         })?;
         let at = match goes {
             WhereItGoes::First => {
@@ -6195,40 +5853,14 @@ impl ActionExecutor {
     ) -> Result<(), OverseerError> {
         // An entry moved is a change of shape - see `note_structural`.
         note_structural();
-        let (from_segments, _p1, from_anchored) = Self::split_path_and_param(from_path);
-        let (to_segments, _p2, to_anchored) = Self::split_path_and_param(to_path);
-        let from_indices =
-            Self::resolve_target_indices(nodes, owner_path, from_anchored, &from_segments)
-                .ok_or_else(|| {
-                    OverseerError::ValidationError(format!("From list not found: {}", from_path))
-                })?;
-        let to_indices =
-            Self::resolve_target_indices(nodes, owner_path, to_anchored, &to_segments)
-                .ok_or_else(|| {
-                    OverseerError::ValidationError(format!("To list not found: {}", to_path))
-                })?;
+        let (from_indices, effective_key_field) = Self::keyed_list_at(nodes, owner_path, from_path, key_field, "move")?;
+        let to_indices = Self::list_at(nodes, owner_path, to_path, "move")?;
         let same_list = from_indices == to_indices;
 
         // Borrow lists mutably via indices carefully
         if same_list {
             let list_node =
-                Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| {
-                    OverseerError::ValidationError(format!("List not found: {}", from_path))
-                })?;
-            if list_node.node_type != "list" {
-                return Err(OverseerError::ValidationError(
-                    "move.target is not a list".to_string(),
-                ));
-            }
-            let effective_key_field = if !key_field.is_empty() {
-                key_field.to_string()
-            } else if let Some(OverseerValue::String(s)) = list_node.parameters.get("key") {
-                s.clone()
-            } else {
-                return Err(OverseerError::ValidationError(
-                    "move.key-field missing and list has no key".to_string(),
-                ));
-            };
+                Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
             let pos = Self::the_entry_holding(list_node, &effective_key_field, key_value, from_path, "move", |v| {
                 Self::value_equals(v, key_value)
             })?;
@@ -6237,7 +5869,7 @@ impl ActionExecutor {
                 let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
                 Self::keep_if_pressed(nodes, owner_path, &entry);
                 let list_node = Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| {
-                    OverseerError::ValidationError(format!("List not found: {}", from_path))
+                    Self::not_found("List", from_path)
                 })?;
                 let item = list_node.children.remove(pos);
                 let idx = Self::place_of(at_index, list_node.children.len());
@@ -6254,47 +5886,20 @@ impl ActionExecutor {
             // Different lists: remove from source, push/insert into dest
             let item_opt = {
                 let from_node =
-                    Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| {
-                        OverseerError::ValidationError(format!(
-                            "From list not found: {}",
-                            from_path
-                        ))
-                    })?;
-                if from_node.node_type != "list" {
-                    return Err(OverseerError::ValidationError(
-                        "move.from is not a list".to_string(),
-                    ));
-                }
-                let effective_key_field = if !key_field.is_empty() {
-                    key_field.to_string()
-                } else if let Some(OverseerValue::String(s)) = from_node.parameters.get("key") {
-                    s.clone()
-                } else {
-                    return Err(OverseerError::ValidationError(
-                        "move.key-field missing and list has no key".to_string(),
-                    ));
-                };
+                    Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
                 let pos = Self::the_entry_holding(from_node, &effective_key_field, key_value, from_path, "move", |v| {
                     Self::value_equals(v, key_value)
                 })?;
                 refuse_a_given_entry(&from_node.children[pos], "be moved")?;
                 let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
                 Self::keep_if_pressed(nodes, owner_path, &entry);
-                let from_node = Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| {
-                    OverseerError::ValidationError(format!("From list not found: {}", from_path))
-                })?;
+                let from_node =
+                    Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
                 Some(from_node.children.remove(pos))
             };
             if let Some(item) = item_opt {
                 let to_node =
-                    Self::get_node_mut_by_indices(nodes, &to_indices).ok_or_else(|| {
-                        OverseerError::ValidationError(format!("To list not found: {}", to_path))
-                    })?;
-                if to_node.node_type != "list" {
-                    return Err(OverseerError::ValidationError(
-                        "move.to is not a list".to_string(),
-                    ));
-                }
+                    Self::get_node_mut_by_indices(nodes, &to_indices).ok_or_else(|| Self::not_found("List", to_path))?;
                 // Already taken out of the list it came from; a refused press writes nothing, so
                 // that is undone with the rest of it.
                 Self::refuse_a_key_already_held(to_node, &item, to_path, "move")?;
@@ -6325,20 +5930,9 @@ impl ActionExecutor {
         // Shape, not value: what this does moves the addresses of everything after
         // it, so nothing the graph knows survives it.
         note_structural();
-        let (segments, _explicit_param, anchored) = Self::split_path_and_param(list_path);
+        let indices = Self::list_at(nodes, owner_path, list_path, "sort")?;
         let snapshot = nodes.clone();
-        let indices = Self::resolve_target_indices(&snapshot, owner_path, anchored, &segments)
-            .ok_or_else(|| {
-                OverseerError::ValidationError(format!("List not found: {}", list_path))
-            })?;
-        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-            OverseerError::ValidationError(format!("List not found: {}", list_path))
-        })?;
-        if list_node.node_type != "list" {
-            return Err(OverseerError::ValidationError(
-                "sort.target is not a list".to_string(),
-            ));
-        }
+        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
 
         // Prepare evaluation context base for by_expr; we'll bind 'x' to each item
         // For current_node in base context, use the list node snapshot for relative paths
