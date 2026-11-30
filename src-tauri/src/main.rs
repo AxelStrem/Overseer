@@ -527,12 +527,6 @@ async fn undo_overseer_file(path: String) -> Result<serde_json::Value> {
     Ok(serde_json::json!({ "undone": path, "steps_left": left, "left_alone": left_alone }))
 }
 
-#[command]
-async fn find_overseer_files(_directory: String) -> Result<Vec<String>> {
-    // For now, return empty vector - this function needs to be implemented
-    Ok(vec![])
-}
-
 /// Run an event on the document's text.
 #[command]
 async fn execute_overseer_event_with_text(
@@ -642,7 +636,6 @@ fn main() {
             parse_overseer_content_selective,
             parse_overseer_content_selective_with_text,
             parse_overseer_content_selective_update,
-            find_overseer_files,
             undo_overseer_file,
             execute_overseer_event_with_text,
             execute_overseer_event_update,

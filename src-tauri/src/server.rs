@@ -632,7 +632,6 @@ fn reaches_unread_parts(nodes: &[OverseerNode], address: &str) -> bool {
     })
 }
 
-/// Pull a string argument, accepting either spelling the frontend might send.
 /// A file beside a document that was refused, as a request answers it.
 fn refused_file(refused: app_api::IconRefused) -> RequestError {
     match refused {
@@ -641,6 +640,7 @@ fn refused_file(refused: app_api::IconRefused) -> RequestError {
     }
 }
 
+/// Pull a string argument, accepting either spelling the frontend might send.
 fn arg_str(args: &serde_json::Value, names: &[&str]) -> Option<String> {
     names
         .iter()
@@ -757,7 +757,6 @@ impl DocumentRoot {
         cmd: &str,
         args: &serde_json::Value,
     ) -> std::result::Result<Answer, RequestError> {
-        let _ = session;
         // Saving is the browser's way of writing: it runs the action, serializes the whole
         // document, and sends the text back. The write API the bot uses is finer-grained and
         // safer, but nothing in the page speaks it - a button press there is an ordinary save.
@@ -818,10 +817,7 @@ impl DocumentRoot {
                 let file = self.resolve(&path)?;
                 app_api::icon_beside(&file, &icon)
                     .map(serde_json::Value::String)
-                    .map_err(|refused| match refused {
-                        app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
-                        app_api::IconRefused::Missing(m) => RequestError::NotFound(m),
-                    })
+                    .map_err(refused_file)
                     .and_then(raw)
             }
             // A raster image the document names beside it, checked as an icon is.
@@ -831,10 +827,7 @@ impl DocumentRoot {
                 let image = arg_str(args, &["image"])
                     .ok_or_else(|| RequestError::Rejected("'image' is required".into()))?;
                 let file = self.resolve(&path)?;
-                app_api::image_beside(&file, &image).map_err(|refused| match refused {
-                    app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
-                    app_api::IconRefused::Missing(m) => RequestError::NotFound(m),
-                })
+                app_api::image_beside(&file, &image).map_err(refused_file)
                 .and_then(raw)
             }
             // A sound the document names beside it, checked as an image is.
@@ -844,10 +837,7 @@ impl DocumentRoot {
                 let audio = arg_str(args, &["audio"])
                     .ok_or_else(|| RequestError::Rejected("'audio' is required".into()))?;
                 let file = self.resolve(&path)?;
-                app_api::audio_beside(&file, &audio).map_err(|refused| match refused {
-                    app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
-                    app_api::IconRefused::Missing(m) => RequestError::NotFound(m),
-                })
+                app_api::audio_beside(&file, &audio).map_err(refused_file)
                 .and_then(raw)
             }
             // A font the theme names, looked for in the folders themes are kept in - those of
@@ -855,10 +845,7 @@ impl DocumentRoot {
             "load_overseer_font" => {
                 let font = arg_str(args, &["font"])
                     .ok_or_else(|| RequestError::Rejected("'font' is required".into()))?;
-                app_api::font_in_themes(&font).map_err(|refused| match refused {
-                    app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
-                    app_api::IconRefused::Missing(m) => RequestError::NotFound(m),
-                })
+                app_api::font_in_themes(&font).map_err(refused_file)
                 .and_then(raw)
             }
             // An image pasted into the document's text, kept beside it under a name picked
@@ -937,7 +924,6 @@ impl DocumentRoot {
                 // immediately now rather than waiting for somebody to press Save - and doing it
                 // there rather than here is what makes the app and the browser behave the same,
                 // since the app has its own set of commands and never comes through this one.
-                let _ = session;
                 as_json(app_api::execute_event_update(content, path, event).map_err(|e| {
                     RequestError::from_event("could not run the event", e)
                 })?)
@@ -1250,7 +1236,6 @@ impl DocumentRoot {
                     .ok_or_else(|| RequestError::Rejected("'path' is required".into()))?;
                 raw(self.undo(&name)?)
             }
-            "find_overseer_files" => as_json(self.list()),
             // Who is asking, and whether the open document is theirs to change, so the page can
             // draw it read-only and leave out what they may not do.
             "access" => {
@@ -1816,11 +1801,6 @@ fn child_addresses(address: &str, node: &OverseerNode) -> Vec<String> {
 }
 
 impl DocumentRoot {
-    /// Run `work` against a document and write the result back.
-    ///
-    /// The file is replaced atomically: a write that fails halfway would otherwise leave a
-    /// half-serialized document where the original was, and the original is the only copy.
-
     /// Write a document the browser has serialized for us.
     fn save(
         &self,

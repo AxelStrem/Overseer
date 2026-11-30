@@ -2607,17 +2607,6 @@ pub fn set_in_entries_at(
     })
 }
 
-/// Set one value, named by the path of node names the page already speaks in.
-pub fn write_value_at(
-    path: &str,
-    document: &str,
-    node_path: Vec<String>,
-    value: OverseerValue,
-    session: &str,
-) -> Result<ResolvedUpdate> {
-    write_values_at(path, document, vec![ValueWrite { node_path, value }], session)
-}
-
 /// One value to write, named by the path of node names the page already speaks in.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ValueWrite {
