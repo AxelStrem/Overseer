@@ -108,6 +108,8 @@ struct Breakdown {
     templates: Tally,
     other_strings: Tally,
     param_entries: Tally,
+    /// The engine's marks `Params` holds in a few bytes beside its list, which take no slot.
+    held: Tally,
     param_keys: Repeats,
     formulas: Repeats,
     strings: Repeats,
@@ -182,10 +184,10 @@ fn own_bytes(node: &OverseerNode) -> usize {
     let mut total = std::mem::size_of::<OverseerNode>()
         + node.name.capacity()
         + node.extras_bytes()
-        + node.parameters.len() * entry
+        + node.parameters.slots().len() * entry
         + node.param_order.capacity() * std::mem::size_of::<Name>();
     // A parameter's name and the node's type are held once for the whole process, not by the node.
-    for v in node.parameters.values() {
+    for (_, v) in node.parameters.slots() {
         total += value_bytes(v);
     }
     total
@@ -218,11 +220,12 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
     b.children_slack += (capacity - nodes.len()) * std::mem::size_of::<OverseerNode>();
     for node in nodes {
         b.nodes += 1;
-        b.params_slack += (node.parameters.capacity() - node.parameters.len()) * entry;
+        b.params_slack += (node.parameters.capacity() - node.parameters.slots().len()) * entry;
         b.string_slack += node.name.capacity() - node.name.len();
-        for v in node.parameters.values() {
+        for (_, v) in node.parameters.slots() {
             b.string_slack += value_bytes(v) - value_len(v);
         }
+        b.held.count += node.parameters.len() - node.parameters.slots().len();
         b.structs += std::mem::size_of::<OverseerNode>();
         b.names.add(node.name.capacity());
         b.types.add(0);
@@ -232,7 +235,7 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
         if let Some(s) = node.raw_value_literal() {
             b.other_strings.add(s.len());
         }
-        for (k, v) in &node.parameters {
+        for (k, v) in node.parameters.slots() {
             b.param_entries.add(entry);
             b.param_keys.add(k, 0);
             let vb = value_bytes(v);
@@ -321,6 +324,7 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
     row("template paths", b.templates, t);
     row("raw literals", b.other_strings, t);
     row("parameter entries (key+value slot)", b.param_entries, t);
+    row("marks held beside them (no slot)", b.held, t);
     row("parameter keys (held once)", b.param_keys.all, t);
     row("formula text", b.formulas.all, t);
     row("string values", b.strings.all, t);

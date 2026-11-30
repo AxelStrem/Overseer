@@ -4,6 +4,10 @@
 //!
 //! Each module that owns a group of them still offers its own short names (`parts::READ`,
 //! `bases::ERROR`, ...), which are these constants under another name.
+//!
+//! The seven nearly every node carries - `_template_node`, `_explicit_child_override`, the two
+//! layouts, `_original_type`, `_written_at` and `_written_up` - are held by `types::Params` in a
+//! few bytes rather than as parameters of their own, and read and written as any other.
 
 /// Whether `key` is one of the marks a template leaves on a node: `_template_node`, and
 /// `_template_<parameter>` for each parameter whose value is the template's. They say what the

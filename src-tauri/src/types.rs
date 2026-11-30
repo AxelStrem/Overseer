@@ -14,7 +14,8 @@ pub type Result<T> = std::result::Result<T, OverseerError>;
 /// tree. Fields that few nodes set are kept out of the struct, the rare strings behind one box,
 /// `extras`; the index, the fingerprint and the source id are numbers, with a niche for none.
 /// That took a node from 240 bytes to 168, and its type, held once for the process as a `Name`
-/// rather than as a string of its own, to 160.
+/// rather than as a string of its own, to 160. The engine's commonest marks, held in eight bytes
+/// of `Params` rather than as parameters of their own, took it back to 168 - see `Params`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OverseerNode {
     pub name: String,
@@ -314,7 +315,8 @@ impl<'de> Deserialize<'de> for OverseerNode {
     }
 }
 
-/// A node's parameters: a short list of names and values, looked through in order.
+/// A node's parameters: a short list of names and values, looked through in order, and the
+/// engine's commonest marks held beside it in a few bytes.
 ///
 /// It was a hash table per node, and a node holds eight to ten parameters - twenty at the most, on
 /// the real documents - so the table was most of what the parameters cost: sixteen slots of
@@ -328,93 +330,293 @@ impl<'de> Deserialize<'de> for OverseerNode {
 ///
 /// A name is a `Name`, held once for the whole process: a document has a few hundred distinct
 /// parameter names over hundreds of thousands of parameters. Lookups still take `&str`.
+///
+/// Half the entries of a worked-out tree were the engine's own marks, and most of those the seven
+/// of `HELD` - a flag, one of a few words, or a small count - on nearly every node: 31.8 MB of the
+/// generated tracker's 114. Each is held as the place of its value among the values it takes, in
+/// `Held`, and is read, written, compared, copied and serialized through the same methods as any
+/// other parameter, so nothing that copies or strips a node's parameters wholesale can drop one.
+/// A value that has no place there - a count too large, a type that is a template's name - is
+/// listed as any other parameter is.
 #[derive(Clone, Default)]
-pub struct Params(Vec<(Name, OverseerValue)>);
+pub struct Params {
+    listed: Vec<(Name, OverseerValue)>,
+    held: Held,
+}
+
+/// The marks `Params` holds in `Held` rather than in its list, in the order `Held` keeps them.
+const HELD: [&str; 7] = [
+    marks::TEMPLATE_NODE,
+    marks::EXPLICIT_CHILD_OVERRIDE,
+    marks::EFFECTIVE_LAYOUT,
+    marks::LABEL_LAYOUT,
+    marks::ORIGINAL_TYPE,
+    marks::WRITTEN_UP,
+    marks::WRITTEN_AT,
+];
+
+/// Which of `HELD` a key is.
+fn held_mark(key: &str) -> Option<usize> {
+    if !key.starts_with('_') {
+        return None;
+    }
+    match key {
+        marks::TEMPLATE_NODE => Some(0),
+        marks::EXPLICIT_CHILD_OVERRIDE => Some(1),
+        marks::EFFECTIVE_LAYOUT => Some(2),
+        marks::LABEL_LAYOUT => Some(3),
+        marks::ORIGINAL_TYPE => Some(4),
+        marks::WRITTEN_UP => Some(5),
+        marks::WRITTEN_AT => Some(6),
+        _ => None,
+    }
+}
+
+/// The names of `HELD`, for what iterating the parameters hands out.
+static HELD_KEYS: std::sync::LazyLock<[Name; 7]> = std::sync::LazyLock::new(|| HELD.map(Name::new));
+
+/// The values each of `HELD` is held for, in the order their places count. A count is held up to
+/// where these stop: where in its block an element was written, and how many unnamed nodes it is
+/// below the block's own.
+static HELD_VALUES: std::sync::LazyLock<[Vec<OverseerValue>; 7]> = std::sync::LazyLock::new(|| {
+    let flag = || vec![OverseerValue::Boolean(true), OverseerValue::Boolean(false)];
+    let words = |words: &[&str]| words.iter().map(|w| OverseerValue::String(w.to_string())).collect();
+    let counts = |to: i64| (0..to).map(OverseerValue::Integer).collect();
+    let mut types: Vec<&str> = crate::bases::TYPES.to_vec();
+    types.push("-");
+    [
+        flag(),
+        flag(),
+        words(&["vertical", "horizontal", "flow"]),
+        words(&["horizontal", "vertical"]),
+        words(&types),
+        counts(64),
+        counts(1024),
+    ]
+});
+
+/// The marks of `HELD`, each as the place, counted from 1, of its value in `HELD_VALUES`, and 0
+/// where the mark is not there: the first six in a byte each, where in its block an element was
+/// written in two. Eight bytes, so a node is no larger than its 168.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Held {
+    small: [u8; 6],
+    at: u16,
+}
+
+impl Held {
+    fn place(&self, mark: usize) -> usize {
+        match self.small.get(mark) {
+            Some(place) => *place as usize,
+            None => self.at as usize,
+        }
+    }
+
+    fn set(&mut self, mark: usize, place: usize) {
+        match self.small.get_mut(mark) {
+            Some(slot) => *slot = place as u8,
+            None => self.at = place as u16,
+        }
+    }
+
+    /// The place `value` has among the values `mark` is held for, if it has one that fits.
+    fn place_of(mark: usize, value: &OverseerValue) -> Option<usize> {
+        let values = &HELD_VALUES[mark];
+        let place = match value {
+            // Only the counts hold numbers, each at its own place.
+            OverseerValue::Integer(n) => usize::try_from(*n)
+                .ok()
+                .filter(|&i| values.get(i) == Some(value))?,
+            OverseerValue::Boolean(_) | OverseerValue::String(_) => values.iter().position(|v| v == value)?,
+            _ => return None,
+        } + 1;
+        let fits = if mark < 6 { u8::MAX as usize } else { u16::MAX as usize };
+        (place <= fits).then_some(place)
+    }
+
+    fn value(&self, mark: usize) -> Option<&'static OverseerValue> {
+        let place = self.place(mark);
+        (place != 0).then(|| &HELD_VALUES[mark][place - 1])
+    }
+
+    fn count(&self) -> usize {
+        (0..HELD.len()).filter(|&mark| self.place(mark) != 0).count()
+    }
+}
+
+/// The marks held in `Held`, as parameters.
+#[derive(Clone)]
+pub struct HeldIter<'a> {
+    held: Held,
+    next: usize,
+    _of: std::marker::PhantomData<&'a Params>,
+}
+
+impl<'a> Iterator for HeldIter<'a> {
+    type Item = (&'a Name, &'a OverseerValue);
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.next < HELD.len() {
+            let mark = self.next;
+            self.next += 1;
+            if let Some(value) = self.held.value(mark) {
+                return Some((&HELD_KEYS[mark], value));
+            }
+        }
+        None
+    }
+}
+
+/// Every parameter: those listed, and then the marks held.
+pub type ParamsIter<'a> = std::iter::Chain<
+    std::iter::Map<
+        std::slice::Iter<'a, (Name, OverseerValue)>,
+        fn(&'a (Name, OverseerValue)) -> (&'a Name, &'a OverseerValue),
+    >,
+    HeldIter<'a>,
+>;
 
 impl Params {
     pub fn new() -> Self {
-        Params(Vec::new())
+        Params::default()
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
-        Params(Vec::with_capacity(capacity))
+        Params { listed: Vec::with_capacity(capacity), held: Held::default() }
     }
 
     pub fn capacity(&self) -> usize {
-        self.0.capacity()
+        self.listed.capacity()
+    }
+
+    /// The parameters that take a slot of the list, the marks held in a few bytes left out: what
+    /// the parameters cost, for the memory sums.
+    pub fn slots(&self) -> impl ExactSizeIterator<Item = (&Name, &OverseerValue)> {
+        self.listed.iter().map(|(k, v)| (k, v))
     }
 
     fn position(&self, key: &str) -> Option<usize> {
-        self.0.iter().position(|(k, _)| k == key)
+        self.listed.iter().position(|(k, _)| k == key)
     }
 
     pub fn get(&self, key: &str) -> Option<&OverseerValue> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        if let Some(value) = held_mark(key).and_then(|mark| self.held.value(mark)) {
+            return Some(value);
+        }
+        self.listed.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
     pub fn get_mut(&mut self, key: &str) -> Option<&mut OverseerValue> {
-        self.0.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.list_held(key);
+        self.listed.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
-        self.position(key).is_some()
+        self.get(key).is_some()
     }
 
     /// Set a parameter, handing back what it held before.
     pub fn insert(&mut self, key: impl Into<Name>, value: OverseerValue) -> Option<OverseerValue> {
         let key = key.into();
+        if let Some(mark) = held_mark(&key) {
+            let before = self.held.value(mark).cloned();
+            self.held.set(mark, 0);
+            if let Some(place) = Held::place_of(mark, &value) {
+                self.held.set(mark, place);
+                return before.or_else(|| self.remove_listed(&key));
+            }
+            return self.insert_listed(key, value).or(before);
+        }
+        self.insert_listed(key, value)
+    }
+
+    fn insert_listed(&mut self, key: Name, value: OverseerValue) -> Option<OverseerValue> {
         match self.position(&key) {
-            Some(at) => Some(std::mem::replace(&mut self.0[at].1, value)),
+            Some(at) => Some(std::mem::replace(&mut self.listed[at].1, value)),
             None => {
-                self.0.push((key, value));
+                self.listed.push((key, value));
                 None
             }
         }
     }
 
+    fn remove_listed(&mut self, key: &str) -> Option<OverseerValue> {
+        self.position(key).map(|at| self.listed.remove(at).1)
+    }
+
+    /// Moves a held mark into the list, where it can be handed out to be changed in place.
+    fn list_held(&mut self, key: &str) {
+        if let Some(mark) = held_mark(key) {
+            if let Some(value) = self.held.value(mark) {
+                self.held.set(mark, 0);
+                self.listed.push((HELD_KEYS[mark].clone(), value.clone()));
+            }
+        }
+    }
+
     pub fn remove(&mut self, key: &str) -> Option<OverseerValue> {
-        self.position(key).map(|at| self.0.remove(at).1)
+        if let Some(mark) = held_mark(key) {
+            if let Some(value) = self.held.value(mark) {
+                self.held.set(mark, 0);
+                return Some(value.clone());
+            }
+        }
+        self.remove_listed(key)
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.listed.len() + self.held.count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.listed.is_empty() && self.held == Held::default()
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.listed.clear();
+        self.held = Held::default();
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&Name, &OverseerValue)> {
-        self.0.iter().map(|(k, v)| (k, v))
+    pub fn iter(&self) -> ParamsIter<'_> {
+        self.into_iter()
     }
 
+    /// The listed parameters, to be changed in place. The marks held are not among them: none is
+    /// ever changed but by `insert`, and `get_mut` lists one first for the rare caller that would.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&Name, &mut OverseerValue)> {
-        self.0.iter_mut().map(|(k, v)| (&*k, v))
+        self.listed.iter_mut().map(|(k, v)| (&*k, v))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &Name> {
-        self.0.iter().map(|(k, _)| k)
+        self.iter().map(|(k, _)| k)
     }
 
     pub fn values(&self) -> impl Iterator<Item = &OverseerValue> {
-        self.0.iter().map(|(_, v)| v)
+        self.iter().map(|(_, v)| v)
     }
 
+    /// As `iter_mut`, the listed parameters only.
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut OverseerValue> {
-        self.0.iter_mut().map(|(_, v)| v)
+        self.listed.iter_mut().map(|(_, v)| v)
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&Name, &mut OverseerValue) -> bool) {
-        self.0.retain_mut(|(k, v)| keep(k, v));
+        self.listed.retain_mut(|(k, v)| keep(k, v));
+        for mark in 0..HELD.len() {
+            let Some(held) = self.held.value(mark) else { continue };
+            let mut value = held.clone();
+            if !keep(&HELD_KEYS[mark], &mut value) {
+                self.held.set(mark, 0);
+            } else if value != *held {
+                self.insert(HELD_KEYS[mark].clone(), value);
+            }
+        }
     }
 
     /// The parameter of this name, to fill in if it is not there - `.entry(k).or_insert(v)`.
     pub fn entry(&mut self, key: impl Into<Name>) -> ParamEntry<'_> {
-        ParamEntry { params: self, key: key.into() }
+        let key = key.into();
+        self.list_held(&key);
+        ParamEntry { params: self, key }
     }
 }
 
@@ -429,11 +631,11 @@ impl<'a> ParamEntry<'a> {
         let at = match self.params.position(&self.key) {
             Some(at) => at,
             None => {
-                self.params.0.push((self.key, default));
-                self.params.0.len() - 1
+                self.params.listed.push((self.key, default));
+                self.params.listed.len() - 1
             }
         };
-        &mut self.params.0[at].1
+        &mut self.params.listed[at].1
     }
 }
 
@@ -460,20 +662,25 @@ impl std::fmt::Debug for Params {
 
 impl<'a> IntoIterator for &'a Params {
     type Item = (&'a Name, &'a OverseerValue);
-    type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (Name, OverseerValue)>,
-        fn(&'a (Name, OverseerValue)) -> (&'a Name, &'a OverseerValue),
-    >;
+    type IntoIter = ParamsIter<'a>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter().map(|(k, v)| (k, v))
+        let listed: fn(&'a (Name, OverseerValue)) -> (&'a Name, &'a OverseerValue) = |(k, v)| (k, v);
+        self.listed.iter().map(listed).chain(HeldIter {
+            held: self.held,
+            next: 0,
+            _of: std::marker::PhantomData,
+        })
     }
 }
 
 impl IntoIterator for Params {
     type Item = (Name, OverseerValue);
-    type IntoIter = std::vec::IntoIter<(Name, OverseerValue)>;
+    type IntoIter = std::iter::Chain<std::vec::IntoIter<(Name, OverseerValue)>, std::vec::IntoIter<(Name, OverseerValue)>>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        let held: Vec<(Name, OverseerValue)> = HeldIter { held: self.held, next: 0, _of: std::marker::PhantomData }
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        self.listed.into_iter().chain(held)
     }
 }
 
@@ -1055,6 +1262,112 @@ mod tests {
     #[test]
     fn a_node_is_at_most_168_bytes() {
         assert!(std::mem::size_of::<OverseerNode>() <= 168, "{}", std::mem::size_of::<OverseerNode>());
+    }
+
+    #[test]
+    fn the_marks_held_beside_the_list_take_eight_bytes() {
+        assert_eq!(std::mem::size_of::<Held>(), 8);
+        assert_eq!(std::mem::size_of::<Params>(), std::mem::size_of::<Vec<(Name, OverseerValue)>>() + 8);
+    }
+
+    #[test]
+    fn a_held_mark_reads_back_what_was_set_and_takes_no_slot() {
+        let mut p = Params::new();
+        p.insert("value", OverseerValue::Integer(3));
+        p.insert(marks::TEMPLATE_NODE, OverseerValue::Boolean(true));
+        p.insert(marks::ORIGINAL_TYPE, OverseerValue::String("div".to_string()));
+        p.insert(marks::EFFECTIVE_LAYOUT, OverseerValue::String("horizontal".to_string()));
+        p.insert(marks::WRITTEN_AT, OverseerValue::Integer(7));
+        p.insert(marks::WRITTEN_UP, OverseerValue::Integer(0));
+        assert_eq!(p.slots().len(), 1);
+        assert_eq!(p.len(), 6);
+        assert_eq!(p.get(marks::TEMPLATE_NODE), Some(&OverseerValue::Boolean(true)));
+        assert_eq!(p.get(marks::ORIGINAL_TYPE), Some(&OverseerValue::String("div".to_string())));
+        assert_eq!(p.get(marks::WRITTEN_AT), Some(&OverseerValue::Integer(7)));
+        assert!(p.contains_key(marks::WRITTEN_UP));
+        assert!(!p.contains_key(marks::LABEL_LAYOUT));
+        let keys: Vec<&str> = p.keys().map(|k| k.as_str()).collect();
+        assert_eq!(keys.len(), 6);
+        assert!(keys.contains(&marks::EFFECTIVE_LAYOUT));
+        assert_eq!(
+            p.insert(marks::EFFECTIVE_LAYOUT, OverseerValue::String("vertical".to_string())),
+            Some(OverseerValue::String("horizontal".to_string()))
+        );
+        assert_eq!(p.remove(marks::TEMPLATE_NODE), Some(OverseerValue::Boolean(true)));
+        assert_eq!(p.remove(marks::TEMPLATE_NODE), None);
+        assert_eq!(p.len(), 5);
+    }
+
+    #[test]
+    fn a_mark_whose_value_has_no_place_is_listed_and_moves_back_when_it_has() {
+        let mut p = Params::new();
+        let template = OverseerValue::String("Card".to_string());
+        p.insert(marks::ORIGINAL_TYPE, template.clone());
+        assert_eq!(p.slots().len(), 1);
+        assert_eq!(p.get(marks::ORIGINAL_TYPE), Some(&template));
+        let div = OverseerValue::String("div".to_string());
+        assert_eq!(p.insert(marks::ORIGINAL_TYPE, div.clone()), Some(template.clone()));
+        assert_eq!((p.slots().len(), p.len()), (0, 1));
+        assert_eq!(p.insert(marks::ORIGINAL_TYPE, template.clone()), Some(div));
+        assert_eq!((p.slots().len(), p.len()), (1, 1));
+        let far = OverseerValue::Integer(100_000);
+        p.insert(marks::WRITTEN_AT, far.clone());
+        assert_eq!(p.get(marks::WRITTEN_AT), Some(&far));
+        p.insert(marks::WRITTEN_AT, OverseerValue::Integer(-1));
+        assert_eq!(p.get(marks::WRITTEN_AT), Some(&OverseerValue::Integer(-1)));
+        assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn parameters_are_equal_whether_a_mark_is_held_or_listed() {
+        let mut held = Params::new();
+        held.insert(marks::EXPLICIT_CHILD_OVERRIDE, OverseerValue::Boolean(true));
+        held.insert("value", OverseerValue::Integer(1));
+        let mut listed = held.clone();
+        *listed.get_mut(marks::EXPLICIT_CHILD_OVERRIDE).unwrap() = OverseerValue::Boolean(true);
+        assert_eq!(listed.slots().len(), 2);
+        assert_eq!(held, listed);
+        *listed.entry(marks::EXPLICIT_CHILD_OVERRIDE).or_insert(OverseerValue::Null) = OverseerValue::Boolean(false);
+        assert_ne!(held, listed);
+    }
+
+    #[test]
+    fn retain_and_clear_reach_the_held_marks() {
+        let mut p = Params::new();
+        p.insert(marks::TEMPLATE_NODE, OverseerValue::Boolean(true));
+        p.insert(marks::template_of("label"), OverseerValue::String("A".to_string()));
+        p.insert(marks::ORIGINAL_TYPE, OverseerValue::String("list".to_string()));
+        p.retain(|k, _| !marks::is_template_key(k));
+        assert_eq!(p.keys().map(|k| k.to_string()).collect::<Vec<_>>(), vec![marks::ORIGINAL_TYPE]);
+        p.clear();
+        assert!(p.is_empty());
+    }
+
+    #[test]
+    fn held_marks_are_written_and_read_back_as_parameters() {
+        let mut p = Params::new();
+        p.insert(marks::LABEL_LAYOUT, OverseerValue::String("horizontal".to_string()));
+        p.insert(marks::WRITTEN_AT, OverseerValue::Integer(2));
+        p.insert("label", OverseerValue::String("Name".to_string()));
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "label": {"String": "Name"},
+                "_label_layout": {"String": "horizontal"},
+                "_written_at": {"Integer": 2}
+            })
+        );
+        let back: Params = serde_json::from_value(json).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(back.slots().len(), 1);
+        let page = serde_json::to_value(ForThePage(&p)).unwrap();
+        assert_eq!(
+            page,
+            serde_json::json!({"label": {"String": "Name"}, "_label_layout": {"String": "horizontal"}})
+        );
+        let owned: Vec<(Name, OverseerValue)> = p.into_iter().collect();
+        assert_eq!(owned.len(), 3);
     }
 
     #[test]

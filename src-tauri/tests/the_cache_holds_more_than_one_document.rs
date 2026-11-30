@@ -231,12 +231,12 @@ fn the_size_of_a_document_is_never_underestimated() {
         let nodes = app_api::load_document(source).expect("load");
         let guessed = document_cache::footprint(&nodes);
         // A floor rather than the true allocation, which a test cannot see without replacing the
-        // allocator: every parameter needs at least its own name and a bucket to sit in.
+        // allocator: every parameter in a slot needs at least its own name and a bucket to sit in.
         let params: usize = {
             fn count(nodes: &[overseer::types::OverseerNode]) -> usize {
                 nodes
                     .iter()
-                    .map(|n| n.parameters.len() + count(&n.children))
+                    .map(|n| n.parameters.slots().len() + count(&n.children))
                     .sum()
             }
             count(&nodes)

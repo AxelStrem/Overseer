@@ -129,11 +129,12 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
             // A node's type, like a parameter's name, is held once for the whole process.
             total += node.name.capacity();
             total += node.extras_bytes();
-            total += node.parameters.len() * entry;
+            // The marks the parameters hold in a few bytes take no slot - see `types::Params`.
+            total += node.parameters.slots().len() * entry;
             total += snapshot(node, seen, texts);
             // A parameter's name is held once for the whole process (`interned::Name`), so a
             // node pays only for the slot that points at it.
-            for value in node.parameters.values() {
+            for (_, value) in node.parameters.slots() {
                 total += of_value(value);
             }
             total += node.param_order.len() * std::mem::size_of::<crate::types::Name>();

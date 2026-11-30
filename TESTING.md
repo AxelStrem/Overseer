@@ -164,7 +164,8 @@ Where the memory goes is `tests/where_a_worked_out_documents_memory_goes.rs`. It
 it prints rather than asserts. It opens each document it is given under an allocator that counts
 every byte. It gives the peak of each phase of the open, and breaks the worked-out tree down by
 kind: the node's fields and how many nodes set each, parameter slots, keys and values, the
-engine's own `_...` parameters by what they are for, snapshots, and identical subtrees. It breaks
+marks the parameters hold beside their slots, the engine's own `_...` parameters in slots by what
+they are for, snapshots, and identical subtrees. It breaks
 the dependency graph down by its paths. It then opens the document a second time as a request
 does, and measures what the document cache keeps, the frames, the source registry, and the JSON
 the page is sent, the `serde_json::Value` of it included, each as what goes when it is let go of.
