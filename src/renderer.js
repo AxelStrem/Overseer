@@ -1737,6 +1737,14 @@ export class OverseerRenderer {
             }
             const walk = (node, parent, pathArr) => {
                 if (!node || typeof node !== 'object') return
+                // A wrapper holds no value and is reached by its owner's path, so only what it
+                // holds is compared.
+                if (this.isWrapperNode(node)) {
+                    for (const ch of node.children || []) {
+                        if (ch && typeof ch === 'object') walk(ch, node, this.childPathFor(node, ch, pathArr))
+                    }
+                    return
+                }
                 const p = node.parameters || {}
                 const oldNode = this.findNodeByPath(oldDoc, pathArr)
                 const oldVal = oldNode && oldNode.parameters ? oldNode.parameters.value : undefined
@@ -1780,15 +1788,12 @@ export class OverseerRenderer {
                         } catch(_) { /* non-fatal */ }
                     }
                 }
-                // Recurse children with canonical ordinal-aware path segments
+                // Recurse with the paths the page draws and finds by: a wrapper adds no step, and
+                // a repeated name is numbered across the level it shares with its namesakes.
                 if (Array.isArray(node.children)) {
-                    for (let i = 0; i < node.children.length; i++) {
-                        const ch = node.children[i]
+                    for (const ch of node.children) {
                         if (!ch || typeof ch !== 'object') continue
-                        const base = ch.name || ch.node_type || ch.type || 'child'
-                        const ord = node.children.slice(0, i).filter(c => c && (c.name || c.node_type || c.type) === base).length
-                        const seg = ord > 0 ? `${base}#${ord}` : base
-                        walk(ch, node, pathArr.concat([seg]))
+                        walk(ch, node, this.childPathFor(node, ch, pathArr))
                     }
                 }
             }
@@ -2043,24 +2048,70 @@ export class OverseerRenderer {
     /// `div`, and the press that followed named a node the document does not have. Nothing
     /// failed - the backend looks for an `on click` where it is told, finds none, and answers
     /// with the document untouched - so the button simply did nothing.
+    ///
+    /// The ordinal is counted across the whole level, as `addressing::Level` counts it in the
+    /// engine: everything the addressing parent holds, with wrappers looked through. Two cards
+    /// each in a row of their own are `card` and `card#1`. Counted inside the row instead, both
+    /// were `card`, and a press in the second card ran the first card's handler.
     childPathFor(parent, child, path) {
+        const owner = this.isWrapperNode(parent) ? this.levelOwnerOf(parent, path) : parent
+        if (child && typeof child === 'object' && owner) this.levelOwners.set(child, owner)
+        if (this.isWrapperNode(child)) return path
         const segBase = (child.name || child.node_type || child.type || 'child')
-        const isWrapper = !!(child.is_hierarchy_transparent === true
-            && (!child.name
-                || String(child.name).toLowerCase()
-                   === String(child.node_type || child.type || '').toLowerCase()))
-        if (isWrapper) return path
-        let seg = segBase
-        const siblings = Array.isArray(parent?.children) ? parent.children : null
-        if (siblings) {
-            const at = siblings.indexOf(child)
-            if (at >= 0) {
-                const sharing = siblings.slice(0, at)
-                    .filter((c) => (c?.name || c?.node_type || c?.type) === segBase).length
-                if (sharing > 0) seg = `${segBase}#${sharing}`
+        const sharing = this.sameNamedBefore(owner, child, segBase)
+            ?? this.sameNamedBefore(parent, child, segBase)
+            ?? 0
+        return [...path, sharing > 0 ? `${segBase}#${sharing}` : segBase]
+    }
+
+    /// Whether a node is only layout: a div with no name of its own, or a name that is only its
+    /// type said twice. No address names it, so what it holds belongs to its parent's level.
+    isWrapperNode(node) {
+        return !!(node && node.is_hierarchy_transparent === true
+            && (!node.name
+                || String(node.name).toLowerCase()
+                   === String(node.node_type || node.type || '').toLowerCase()))
+    }
+
+    /// The nodes whose children a wrapper's children are numbered among, remembered as each walk
+    /// passes down - every walk that builds paths goes from the top, so a wrapper has been met as
+    /// a child before its own children are. Weak, so a document read again leaves nothing behind.
+    get levelOwners() {
+        if (!this._levelOwners) this._levelOwners = new WeakMap()
+        return this._levelOwners
+    }
+
+    /// The node that owns a wrapper's level. A wrapper not met on the way down - one at the top of
+    /// the document, or a part drawn by itself - is found from the path, which a wrapper adds no
+    /// step to and so still names the owner; at the top that is the document itself.
+    levelOwnerOf(wrapper, path) {
+        const known = this.levelOwners.get(wrapper)
+        if (known) return known
+        const doc = this.app && this.app.currentDocument
+        if (!Array.isArray(doc)) return null
+        if (!Array.isArray(path) || path.length === 0) return { children: doc }
+        try { return this.findNodeByPath(doc, path) } catch (_) { return null }
+    }
+
+    /// How many nodes called `name` come before `child` in `owner`'s level, wrappers looked
+    /// through; null when the level does not hold `child`, so the caller can ask another.
+    sameNamedBefore(owner, child, name) {
+        const nodes = owner && Array.isArray(owner.children) ? owner.children : null
+        if (!nodes) return null
+        let count = 0
+        const walk = (level) => {
+            for (const node of level) {
+                if (!node) continue
+                if (node === child) return true
+                if (this.isWrapperNode(node)) {
+                    if (Array.isArray(node.children) && walk(node.children)) return true
+                } else if ((node.name || node.node_type || node.type) === name) {
+                    count += 1
+                }
             }
+            return false
         }
-        return [...path, seg]
+        return walk(nodes) ? count : null
     }
 
     /// What a key reads as, once the list's `keyPrecision` has had its say.
@@ -2901,11 +2952,7 @@ export class OverseerRenderer {
         const out = []
         for (const node of Array.isArray(nodes) ? nodes : []) {
             if (!node) continue
-            const wrapper = node.is_hierarchy_transparent === true
-                && (!node.name
-                    || String(node.name).toLowerCase()
-                       === String(node.node_type || node.type || '').toLowerCase())
-            if (wrapper) out.push(...this.namedLevel(node.children))
+            if (this.isWrapperNode(node)) out.push(...this.namedLevel(node.children))
             else out.push(node)
         }
         return out
@@ -17011,7 +17058,31 @@ try {
             return !name || name.toLowerCase() === type.toLowerCase()
         }
 
+        // A step names the index-th node of its name across the level, wrappers looked through,
+        // as `childPathFor` numbers it and the engine reads it: the second of two cards each in
+        // a row of its own is `card#1`.
+        const matchInLevel = (nodes, baseName, index) => {
+            let seen = 0
+            let found = null
+            const walk = (level) => {
+                for (const node of level) {
+                    if (!node) continue
+                    if (this.isWrapperNode(node)) {
+                        if (Array.isArray(node.children) && walk(node.children)) return true
+                    } else if (node.name === baseName) {
+                        if (seen === index) { found = node; return true }
+                        seen += 1
+                    }
+                }
+                return false
+            }
+            walk(nodes)
+            return found
+        }
+
         const matchThroughTransparent = (nodes, baseName, index) => {
+            const inLevel = matchInLevel(nodes, baseName, index)
+            if (inLevel) return inLevel
             const direct = matchAt(nodes, baseName, index)
             if (direct) return direct
             // Breadth-first across transparent wrappers only, bounded like the other resolvers.
