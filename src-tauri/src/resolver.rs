@@ -3350,14 +3350,15 @@ fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
     let written = std::mem::take(&mut made.parameters);
     let mut parameters = crate::types::Params::new();
     for (key, value) in &template.parameters {
+        parameters.insert(key.clone(), value.clone());
+        // After the parameter, so the mark is a bit beside it rather than a copy of its value.
         if marked {
             parameters.insert(marks::template_of(key), value.clone());
         }
-        parameters.insert(key.clone(), value.clone());
     }
     for (key, value) in &written {
-        parameters.insert(key.clone(), value.clone());
         parameters.remove(&marks::template_of(key));
+        parameters.insert(key.clone(), value.clone());
     }
     // What the template was, a div say, so it is drawn and read as one.
     parameters.insert(
@@ -5136,16 +5137,8 @@ fn mark_template_child_recursive(node: &mut OverseerNode) {
     // Mark a simple flag to indicate this whole node is from a template
     node.parameters
         .insert(marks::TEMPLATE_NODE.to_string(), OverseerValue::Boolean(true));
-    // For all existing parameters, add a _template_ marker so serializer excludes them by default
-    let keys: Vec<crate::types::Name> = node.parameters.keys().cloned().collect();
-    for k in keys {
-        if !k.starts_with("_") {
-            // avoid internal keys
-            if let Some(v) = node.parameters.get(&k).cloned() {
-                node.parameters.insert(marks::template_of(k), v);
-            }
-        }
-    }
+    // Every parameter of its own is the template's, so the writer leaves it out.
+    node.parameters.mark_given(|k| !k.starts_with('_'));
     let is_a_list = node.node_type == "list";
     for child in node.children.iter_mut() {
         mark_template_child_recursive(child);

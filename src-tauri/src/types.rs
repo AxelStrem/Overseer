@@ -338,6 +338,15 @@ impl<'de> Deserialize<'de> for OverseerNode {
 /// other parameter, so nothing that copies or strips a node's parameters wholesale can drop one.
 /// A value that has no place there - a count too large, a type that is a template's name - is
 /// listed as any other parameter is.
+///
+/// A template marks each parameter it gave with `_template_<key>`, holding the value it gave,
+/// so the writer leaves it out while it is unchanged. Nearly every such mark held what its
+/// parameter holds - 19% of the generated tracker, as a copy of every value an entry took from
+/// its template. Such a mark is a bit in `Held` beside the parameter's place in the list, and
+/// reads as the parameter's value. Once the parameter is given another value, or taken away, the
+/// mark is listed with the value the template gave, as any other parameter, and goes on saying
+/// what it said. Either way it is read, written, compared, iterated and serialized as the
+/// parameter `_template_<key>`.
 #[derive(Clone, Default)]
 pub struct Params {
     listed: Vec<(Name, OverseerValue)>,
@@ -395,28 +404,40 @@ static HELD_VALUES: std::sync::LazyLock<[Vec<OverseerValue>; 7]> = std::sync::La
     ]
 });
 
+/// The bits each of `HELD` takes in `Held`: enough for the place of the last of its values.
+const HELD_BITS: [u32; 7] = [2, 2, 2, 2, 5, 7, 11];
+
+/// Where each of `HELD` starts in `Held`.
+const HELD_SHIFT: [u32; 7] = [0, 2, 4, 6, 8, 13, 20];
+
+/// How many of the first listed parameters `Held` can mark as given by a template: the high half
+/// of its bits. A parameter listed after them that a template gave has its mark listed.
+const GIVEN_BITS: usize = 32;
+
 /// The marks of `HELD`, each as the place, counted from 1, of its value in `HELD_VALUES`, and 0
-/// where the mark is not there: the first six in a byte each, where in its block an element was
-/// written in two. Eight bytes, so a node is no larger than its 168.
+/// where the mark is not there, in the bits of the low half `HELD_BITS` gives it; and in the high
+/// half, a bit for each of the first `GIVEN_BITS` listed parameters, set where the parameter's
+/// value is the one its template gave. Eight bytes, so a node is no larger than its 168.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Held {
-    small: [u8; 6],
-    at: u16,
-}
+struct Held(u64);
 
 impl Held {
     fn place(&self, mark: usize) -> usize {
-        match self.small.get(mark) {
-            Some(place) => *place as usize,
-            None => self.at as usize,
-        }
+        ((self.0 >> HELD_SHIFT[mark]) & ((1 << HELD_BITS[mark]) - 1)) as usize
     }
 
     fn set(&mut self, mark: usize, place: usize) {
-        match self.small.get_mut(mark) {
-            Some(slot) => *slot = place as u8,
-            None => self.at = place as u16,
-        }
+        let bits = ((1u64 << HELD_BITS[mark]) - 1) << HELD_SHIFT[mark];
+        self.0 = (self.0 & !bits) | ((place as u64) << HELD_SHIFT[mark]);
+    }
+
+    /// Which of the first listed parameters a template gave, a bit each.
+    fn given(&self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+
+    fn set_given(&mut self, given: u32) {
+        self.0 = (self.0 & u32::MAX as u64) | ((given as u64) << 32);
     }
 
     /// The place `value` has among the values `mark` is held for, if it has one that fits.
@@ -430,8 +451,7 @@ impl Held {
             OverseerValue::Boolean(_) | OverseerValue::String(_) => values.iter().position(|v| v == value)?,
             _ => return None,
         } + 1;
-        let fits = if mark < 6 { u8::MAX as usize } else { u16::MAX as usize };
-        (place <= fits).then_some(place)
+        (place < 1 << HELD_BITS[mark]).then_some(place)
     }
 
     fn value(&self, mark: usize) -> Option<&'static OverseerValue> {
@@ -466,14 +486,65 @@ impl<'a> Iterator for HeldIter<'a> {
     }
 }
 
-/// Every parameter: those listed, and then the marks held.
-pub type ParamsIter<'a> = std::iter::Chain<
+/// The marks of what a template gave that `Held` holds as bits, as parameters: `_template_<key>`
+/// with the value of `key`.
+#[derive(Clone)]
+pub struct GivenIter<'a> {
+    listed: &'a [(Name, OverseerValue)],
+    left: u32,
+}
+
+impl<'a> Iterator for GivenIter<'a> {
+    type Item = (&'a Name, &'a OverseerValue);
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.left == 0 {
+            return None;
+        }
+        let at = self.left.trailing_zeros() as usize;
+        self.left &= self.left - 1;
+        let (key, value) = &self.listed[at];
+        Some((template_name(key), value))
+    }
+}
+
+/// The parameters listed, and then the marks held in `Held`.
+type OwnIter<'a> = std::iter::Chain<
     std::iter::Map<
         std::slice::Iter<'a, (Name, OverseerValue)>,
         fn(&'a (Name, OverseerValue)) -> (&'a Name, &'a OverseerValue),
     >,
     HeldIter<'a>,
 >;
+
+/// Every parameter: those listed, the marks held, and then the marks of what a template gave
+/// that are held as bits.
+pub type ParamsIter<'a> = std::iter::Chain<OwnIter<'a>, GivenIter<'a>>;
+
+/// The key a mark `_template_<key>` is of, if `key` is such a mark. `_template_node` and
+/// `_template_origin` are marks of their own, of no parameter.
+fn given_of(key: &str) -> Option<&str> {
+    if !key.starts_with('_') || key == marks::TEMPLATE_NODE || key == marks::TEMPLATE_ORIGIN {
+        return None;
+    }
+    key.strip_prefix(marks::TEMPLATE_PREFIX).filter(|base| !base.is_empty())
+}
+
+/// The names of the marks `_template_<key>`, by `key`.
+static TEMPLATE_NAMES: std::sync::LazyLock<parking_lot::RwLock<HashMap<Name, &'static Name>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// `_template_<key>`, as a name iterating the parameters can hand out a reference to. Kept for
+/// the life of the process: there is one for each parameter a template gives, a few hundred
+/// names at most.
+fn template_name(key: &Name) -> &'static Name {
+    if let Some(name) = TEMPLATE_NAMES.read().get(key) {
+        return name;
+    }
+    let mut names = TEMPLATE_NAMES.write();
+    *names
+        .entry(key.clone())
+        .or_insert_with(|| Box::leak(Box::new(Name::new(&marks::template_of(key)))))
+}
 
 impl Params {
     pub fn new() -> Self {
@@ -498,15 +569,48 @@ impl Params {
         self.listed.iter().position(|(k, _)| k == key)
     }
 
+    /// Whether the parameter listed at `at` holds the value its template gave, as a bit.
+    fn given_at(&self, at: usize) -> bool {
+        at < GIVEN_BITS && self.held.given() & (1 << at) != 0
+    }
+
+    fn set_given_at(&mut self, at: usize, given: bool) {
+        let bit = 1 << at;
+        let all = self.held.given();
+        self.held.set_given(if given { all | bit } else { all & !bit });
+    }
+
+    /// Where the parameter is listed whose mark `_template_<key>` is held as a bit.
+    fn given_position(&self, key: &str) -> Option<usize> {
+        if self.held.given() == 0 {
+            return None;
+        }
+        self.position(key).filter(|&at| self.given_at(at))
+    }
+
+    /// Where the parameter is listed that `key` is, or that `key` is the mark of, where that mark
+    /// is held as a bit.
+    fn given_position_of(&self, key: &str) -> Option<usize> {
+        match given_of(key) {
+            Some(of) => self.given_position(of),
+            None if self.held.given() != 0 => self.position(key).filter(|&at| self.given_at(at)),
+            None => None,
+        }
+    }
+
     pub fn get(&self, key: &str) -> Option<&OverseerValue> {
         if let Some(value) = held_mark(key).and_then(|mark| self.held.value(mark)) {
             return Some(value);
+        }
+        if let Some(at) = given_of(key).and_then(|of| self.given_position(of)) {
+            return Some(&self.listed[at].1);
         }
         self.listed.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
     pub fn get_mut(&mut self, key: &str) -> Option<&mut OverseerValue> {
         self.list_held(key);
+        self.list_given(key);
         self.listed.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
@@ -526,11 +630,38 @@ impl Params {
             }
             return self.insert_listed(key, value).or(before);
         }
+        if let Some(of) = given_of(&key) {
+            if let Some(at) = self.position(of) {
+                if self.given_at(at) {
+                    if self.listed[at].1 == value {
+                        return Some(value);
+                    }
+                    self.set_given_at(at, false);
+                    let before = self.listed[at].1.clone();
+                    self.insert_listed(key, value);
+                    return Some(before);
+                }
+                if at < GIVEN_BITS && self.listed[at].1 == value {
+                    self.set_given_at(at, true);
+                    return self.remove_listed(&key);
+                }
+            }
+        }
         self.insert_listed(key, value)
     }
 
     fn insert_listed(&mut self, key: Name, value: OverseerValue) -> Option<OverseerValue> {
         match self.position(&key) {
+            Some(at) if self.given_at(at) => {
+                if self.listed[at].1 == value {
+                    return Some(value);
+                }
+                // What the template gave is no longer the parameter's value, so its mark keeps it.
+                self.set_given_at(at, false);
+                let before = std::mem::replace(&mut self.listed[at].1, value);
+                self.listed.push((template_name(&key).clone(), before.clone()));
+                Some(before)
+            }
             Some(at) => Some(std::mem::replace(&mut self.listed[at].1, value)),
             None => {
                 self.listed.push((key, value));
@@ -540,7 +671,23 @@ impl Params {
     }
 
     fn remove_listed(&mut self, key: &str) -> Option<OverseerValue> {
-        self.position(key).map(|at| self.listed.remove(at).1)
+        self.position(key).map(|at| self.remove_at(at))
+    }
+
+    /// Takes the parameter listed at `at` out, and the bits of those after it down with them. A
+    /// mark held as its bit outlives it, listed, as it did when every mark was listed.
+    fn remove_at(&mut self, at: usize) -> OverseerValue {
+        let given = self.given_at(at);
+        let (key, value) = self.listed.remove(at);
+        let all = self.held.given();
+        if all != 0 && at < GIVEN_BITS {
+            let before = (1u32 << at) - 1;
+            self.held.set_given((all & before) | ((all >> 1) & !before));
+        }
+        if given {
+            self.listed.push((template_name(&key).clone(), value.clone()));
+        }
+        value
     }
 
     /// Moves a held mark into the list, where it can be handed out to be changed in place.
@@ -553,6 +700,18 @@ impl Params {
         }
     }
 
+    /// Lists the mark of what a template gave, where it was a bit, before `key` - the mark, or the
+    /// parameter it marks - is handed out to be changed in place: a change made through the
+    /// reference is then a change of the one, and not of both.
+    fn list_given(&mut self, key: &str) {
+        if let Some(at) = self.given_position_of(key) {
+            self.set_given_at(at, false);
+            let (of, value) = &self.listed[at];
+            let mark = (template_name(of).clone(), value.clone());
+            self.listed.push(mark);
+        }
+    }
+
     pub fn remove(&mut self, key: &str) -> Option<OverseerValue> {
         if let Some(mark) = held_mark(key) {
             if let Some(value) = self.held.value(mark) {
@@ -560,11 +719,44 @@ impl Params {
                 return Some(value.clone());
             }
         }
+        if let Some(at) = given_of(key).and_then(|of| self.given_position(of)) {
+            self.set_given_at(at, false);
+            return Some(self.listed[at].1.clone());
+        }
         self.remove_listed(key)
     }
 
+    /// Marks each listed parameter `which` picks as given by the template, with the value it
+    /// holds now: as setting `_template_<key>` to its value does, without the copy.
+    pub fn mark_given(&mut self, mut which: impl FnMut(&str) -> bool) {
+        // A mark already listed for a parameter picked holds what an earlier template gave.
+        if self.listed.iter().any(|(k, _)| given_of(k).is_some()) {
+            let stale: Vec<usize> = (0..self.listed.len())
+                .filter(|&at| {
+                    given_of(&self.listed[at].0).is_some_and(|of| self.position(of).is_some() && which(of))
+                })
+                .collect();
+            for at in stale.into_iter().rev() {
+                self.remove_at(at);
+            }
+        }
+        let mut listed = Vec::new();
+        for at in 0..self.listed.len() {
+            if self.given_at(at) || !which(&self.listed[at].0) {
+                continue;
+            }
+            if at < GIVEN_BITS {
+                self.set_given_at(at, true);
+            } else {
+                let (key, value) = &self.listed[at];
+                listed.push((template_name(key).clone(), value.clone()));
+            }
+        }
+        self.listed.extend(listed);
+    }
+
     pub fn len(&self) -> usize {
-        self.listed.len() + self.held.count()
+        self.listed.len() + self.held.count() + self.held.given().count_ones() as usize
     }
 
     pub fn is_empty(&self) -> bool {
@@ -580,10 +772,29 @@ impl Params {
         self.into_iter()
     }
 
-    /// The listed parameters, to be changed in place. The marks held are not among them: none is
-    /// ever changed but by `insert`, and `get_mut` lists one first for the rare caller that would.
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&Name, &mut OverseerValue)> {
-        self.listed.iter_mut().map(|(k, v)| (&*k, v))
+    /// The parameters listed and the marks held, without the marks of what a template gave that
+    /// are held as bits.
+    fn own<'a>(&'a self) -> OwnIter<'a> {
+        let listed: fn(&'a (Name, OverseerValue)) -> (&'a Name, &'a OverseerValue) = |(k, v)| (k, v);
+        self.listed.iter().map(listed).chain(HeldIter {
+            held: self.held,
+            next: 0,
+            _of: std::marker::PhantomData,
+        })
+    }
+
+    fn given(&self) -> GivenIter<'_> {
+        GivenIter { listed: &self.listed, left: self.held.given() }
+    }
+
+    /// Changes each listed value in place. A mark of what a template gave that is held as a bit
+    /// is the value of its parameter, and changes with it: for rewriting every value alike, as
+    /// settling the paths of a template read from another file does, where a mark and its
+    /// parameter are rewritten the same.
+    pub fn rewrite_values(&mut self, mut rewrite: impl FnMut(&mut OverseerValue)) {
+        for (_, value) in self.listed.iter_mut() {
+            rewrite(value);
+        }
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &Name> {
@@ -594,20 +805,45 @@ impl Params {
         self.iter().map(|(_, v)| v)
     }
 
-    /// As `iter_mut`, the listed parameters only.
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut OverseerValue> {
-        self.listed.iter_mut().map(|(_, v)| v)
-    }
-
-    pub fn retain(&mut self, mut keep: impl FnMut(&Name, &mut OverseerValue) -> bool) {
-        self.listed.retain_mut(|(k, v)| keep(k, v));
+    pub fn retain(&mut self, mut keep: impl FnMut(&Name, &OverseerValue) -> bool) {
+        let given = self.held.given();
+        if given != 0 {
+            // Which marks held as bits stay is asked before what they mark is, which may go and
+            // leave its mark listed.
+            let mut marks_kept = 0u32;
+            for (at, (key, value)) in self.listed.iter().enumerate().take(GIVEN_BITS) {
+                if given & (1 << at) != 0 && keep(template_name(key), value) {
+                    marks_kept |= 1 << at;
+                }
+            }
+            let (mut at, mut kept, mut now_given) = (0usize, 0usize, 0u32);
+            let mut orphans = Vec::new();
+            self.listed.retain(|(key, value)| {
+                let marked = at < GIVEN_BITS && marks_kept & (1 << at) != 0;
+                at += 1;
+                if keep(key, value) {
+                    if marked {
+                        now_given |= 1 << kept;
+                    }
+                    kept += 1;
+                    true
+                } else {
+                    if marked {
+                        orphans.push((template_name(key).clone(), value.clone()));
+                    }
+                    false
+                }
+            });
+            self.held.set_given(now_given);
+            self.listed.extend(orphans);
+        } else {
+            self.listed.retain(|(k, v)| keep(k, v));
+        }
         for mark in 0..HELD.len() {
-            let Some(held) = self.held.value(mark) else { continue };
-            let mut value = held.clone();
-            if !keep(&HELD_KEYS[mark], &mut value) {
-                self.held.set(mark, 0);
-            } else if value != *held {
-                self.insert(HELD_KEYS[mark].clone(), value);
+            if let Some(held) = self.held.value(mark) {
+                if !keep(&HELD_KEYS[mark], held) {
+                    self.held.set(mark, 0);
+                }
             }
         }
     }
@@ -616,7 +852,19 @@ impl Params {
     pub fn entry(&mut self, key: impl Into<Name>) -> ParamEntry<'_> {
         let key = key.into();
         self.list_held(&key);
+        self.list_given(&key);
         ParamEntry { params: self, key }
+    }
+
+    /// What `_template_<key>` holds, found without making its name.
+    fn given_value(&self, key: &str) -> Option<&OverseerValue> {
+        if let Some(at) = self.given_position(key) {
+            return Some(&self.listed[at].1);
+        }
+        self.listed
+            .iter()
+            .find(|(k, _)| given_of(k) == Some(key))
+            .map(|(_, v)| v)
     }
 }
 
@@ -650,7 +898,10 @@ impl<Q: AsRef<str> + ?Sized> std::ops::Index<&Q> for Params {
 
 impl PartialEq for Params {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().all(|(k, v)| other.get(k) == Some(v))
+        // The marks held as bits are compared by what they mark, so no name is made for one.
+        self.len() == other.len()
+            && self.own().all(|(k, v)| other.get(k) == Some(v))
+            && self.given().all(|(k, v)| given_of(k).and_then(|of| other.given_value(of)) == Some(v))
     }
 }
 
@@ -664,12 +915,7 @@ impl<'a> IntoIterator for &'a Params {
     type Item = (&'a Name, &'a OverseerValue);
     type IntoIter = ParamsIter<'a>;
     fn into_iter(self) -> Self::IntoIter {
-        let listed: fn(&'a (Name, OverseerValue)) -> (&'a Name, &'a OverseerValue) = |(k, v)| (k, v);
-        self.listed.iter().map(listed).chain(HeldIter {
-            held: self.held,
-            next: 0,
-            _of: std::marker::PhantomData,
-        })
+        self.own().chain(self.given())
     }
 }
 
@@ -678,6 +924,7 @@ impl IntoIterator for Params {
     type IntoIter = std::iter::Chain<std::vec::IntoIter<(Name, OverseerValue)>, std::vec::IntoIter<(Name, OverseerValue)>>;
     fn into_iter(self) -> Self::IntoIter {
         let held: Vec<(Name, OverseerValue)> = HeldIter { held: self.held, next: 0, _of: std::marker::PhantomData }
+            .chain(self.given())
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         self.listed.into_iter().chain(held)
@@ -709,8 +956,15 @@ impl From<HashMap<String, OverseerValue>> for Params {
 impl Serialize for Params {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         if writing_for_the_page() {
+            // Of the marks held as bits only `_template_type` is for the page, so the rest are
+            // not named to be passed over.
+            let template_type = given_of(marks::TEMPLATE_TYPE)
+                .and_then(|of| self.given_position(of))
+                .map(|at| (template_name(&self.listed[at].0), &self.listed[at].1));
             return serializer.collect_map(
-                self.iter().filter(|(k, _)| !only_for_writing_back(k) && !only_for_the_parts(k)),
+                self.own()
+                    .filter(|(k, _)| !only_for_writing_back(k) && !only_for_the_parts(k))
+                    .chain(template_type),
             );
         }
         serializer.collect_map(self.iter())
@@ -1368,6 +1622,165 @@ mod tests {
         );
         let owned: Vec<(Name, OverseerValue)> = p.into_iter().collect();
         assert_eq!(owned.len(), 3);
+    }
+
+    fn text(s: &str) -> OverseerValue {
+        OverseerValue::String(s.to_string())
+    }
+
+    #[test]
+    fn the_held_marks_fit_their_bits_below_the_template_marks() {
+        for mark in 0..HELD.len() {
+            assert!(HELD_VALUES[mark].len() < 1 << HELD_BITS[mark], "{}", HELD[mark]);
+            let before: u32 = HELD_BITS[..mark].iter().sum();
+            assert_eq!(HELD_SHIFT[mark], before, "{}", HELD[mark]);
+        }
+        assert!(HELD_BITS.iter().sum::<u32>() <= 64 - GIVEN_BITS as u32);
+        let mut held = Held::default();
+        for mark in 0..HELD.len() {
+            held.set(mark, HELD_VALUES[mark].len());
+        }
+        held.set_given(u32::MAX);
+        for mark in 0..HELD.len() {
+            assert_eq!(held.place(mark), HELD_VALUES[mark].len(), "{}", HELD[mark]);
+        }
+        held.set(6, 0);
+        assert_eq!((held.place(6), held.place(5), held.given()), (0, HELD_VALUES[5].len(), u32::MAX));
+    }
+
+    #[test]
+    fn a_template_mark_holding_its_parameters_value_takes_no_slot_and_reads_as_a_parameter() {
+        let mut p = Params::new();
+        p.insert("label", text("Name"));
+        p.insert(marks::template_of("label"), text("Name"));
+        assert_eq!((p.slots().len(), p.len()), (1, 2));
+        assert_eq!(p.get(&marks::template_of("label")), Some(&text("Name")));
+        assert!(p.contains_key(&marks::template_of("label")));
+        assert!(!p.contains_key(&marks::template_of("width")));
+        let keys: Vec<String> = p.keys().map(|k| k.to_string()).collect();
+        assert_eq!(keys, vec!["label".to_string(), marks::template_of("label")]);
+        assert_eq!(p.insert(marks::template_of("label"), text("Name")), Some(text("Name")));
+        assert_eq!(p.slots().len(), 1);
+        assert_eq!(p.remove(&marks::template_of("label")), Some(text("Name")));
+        assert_eq!((p.slots().len(), p.len()), (1, 1));
+        assert_eq!(p.get(&marks::template_of("label")), None);
+    }
+
+    #[test]
+    fn a_template_mark_keeps_the_templates_value_when_its_parameter_changes_or_goes() {
+        let mut p = Params::new();
+        p.insert("label", text("Name"));
+        p.mark_given(|k| k == "label");
+        assert_eq!(p.insert("label", text("Name")), Some(text("Name")));
+        assert_eq!(p.slots().len(), 1);
+        assert_eq!(p.insert("label", text("Other")), Some(text("Name")));
+        assert_eq!(p.get("label"), Some(&text("Other")));
+        assert_eq!(p.get(&marks::template_of("label")), Some(&text("Name")));
+        assert_eq!((p.slots().len(), p.len()), (2, 2));
+
+        let mut q = Params::new();
+        q.insert("label", text("Name"));
+        q.mark_given(|_| true);
+        assert_eq!(q.remove("label"), Some(text("Name")));
+        assert_eq!(q.get(&marks::template_of("label")), Some(&text("Name")));
+        assert_eq!((q.slots().len(), q.len()), (1, 1));
+
+        let mut r = Params::new();
+        r.insert("label", text("Name"));
+        r.mark_given(|_| true);
+        *r.get_mut("label").unwrap() = text("Other");
+        assert_eq!(r.get(&marks::template_of("label")), Some(&text("Name")));
+        assert_eq!(r.get("label"), Some(&text("Other")));
+    }
+
+    #[test]
+    fn a_mark_set_to_another_value_than_its_parameters_is_listed() {
+        let mut p = Params::new();
+        p.insert("label", text("Name"));
+        p.insert(marks::template_of("label"), text("Old"));
+        assert_eq!((p.slots().len(), p.len()), (2, 2));
+        assert_eq!(p.get(&marks::template_of("label")), Some(&text("Old")));
+        p.insert(marks::template_of("label"), text("Name"));
+        assert_eq!((p.slots().len(), p.len()), (1, 2));
+        p.insert(marks::template_of("label"), text("New"));
+        assert_eq!((p.slots().len(), p.len()), (2, 2));
+        assert_eq!(p.get(&marks::template_of("label")), Some(&text("New")));
+        assert_eq!(p.get("label"), Some(&text("Name")));
+    }
+
+    #[test]
+    fn the_template_marks_follow_their_parameters_when_one_before_them_goes() {
+        let mut p = Params::new();
+        for (k, v) in [("a", "1"), ("b", "2"), ("c", "3"), ("d", "4")] {
+            p.insert(k, text(v));
+        }
+        p.mark_given(|k| k == "b" || k == "d");
+        p.remove("a");
+        assert_eq!(p.get(&marks::template_of("b")), Some(&text("2")));
+        assert_eq!(p.get(&marks::template_of("c")), None);
+        assert_eq!(p.get(&marks::template_of("d")), Some(&text("4")));
+        p.retain(|k, _| k != "c" && k.as_str() != marks::template_of("b"));
+        assert_eq!(p.get(&marks::template_of("b")), None);
+        assert_eq!(p.get("b"), Some(&text("2")));
+        assert_eq!(p.get(&marks::template_of("d")), Some(&text("4")));
+        p.retain(|k, _| k != "d");
+        assert_eq!(p.get(&marks::template_of("d")), Some(&text("4")));
+        assert_eq!((p.slots().len(), p.len()), (2, 2));
+        p.retain(|k, _| !marks::is_template_key(k));
+        assert_eq!(p.keys().map(|k| k.to_string()).collect::<Vec<_>>(), vec!["b".to_string()]);
+    }
+
+    #[test]
+    fn a_parameter_past_the_bits_has_its_template_mark_listed() {
+        let mut p = Params::new();
+        for i in 0..GIVEN_BITS + 2 {
+            p.insert(format!("p{i}"), OverseerValue::Integer(i as i64));
+        }
+        p.mark_given(|_| true);
+        assert_eq!(p.slots().len(), GIVEN_BITS + 4);
+        assert_eq!(p.len(), 2 * (GIVEN_BITS + 2));
+        let last = GIVEN_BITS + 1;
+        assert_eq!(p.get(&marks::template_of(format!("p{last}"))), Some(&OverseerValue::Integer(last as i64)));
+        p.remove("p0");
+        assert_eq!(p.get(&marks::template_of("p0")), Some(&OverseerValue::Integer(0)));
+        assert_eq!(p.get(&marks::template_of("p1")), Some(&OverseerValue::Integer(1)));
+        assert_eq!(p.get(&marks::template_of(format!("p{last}"))), Some(&OverseerValue::Integer(last as i64)));
+    }
+
+    #[test]
+    fn parameters_are_equal_whether_a_template_mark_is_a_bit_or_listed() {
+        let mut bit = Params::new();
+        bit.insert("label", text("Name"));
+        bit.mark_given(|_| true);
+        let mut listed = bit.clone();
+        listed.list_given("label");
+        assert_eq!(listed.slots().len(), 2);
+        assert_eq!(bit, listed);
+        assert_eq!(listed, bit);
+        listed.insert(marks::template_of("label"), text("Old"));
+        assert_ne!(bit, listed);
+        assert_ne!(listed, bit);
+    }
+
+    #[test]
+    fn template_marks_are_written_and_read_back_as_bits() {
+        let mut p = Params::new();
+        p.insert("label", text("Name"));
+        p.insert("type", text("Card"));
+        p.insert("width", OverseerValue::Integer(3));
+        p.mark_given(|_| true);
+        p.insert("width", OverseerValue::Integer(4));
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json.get(marks::template_of("label")), Some(&serde_json::json!({"String": "Name"})));
+        assert_eq!(json.get(marks::template_of("width")), Some(&serde_json::json!({"Integer": 3})));
+        let back: Params = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(back.slots().len(), 4);
+        let page = serde_json::to_value(ForThePage(&p)).unwrap();
+        let keys: Vec<&String> = page.as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 4);
+        assert!(page.get(marks::TEMPLATE_TYPE).is_some());
+        assert!(page.get(marks::template_of("label")).is_none());
     }
 
     #[test]

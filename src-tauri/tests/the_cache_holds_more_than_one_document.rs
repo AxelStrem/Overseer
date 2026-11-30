@@ -105,12 +105,12 @@ fn the_least_recently_asked_for_is_the_one_that_goes() {
     // `second` is stored, so the stalest entry is `second` rather than the oldest one.
     //
     // Sized so two fit in the megabyte and three do not - about 400 KB each. Each time the
-    // worked-out tree slims (`slimtree`, then dropping the unread `_override_present` mark), the
-    // rows grow so that three still do not fit.
+    // worked-out tree slims (`slimtree`, then dropping the unread `_override_present` mark, then
+    // holding a template's marks as bits), the rows grow so that three still do not fit.
     with_budget(1, || {
-        let first = document("first", 70);
-        let second = document("second", 70);
-        let third = document("third", 70);
+        let first = document("first", 85);
+        let second = document("second", 85);
+        let third = document("third", 85);
 
         app_api::load_document_with_dependencies(first.clone()).expect("first");
         app_api::load_document_with_dependencies(second.clone()).expect("second");

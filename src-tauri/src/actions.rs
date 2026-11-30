@@ -3887,17 +3887,8 @@ impl ActionExecutor {
         params.insert(marks::ORIGINAL_TYPE.to_string(), OverseerValue::String(orig_ty));
         // Mark that this node originates from a template so serializer can suppress inherited children
         params.insert(marks::FROM_TEMPLATE.to_string(), OverseerValue::Boolean(true));
-        // Add per-parameter template markers (skip internal keys)
-        let keys: Vec<crate::types::Name> = params
-            .keys()
-            .filter(|k| !k.starts_with('_'))
-            .cloned()
-            .collect();
-        for k in keys {
-            if let Some(v) = params.get(&k).cloned() {
-                params.insert(marks::template_of(k), v);
-            }
-        }
+        // Every parameter of its own is the template's, so the writer leaves it out.
+        params.mark_given(|k| !k.starts_with('_'));
 
         // Clone children and mark entire subtree as template-derived so we don't save inherited fields
         let mut children = template.children.clone();
@@ -3953,17 +3944,7 @@ impl ActionExecutor {
         node.parameters.remove(crate::file_ops::EDITED_HERE);
         node.parameters
             .insert(marks::TEMPLATE_NODE.to_string(), OverseerValue::Boolean(true));
-        let keys: Vec<crate::types::Name> = node
-            .parameters
-            .keys()
-            .filter(|k| !k.starts_with('_'))
-            .cloned()
-            .collect();
-        for k in keys {
-            if let Some(v) = node.parameters.get(&k).cloned() {
-                node.parameters.insert(marks::template_of(k), v);
-            }
-        }
+        node.parameters.mark_given(|k| !k.starts_with('_'));
         // A list's entries are given, as the resolver marks them - see `resolver::GIVEN_ENTRY`.
         let is_a_list = node.node_type == "list";
         for ch in node.children.iter_mut() {

@@ -964,13 +964,13 @@ fn settle(
             node.set_template(Some(settled));
         }
     }
-    for (_key, value) in node.parameters.iter_mut() {
+    node.parameters.rewrite_values(|value| {
         if let OverseerValue::Template(path) = value {
             if let Some(settled) = rewrite(path) {
                 *path = settled;
             }
         }
-    }
+    });
     for child in node.children.iter_mut() {
         settle(child, base, beside, own);
     }
