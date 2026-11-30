@@ -23,6 +23,7 @@ pub mod memory_report;
 pub mod menu;
 pub mod mutability;
 pub mod numbers;
+pub mod page_commands;
 pub mod parser;
 pub mod parts;
 pub mod partsums;

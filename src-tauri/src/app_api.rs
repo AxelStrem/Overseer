@@ -2395,21 +2395,6 @@ pub fn load_document_for(content: String, document: &str, session: &str) -> Resu
     resolve_selective(content, addresses, Some(looking_at))
 }
 
-/// The document as `load_document_for` works it out, with the tabs `whole` does not name sent as
-/// stubs - see `tab_stubs`. All of it when `whole` is not given, for a caller that draws no tabs.
-pub fn load_document_showing(
-    content: String,
-    document: &str,
-    session: &str,
-    whole: Option<&[Vec<usize>]>,
-) -> Result<Vec<OverseerNode>> {
-    let mut nodes = load_document_for(content, document, session)?;
-    if let Some(whole) = whole {
-        crate::tab_stubs::stub_unshown_tabs(&mut nodes, whole);
-    }
-    Ok(nodes)
-}
-
 /// The tab at an index path of the document a page shows, whole, for a tab it was sent as a stub
 /// - see `tab_stubs`. Worked out from the text the page holds - given, or named by its version -
 /// as this viewer sees it, so it fits what the page holds around it. Nothing when that text is no

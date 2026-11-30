@@ -238,6 +238,7 @@ mod an_override_element_can_start_over;
 mod an_unnamed_instance_adds_no_step;
 mod app_load_save_cycle;
 mod appended_entry_indent;
+mod both_doors_take_a_command_the_same_way;
 mod both_hosts_answer_what_the_page_asks;
 mod calendar_functions;
 mod closed_items_have_a_tab_of_their_own;

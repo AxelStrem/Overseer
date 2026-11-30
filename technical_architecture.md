@@ -14,6 +14,11 @@ Everything either front end does goes through `app_api.rs`. That split is not co
 it, the commands lived in the binary where no test could reach them, and a bug that mangled
 documents lived in the gap between what the tests assumed and what the commands did.
 
+The page's own commands are worked out once more, in `page_commands.rs`: each takes the arguments
+as the page sent them, as JSON, and reads them into a struct of its own, so the desktop's Tauri
+command and the server's arm only say which document it is and who may change it. What the page
+is showing is applied there to every command that works the document out, through either door.
+
 ## The pipeline
 
 ```
@@ -109,6 +114,7 @@ theme it is based on changes, as for the files its mounts and bases read.
 | `source_registry.rs` | where each node came from in the text |
 | `docmgr/` | which document is open, so a mount resolves against its own directory |
 | `app_api.rs` | the entry points both front ends call |
+| `page_commands.rs` | the page's commands, their arguments read the same way for both front ends |
 | `server.rs`, `bin/server.rs` | the same, over HTTP |
 
 The page can draw a second document beside the open one, in the drawer: a pane (`src/pane.js`),

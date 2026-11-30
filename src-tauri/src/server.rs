@@ -7,6 +7,7 @@
 
 use crate::actions::ActionExecutor;
 use crate::app_api;
+use crate::page_commands;
 use crate::docmgr::manager::DocumentManager;
 use crate::types::*;
 use std::path::{Component, Path, PathBuf};
@@ -98,7 +99,17 @@ impl RequestError {
     fn from_event(doing: &str, error: OverseerError) -> RequestError {
         match error {
             OverseerError::Refused(said) => RequestError::Refused(said),
-            other => RequestError::Failed(format!("{}: {:?}", doing, other)),
+            other => RequestError::Failed(format!("{}: {}", doing, other)),
+        }
+    }
+
+    /// What one of the page's commands failed with - see `page_commands`. As `from_event`, but a
+    /// command asked of what it cannot do - an argument missing or malformed, an event nothing
+    /// declares - is the asker's mistake, and said as one.
+    fn of_command(doing: &str, error: OverseerError) -> RequestError {
+        match error {
+            OverseerError::ValidationError(said) => RequestError::Rejected(said),
+            other => RequestError::from_event(doing, other),
         }
     }
 }
@@ -514,7 +525,7 @@ impl DocumentRoot {
         // full, as what is kept for the viewer is - see `full_name`.
         let full = self.full_name(name);
         self.within(Some(path.clone()), || app_api::load_document_for(text, &full, session))
-        .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {:?}", name, e)))
+        .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {}", name, e)))
     }
 }
 
@@ -647,41 +658,6 @@ fn arg_str(args: &serde_json::Value, names: &[&str]) -> Option<String> {
         .find_map(|n| args.get(*n).and_then(|v| v.as_str()).map(|s| s.to_string()))
 }
 
-fn arg_strings(args: &serde_json::Value, names: &[&str]) -> Vec<String> {
-    names
-        .iter()
-        .find_map(|n| args.get(*n).and_then(|v| v.as_array()))
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The tabs a page wants whole, by index path - see `tab_stubs`. Nothing when it names none,
-/// and then every tab is sent whole.
-fn whole_tabs(args: &serde_json::Value) -> std::result::Result<Option<Vec<Vec<usize>>>, RequestError> {
-    match args.get("whole_tabs").or_else(|| args.get("wholeTabs")) {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(value) => serde_json::from_value(value.clone())
-            .map(Some)
-            .map_err(|e| RequestError::Rejected(format!("'whole_tabs' is not what it should be: {}", e))),
-    }
-}
-
-fn from_value<T: serde::de::DeserializeOwned>(
-    args: &serde_json::Value,
-    name: &str,
-) -> std::result::Result<T, RequestError> {
-    let value = args
-        .get(name)
-        .cloned()
-        .ok_or_else(|| RequestError::Rejected(format!("'{}' is required", name)))?;
-    serde_json::from_value(value)
-        .map_err(|e| RequestError::Rejected(format!("'{}' is not what it should be: {}", name, e)))
-}
-
 /// An answer to the page as the JSON text it is sent as.
 ///
 /// Written straight from what it answers with: a `serde_json::Value` of a worked-out document
@@ -754,11 +730,18 @@ impl DocumentRoot {
         // to be read in words of its own, inside whatever the instruction failed with - see
         // `access`. Said here as the refusal it is.
         self.answer(session, document, cmd, args).map_err(|e| match e {
-            RequestError::Failed(said) if said.contains(crate::access::READ_ONLY) => {
+            RequestError::Failed(said) | RequestError::Rejected(said) if said.contains(crate::access::READ_ONLY) => {
                 RequestError::ReadOnly(crate::access::READ_ONLY.into())
             }
             other => other,
         })
+    }
+
+    /// The document one of the page's commands is about, resolved: its file, and its name in
+    /// full - see `answer`.
+    fn about<'a>(&self, document: Option<&'a str>) -> std::result::Result<(String, &'a str), RequestError> {
+        let named = document.ok_or_else(|| RequestError::Rejected("'document' is required".into()))?;
+        Ok((self.resolve(named)?.to_string_lossy().into_owned(), named))
     }
 
     fn answer(
@@ -791,10 +774,6 @@ impl DocumentRoot {
         let full = document.map(|name| self.full_name(name));
         let document = full.as_deref();
         let named = document.is_some();
-        // Which text the page is showing, so a change it sends is described against that - see
-        // `app_api::describing_for`. Only a change reads it.
-        let _showing = app_api::describing_for(arg_str(args, &["shown_version", "shownVersion"]));
-        let _reading = app_api::reading_for(arg_str(args, &["shown_read_from", "shownReadFrom"]));
 
         self.within(dir, || match cmd {
             "load_overseer_file" => {
@@ -895,325 +874,111 @@ impl DocumentRoot {
                     })
                     .and_then(raw)
             }
+            // Worked out by `page_commands`, which the desktop app's commands call too, so what a
+            // command takes and does is said once. What is left here is the server's own: which
+            // document it is, and whether the asker may - see `page_commands`.
             "parse_overseer_content" => {
-                let content = arg_str(args, &["content"])
-                    .ok_or_else(|| RequestError::Rejected("'content' is required".into()))?;
                 if !named {
                     return Err(RequestError::Rejected(
                         "say which document this is, so what it mounts can be found".into(),
                     ));
                 }
                 let named = document.unwrap_or_default();
-                let mut nodes = app_api::load_document_for(content, named, session).map_err(|e| {
-                    RequestError::Failed(format!("could not resolve the document: {:?}", e))
-                })?;
+                let at = self.resolve(named)?;
                 // What its mounts were read from, for the page's watch to start from - see `watch`.
                 // Before the stubs, which leave out the mounts of the tabs not shown.
-                crate::watch::reads(&self.resolve(named)?, &crate::actions::mounts_held(&nodes));
-                if let Some(whole) = whole_tabs(args)? {
-                    crate::tab_stubs::stub_unshown_tabs(&mut nodes, &whole);
-                }
-                as_json(nodes)
+                let opened = |nodes: &[OverseerNode]| {
+                    crate::watch::reads(&at, &crate::actions::mounts_held(nodes))
+                };
+                as_json(
+                    page_commands::open(args, Some(named), session, opened)
+                        .map_err(|e| RequestError::of_command("could not resolve the document", e))?,
+                )
             }
             // A tab the page was sent as a stub, whole - see `app_api::read_tab_at`.
             "read_overseer_tab" => {
-                let named = document.ok_or_else(|| {
-                    RequestError::Rejected("'document' is required".into())
-                })?;
-                let at = self.resolve(named)?;
-                let tab: Vec<usize> = from_value(args, "tab")?;
-                let content = arg_str(args, &["content"]);
-                let version = arg_str(args, &["shown_version", "shownVersion"]);
-                as_json(
-                    app_api::read_tab_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        session,
-                        &tab,
-                        content,
-                        version.as_deref(),
-                    )
-                    .map_err(|e| RequestError::Failed(format!("could not read the tab: {:?}", e)))?,
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::read_tab(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not read the tab", e))?)
             }
-            "parse_overseer_content_selective_update" => {
-                let content = arg_str(args, &["content"])
-                    .ok_or_else(|| RequestError::Rejected("'content' is required".into()))?;
-                let fields = arg_strings(args, &["changedFields", "changed_fields"]);
-                let values = args
-                    .get("changedFieldValues")
-                    .or_else(|| args.get("changed_field_values"))
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
-                as_json(
-                    app_api::resolve_selective_update(content, fields, values).map_err(|e| {
-                        RequestError::Failed(format!("could not resolve the edit: {:?}", e))
-                    })?,
-                )
-            }
-            "execute_overseer_event_update" => {
-                let content = arg_str(args, &["content"])
-                    .ok_or_else(|| RequestError::Rejected("'content' is required".into()))?;
-                let path = arg_strings(args, &["node_path", "nodePath"]);
-                let event = arg_str(args, &["event_name", "eventName"])
-                    .ok_or_else(|| RequestError::Rejected("'event_name' is required".into()))?;
-                // The write is not done here. A press is saved by the page, which asks for it
-                // immediately now rather than waiting for somebody to press Save - and doing it
-                // there rather than here is what makes the app and the browser behave the same,
-                // since the app has its own set of commands and never comes through this one.
-                as_json(app_api::execute_event_update(content, path, event).map_err(|e| {
-                    RequestError::from_event("could not run the event", e)
-                })?)
-            }
+            "parse_overseer_content_selective_update" => as_json(
+                page_commands::edit_update(args)
+                    .map_err(|e| RequestError::of_command("could not resolve the edit", e))?,
+            ),
+            "parse_overseer_content_selective_with_text" => as_json(
+                page_commands::edit_with_text(args)
+                    .map_err(|e| RequestError::of_command("could not resolve the document", e))?,
+            ),
+            // The write is not done here. A press is saved by the page, which asks for it
+            // immediately now rather than waiting for somebody to press Save.
+            "execute_overseer_event_update" => as_json(
+                page_commands::text_event_update(args)
+                    .map_err(|e| RequestError::of_command("could not run the event", e))?,
+            ),
+            "execute_overseer_event_with_text" => as_json(
+                page_commands::text_event_with_text(args)
+                    .map_err(|e| RequestError::of_command("could not run the event", e))?,
+            ),
             // Those that send an instruction rather than a document. The page names what to
             // change and the backend changes what is on disk, so a write made in between - the
             // bot recording a meal, another tab - is still there afterwards.
             "move_overseer_entry" => {
-                let named = document
-                    .ok_or_else(|| RequestError::Rejected("'document' is required".into()))?;
-                let at = self.resolve(named)?;
-                let entry = arg_strings(args, &["entry_path", "entryPath"]);
-                let to_list = arg_strings(args, &["to_list_path", "toListPath"]);
-                // Absent or null puts it last.
-                let before = args
-                    .get("before")
-                    .and_then(|v| v.as_array())
-                    .map(|_| arg_strings(args, &["before"]));
-                // A field of the entry to write where it lands - see `app_api::move_entry_at`.
-                let setting: Option<app_api::ValueWrite> = match args.get("setting") {
-                    Some(v) if !v.is_null() => Some(from_value(args, "setting")?),
-                    _ => None,
-                };
-                as_json(
-                    app_api::for_the_page(app_api::move_entry_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        entry,
-                        to_list,
-                        before,
-                        setting,
-                        session,
-                    )
-                    .map_err(|e| RequestError::from_event("could not move", e))?),
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::move_entry(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not move", e))?)
             }
             "copy_overseer_entry" => {
-                let named = document
-                    .ok_or_else(|| RequestError::Rejected("'document' is required".into()))?;
-                let at = self.resolve(named)?;
-                let entry = arg_strings(args, &["entry_path", "entryPath"]);
-                let to_list = arg_strings(args, &["to_list_path", "toListPath"]);
-                let before = args
-                    .get("before")
-                    .and_then(|v| v.as_array())
-                    .map(|_| arg_strings(args, &["before"]));
-                let setting: Option<app_api::ValueWrite> = match args.get("setting") {
-                    Some(v) if !v.is_null() => Some(from_value(args, "setting")?),
-                    _ => None,
-                };
-                as_json(
-                    app_api::for_the_page(app_api::copy_entry_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        entry,
-                        to_list,
-                        before,
-                        setting,
-                        session,
-                    )
-                    .map_err(|e| RequestError::from_event("could not copy", e))?),
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::copy_entry(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not copy", e))?)
             }
             "set_overseer_entry_fields" => {
-                let named = document
-                    .ok_or_else(|| RequestError::Rejected("'document' is required".into()))?;
-                let at = self.resolve(named)?;
-                // Several entries as one change, or one entry's fields - see
-                // `app_api::set_in_entries_at`. The fields are named from their entry.
-                let entries: Vec<app_api::EntryWrite> = match args.get("entries") {
-                    Some(v) if !v.is_null() => from_value(args, "entries")?,
-                    _ => vec![app_api::EntryWrite {
-                        entry_path: arg_strings(args, &["entry_path", "entryPath"]),
-                        settings: from_value(args, "settings")?,
-                    }],
-                };
-                as_json(
-                    app_api::for_the_page(app_api::set_in_entries_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        entries,
-                        session,
-                    )
-                    .map_err(|e| RequestError::from_event("could not write", e))?),
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::set_entry_fields(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not write", e))?)
             }
             "ensure_overseer_entry" => {
-                let named = document.ok_or_else(|| {
-                    RequestError::Rejected("'document' is required".into())
-                })?;
-                let at = self.resolve(named)?;
-                let wanted: app_api::EntryWanted = from_value(args, "wanted")?;
-                as_json(
-                    app_api::for_the_page(app_api::ensure_entry_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        wanted,
-                        session,
-                    )
-                    .map_err(|e| RequestError::from_event("could not make the entry", e))?),
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::ensure_entry(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not make the entry", e))?)
             }
             "write_overseer_values" => {
-                let named = document.ok_or_else(|| {
-                    RequestError::Rejected("'document' is required".into())
-                })?;
-                let at = self.resolve(named)?;
-                let values: Vec<app_api::ValueWrite> = from_value(args, "values")?;
-                as_json(
-                    app_api::for_the_page(app_api::write_values_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        values,
-                        session,
-                    )
-                    .map_err(|e| RequestError::from_event("could not write", e))?),
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::write_values(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not write", e))?)
+            }
+            "run_overseer_event" => {
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::run_event(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not run the event", e))?)
             }
             // What the page should show now that something else wrote the file - see `watch`.
             // Only read, so a document shared to be read is caught up as well.
             "catch_up_overseer_document" => {
-                let named = document.ok_or_else(|| {
-                    RequestError::Rejected("'document' is required".into())
-                })?;
-                let at = self.resolve(named)?;
-                as_json(
-                    app_api::for_the_page(app_api::catch_up_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        session,
-                    )
-                    .map_err(|e| RequestError::Failed(format!("could not catch up: {:?}", e)))?),
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::catch_up(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not catch up", e))?)
             }
-            // What the document says to do when it is opened, for this viewer alone - see
-            // `app_api::run_on_load_at`. It writes nothing, so a document shared to be read runs it too.
+            // What the document says to do when it is opened, for this viewer alone. It writes
+            // nothing, so a document shared to be read runs it too.
             "run_overseer_on_load" => {
-                let named = document.ok_or_else(|| {
-                    RequestError::Rejected("'document' is required".into())
-                })?;
-                let at = self.resolve(named)?;
-                as_json(
-                    app_api::for_the_page(app_api::run_on_load_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        session,
-                    )
-                    .map_err(|e| match e {
-                        OverseerError::ValidationError(m) => RequestError::Rejected(m),
-                        e => RequestError::Failed(format!("could not run on load: {:?}", e)),
-                    })?),
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::run_on_load(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not run on load", e))?)
             }
-            // One tick of the page's clock, for this viewer alone - see `app_api::run_on_tick_at`.
-            // Held to what `on load` is held to, so a document shared to be read ticks too.
+            // One tick of the page's clock, for this viewer alone. Held to what `on load` is held
+            // to, so a document shared to be read ticks too.
             "run_overseer_tick" => {
-                let named = document.ok_or_else(|| {
-                    RequestError::Rejected("'document' is required".into())
-                })?;
-                let at = self.resolve(named)?;
-                let owners = arg_strings(args, &["owners"]);
-                as_json(
-                    app_api::for_the_page(app_api::run_on_tick_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        session,
-                        &owners,
-                    )
-                    .map_err(|e| match e {
-                        OverseerError::ValidationError(m) => RequestError::Rejected(m),
-                        e => RequestError::Failed(format!("could not run a tick: {:?}", e)),
-                    })?),
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::run_tick(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not run a tick", e))?)
             }
-            // One window more of a list, for this viewer alone - see `app_api::show_more_at`.
-            // Only read, so a document shared to be read can be read further back too.
+            // One window more of a list, for this viewer alone. Only read, so a document shared
+            // to be read can be read further back too.
             "show_more_of_overseer_list" => {
-                let named = document.ok_or_else(|| {
-                    RequestError::Rejected("'document' is required".into())
-                })?;
-                let at = self.resolve(named)?;
-                let list = arg_strings(args, &["list_path", "listPath"]);
-                if list.is_empty() {
-                    return Err(RequestError::Rejected("'list_path' is required".into()));
-                }
-                // A key to read back as far as: the entry a pressed chip names.
-                let until = arg_str(args, &["until"]);
-                as_json(
-                    app_api::for_the_page(app_api::show_more_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        list,
-                        session,
-                        until.as_deref(),
-                        whole_tabs(args)?.as_deref(),
-                    )
-                    .map_err(|e| RequestError::Failed(format!("could not show more: {:?}", e)))?),
-                )
-            }
-            "run_overseer_event" => {
-                let named = document.ok_or_else(|| {
-                    RequestError::Rejected("'document' is required".into())
-                })?;
-                let at = self.resolve(named)?;
-                let path = arg_strings(args, &["node_path", "nodePath"]);
-                let event = arg_str(args, &["event_name", "eventName"])
-                    .ok_or_else(|| RequestError::Rejected("'event_name' is required".into()))?;
-                // What is typed into the page's textboxes, for this press to read. Absent is
-                // nothing typed, not a mistake.
-                let typed: Vec<app_api::ValueWrite> = match args.get("typed") {
-                    Some(v) if !v.is_null() => from_value(args, "typed")?,
-                    _ => Vec::new(),
-                };
-                // Values to write before the handler runs, in the same change. Absent is none.
-                let writing: Vec<app_api::ValueWrite> = match args.get("writing") {
-                    Some(v) if !v.is_null() => from_value(args, "writing")?,
-                    _ => Vec::new(),
-                };
-                as_json(
-                    app_api::for_the_page(app_api::run_event_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        path,
-                        event,
-                        session,
-                        typed,
-                        writing,
-                    )
-                    .map_err(|e| RequestError::from_event("could not run the event", e))?),
-                )
-            }
-            "execute_overseer_event_with_text" => {
-                let content = arg_str(args, &["content"])
-                    .ok_or_else(|| RequestError::Rejected("'content' is required".into()))?;
-                let path = arg_strings(args, &["node_path", "nodePath"]);
-                let event = arg_str(args, &["event_name", "eventName"])
-                    .ok_or_else(|| RequestError::Rejected("'event_name' is required".into()))?;
-                as_json(app_api::execute_event_on_text(content, path, event).map_err(|e| {
-                    RequestError::from_event("could not run the event", e)
-                })?)
-            }
-            "parse_overseer_content_selective_with_text" => {
-                let content = arg_str(args, &["content"])
-                    .ok_or_else(|| RequestError::Rejected("'content' is required".into()))?;
-                let changed = arg_strings(args, &["changed_fields", "changedFields"]);
-                let values = args
-                    .get("changedFieldValues")
-                    .or_else(|| args.get("changed_field_values"))
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
-                as_json(
-                    app_api::resolve_selective_with_text(content, changed, values).map_err(|e| {
-                        RequestError::Failed(format!("could not resolve the document: {:?}", e))
-                    })?,
-                )
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::show_more(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not show more", e))?)
             }
             "undo_overseer_file" => {
                 // The page speaks this surface and not /v1, so the command exists here too
@@ -1259,7 +1024,7 @@ impl DocumentRoot {
                 Ok(menu) => {
                     let file = menu.with_file_name(crate::drawer::FILE);
                     crate::drawer::ensure(&file, &menu, |path| self.resolve(path).ok())
-                        .map_err(|e| RequestError::Failed(format!("the drawer: {:?}", e)))?;
+                        .map_err(|e| RequestError::Failed(format!("the drawer: {}", e)))?;
                     as_json(crate::drawer::FILE)
                 }
                 Err(RequestError::SignIn) => as_json(crate::drawer::LIBRARY_NAME),
@@ -1285,7 +1050,7 @@ impl DocumentRoot {
                 }
                 as_json(
                     app_api::choose_settings(&self.settings_file(), theme, mode, week_start)
-                        .map_err(|e| RequestError::Failed(format!("the settings: {:?}", e)))?,
+                        .map_err(|e| RequestError::Failed(format!("the settings: {}", e)))?,
                 )
             }
             // A page reports its scheme with every request here - see the bridge - so there is
@@ -1758,7 +1523,7 @@ fn unreadable(text: &str) -> Vec<String> {
             }
             out
         }
-        Err(e) => vec![format!("the text could not be read: {:?}", e)],
+        Err(e) => vec![format!("the text could not be read: {}", e)],
     }
 }
 
@@ -1820,7 +1585,7 @@ impl DocumentRoot {
                     .and_then(|g| serde_json::from_value(g.clone()).ok())
                     .unwrap_or_default();
                 crate::app_api::save_document_from_text(content, guarded).map_err(|e| {
-                    RequestError::Failed(format!("could not prepare '{}': {:?}", name, e))
+                    RequestError::Failed(format!("could not prepare '{}': {}", name, e))
                 })?
             }
             "save_overseer_file" => {
@@ -1926,7 +1691,7 @@ impl DocumentRoot {
             let mut worked_out_here = None;
             if !in_view && looking_at.is_empty() && app_api::recording_is_on() && held_in_view().is_none() {
                 worked_out_here = app_api::work_out_to_hold(&text)
-                    .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {:?}", name, e)))?
+                    .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {}", name, e)))?
                     .filter(|nodes| wholly_in_view(nodes, touching));
                 in_view = held_in_view() == Some(true);
             }
@@ -1965,7 +1730,7 @@ impl DocumentRoot {
                     let addresses = looking_at.keys().cloned().collect();
                     app_api::resolve_selective(text.clone(), addresses, Some(looking_at))
                 }
-                .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {:?}", name, e)))?,
+                .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {}", name, e)))?,
             };
             phase.mark("load");
             let outcome = match work(&mut nodes) {
@@ -2376,7 +2141,7 @@ impl DocumentRoot {
             }
             reject_duplicate_key(target, fields)?;
             ActionExecutor::append_entry_with(nodes, &format!("/{}", path.join("/")), &overrides, with)
-                .map_err(|e| RequestError::Failed(format!("could not append: {:?}", e)))
+                .map_err(|e| RequestError::Failed(format!("could not append: {}", e)))
         }, |nodes| crate::addressing::find(nodes, address).map(answered))?;
 
         self.journal(serde_json::json!({
@@ -2409,7 +2174,7 @@ impl DocumentRoot {
                 RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name))
             })?;
             ActionExecutor::assign_value(nodes, &format!("/{}", path.join("/")), value.clone())
-                .map_err(|e| RequestError::Failed(format!("could not set the value: {:?}", e)))
+                .map_err(|e| RequestError::Failed(format!("could not set the value: {}", e)))
         }, |nodes| crate::addressing::find(nodes, address).map(answered))?;
 
         self.journal(serde_json::json!({
@@ -2480,7 +2245,7 @@ impl DocumentRoot {
                 check_expected(entry, address, expect)?;
             }
             ActionExecutor::remove_entry(nodes, &format!("/{}", path.join("/")))
-                .map_err(|e| RequestError::Failed(format!("could not remove: {:?}", e)))
+                .map_err(|e| RequestError::Failed(format!("could not remove: {}", e)))
         }, |nodes| crate::addressing::find(nodes, &parent_address).map(answered))?;
 
         self.journal(serde_json::json!({

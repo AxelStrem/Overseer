@@ -10,7 +10,7 @@ use tauri::command;
 // build's warnings, and it hid the real ones among them.
 use overseer::file_ops::FileOperations;
 use overseer::types::*;
-use overseer::{app_api, docmgr};
+use overseer::{app_api, docmgr, page_commands};
 
 /// The documents kept to hand, in this app's own settings folder - see `overseer::menu`. The
 /// desktop's list names files anywhere on this computer, so it is kept here rather than beside
@@ -231,256 +231,138 @@ fn beside<T>(request: &tauri::ipc::Request<'_>, f: impl FnOnce() -> T) -> T {
 /// pages reach it. The app has one window, and that window is the only viewer there is.
 const THE_WINDOW: &str = "desktop";
 
+/// The arguments a command was sent, as the page wrote them. Read by `page_commands`, which the
+/// server reads the same arguments with, so the two cannot take a command differently - which is
+/// why the commands below spell out no parameters of their own.
+fn args_of(request: &tauri::ipc::Request<'_>) -> Result<serde_json::Value> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Json(args) => Ok(args.clone()),
+        _ => Err(OverseerError::ValidationError("the command's arguments were not sent as JSON".into())),
+    }
+}
+
+/// One of the page's commands about the window's document, which is named by its path and kept
+/// for the window under that path. Answered for the page - see `ForThePage`.
+fn on_the_document<T>(
+    request: &tauri::ipc::Request<'_>,
+    command: impl FnOnce(&serde_json::Value, &str, &str, &str) -> Result<T>,
+) -> Result<ForThePage<T>> {
+    beside(request, || {
+        let args = args_of(request)?;
+        let path = args
+            .get("path")
+            .and_then(|path| path.as_str())
+            .ok_or_else(|| OverseerError::ValidationError("'path' is required".into()))?
+            .to_string();
+        command(&args, &path, &path, THE_WINDOW).map(ForThePage)
+    })
+}
+
+/// One of the page's commands about a text it sends, which reaches no file.
+fn on_the_text<T>(
+    request: &tauri::ipc::Request<'_>,
+    command: impl FnOnce(&serde_json::Value) -> Result<T>,
+) -> Result<ForThePage<T>> {
+    beside(request, || command(&args_of(request)?).map(ForThePage))
+}
+
 /// Set values, each named by the path of node names the page already speaks in.
 ///
 /// The document is read, changed and written here, rather than being sent up as text to be
 /// written over the file. That is what stops a change made elsewhere in the meantime from being
 /// thrown away without a word.
-///
-/// Several at once rather than one, because a change that rewrites two fields together is one
-/// change: one file write, and one step to take back.
 #[command]
-async fn write_overseer_values(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    values: Vec<app_api::ValueWrite>,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        app_api::write_values_at(&path, &path, values, THE_WINDOW).map(app_api::for_the_page).map(ForThePage)
-    })
+async fn write_overseer_values(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::write_values)
 }
 
-/// What the page should show now that something else wrote the file, described against what it
-/// shows - see `app_api::catch_up_at`. Nothing here tells the page a file moved yet; offered so
-/// the page asks both hosts the same things.
+/// What the page should show now that something else wrote the file. Nothing here tells the page
+/// a file moved yet; offered so the page asks both hosts the same things.
 #[command]
-async fn catch_up_overseer_document(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        app_api::catch_up_at(&path, &path, THE_WINDOW).map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
-/// What the document says to do when it is opened, for this window alone - see
-/// `app_api::run_on_load_at`.
-#[command]
-async fn run_overseer_on_load(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        app_api::run_on_load_at(&path, &path, THE_WINDOW).map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
-/// One tick of the page's clock, for this window alone - see `app_api::run_on_tick_at`.
-#[command]
-async fn run_overseer_tick(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    owners: Vec<String>,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        app_api::run_on_tick_at(&path, &path, THE_WINDOW, &owners).map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
-/// One window more of a list, for this window alone - see `app_api::show_more_at`.
-#[command]
-async fn show_more_of_overseer_list(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    list_path: Vec<String>,
-    until: Option<String>,
-    whole_tabs: Option<Vec<Vec<usize>>>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        app_api::show_more_at(&path, &path, list_path, THE_WINDOW, until.as_deref(), whole_tabs.as_deref())
-            .map(app_api::for_the_page)
-            .map(ForThePage)
-    })
-}
-
-/// A tab the page was sent as a stub, whole, for this window - see `app_api::read_tab_at`.
-#[command]
-async fn read_overseer_tab(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    tab: Vec<usize>,
-    content: Option<String>,
-    shown_version: Option<String>,
-) -> Result<ForThePage<Option<OverseerNode>>> {
-    beside(&request, || {
-        app_api::read_tab_at(&path, &path, THE_WINDOW, &tab, content, shown_version.as_deref()).map(ForThePage)
-    })
-}
-
-/// Make sure a list has the entry a view is pointed at, and apply the edit that asked for it.
-///
-/// A view onto a key the list lacks shows the template as a preview; editing a field in it makes
-/// the entry real at that key. Both halves are one instruction because they are one change.
-#[command]
-async fn ensure_overseer_entry(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    wanted: app_api::EntryWanted,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        app_api::ensure_entry_at(&path, &path, wanted, THE_WINDOW).map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
-/// Move one to a place in a list, as a drag asks.
-#[command]
-async fn move_overseer_entry(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    entry_path: Vec<String>,
-    to_list_path: Vec<String>,
-    before: Option<Vec<String>>,
-    setting: Option<app_api::ValueWrite>,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        app_api::move_entry_at(&path, &path, entry_path, to_list_path, before, setting, THE_WINDOW)
-            .map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
-/// Put a copy of one at a place in a list, as a drag with the copy key held asks.
-#[command]
-async fn copy_overseer_entry(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    entry_path: Vec<String>,
-    to_list_path: Vec<String>,
-    before: Option<Vec<String>>,
-    setting: Option<app_api::ValueWrite>,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        app_api::copy_entry_at(&path, &path, entry_path, to_list_path, before, setting, THE_WINDOW)
-            .map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
-/// Write several fields of one entry, or of several, as one change, their handlers run - cards
-/// dragged on a canvas.
-#[command]
-async fn set_overseer_entry_fields(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    entry_path: Option<Vec<String>>,
-    settings: Option<Vec<app_api::ValueWrite>>,
-    entries: Option<Vec<app_api::EntryWrite>>,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        let entries = entries.unwrap_or_else(|| vec![app_api::EntryWrite {
-            entry_path: entry_path.unwrap_or_default(),
-            settings: settings.unwrap_or_default(),
-        }]);
-        app_api::set_in_entries_at(&path, &path, entries, THE_WINDOW)
-            .map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
-/// Run one handler, the same way.
-#[command]
-async fn run_overseer_event(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    node_path: Vec<String>,
-    event_name: String,
-    typed: Option<Vec<app_api::ValueWrite>>,
-    writing: Option<Vec<app_api::ValueWrite>>,
-    shown_version: Option<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        let _showing = app_api::describing_for(shown_version);
-        app_api::run_event_at(
-            &path,
-            &path,
-            node_path,
-            event_name,
-            THE_WINDOW,
-            typed.unwrap_or_default(),
-            writing.unwrap_or_default(),
-        )
-        .map(app_api::for_the_page).map(ForThePage)
-    })
+async fn catch_up_overseer_document(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::catch_up)
 }
 
 #[command]
-async fn parse_overseer_content(
-    request: tauri::ipc::Request<'_>,
-    content: String,
-    path: Option<String>,
-    whole_tabs: Option<Vec<Vec<usize>>>,
-) -> Result<ForThePage<Vec<OverseerNode>>> {
+async fn run_overseer_on_load(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::run_on_load)
+}
+
+#[command]
+async fn run_overseer_tick(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::run_tick)
+}
+
+#[command]
+async fn show_more_of_overseer_list(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::show_more)
+}
+
+#[command]
+async fn read_overseer_tab(request: tauri::ipc::Request<'_>) -> Result<ForThePage<Option<OverseerNode>>> {
+    on_the_document(&request, page_commands::read_tab)
+}
+
+#[command]
+async fn ensure_overseer_entry(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::ensure_entry)
+}
+
+#[command]
+async fn move_overseer_entry(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::move_entry)
+}
+
+#[command]
+async fn copy_overseer_entry(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::copy_entry)
+}
+
+#[command]
+async fn set_overseer_entry_fields(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::set_entry_fields)
+}
+
+#[command]
+async fn run_overseer_event(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_document(&request, page_commands::run_event)
+}
+
+/// A document worked out from its text. One nobody has saved yet has no path, and is worked out
+/// with no folder; the server, which cannot guess which of its documents a text is, refuses one.
+#[command]
+async fn parse_overseer_content(request: tauri::ipc::Request<'_>) -> Result<ForThePage<Vec<OverseerNode>>> {
     beside(&request, || {
-        // The same call the server makes. This used to record where the server did not, because the
-        // recording cost seventy per cent of an open and only an editor got that back; it now costs
-        // almost nothing and both want the graph. See `app_api::recording_is_on`.
-        //
-        // Worked out as this window sees it. Without that, opening a document showed what it
-        // authored while the day this window had moved to was still being remembered - so the next
-        // press stepped back from the remembered day and the display jumped a day at once.
-        match path.as_deref() {
-            Some(named) => app_api::load_document_showing(content, named, THE_WINDOW, whole_tabs.as_deref()),
-            None => app_api::load_document(content),
-        }
-        .map(ForThePage)
+        let args = args_of(&request)?;
+        let path = args.get("path").and_then(|path| path.as_str());
+        page_commands::open(&args, path, THE_WINDOW, |_| {}).map(ForThePage)
     })
 }
 
-/// Resolve an edited document selectively, also returning the serialized document.
-///
-/// The caller keeps that text and sends it back for the next edit, instead of uploading the
-/// document each time.
 #[command]
 async fn parse_overseer_content_selective_with_text(
     request: tauri::ipc::Request<'_>,
-    content: String,
-    changed_fields: Vec<String>,
-    changed_field_values: Option<std::collections::HashMap<String, OverseerValue>>,
 ) -> Result<ForThePage<app_api::ResolvedDocument>> {
-    beside(&request, || {
-        app_api::resolve_selective_with_text(content, changed_fields, changed_field_values).map(ForThePage)
-    })
+    on_the_text(&request, page_commands::edit_with_text)
 }
 
-
-/// Resolve an edit and answer with what changed, when that is possible.
-///
-/// The answer is the whole document today: ~14 MB for a large one, over an IPC that manages a
-/// couple of MB per second, and then rebuilt element by element. A field edit changes a couple
-/// of nodes, and this says so instead.
 #[command]
 async fn parse_overseer_content_selective_update(
     request: tauri::ipc::Request<'_>,
-    content: String,
-    changed_fields: Vec<String>,
-    changed_field_values: Option<std::collections::HashMap<String, OverseerValue>>,
 ) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        app_api::resolve_selective_update(content, changed_fields, changed_field_values).map(ForThePage)
-    })
+    on_the_text(&request, page_commands::edit_update)
+}
+
+#[command]
+async fn execute_overseer_event_with_text(
+    request: tauri::ipc::Request<'_>,
+) -> Result<ForThePage<app_api::ResolvedDocument>> {
+    on_the_text(&request, page_commands::text_event_with_text)
+}
+
+#[command]
+async fn execute_overseer_event_update(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
+    on_the_text(&request, page_commands::text_event_update)
 }
 
 /// Put the document back the way it was before the last write.
@@ -489,36 +371,6 @@ async fn undo_overseer_file(path: String) -> Result<serde_json::Value> {
     let (left, left_alone) = app_api::undo_document(&path)?;
     Ok(serde_json::json!({ "undone": path, "steps_left": left, "left_alone": left_alone }))
 }
-
-/// Run an event on the document's text.
-#[command]
-async fn execute_overseer_event_with_text(
-    request: tauri::ipc::Request<'_>,
-    content: String,
-    node_path: Vec<String>,
-    event_name: String,
-) -> Result<ForThePage<app_api::ResolvedDocument>> {
-    beside(&request, || {
-        app_api::execute_event_on_text(content, node_path, event_name).map(ForThePage)
-    })
-}
-
-/// `execute_overseer_event_with_text`, answering with what changed where possible.
-#[command]
-async fn execute_overseer_event_update(
-    request: tauri::ipc::Request<'_>,
-    content: String,
-    node_path: Vec<String>,
-    event_name: String,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        app_api::execute_event_update(content, node_path, event_name).map(ForThePage)
-    })
-}
-
-
-
-
 
 fn main() {
     overseer::environment::set_kind("desktop");
