@@ -277,7 +277,7 @@ export class RenderMethods {
             // Document is an array of root nodes
             for (let i = 0; i < overseerDocument.length; i++) {
                 if (DEBUG_MODE) console.log(`Rendering node ${i}:`, overseerDocument[i])
-                this.renderNode(overseerDocument[i], this.contentDisplay, {}, [overseerDocument[i].name || overseerDocument[i].node_type || overseerDocument[i].type || `root_${i}`])
+                this.renderNode(overseerDocument[i], this.contentDisplay, {}, this.topPathFor(overseerDocument, overseerDocument[i]))
             }
         } else if (overseerDocument && typeof overseerDocument === 'object') {
             if (DEBUG_MODE) console.log('Processing single root node:', overseerDocument)

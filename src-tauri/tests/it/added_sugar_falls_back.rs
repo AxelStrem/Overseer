@@ -66,8 +66,8 @@ tab t (label="T") {
             string food (label="") = ""
             float grams (label="") = 0
             div macros (layout="horizontal") {
-                float sugar (label="") = $(grams * /t/Catalog.filter(|x| x/handle == ../food)/per_100g/sugar * 0.01)
-                float sugar_added (label="") = $(grams * /t/Catalog.filter(|x| x/handle == ../food)/per_100g/sugar_added * 0.01)
+                float sugar (label="") = $(grams * /t/Catalog.filter(|x| x/handle == ../../food)/per_100g/sugar * 0.01)
+                float sugar_added (label="") = $(grams * /t/Catalog.filter(|x| x/handle == ../../food)/per_100g/sugar_added * 0.01)
             }
         }
     }

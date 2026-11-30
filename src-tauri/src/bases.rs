@@ -452,30 +452,19 @@ fn by_place<'a>(nodes: &'a [OverseerNode], path: &[String]) -> Option<&'a Overse
     Some(node)
 }
 
-/// The node a template reference names: by its name, the first of that name anywhere - even for
-/// a reference that writes where it is, `<lib/Task>`, unless the lookup is strict about that, when
-/// such a reference finds the node at its place - see `lookup::Fallback::TemplateByLastStep`. A
-/// relative one, `<../lib/Task>`, says no place from the top, and is found by its name.
+/// The node a template reference names: by its name, the first of that name anywhere, or for a
+/// reference that writes where it is from the top, `<lib/Task>`, the node at that place and no
+/// other. A relative one, `<../lib/Task>`, says no place from the top, and is found by its name.
 fn by_reference<'a>(nodes: &'a [OverseerNode], written: &str, found: &Reference) -> Option<&'a OverseerNode> {
-    let named = by_name(nodes, &found.name);
     let first = references(written).into_iter().next().unwrap_or_default();
     let past_file = match &found.file {
         Some(file) => first.get(file.len()..).unwrap_or("").trim_start_matches('/'),
         None => first.as_str(),
     };
     if found.path.len() < 2 || past_file.starts_with('.') {
-        return named;
+        return by_name(nodes, &found.name);
     }
-    let placed = by_place(nodes, &found.path);
-    let same = match (named, placed) {
-        (Some(a), Some(b)) => std::ptr::eq(a, b),
-        (None, None) => true,
-        _ => false,
-    };
-    if !same && crate::lookup::may(crate::lookup::Fallback::TemplateByLastStep, || first.clone()) {
-        return named;
-    }
-    placed
+    by_place(nodes, &found.path)
 }
 
 fn by_name<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {

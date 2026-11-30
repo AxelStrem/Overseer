@@ -169,30 +169,30 @@ tab tracker_v2 (label="Calories", mutable=true) {
                 // badly inset when it was the macros being doubly indented.
                 div macros (layout="vertical", margin=0, padding=0, border-style=none, shadow="none", width=88%) {
                     div (layout="horizontal", margin=0, padding=0) {
-                        float protein (label="Protein", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/protein * 0.01)
-                        float fat (label="Fat", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/fat * 0.01)
-                        float saturated_fat (label="Sat. Fat", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/saturated_fat * 0.01)
-                        float trans_fat (label="Trans Fat", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/trans_fat * 0.01)
-                        float carbs (label="Carbs", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/carbs * 0.01)
-                        float sugar (label="Sugar", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/sugar * 0.01)
-                        float sugar_added (label="Added", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/sugar_added * 0.01)
+                        float protein (label="Protein", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/protein * 0.01)
+                        float fat (label="Fat", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/fat * 0.01)
+                        float saturated_fat (label="Sat. Fat", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/saturated_fat * 0.01)
+                        float trans_fat (label="Trans Fat", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/trans_fat * 0.01)
+                        float carbs (label="Carbs", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/carbs * 0.01)
+                        float sugar (label="Sugar", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/sugar * 0.01)
+                        float sugar_added (label="Added", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/sugar_added * 0.01)
 
                         // Beside the energy macros because that is what it is: alcohol carries
                         // 7 kcal a gram, and a day with any in it is not read the same way.
-                        float alcohol (label="Alcohol", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/alcohol * 0.01)
+                        float alcohol (label="Alcohol", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/alcohol * 0.01)
                     }
                     div (layout="horizontal", margin=0, padding=0) {
-                        float fibre (label="Fibre", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/fibre * 0.01)
-                        float salt (label="Salt", suffix=" g", precision=2) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/salt * 0.01)
-                        float vitamin_d (label="Vit. D", suffix=" µg", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/vitamin_d * 0.01)
-                        float calcium (label="Calcium", suffix=" mg", precision=0) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/calcium * 0.01)
-                        float iron (label="Iron", suffix=" mg", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/iron * 0.01)
-                        float potassium (label="Potassium", suffix=" mg", precision=0) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/potassium * 0.01)
+                        float fibre (label="Fibre", suffix=" g", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/fibre * 0.01)
+                        float salt (label="Salt", suffix=" g", precision=2) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/salt * 0.01)
+                        float vitamin_d (label="Vit. D", suffix=" µg", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/vitamin_d * 0.01)
+                        float calcium (label="Calcium", suffix=" mg", precision=0) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/calcium * 0.01)
+                        float iron (label="Iron", suffix=" mg", precision=1) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/iron * 0.01)
+                        float potassium (label="Potassium", suffix=" mg", precision=0) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/potassium * 0.01)
 
                         // The other row, because caffeine is not an energy macro - it is the one
                         // figure here that says something about the shape of a day rather than
                         // about what was in it.
-                        float caffeine (label="Caffeine", suffix=" mg", precision=0) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../food)/per_100g/caffeine * 0.01)
+                        float caffeine (label="Caffeine", suffix=" mg", precision=0) = $(grams * FOODS/Catalog.filter(|x| x/handle == ../../food)/per_100g/caffeine * 0.01)
                     }
                 }
 
@@ -296,9 +296,9 @@ tab tracker_v2 (label="Calories", mutable=true) {
                 // shape - and it is what the chain was computing anyway.
                 div targets (label="Targets", layout="horizontal", margin=0, border-radius=0, shadow="soft") {
                     float target_calories (label="Target kcal", precision=0,
-                                           fallback=$(/tracker_v2/standing_calories)) = null
+                                           fallback=$(/tracker_v2/standing/standing_calories)) = null
                     float target_protein (label="Target protein", suffix=" g", precision=0,
-                                          fallback=$(/tracker_v2/standing_protein)) = null
+                                          fallback=$(/tracker_v2/standing/standing_protein)) = null
                 }
 
                 // Everything eaten today, graded as though it were one food: the day's totals

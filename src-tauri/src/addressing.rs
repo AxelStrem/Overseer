@@ -215,6 +215,17 @@ impl Level {
     }
 }
 
+/// The path of a node at the top of the document, and the level its children are numbered by.
+///
+/// The top is a level like any other: a wrapper there is no step - its path is empty, and its
+/// children are numbered by `top`, as though they sat at the top themselves - and a name met a
+/// second time is `name#1`. A walk that starts from one top-level node at a time numbers that
+/// node's children by the fresh level this gives back, unless it is a wrapper.
+pub fn top_step(node: &OverseerNode, top: &mut Level) -> (Vec<String>, Level) {
+    let path = if is_wrapper(node) { Vec::new() } else { vec![top.segment(&node.name)] };
+    (path, Level::default())
+}
+
 /// A step's name and which of that name it means: `name#2` is the third.
 pub(crate) fn split_step(segment: &str) -> (&str, usize) {
     if let Some((base, n)) = segment.rsplit_once('#') {
@@ -226,7 +237,7 @@ pub(crate) fn split_step(segment: &str) -> (&str, usize) {
 }
 
 /// The node one step of a path names among these nodes, looking through wrappers as the path
-/// was built - see `Level`. A step naming a wrapper itself, which older paths did, still finds it.
+/// was built - see `Level`. A wrapper is no step, so a step naming one, `div`, finds nothing.
 pub fn step_among<'a>(nodes: &'a [OverseerNode], segment: &str) -> Option<&'a OverseerNode> {
     let (name, which) = split_step(segment);
     fn walk<'a>(nodes: &'a [OverseerNode], name: &str, which: usize, met: &mut usize) -> Option<&'a OverseerNode> {
@@ -244,13 +255,7 @@ pub fn step_among<'a>(nodes: &'a [OverseerNode], segment: &str) -> Option<&'a Ov
         }
         None
     }
-    walk(nodes, name, which, &mut 0).or_else(|| {
-        nodes
-            .iter()
-            .filter(|n| n.name == name)
-            .nth(which)
-            .filter(|_| crate::lookup::may(crate::lookup::Fallback::WrapperStep, || segment.to_string()))
-    })
+    walk(nodes, name, which, &mut 0)
 }
 
 /// The node a whole path names, built the way the resolver and the dependency graph build them -
@@ -467,6 +472,60 @@ pub fn find<'a>(nodes: &'a [OverseerNode], address: &str) -> Option<&'a Overseer
     found
 }
 
+fn step_name(node: &OverseerNode) -> &str {
+    if node.name.is_empty() {
+        &node.node_type
+    } else {
+        &node.name
+    }
+}
+
+// How many nodes of `node`'s name the level holds before it, with the wrappers looked through.
+fn ordinal(level: &[OverseerNode], node: &OverseerNode) -> usize {
+    fn walk(nodes: &[OverseerNode], target: &OverseerNode, name: &str, met: &mut usize) -> bool {
+        for n in nodes {
+            if std::ptr::eq(n, target) {
+                return true;
+            }
+            if is_wrapper(n) {
+                if walk(&n.children, target, name, met) {
+                    return true;
+                }
+            } else if step_name(n) == name {
+                *met += 1;
+            }
+        }
+        false
+    }
+    let mut met = 0;
+    walk(level, node, step_name(node), &mut met);
+    met
+}
+
+/// The path of names to the node these child indices reach from `children`, as the resolver and
+/// every press name it: a wrapper is no step, and a repeated name is numbered across the level,
+/// wrappers looked through.
+pub fn path_at(children: &[OverseerNode], path: &[usize]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut level = children;
+    let mut walked = children;
+    for &index in path {
+        let node = &walked[index];
+        walked = &node.children;
+        if is_wrapper(node) {
+            continue;
+        }
+        let ordinal = ordinal(level, node);
+        out.push(if ordinal == 0 {
+            step_name(node).to_string()
+        } else {
+            format!("{}#{}", step_name(node), ordinal)
+        });
+        level = &node.children;
+    }
+    out
+}
+
 /// The path of node names that reaches an address, as actions address nodes.
 ///
 /// Named the way every other path is - see `Level`: a wrapper is no step, and a repeated name is
@@ -475,55 +534,6 @@ pub fn find<'a>(nodes: &'a [OverseerNode], address: &str) -> Option<&'a Overseer
 /// to it is found beside it. It differs from the address only where a step is a key: an entry is
 /// named here by its name, not by `[key]`.
 pub fn name_path(nodes: &[OverseerNode], address: &str) -> Option<Vec<String>> {
-    fn step_name(node: &OverseerNode) -> &str {
-        if node.name.is_empty() {
-            &node.node_type
-        } else {
-            &node.name
-        }
-    }
-    // How many nodes of `node`'s name the level holds before it, with the wrappers looked through.
-    fn ordinal(level: &[OverseerNode], node: &OverseerNode) -> usize {
-        fn walk(nodes: &[OverseerNode], target: &OverseerNode, name: &str, met: &mut usize) -> bool {
-            for n in nodes {
-                if std::ptr::eq(n, target) {
-                    return true;
-                }
-                if is_wrapper(n) {
-                    if walk(&n.children, target, name, met) {
-                        return true;
-                    }
-                } else if step_name(n) == name {
-                    *met += 1;
-                }
-            }
-            false
-        }
-        let mut met = 0;
-        walk(level, node, step_name(node), &mut met);
-        met
-    }
-    fn names_along(children: &[OverseerNode], path: &[usize]) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut level = children;
-        let mut walked = children;
-        for &index in path {
-            let node = &walked[index];
-            walked = &node.children;
-            if is_wrapper(node) {
-                continue;
-            }
-            let ordinal = ordinal(level, node);
-            out.push(if ordinal == 0 {
-                step_name(node).to_string()
-            } else {
-                format!("{}#{}", step_name(node), ordinal)
-            });
-            level = &node.children;
-        }
-        out
-    }
-
     fn go(
         parent: Option<&OverseerNode>,
         siblings: &[OverseerNode],
@@ -543,7 +553,7 @@ pub fn name_path(nodes: &[OverseerNode], address: &str) -> Option<Vec<String>> {
                 format!("{}/{}", prefix, segment)
             };
             let mut named = names.to_vec();
-            named.extend(names_along(siblings, index_path));
+            named.extend(path_at(siblings, index_path));
             if here == target {
                 return Some(named);
             }

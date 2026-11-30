@@ -179,6 +179,11 @@ tab reading (label="Reading", mutable=true) {
   template.
 - **Naming layout divs.** A name adds a step to every address under it, so name a node only when
   something refers to it.
+- **Counting `..` wrong.** `..` is exactly one step up, and a name is looked for only where the
+  path says: a bare name on the node or an ancestor, never deeper below one. A field in
+  `div macros` reading the record's `food` writes `../../food`. Moving a field into a named div
+  means the paths that read it gain the div's name. A path that misses shows a problem; it never
+  finds some other node of that name.
 - **Forgetting `mutable=true`.** Without it the page lets nobody edit anything.
 - **Quotes in strings.** Strings are double-quoted. Inside them, `\"`, `\\`, `\n` and `\t` are the
   escapes. A `text` value can also run over several lines inside its quotes.

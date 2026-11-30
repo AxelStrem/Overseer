@@ -116,7 +116,7 @@ export class MutabilityMethods {
             for (let i = 0; i < rootsNew.length; i++) {
                 const r = rootsNew[i]
                 if (!r) continue
-                walk(r, null, [r.name || r.node_type || r.type || 'root'])
+                walk(r, null, this.topPathFor(rootsNew, r))
             }
         } catch(_) { /* best-effort tagging */ }
     }

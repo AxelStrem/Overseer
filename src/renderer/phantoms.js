@@ -141,6 +141,15 @@ export class PhantomMethods {
         return [...path, sharing > 0 ? `${segBase}#${sharing}` : segBase]
     }
 
+    /// The path of a node at the top of the document. The top is a level like any other, as the
+    /// engine's `addressing::top_step` has it: a wrapper there is no step, and a repeated name is
+    /// counted through the wrappers. A wrapper's path was its type, `div`, and the engine no
+    /// longer finds anything by such a step.
+    topPathFor(doc, node) {
+        const level = Array.isArray(doc) ? doc : [doc]
+        return this.childPathFor({ children: level }, node, [])
+    }
+
     /// Whether a node is only layout: a div with no name of its own, or a name that is only its
     /// type said twice. No address names it, so what it holds belongs to its parent's level.
     isWrapperNode(node) {

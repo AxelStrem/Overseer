@@ -480,11 +480,7 @@ pub fn name_entries_as_parsed(nodes: &mut [OverseerNode]) -> Vec<(String, String
         }
     }
     let mut renamed = Vec::new();
-    for node in nodes.iter_mut() {
-        let mut trail = vec![node.name.clone()];
-        entries_of(node, &trail, &mut renamed);
-        below(&mut node.children, &mut trail, &mut crate::addressing::Level::default(), &mut renamed);
-    }
+    below(nodes, &mut Vec::new(), &mut crate::addressing::Level::default(), &mut renamed);
     renamed
 }
 
@@ -1280,10 +1276,12 @@ fn reach_links(nodes: &[OverseerNode]) {
     if !leaves_anything_unworked(nodes) {
         return;
     }
+    let mut top = crate::addressing::Level::default();
     for node in nodes {
         let mut ancestors = Vec::new();
-        let mut path = vec![node.name.clone()];
-        reach_links_under(node, None, &mut ancestors, &mut path, nodes, &mut crate::addressing::Level::default());
+        let (mut path, mut fresh) = crate::addressing::top_step(node, &mut top);
+        let level = if crate::addressing::is_wrapper(node) { &mut top } else { &mut fresh };
+        reach_links_under(node, None, &mut ancestors, &mut path, nodes, level);
     }
 }
 
@@ -2015,15 +2013,17 @@ pub fn compute_chart_series(nodes: &mut Vec<OverseerNode>) {
     let root: *mut [OverseerNode] = nodes.as_mut_slice();
     unsafe {
         let first = root as *mut OverseerNode;
+        let mut top = crate::addressing::Level::default();
         for i in 0..root.len() {
             let node_ptr = first.add(i);
-            let mut current_path = vec![(*node_ptr).name.clone()];
+            let (mut current_path, mut fresh) = crate::addressing::top_step(&*node_ptr, &mut top);
+            let level = if crate::addressing::is_wrapper(&*node_ptr) { &mut top } else { &mut fresh };
             recursively_compute_chart_series(
                 node_ptr,
                 std::ptr::null(),
                 &mut current_path,
                 root as *const [OverseerNode],
-                &mut crate::addressing::Level::default(),
+                level,
             );
         }
     }
@@ -5155,15 +5155,7 @@ fn collect_all_node_paths(
     prefix: &mut Vec<String>,
     acc: &mut std::collections::HashSet<String>,
 ) {
-    // The roots as the pass names them, then every level below by `addressing::Level`.
-    for (idx, n) in nodes.iter().enumerate() {
-        let name = n.name.clone();
-        let k = nodes.iter().take(idx).filter(|c| c.name == name).count();
-        prefix.push(if k > 0 { format!("{}#{}", name, k) } else { name });
-        acc.insert(prefix.join("/"));
-        collect_paths_below(&n.children, prefix, acc, &mut crate::addressing::Level::default());
-        prefix.pop();
-    }
+    collect_paths_below(nodes, prefix, acc, &mut crate::addressing::Level::default());
 }
 
 /// The contexts of a worked-out document worked out again for whoever is asking now, and nothing
@@ -5181,16 +5173,7 @@ pub fn see_contexts_as_asked(nodes: &mut Vec<OverseerNode>) {
         // worked out with the rest of the document is.
         resolve_layout_parameters(nodes, None);
         let mut paths = std::collections::HashSet::new();
-        for (idx, n) in nodes.iter().enumerate() {
-            let name = n.name.clone();
-            let k = nodes.iter().take(idx).filter(|c| c.name == name).count();
-            let mut prefix = vec![if k > 0 { format!("{}#{}", name, k) } else { name }];
-            let inside = crate::contexts::is_copy(n);
-            if inside {
-                paths.insert(prefix.join("/"));
-            }
-            collect_copy_paths(&n.children, &mut prefix, &mut paths, &mut crate::addressing::Level::default(), inside);
-        }
+        collect_copy_paths(nodes, &mut Vec::new(), &mut paths, &mut crate::addressing::Level::default(), false);
         if !paths.is_empty() {
             let passes = PASSES_TAKEN.with(|p| p.get());
             evaluate_formulas_for_specific_fields(nodes, &paths);
@@ -5428,15 +5411,7 @@ fn forget_worked_out_values_at(
         }
     }
     let ordered = Targets::new(targets);
-    for node in nodes.iter_mut() {
-        let mut trail = vec![node.name.clone()];
-        if targets.contains(&node.name) {
-            node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX));
-        }
-        if ordered.begins_one(&node.name) {
-            walk(&mut node.children, &mut trail, &mut crate::addressing::Level::default(), targets, &ordered);
-        }
-    }
+    walk(nodes, &mut Vec::new(), &mut crate::addressing::Level::default(), targets, &ordered);
 }
 
 /// Take away every value a resolve worked out, so the next one starts from what is written.
@@ -6185,16 +6160,18 @@ fn one_pass_over(nodes: &mut Vec<OverseerNode>, targets: &std::collections::Hash
     FormulaEvaluator::begin_pass_over(root);
     unsafe {
         let first = root as *mut OverseerNode;
+        let mut top = crate::addressing::Level::default();
         for i in 0..root.len() {
             let node_ptr = first.add(i);
-            let mut current_path = vec![(*node_ptr).name.clone()];
+            let (mut current_path, mut fresh) = crate::addressing::top_step(&*node_ptr, &mut top);
+            let level = if crate::addressing::is_wrapper(&*node_ptr) { &mut top } else { &mut fresh };
             if recursively_evaluate_node_formulas_selective(
                 node_ptr,
                 std::ptr::null(),
                 &mut current_path,
                 root as *const [OverseerNode],
                 &targets,
-                &mut crate::addressing::Level::default(),
+                level,
             ) {
                 moved = true;
             }
@@ -6498,17 +6475,12 @@ unsafe fn recursively_evaluate_node_formulas_selective(
 fn compute_list_ui_sort_keys(nodes: &mut Vec<OverseerNode>) {
     let mut keys: Vec<(Vec<usize>, OverseerValue)> = Vec::new();
     let mut at = Vec::new();
+    let mut top = crate::addressing::Level::default();
     for (i, node) in nodes.iter().enumerate() {
         at.push(i);
-        let mut current_path = vec![node.name.clone()];
-        collect_sort_keys(
-            node,
-            &mut at,
-            &mut current_path,
-            nodes,
-            &mut crate::addressing::Level::default(),
-            &mut keys,
-        );
+        let (mut current_path, mut fresh) = crate::addressing::top_step(node, &mut top);
+        let level = if crate::addressing::is_wrapper(node) { &mut top } else { &mut fresh };
+        collect_sort_keys(node, &mut at, &mut current_path, nodes, level, &mut keys);
         at.pop();
     }
     for (at, key) in keys {

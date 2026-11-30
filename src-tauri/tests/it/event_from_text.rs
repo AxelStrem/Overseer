@@ -35,42 +35,26 @@ fn document() -> (String, Vec<OverseerNode>) {
     (text, nodes)
 }
 
-/// Address of a node, as `execute_event` resolves one.
-///
-/// Segments carry an ordinal when siblings share a name: a document with several unnamed
-/// `div`s would otherwise be addressed ambiguously and the first one would always win.
-fn segment(siblings: &[OverseerNode], index: usize) -> String {
-    let name = &siblings[index].name;
-    let ordinal = siblings[..index].iter().filter(|s| &s.name == name).count();
-    if ordinal == 0 {
-        name.clone()
-    } else {
-        format!("{}#{}", name, ordinal)
-    }
-}
-
-/// Path to the first node with this name. `require_instance` restricts the search to nodes
-/// inside a hydrated template instance, since the same names also appear in the template
-/// definitions, where clicking them means nothing.
-fn path_to(
-    nodes: &[OverseerNode],
-    name: &str,
-    prefix: Vec<String>,
-    in_instance: bool,
-    require_instance: bool,
-) -> Option<Vec<String>> {
-    for (i, n) in nodes.iter().enumerate() {
-        let mut here = prefix.clone();
-        here.push(segment(nodes, i));
-        let inside = in_instance || n.name.contains("__");
-        if n.name == name && (inside || !require_instance) {
-            return Some(here);
+/// Path to the first node with this name, as a press names it. `require_instance` restricts the
+/// search to nodes inside a hydrated template instance, since the same names also appear in the
+/// template definitions, where clicking them means nothing.
+fn path_to(nodes: &[OverseerNode], name: &str, require_instance: bool) -> Option<Vec<String>> {
+    fn indices(nodes: &[OverseerNode], name: &str, in_instance: bool, require_instance: bool, at: &mut Vec<usize>) -> bool {
+        for (i, n) in nodes.iter().enumerate() {
+            at.push(i);
+            let inside = in_instance || n.name.contains("__");
+            if n.name == name && (inside || !require_instance) {
+                return true;
+            }
+            if indices(&n.children, name, inside, require_instance, at) {
+                return true;
+            }
+            at.pop();
         }
-        if let Some(found) = path_to(&n.children, name, here, inside, require_instance) {
-            return Some(found);
-        }
+        false
     }
-    None
+    let mut at = Vec::new();
+    indices(nodes, name, false, require_instance, &mut at).then(|| overseer::addressing::path_at(nodes, &at))
 }
 
 #[test]
@@ -81,7 +65,7 @@ fn event_driven_by_text_matches_event_driven_by_document() {
     // it differ by construction and would say nothing about the two routes. Removing a
     // history entry is structural and has no such dependence. An entry's button, not the
     // template's: the template's removes an entry no list holds, and is refused.
-    let path = path_to(&nodes, "rem", Vec::new(), false, true)
+    let path = path_to(&nodes, "rem", true)
         .expect("no remove button in the fixture");
 
     // The old route: the caller hands over the document it holds.
@@ -107,7 +91,7 @@ fn the_returned_text_can_drive_the_next_event() {
     let _serial = serial();
     let (text, _) = document();
     let nodes = app_api::load_document(text.clone()).unwrap();
-    let path = path_to(&nodes, "done", Vec::new(), false, true)
+    let path = path_to(&nodes, "done", true)
         .expect("no done button on a hydrated exercise in the fixture");
 
     let first = app_api::execute_event_on_text(text, path.clone(), "click".to_string()).unwrap();

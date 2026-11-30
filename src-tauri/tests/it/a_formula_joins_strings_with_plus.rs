@@ -1,4 +1,4 @@
-//! `+` joins text: `$("the id " + ../id + " is taken")`.
+//! `+` joins text: `$("the id " + ../../id + " is taken")`.
 //!
 //! The spec listed `+` as string concatenation, and the evaluator turned both sides of every
 //! arithmetic operator into numbers, so any sentence built from a field failed with "Cannot
@@ -20,13 +20,13 @@ const DOCUMENT: &str = r#"tab t (label="T") {
     string word = "stage"
 
     div Out {
-        string sentence = $("the id " + ../id + " is taken")
-        string counted = $("the id " + ../seven)
-        string counted_after = $(../seven + " items")
-        int added = $(../five + ../three)
-        string with_blank = $(../word + ../blank)
-        string a_minus = $(../word - "s")
-        string a_times = $(../word * 2)
+        string sentence = $("the id " + ../../id + " is taken")
+        string counted = $("the id " + ../../seven)
+        string counted_after = $(../../seven + " items")
+        int added = $(../../five + ../../three)
+        string with_blank = $(../../word + ../../blank)
+        string a_minus = $(../../word - "s")
+        string a_times = $(../../word * 2)
     }
 }
 "#;

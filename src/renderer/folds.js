@@ -411,7 +411,7 @@ export class FoldMethods {
                 above = node
                 node = level && level[index]
                 if (!node) break
-                path = parent ? this.childPathFor(parent, node, path) : [node.name || node.node_type || node.type || `root_${index}`]
+                path = parent ? this.childPathFor(parent, node, path) : this.topPathFor(doc, node)
                 parent = node
                 level = Array.isArray(node.children) ? node.children : []
             }

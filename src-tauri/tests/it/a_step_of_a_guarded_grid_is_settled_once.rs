@@ -27,7 +27,7 @@ const LIFE: &str = r#"div (hidden=true) {
                 + (Board.at(left, y)/alive ? 1 : 0) + (Board.at(right, y)/alive ? 1 : 0)
                 + (Board.at(left, down)/alive ? 1 : 0) + (Board.at(x, down)/alive ? 1 : 0) + (Board.at(right, down)/alive ? 1 : 0))
         bool next = $(alive ? n == 2 || n == 3 : n == 3)
-        string note = $(greeting)
+        string note = $(about/greeting)
     }
 }
 
@@ -175,7 +175,7 @@ fn a_blinker_steps_and_ticks_without_the_board_being_worked_out_whole() {
 }
 
 #[test]
-fn a_bare_name_read_from_a_cell_finds_what_is_above_it_and_what_is_deep_beside_it() {
+fn a_name_read_from_a_cell_finds_what_is_above_it_and_what_is_beside_it() {
     let _serial = serial();
     let root = a_root("names");
     let service = DocumentRoot::new(&root).expect("open the root");
@@ -188,7 +188,7 @@ fn a_bare_name_read_from_a_cell_finds_what_is_above_it_and_what_is_deep_beside_i
         assert_eq!(
             value(&shown, &format!("{cell}/note")),
             OverseerValue::String("hello".into()),
-            "{cell} finds a name nested beside the grid"
+            "{cell} finds a name beside the grid, through its path"
         );
     }
 }

@@ -130,22 +130,8 @@ struct PassRoot {
     root: *const OverseerNode,
     len: usize,
     paths: Option<std::collections::HashMap<usize, Vec<String>>>,
-    /// What names its nodes bear - see `may_be_found_below`.
-    names: NameSets,
-    /// The same for each frame its boundaries handed out, by the frame's top.
-    frame_names: std::collections::HashMap<(usize, usize), NameSets>,
     /// Where the nodes mounts brought in are - see `Boundary`.
     boundaries: Option<Vec<Boundary>>,
-}
-
-/// The names a search going down through a document could find, gathered once for a pass - see
-/// `FormulaEvaluator::may_be_found_below`.
-#[derive(Default)]
-struct NameSets {
-    /// The name of every node outside the contexts.
-    all: Option<std::collections::HashSet<String>>,
-    /// The same, for what is under each node a bare name was looked for below, by its pointer.
-    below: std::collections::HashMap<usize, std::collections::HashSet<String>>,
 }
 
 /// A node a mount brought in from another file, as the pass's document has it.
@@ -564,18 +550,11 @@ impl FormulaEvaluator {
         None
     }
 
-    /// A parameter read by its name, the way a name on a node is read: before a child of the same
-    /// name, unless the lookup is strict about that - see `lookup::Fallback::ParamBeforeChild`.
-    /// The child is only looked for when something is watching, as it costs a walk of the
-    /// children on every such read.
+    /// A parameter read by its name, the way a name on a node is read: a child of the same name
+    /// comes first, so a parameter is read only when the node has no such child.
     fn param_before_child<'n>(node: &'n OverseerNode, name: &str) -> Option<&'n OverseerValue> {
         let value = Self::get_effective_param(&node.parameters, name)?;
-        if crate::lookup::watched()
-            && Self::accessible_child(node, name).is_some()
-            && !crate::lookup::may(crate::lookup::Fallback::ParamBeforeChild, || {
-                format!("{} on {}", name, node.name)
-            })
-        {
+        if Self::accessible_child(node, name).is_some() {
             return None;
         }
         Some(value)
@@ -816,8 +795,6 @@ impl FormulaEvaluator {
                 root: root as *const OverseerNode,
                 len: root.len(),
                 paths: None,
-                names: NameSets::default(),
-                frame_names: Default::default(),
                 boundaries: None,
             })
         });
@@ -848,8 +825,6 @@ impl FormulaEvaluator {
                 root: root.as_ptr(),
                 len: root.len(),
                 paths: None,
-                names: NameSets::default(),
-                frame_names: Default::default(),
                 boundaries: None,
             });
             true
@@ -1230,110 +1205,12 @@ impl FormulaEvaluator {
                     }
                 }
                 let mut out = std::collections::HashMap::new();
-                // The top level is named without numbering, as the resolver's walk names it.
-                for top in root {
-                    let mut trail = vec![top.name.clone()];
-                    out.insert(top as *const OverseerNode as usize, trail.clone());
-                    gather(&top.children, &mut trail, &mut crate::addressing::Level::default(), &mut out);
-                }
+                // The top is a level like any other, as the resolver's walk names it.
+                gather(root, &mut Vec::new(), &mut crate::addressing::Level::default(), &mut out);
                 out
             });
             let path = paths.get(&(node as *const OverseerNode as usize))?.clone();
             Some((root, path))
-        })
-    }
-
-    /// Whether a search going down from somewhere in the pass's document could find a node of this
-    /// name: whether any node outside the contexts bears it, which is where such a search looks.
-    /// True outside a pass, or for another document, where nothing is known.
-    ///
-    /// A bare name is looked for under each ancestor in turn before the top is reached, and a name
-    /// only the top's contexts answer to - `mode`, read by every theme a container's own context
-    /// merges onto - was looked for through the whole document from each of them: two
-    /// milliseconds a read on the project tracker, and every row's theme reads it nine times.
-    /// A pass adds no node and renames none, so what it holds is known once for the pass.
-    fn may_be_found_below(root: &[OverseerNode], name: &str) -> bool {
-        Self::with_name_sets(root, |sets| {
-            sets.all
-                .get_or_insert_with(|| {
-                    fn gather(nodes: &[OverseerNode], out: &mut std::collections::HashSet<String>) {
-                        for n in nodes {
-                            if crate::contexts::is_context(n) {
-                                continue;
-                            }
-                            if !out.contains(&n.name) {
-                                out.insert(n.name.clone());
-                            }
-                            gather(&n.children, out);
-                        }
-                    }
-                    let mut out = std::collections::HashSet::new();
-                    gather(root, &mut out);
-                    out
-                })
-                .contains(name)
-        })
-        .unwrap_or(true)
-    }
-
-    /// Whether a search going down from this node could find a node of this name - the same
-    /// question as `may_be_found_below`, asked of the node the search starts from.
-    ///
-    /// A bare name climbing out of a cell of a grid searches under the grid on its way up, and
-    /// that is every node of every cell: `W`, read from each of a game of life's 400 cells and
-    /// found two steps further up, cost 0.87 ms a read where `/life/W` cost 0.025. What is under
-    /// a node is gathered once a pass, the first time a search starts there.
-    fn may_be_found_under(root: &[OverseerNode], node: &OverseerNode, name: &str) -> bool {
-        if !Self::may_be_found_below(root, name) {
-            return false;
-        }
-        Self::with_name_sets(root, |sets| {
-            sets.below
-                .entry(node as *const OverseerNode as usize)
-                .or_insert_with(|| {
-                    // What `find_value_by_name_deep_from` can land on: no context, and no wrapper,
-                    // which it looks through without matching.
-                    fn gather(nodes: &[OverseerNode], out: &mut std::collections::HashSet<String>) {
-                        for n in nodes {
-                            if crate::contexts::is_context(n) {
-                                continue;
-                            }
-                            if !crate::addressing::is_wrapper(n) && !out.contains(&n.name) {
-                                out.insert(n.name.clone());
-                            }
-                            gather(&n.children, out);
-                        }
-                    }
-                    let mut out = std::collections::HashSet::new();
-                    gather(&node.children, &mut out);
-                    out
-                })
-                .contains(name)
-        })
-        .unwrap_or(true)
-    }
-
-    /// The names gathered for `root` this pass: the pass's document's, or a frame's that one of
-    /// its boundaries handed out. `None` for any other document, or outside a pass.
-    ///
-    /// A mounted node's formulas are worked out in its frame, and a bare name its host's context
-    /// answers was looked for through the whole mounted list from every ancestor on the way up
-    /// to the top: `accent`, read by each of 2000 mounted entries, cost ten times what it cost in
-    /// the file's own pass. Only a frame the pass holds is keyed by its pointer - it neither moves
-    /// nor changes until the pass root is let go of, and its sets with it.
-    fn with_name_sets<R>(root: &[OverseerNode], f: impl FnOnce(&mut NameSets) -> R) -> Option<R> {
-        Self::with_pass_root(|slot| {
-            let held = slot.as_mut()?;
-            if held.root == root.as_ptr() && held.len == root.len() {
-                return Some(f(&mut held.names));
-            }
-            let is_frame = held.boundaries.as_ref()?.iter().any(|b| {
-                matches!(&b.frame, Some(Some(frame)) if frame.top.as_ptr() == root.as_ptr() && frame.top.len() == root.len())
-            });
-            if !is_frame {
-                return None;
-            }
-            Some(f(held.frame_names.entry((root.as_ptr() as usize, root.len())).or_default()))
         })
     }
 
@@ -1881,22 +1758,6 @@ impl FormulaEvaluator {
                             context.document_root,
                         );
                     }
-                    // c) Deep search under ancestor (first match)
-                    let mut below: Vec<String> = Vec::new();
-                    let found_below = if Self::may_be_found_under(context.document_root, ancestor, field_name) {
-                        FormulaEvaluator::find_value_by_name_deep_from(ancestor, field_name, &mut below)
-                    } else {
-                        None
-                    };
-                    let found_below = found_below.filter(|_| {
-                        crate::lookup::may(crate::lookup::Fallback::BelowAncestors, || format!("{} under {}", field_name, ancestor_path.join("/")))
-                    });
-                    if let Some(val) = found_below {
-                        let mut walked = ancestor_path.to_vec();
-                        walked.extend(below);
-                        crate::dependencies::note_read(&walked);
-                        return Ok(val);
-                    }
                 }
             }
         }
@@ -1908,8 +1769,7 @@ impl FormulaEvaluator {
             }
         }
 
-        // 4) Fallback: search the entire document for a node with this name and return its value
-        // The top of the document is the last of the ancestors: what stands there, a top-level
+        // 4) The top of the document is the last of the ancestors: what stands there, a top-level
         // wrapper looked through, is in scope of everything below it.
         let at_the_top = FormulaEvaluator::top_level(context.document_root).find_map(|n| {
             if crate::addressing::is_wrapper(n) {
@@ -1925,22 +1785,6 @@ impl FormulaEvaluator {
                 context.document_root,
             );
         }
-        let anywhere = FormulaEvaluator::find_node_by_name(context.document_root, field_name).filter(|_| {
-            crate::lookup::may(crate::lookup::Fallback::AnywhereByName, || format!("{} from {}", field_name, context.node_path.join("/")))
-        });
-        if let Some(node) = anywhere {
-            debug_evaluator!(
-                "[EVAL] Global fallback found node '{}' at root search",
-                field_name
-            );
-            let guess_path = vec![node.name.clone()];
-            return FormulaEvaluator::get_effective_value_for_node(
-                node,
-                &guess_path,
-                context.document_root,
-            );
-        }
-
         Err(OverseerError::FormulaError(format!(
             "Unknown field '{}' in current scope",
             field_name
@@ -2105,7 +1949,7 @@ impl FormulaEvaluator {
             // those made every value look as though it read its own container.
             //
             // The node the last step was taken from only when the read is of one of its
-            // parameters, or is looked for anywhere below it. A field read of it is recorded as
+            // parameters, or finds nothing there. A field read of it is recorded as
             // the field: `/game/seed` recorded `game` as well, and every cell of the board under
             // it then reached each cell's `roll`.
             // Final segment can be either a parameter on current or a child node's value
@@ -2133,24 +1977,6 @@ impl FormulaEvaluator {
                 );
             }
             crate::dependencies::note_read(&p);
-            let below = || {
-                crate::lookup::may(crate::lookup::Fallback::BelowAncestors, || format!("/{} from {}", segments.join("/"), context.node_path.join("/")))
-            };
-            // Fallback: deep search within found_start subtree
-            if let Some(v) = FormulaEvaluator::find_value_by_name_deep(found_start, last).filter(|_| below()) {
-                return Ok(v);
-            }
-            // NEW Fallback: search upwards across ancestors for a descendant with this name
-            let mut up_end = context.node_path.len();
-            while up_end > 0 {
-                let anc = &context.node_path[..up_end];
-                if let Some(node) = Self::resolve_path_to_node(anc, context.document_root) {
-                    if let Some(v) = FormulaEvaluator::find_value_by_name_deep(node, last).filter(|_| below()) {
-                        return Ok(v);
-                    }
-                }
-                up_end -= 1;
-            }
             return Err(OverseerError::FormulaError(format!(
                 "Unknown field '{}' at target path",
                 last
@@ -2205,14 +2031,6 @@ impl FormulaEvaluator {
                                     &child_ctx,
                                 );
                             }
-                            // Deep-search fallback for single-segment access like x/field
-                            if path.len() == 2 {
-                                if let Some(v) = FormulaEvaluator::find_value_by_name_deep(*start, seg)
-                                    .filter(|_| crate::lookup::may(crate::lookup::Fallback::BelowBoundNode, || format!("{} from {}", path.join("/"), context.node_path.join("/"))))
-                                {
-                                    return Ok(v);
-                                }
-                            }
                         }
                         traversed_all = false;
                         break;
@@ -2250,14 +2068,6 @@ impl FormulaEvaluator {
                             );
                             return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
                         }
-                    }
-                } else if path.len() == 2 {
-                    // If we couldn't traverse and it's a simple x/field shape, deep-search under the bound node
-                    let target = &path[1];
-                    if let Some(v) = FormulaEvaluator::find_value_by_name_deep(*start, target)
-                        .filter(|_| crate::lookup::may(crate::lookup::Fallback::BelowBoundNode, || format!("{} from {}", path.join("/"), context.node_path.join("/"))))
-                    {
-                        return Ok(v);
                     }
                 }
                 return Err(OverseerError::FormulaError(format!(
@@ -2447,70 +2257,8 @@ impl FormulaEvaluator {
             );
         }
 
-        // `./` names the node's own, and nothing else will do: the looking further below is for
-        // a `..` that lands short, and a `./` that does not find its field is simply wrong.
-        if hops == 0 {
-            return Err(OverseerError::FormulaError(format!(
-                "Unknown field '{}' on this node",
-                last
-            )));
-        }
-
-        // A `..` that lands one level short of what it meant.
-        //
-        // `..` climbs one segment of the node path, and the path does not always have a segment
-        // where the document has a container: a div with no name of its own is looked through,
-        // by the resolver and by every address. So `../has_deadline`, written from a field that
-        // sits inside such a div, climbs to the div rather than to the record - and the name it
-        // wants is the div's sibling, not its child.
-        //
-        // Climbing further, looking only at each ancestor's own children, answers that for what
-        // it costs to look. The search below answers it as well, by walking every descendant of
-        // every ancestor in turn, and that is what it cost: on tasks.os, 1,085 reads out of
-        // 50,382 arrived here and took 18% of the whole open - two thirds of a second on a
-        // document that opened in 1.2. Answering them by climbing takes the open to 0.8.
-        //
-        // It is also the more careful answer of the two, and that is worth more than the time:
-        // a descendant with the right name may belong to something else entirely, while a
-        // child of an ancestor is what somebody writing `../` meant. Nearest first, so the
-        // record's own field wins over a field of whatever holds the record.
-        let what = || format!("{} from {}", path.join("/"), context.node_path.join("/"));
-        let mut up = ancestor_segments.len();
-        while up > 0 {
-            let anc = &context.node_path[..up];
-            if let Some(node) = Self::resolve_path_to_node(anc, context.document_root) {
-                if let Some(child) = node
-                    .get_accessible_children()
-                    .into_iter()
-                    .find_step(last)
-                    .filter(|_| crate::lookup::may(crate::lookup::Fallback::ClimbPastOneStep, what))
-                {
-                    let mut reached = anc.to_vec();
-                    reached.push(step_name(last));
-                    return FormulaEvaluator::get_effective_value_for_node(
-                        child,
-                        &reached,
-                        context.document_root,
-                    );
-                }
-            }
-            up -= 1;
-        }
-
-        // Fallback: search upwards from ancestor for a descendant with this name
-        let mut end = ancestor_segments.len();
-        while end > 0 {
-            let anc = &context.node_path[..end];
-            if let Some(node) = Self::resolve_path_to_node(anc, context.document_root) {
-                if let Some(v) = Self::find_value_by_name_deep(node, last)
-                    .filter(|_| crate::lookup::may(crate::lookup::Fallback::BelowAncestors, what))
-                {
-                    return Ok(v);
-                }
-            }
-            end -= 1;
-        }
-
+        // A `..` is one step up, and the name is looked for there and nowhere else: a name that
+        // has moved, or is misspelt, is a problem rather than some other node of that name.
         Err(OverseerError::FormulaError(format!(
             "Unknown field '{}' at target path",
             last
@@ -2627,7 +2375,6 @@ impl FormulaEvaluator {
                         break;
                     }
                 }
-                // Not found where it was said to be, it is looked for anywhere in the entry.
                 Self::note_read_through(list, if ok { &path[1..] } else { &[] });
                 if ok {
                     if let Some(v) = Self::get_effective_param(&node.parameters, param) {
@@ -2640,28 +2387,6 @@ impl FormulaEvaluator {
                             return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
                         }
                         return Ok(Self::value_for_param_extraction(v));
-                    }
-                } else if path.len() == 2 {
-                    // Deep-search under the bound node for the single target segment
-                    let target = &path[1];
-                    let found_node = Self::find_node_by_name_deep(*start, target).filter(|_| {
-                        crate::lookup::may(crate::lookup::Fallback::BelowBoundNode, || format!("{}.{} from {}", path.join("/"), param, context.node_path.join("/")))
-                    });
-                    if let Some(found_node) = found_node {
-                        if let Some(v) = Self::get_effective_param(&found_node.parameters, param) {
-                            if let OverseerValue::Formula(formula_expr) = v {
-                                let child_ctx = EvaluationContext::new_with_current(
-                                    found_node,
-                                    context.node_path.clone(),
-                                    context.document_root,
-                                );
-                                return FormulaEvaluator::evaluate_formula(
-                                    formula_expr,
-                                    &child_ctx,
-                                );
-                            }
-                            return Ok(Self::value_for_param_extraction(v));
-                        }
                     }
                 }
                 return Err(OverseerError::FormulaError(format!(
@@ -3811,92 +3536,6 @@ impl FormulaEvaluator {
         false
     }
 
-    fn find_value_by_name_deep(node: &OverseerNode, name: &str) -> Option<OverseerValue> {
-        Self::find_value_by_name_deep_from(node, name, &mut Vec::new())
-    }
-
-    /// The same search, keeping the trail of names walked to get there.
-    ///
-    /// A bare name can name something nested several levels down - `due_minutes` sits beside a
-    /// div and reads `due_hour` inside it - and a read that cannot say where it landed cannot be
-    /// recorded. `under` is where the search started, and is prepended by the caller that knows
-    /// it; what is built here is the part below that.
-    fn find_value_by_name_deep_from(
-        node: &OverseerNode,
-        name: &str,
-        trail: &mut Vec<String>,
-    ) -> Option<OverseerValue> {
-        for child in &node.children {
-            // Not into a context: a search going down meets the contexts of containers the
-            // reader is not in, and a context is found by climbing - see `contexts`.
-            if crate::contexts::is_context(child) {
-                continue;
-            }
-            // A wrapper adds no step to the trail, as it adds none to a path.
-            let wrapper = crate::addressing::is_wrapper(child);
-            if !wrapper {
-                trail.push(child.name.clone());
-            }
-            if !wrapper && child.name == name {
-                // Prefer computed/effective value if present
-                if let Some(v) = Self::get_effective_param(&child.parameters, "value") {
-                    return Some(v.clone());
-                }
-                // If value is Null and a fallback exists, try literal fallback here (formulas evaluated elsewhere)
-                if let Some(fb) = child.parameters.get(marks::COMPUTED_FALLBACK) {
-                    return Some(fb.clone());
-                }
-            }
-            if let Some(v) = Self::find_value_by_name_deep_from(child, name, trail) {
-                return Some(v);
-            }
-            if !wrapper {
-                trail.pop();
-            }
-        }
-        None
-    }
-
-    /// The first node anywhere in the document with this name. A context counts only at the top,
-    /// where it is the document's own and every reader is inside it.
-    fn find_node_by_name<'a>(roots: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
-        if let Some(copy) = Self::top_level(roots)
-            .find(|n| crate::contexts::is_copy(n) && n.name == name)
-        {
-            return Some(copy);
-        }
-        Self::find_outside_contexts(roots, name)
-    }
-
-    fn find_outside_contexts<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
-        for n in nodes {
-            if crate::contexts::is_context(n) {
-                continue;
-            }
-            if n.name == name {
-                return Some(n);
-            }
-            if let Some(found) = Self::find_outside_contexts(&n.children, name) {
-                return Some(found);
-            }
-        }
-        None
-    }
-
-    fn find_node_by_name_deep<'a>(node: &'a OverseerNode, name: &str) -> Option<&'a OverseerNode> {
-        for child in &node.children {
-            if crate::contexts::is_context(child) {
-                continue;
-            }
-            if child.name == name {
-                return Some(child);
-            }
-            if let Some(found) = Self::find_node_by_name_deep(child, name) {
-                return Some(found);
-            }
-        }
-        None
-    }
 }
 
 // Parser combinators for formula expressions
@@ -5946,8 +5585,8 @@ impl FormulaEvaluator {
         }
         // Then the top, which is no ancestor's child: a document's top-level nodes, and the copies
         // of the contexts it sees there - its own and the environment's, `host/themes`. A copy
-        // before anything else so named, as `find_node_by_name` has it, and never a declaration,
-        // which is worked out only in its copies.
+        // before anything else so named, as a bare name finds it at the top, and never a
+        // declaration, which is worked out only in its copies.
         let (first, rest) = path.split_first()?;
         let top = Self::top_level(root)
             .find(|n| crate::contexts::is_copy(n) && &n.name == first)
@@ -7671,15 +7310,17 @@ mod tests {
 
     #[test]
     fn test_pipeline_filter_count_with_wrapper_div() {
-        // Ensure variable-anchored path x/complete works when 'complete' is nested under a wrapper
+        // A field under an unnamed div is the entry's own, `x/complete`; one under a named div is
+        // read through it, `x/card/complete`.
         let input = r#"
         div Root {
             list Items {
                 - { div card { checkbox complete = true } }
-                - { div card { checkbox complete = false } }
+                - { div { checkbox complete = false } }
                 - { div card { checkbox complete = true } }
             }
-            int done = $(Items.filter(|x| x/complete).count())
+            int done = $(Items.filter(|x| x/card/complete).count())
+            int open = $(Items.filter(|x| x/complete == false).count())
         }
         "#;
         let mut nodes = crate::parser::parse_document(input).unwrap().1;
@@ -7692,6 +7333,12 @@ mod tests {
             .unwrap();
         let computed = done.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::Integer(2));
+        let open = root
+            .get_accessible_children()
+            .into_iter()
+            .find(|c| c.name == "open")
+            .unwrap();
+        assert_eq!(open.parameters.get(marks::COMPUTED_VALUE).cloned(), Some(OverseerValue::Integer(1)));
     }
 
     #[test]

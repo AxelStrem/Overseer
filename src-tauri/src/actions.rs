@@ -591,6 +591,10 @@ pub fn restart_from(way_back: impl FnOnce() -> Option<Vec<OverseerNode>> + 'stat
 /// running out of stack.
 pub const PRESS_DEPTH_LIMIT: usize = 512;
 
+/// How many times a press is run again for entries past a window it reached - see
+/// `ActionExecutor::execute_event`.
+const PRESS_RERUN_LIMIT: usize = 8;
+
 /// The marks that say what a node was made from, which a `set (from-*)` leaves as the target's:
 /// it copies the source's values into the target, and the target is still what its own template
 /// made it. A standalone instance copied into an entry's instance kept the source's
@@ -1240,78 +1244,22 @@ impl ActionExecutor {
         Self::build_disambiguated_path(nodes, indices).join("/")
     }
 
-    /// Build a disambiguated name path (using name#k when needed) from an indices chain
+    /// The path of names to the node at `indices`, the way every other path is named: a wrapper
+    /// is no step, at the top as anywhere, and a repeated name is numbered among everything its
+    /// level holds with the wrappers looked through - see `addressing::Level`. This is what a
+    /// write reports it changed and what an action's formulas are worked out against, so it has
+    /// to say what the dependency graph and the resolver say, or an edit reaches nothing that
+    /// reads it.
     fn build_disambiguated_path(nodes: &Vec<OverseerNode>, indices: &[usize]) -> Vec<String> {
-        fn eff(n: &OverseerNode) -> &str {
-            if !n.name.is_empty() {
-                &n.name
-            } else {
-                &n.node_type
-            }
+        // Indices past the end stop the path there, as they always have.
+        let mut level: &[OverseerNode] = nodes;
+        let mut valid = 0;
+        for idx in indices {
+            let Some(node) = level.get(*idx) else { break };
+            level = &node.children;
+            valid += 1;
         }
-        let mut out: Vec<String> = Vec::new();
-        if indices.is_empty() {
-            return out;
-        }
-        // root
-        let root_idx = indices[0];
-        if root_idx >= nodes.len() {
-            return out;
-        }
-        let root = &nodes[root_idx];
-        let mut count = 0usize;
-        for n in nodes.iter().take(root_idx) {
-            if eff(n) == eff(root) {
-                count += 1;
-            }
-        }
-        let mut seg = eff(root).to_string();
-        if count > 0 {
-            seg = format!("{}#{}", seg, count);
-        }
-        out.push(seg);
-        // Descend, naming each step the way every other path is named: a wrapper is no step,
-        // and a repeated name is numbered among everything its level holds with the wrappers
-        // looked through - see `addressing::Level`. This is what a write reports it changed and
-        // what an action's formulas are worked out against, so it has to say what the dependency
-        // graph and the resolver say, or an edit reaches nothing that reads it.
-        fn ordinal(level: &OverseerNode, target: *const OverseerNode, name: &str) -> usize {
-            fn walk(nodes: &[OverseerNode], target: *const OverseerNode, name: &str, met: &mut usize) -> bool {
-                for n in nodes {
-                    if std::ptr::eq(n, target) {
-                        return true;
-                    }
-                    if crate::addressing::is_wrapper(n) {
-                        if walk(&n.children, target, name, met) {
-                            return true;
-                        }
-                    } else if eff(n) == name {
-                        *met += 1;
-                    }
-                }
-                false
-            }
-            let mut met = 0;
-            walk(&level.children, target, name, &mut met);
-            met
-        }
-        let mut cur: &OverseerNode = root;
-        let mut level: &OverseerNode = root;
-        for idx in indices.iter().skip(1) {
-            if *idx >= cur.children.len() {
-                break;
-            }
-            let child = &cur.children[*idx];
-            cur = child;
-            if crate::addressing::is_wrapper(child) {
-                continue;
-            }
-            let base = eff(child);
-            let prior = ordinal(level, child as *const OverseerNode, base);
-            out.push(if prior > 0 { format!("{}#{}", base, prior) } else { base.to_string() });
-            level = child;
-        }
-        out
+        crate::addressing::path_at(nodes, &indices[..valid])
     }
     fn opposite_layout(layout: &str) -> String {
         match layout {
@@ -1371,29 +1319,41 @@ impl ActionExecutor {
         };
         let reported = REPORT.with(|r| r.borrow().clone());
         let reaching = resolver::Reaching::start();
-        let first = resolver::reads_reach(|| Self::execute_event_once(nodes, node_path, event_name));
-        let reached = reaching.take_new();
-        if reached.is_empty() {
-            return first;
+        let mut outcome = resolver::reads_reach(|| Self::execute_event_once(nodes, node_path, event_name));
+        let mut reached = reaching.take_new();
+        let mut before = before;
+        let mut held: Vec<(String, String)> = Vec::new();
+        // Run again with what it reached worked out, until a run reaches nothing new. A run that
+        // stops at the first entry it could not read reaches no further, so one that goes through
+        // two such entries in turn - reading one, then writing another - takes a run for each.
+        for _ in 0..PRESS_RERUN_LIMIT {
+            if reached.is_empty() {
+                break;
+            }
+            held.append(&mut reached);
+            let start = match before {
+                Ok(start) => start,
+                Err(way_back) => way_back().ok_or_else(|| {
+                    OverseerError::ValidationError("the press could not be run again from where it started".to_string())
+                })?,
+            };
+            // Kept for a further run, which is rare: most presses reach all they need at once.
+            before = Ok(start.clone());
+            *nodes = start;
+            // After the way back, which can write as the caller did before pressing: what the press
+            // has reported so far is what it had when it began.
+            REPORT.with(|r| *r.borrow_mut() = reported.clone());
+            {
+                let _held = resolver::holding(held.clone());
+                resolver::resolve_document(nodes);
+            }
+            // Entries came into the document that nothing held for it knows about, so whoever
+            // settles it afterwards has to work it out whole.
+            note_structural();
+            outcome = resolver::reads_reach(|| Self::execute_event_once(nodes, node_path, event_name));
+            reached = reaching.take_new();
         }
-        drop(reaching);
-        *nodes = match before {
-            Ok(before) => before,
-            Err(way_back) => way_back().ok_or_else(|| {
-                OverseerError::ValidationError("the press could not be run again from where it started".to_string())
-            })?,
-        };
-        // After the way back, which can write as the caller did before pressing: what the press
-        // has reported so far is what it had when it began.
-        REPORT.with(|r| *r.borrow_mut() = reported);
-        {
-            let _held = resolver::holding(reached);
-            resolver::resolve_document(nodes);
-        }
-        // Entries came into the document that nothing held for it knows about, so whoever
-        // settles it afterwards has to work it out whole.
-        note_structural();
-        Self::execute_event_once(nodes, node_path, event_name)
+        outcome
     }
 
     fn execute_event_once(
@@ -2754,8 +2714,10 @@ impl ActionExecutor {
             // Build absolute name path by applying segments (support "..")
             let mut abs = base.clone();
             let mut valid = true;
-            // Minimum depth allowed before processing ".."
-            let min_len = if anchored { 0 } else { 1 };
+            // `..` climbs as far as the top of the document, and no further. A node at the top -
+            // a field in an unnamed div there, which is no step - has the top as its parent, as
+            // a formula's `..` does.
+            let min_len = 0;
             for seg in segments {
                 // The node the action belongs to, as a formula's `./` is.
                 if seg == "." {
@@ -2836,33 +2798,18 @@ impl ActionExecutor {
             }
             (seg, None)
         }
-        // The child at a position among a node's own children, negative counting from the end.
-        //
-        // Every child, when the list holds anything beside its entries - a handler, a context, a
-        // wrapper - is counted unless the lookup is strict about it: see
-        // `lookup::Fallback::PositionCountsEveryChild`.
+        // The entry at a position in a list, negative counting from the end. Only the entries
+        // are counted: a handler, a context or a wrapper the list also holds is none of them.
         fn at_position(node: &OverseerNode, n: i64) -> Option<usize> {
-            let entry = |c: &OverseerNode| {
-                c.node_type != "on" && !crate::contexts::is_context(c) && !crate::addressing::is_wrapper(c)
-            };
-            let len = node.children.len() as i64;
-            let at = if n < 0 { len + n } else { n };
-            let every = (0..len).contains(&at).then_some(at as usize);
-            if node.children.iter().all(entry) {
-                return every;
-            }
-            let entries: Vec<usize> = (0..node.children.len()).filter(|i| entry(&node.children[*i])).collect();
+            let entries: Vec<usize> = (0..node.children.len())
+                .filter(|i| {
+                    let c = &node.children[*i];
+                    c.node_type != "on" && !crate::contexts::is_context(c) && !crate::addressing::is_wrapper(c)
+                })
+                .collect();
             let count = entries.len() as i64;
             let at = if n < 0 { count + n } else { n };
-            let strict = (0..count).contains(&at).then(|| entries[at as usize]);
-            if every != strict
-                && crate::lookup::may(crate::lookup::Fallback::PositionCountsEveryChild, || {
-                    format!("{}[{}]", node.name, n)
-                })
-            {
-                return every;
-            }
-            strict
+            (0..count).contains(&at).then(|| entries[at as usize])
         }
         // Parse a segment of the form "name#k" into (name, ordinal)
         fn parse_seg(seg: &str) -> (&str, Option<usize>) {
@@ -2898,10 +2845,8 @@ impl ActionExecutor {
         fn child_chains(cur: &OverseerNode, target: &str, out: &mut Vec<Vec<usize>>, prefix: &mut Vec<usize>) {
             for (i, ch) in cur.children.iter().enumerate() {
                 prefix.push(i);
-                let a_wrapper_by_its_type = crate::addressing::is_wrapper(ch)
-                    && is_named(ch, target)
-                    && !crate::lookup::may(crate::lookup::Fallback::WrapperStep, || target.to_string());
-                if is_named(ch, target) && !a_wrapper_by_its_type {
+                // A wrapper is no step, so a step `div` never names one by its type.
+                if is_named(ch, target) && !crate::addressing::is_wrapper(ch) {
                     out.push(prefix.clone());
                 } else if ch.is_hierarchy_transparent {
                     child_chains(ch, target, out, prefix);
@@ -2914,7 +2859,7 @@ impl ActionExecutor {
         // `addressing::Level` number it - so a press's own path, and every path relative to it,
         // reads back the node it was built from, though each of two cards sits in a row of its
         // own. As the index chain from `cur`.
-        fn find_kth_through_wrappers(cur: &OverseerNode, target: &str, k: usize) -> Option<Vec<usize>> {
+        fn find_kth_through_wrappers(level: &[OverseerNode], target: &str, k: usize) -> Option<Vec<usize>> {
             fn walk(nodes: &[OverseerNode], target: &str, k: usize, met: &mut usize, prefix: &mut Vec<usize>) -> bool {
                 for (i, n) in nodes.iter().enumerate() {
                     prefix.push(i);
@@ -2933,21 +2878,7 @@ impl ActionExecutor {
                 false
             }
             let mut chain = Vec::new();
-            walk(&cur.children, target, k, &mut 0, &mut chain).then_some(chain)
-        }
-        // The k-th direct child of that name: a step naming a wrapper itself, `div#1`, which
-        // older paths wrote, counts among the wrappers.
-        fn find_kth_direct_child(cur: &OverseerNode, target: &str, k: usize) -> Option<usize> {
-            let mut count = 0usize;
-            for (i, ch) in cur.children.iter().enumerate() {
-                if is_named(ch, target) {
-                    if count == k {
-                        return Some(i);
-                    }
-                    count += 1;
-                }
-            }
-            None
+            walk(level, target, k, &mut 0, &mut chain).then_some(chain)
         }
         fn descend<'a>(mut node: &'a OverseerNode, chain: &[usize]) -> &'a OverseerNode {
             for idx in chain {
@@ -2971,13 +2902,8 @@ impl ActionExecutor {
                 return walk(cur, &rest[1..]);
             }
             let candidates = match ord {
-                Some(k) => find_kth_through_wrappers(cur, base, k)
+                Some(k) => find_kth_through_wrappers(&cur.children, base, k)
                     .filter(|chain| !crate::contexts::is_copy(descend(cur, chain)))
-                    .or_else(|| {
-                        find_kth_direct_child(cur, base, k).map(|i| vec![i]).filter(|_| {
-                            crate::lookup::may(crate::lookup::Fallback::WrapperStep, || seg.to_string())
-                        })
-                    })
                     .into_iter()
                     .collect(),
                 None => {
@@ -3004,19 +2930,22 @@ impl ActionExecutor {
             })
         }
 
-        // The first segment, among the roots or anywhere under them through transparent wrappers.
+        // The first segment, among the roots or under them through wrappers: the top is a level
+        // like any other, a wrapper there no step and a repeated name counted through them.
         let (first, first_position) = split_position(&path[0]);
         let (base, ord) = parse_seg(first);
         let mut roots: Vec<Vec<usize>> = Vec::new();
         match ord {
             Some(k) => {
-                if let Some((i, _)) = nodes.iter().enumerate().filter(|(_, n)| is_named(n, base)).nth(k) {
-                    roots.push(vec![i]);
+                if let Some(chain) = find_kth_through_wrappers(nodes, base, k) {
+                    if !crate::contexts::is_copy(descend(&nodes[chain[0]], &chain[1..])) {
+                        roots.push(chain);
+                    }
                 }
             }
             None => {
                 for (i, n) in nodes.iter().enumerate() {
-                    if is_named(n, base) {
+                    if is_named(n, base) && !crate::addressing::is_wrapper(n) {
                         roots.push(vec![i]);
                     } else {
                         let mut prefix = vec![i];

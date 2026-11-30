@@ -1,5 +1,5 @@
 use crate::common::shared;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use overseer::actions::ActionExecutor;
 use overseer::parser;
@@ -15,29 +15,23 @@ fn effective_name(node: &OverseerNode) -> String {
 }
 
 fn collect_done_paths(nodes: &[OverseerNode]) -> Vec<Vec<String>> {
-    fn collect(nodes: &[OverseerNode], path: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
-        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-        for node in nodes {
-            let eff = effective_name(node);
-            let ordinal = seen.entry(eff.clone()).or_insert(0);
-            let segment = if *ordinal == 0 {
-                eff.clone()
-            } else {
-                format!("{}#{}", eff, *ordinal)
-            };
-            *ordinal += 1;
-            path.push(segment);
+    fn collect(nodes: &[OverseerNode], at: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        for (i, node) in nodes.iter().enumerate() {
+            at.push(i);
             if node.node_type == "button" && node.name == "done" {
-                out.push(path.clone());
+                out.push(at.clone());
             }
-            collect(&node.children, path, out);
-            path.pop();
+            collect(&node.children, at, out);
+            at.pop();
         }
     }
 
     let mut candidates = Vec::new();
     collect(nodes, &mut Vec::new(), &mut candidates);
     candidates
+        .iter()
+        .map(|at| overseer::addressing::path_at(nodes, at))
+        .collect()
 }
 
 fn find_path_to_done_button(nodes: &[OverseerNode]) -> Option<Vec<String>> {

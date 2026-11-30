@@ -312,13 +312,19 @@ Data/Header          // Data looked for on this node, then on each ancestor in t
 ```
 
 `./` and a bare name find the same thing when it is there. The difference is what happens when
-it is not: a bare name goes on looking through every ancestor, and `./` stops, so it names this
-node's field or nothing. Action paths take the same forms - `set (path="./done")`.
+it is not: a bare name goes on looking through every ancestor, up to the top of the document, and
+`./` stops, so it names this node's field or nothing. Action paths take the same forms -
+`set (path="./done")`.
+
+A path finds what it says and nothing else. A bare name is a child of this node or of an
+ancestor, never something deeper below one; every other step is a child of the node the step
+before it reached. A name that is not there - misspelt, or moved into a named div - is a problem
+shown on the field, never some other node of that name found further up or further down.
 
 A path that ends in `.name` reads a parameter of the node it reaches rather than its value:
 `$(../title.label)`, `$(../stage.color)`. A bare name is looked for among parameters too: on this
-node and then on each ancestor, its parameters before its children, so `$(label)` reads the
-label of the node it sits on even where a child is called `label`.
+node and then on each ancestor, its children before its parameters, so `$(label)` reads the label
+of the node it sits on, unless the node has a child called `label`.
 
 A div with no name is layout and nothing else, and is no step of any path. A field in a row inside
 `div Box` counts `..` from Box, exactly as it would outside the row, so grouping fields for the

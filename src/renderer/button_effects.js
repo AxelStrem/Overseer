@@ -193,7 +193,7 @@ export class ButtonEffectMethods {
             if (!node) return false
             // Worked out as it goes, as a draft's is: a field in a part hidden while it is empty
             // - where an answer usually goes - has not been drawn, and carries no drawn path.
-            worked = parent ? this.childPathFor(parent, node, worked) : [node.name || node.node_type || node.type || `root_${index}`]
+            worked = parent ? this.childPathFor(parent, node, worked) : this.topPathFor(doc, node)
             parent = node
             level = Array.isArray(node.children) ? node.children : []
         }

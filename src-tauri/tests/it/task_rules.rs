@@ -752,9 +752,9 @@ fn named<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> 
 
 /// The address of a button on the named rule.
 fn button_path(nodes: &[OverseerNode], handle: &str, button: &str) -> Vec<String> {
-    fn path_to(node: &OverseerNode, want: &str, trail: &mut Vec<String>) -> bool {
-        for child in &node.children {
-            trail.push(child.name.clone());
+    fn path_to(node: &OverseerNode, want: &str, trail: &mut Vec<usize>) -> bool {
+        for (i, child) in node.children.iter().enumerate() {
+            trail.push(i);
             if child.name == want {
                 return true;
             }
@@ -772,12 +772,14 @@ fn button_path(nodes: &[OverseerNode], handle: &str, button: &str) -> Vec<String
             .map(|v| format!("{v:?}"))
             .unwrap_or_default();
         if own.contains(handle) {
-            let mut trail = vec!["tasks".to_string(), "Rules".to_string(), entry.name.clone()];
+            let mut trail = Vec::new();
             assert!(
                 path_to(entry, button, &mut trail),
                 "no `{button}` button on rule {handle}"
             );
-            return trail;
+            let mut path = vec!["tasks".to_string(), "Rules".to_string(), entry.name.clone()];
+            path.extend(overseer::addressing::path_at(&entry.children, &trail));
+            return path;
         }
     }
     panic!("no rule {handle}");

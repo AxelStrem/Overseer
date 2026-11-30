@@ -1,17 +1,9 @@
 //! `../x` written from inside a div with no name of its own.
 //!
-//! `..` climbs one segment of the node path, and the path does not always have a segment where
-//! the document has a container: a div with no name is looked through, by the resolver and by
-//! every address. So a field inside one, reading `../sibling`, climbs to the div rather than to
-//! the record - and the name it wants is the div's sibling, not its child.
-//!
-//! It has always found it, by walking every descendant of every ancestor in turn until something
-//! with that name turned up. That is expensive and it is careless: a descendant with the right
-//! name may belong to something else entirely. Climbing by name instead is cheaper and says what
-//! somebody writing `../` meant.
-//!
-//! The documents in use lean on this heavily. On tasks.os, 1,085 reads out of 50,382 arrived at
-//! that search and took 18% of the whole open.
+//! A div with no name is no step of any path, so a field inside one, reading `../sibling`, climbs
+//! to the record that holds the div, and finds the div's sibling. `..` is one step up and the
+//! name is looked for there and nowhere else: a name that is not there is a problem, never some
+//! other node of that name further up or further down.
 
 use crate::common::serial;
 use overseer::parser::parse_document;
@@ -167,17 +159,11 @@ fn a_name_that_is_nowhere_above_is_still_an_error() {
 }
 
 #[test]
-fn a_child_of_a_further_ancestor_beats_a_grandchild_of_a_nearer_one() {
+fn a_name_one_step_up_is_not_looked_for_further_up_or_further_down() {
     let _serial = serial();
-    // Where the two readings part company, and the only case I could construct that they answer
-    // differently. The nearest ancestor has no `stated` of its own but something below it does,
-    // buried inside a named group that has nothing to do with the read. A further ancestor has
-    // one as a plain child.
-    //
-    // Walking every descendant of the nearest ancestor finds the buried one and answers 99.
-    // Climbing by name passes over it - it is not a child - and finds the field on the record,
-    // which is what `../` is for. The old answer was not wrong by accident; it was reaching for
-    // whatever had the name.
+    // One step up from inside the row is `group`, which has no `stated` of its own. Something
+    // below it has one, buried in a named div, and the record above it has another. Neither is
+    // what `../stated` says, so it is a problem; `../../stated` is the record's.
     let nodes = resolved(
         r#"tab t (label="T") {
     div record {
@@ -190,13 +176,16 @@ fn a_child_of_a_further_ancestor_beats_a_grandchild_of_a_nearer_one() {
 
             div (layout="horizontal") {
                 int reads_it = $(../stated)
+                int reads_the_record = $(../../stated)
             }
         }
     }
 }
 "#,
     );
-    assert_eq!(value_of(&nodes, "reads_it"), "7");
+    let said = value_of(&nodes, "reads_it");
+    assert!(said.contains("error") || said == "None", "`../stated` read as `{}`", said);
+    assert_eq!(value_of(&nodes, "reads_the_record"), "7");
 }
 
 #[test]

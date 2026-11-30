@@ -7,7 +7,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
         }
         - button {
             - style = "plain"
-            - accent = $(../text)
+            - accent = $(../../text)
             - padding = "6px 8px"
             - spacing = "0px"
             - size = "14px"

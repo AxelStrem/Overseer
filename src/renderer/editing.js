@@ -207,7 +207,7 @@ export class EditingMethods {
             if (!node) return letGo()
             // Worked out here, the way `applyFolds` does, rather than read off the node: a field
             // in a folded div has not been drawn, so it carries no drawn path yet.
-            path = parent ? this.childPathFor(parent, node, path) : [node.name || node.node_type || node.type || `root_${index}`]
+            path = parent ? this.childPathFor(parent, node, path) : this.topPathFor(doc, node)
             parent = node
             level = Array.isArray(node.children) ? node.children : []
         }
