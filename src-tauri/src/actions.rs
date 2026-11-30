@@ -3094,7 +3094,34 @@ impl ActionExecutor {
                 prefix.pop();
             }
         }
-        // Helper: select the k-th direct child whose effective name matches target
+        // The node a numbered step `name#k` names: the k-th of that name among everything the
+        // level holds, with the wrappers looked through, as `build_disambiguated_path` and
+        // `addressing::Level` number it - so a press's own path, and every path relative to it,
+        // reads back the node it was built from, though each of two cards sits in a row of its
+        // own. As the index chain from `cur`.
+        fn find_kth_through_wrappers(cur: &OverseerNode, target: &str, k: usize) -> Option<Vec<usize>> {
+            fn walk(nodes: &[OverseerNode], target: &str, k: usize, met: &mut usize, prefix: &mut Vec<usize>) -> bool {
+                for (i, n) in nodes.iter().enumerate() {
+                    prefix.push(i);
+                    if crate::addressing::is_wrapper(n) {
+                        if walk(&n.children, target, k, met, prefix) {
+                            return true;
+                        }
+                    } else if eff_name(n) == target {
+                        if *met == k {
+                            return true;
+                        }
+                        *met += 1;
+                    }
+                    prefix.pop();
+                }
+                false
+            }
+            let mut chain = Vec::new();
+            walk(&cur.children, target, k, &mut 0, &mut chain).then_some(chain)
+        }
+        // The k-th direct child of that name: a step naming a wrapper itself, `div#1`, which
+        // older paths wrote, counts among the wrappers.
         fn find_kth_direct_child(cur: &OverseerNode, target: &str, k: usize) -> Option<usize> {
             let mut count = 0usize;
             for (i, ch) in cur.children.iter().enumerate() {
@@ -3129,7 +3156,11 @@ impl ActionExecutor {
                 return walk(cur, &rest[1..]);
             }
             let candidates = match ord {
-                Some(k) => find_kth_direct_child(cur, base, k).map(|i| vec![i]).into_iter().collect(),
+                Some(k) => find_kth_through_wrappers(cur, base, k)
+                    .filter(|chain| !crate::contexts::is_copy(descend(cur, chain)))
+                    .or_else(|| find_kth_direct_child(cur, base, k).map(|i| vec![i]))
+                    .into_iter()
+                    .collect(),
                 None => {
                     let mut out = Vec::new();
                     child_chains(cur, base, &mut out, &mut Vec::new());
@@ -3208,33 +3239,7 @@ impl ActionExecutor {
         if path.is_empty() {
             return None;
         }
-        let indices = match Self::find_indices_by_name_path(nodes, path) {
-            Some(ix) => ix,
-            None => {
-                // Fallback 1: strip any ordinal suffix (#k) from segments and retry
-                let stripped: Vec<String> = path
-                    .iter()
-                    .map(|s| s.split('#').next().unwrap_or("").to_string())
-                    .collect();
-                if let Some(ix2) = Self::find_indices_by_name_path(nodes, &stripped) {
-                    ix2
-                } else {
-                    // Fallback 2: strip instance suffixes ("__n") from segments and retry
-                    let base_only: Vec<String> = stripped
-                        .iter()
-                        .map(|s| {
-                            if let Some(pos) = s.rfind("__") {
-                                s[..pos].to_string()
-                            } else {
-                                s.clone()
-                            }
-                        })
-                        .collect();
-                    Self::find_indices_by_name_path(nodes, &base_only)?
-                }
-            }
-        };
-        Some(indices)
+        Self::find_indices_by_name_path(nodes, path)
     }
 
     fn set_value(

@@ -453,26 +453,55 @@ pub fn find<'a>(nodes: &'a [OverseerNode], address: &str) -> Option<&'a Overseer
 
 /// The path of node names that reaches an address, as actions address nodes.
 ///
-/// Two schemes, and both are needed. An address survives a resolve and is what a caller names
-/// a node by; an action resolves a path of names, and it does *not* look through the unnamed
-/// wrappers an address skips - so this path is often longer than the address that produced it.
-/// Segments carry an ordinal where siblings share a name.
+/// Named the way every other path is - see `Level`: a wrapper is no step, and a repeated name is
+/// numbered among everything its level holds with the wrappers looked through. So it is the path
+/// `ActionExecutor::build_disambiguated_path` gives the same node, and what a press names relative
+/// to it is found beside it. It differs from the address only where a step is a key: an entry is
+/// named here by its name, not by `[key]`.
 pub fn name_path(nodes: &[OverseerNode], address: &str) -> Option<Vec<String>> {
+    fn step_name(node: &OverseerNode) -> &str {
+        if node.name.is_empty() {
+            &node.node_type
+        } else {
+            &node.name
+        }
+    }
+    // How many nodes of `node`'s name the level holds before it, with the wrappers looked through.
+    fn ordinal(level: &[OverseerNode], node: &OverseerNode) -> usize {
+        fn walk(nodes: &[OverseerNode], target: &OverseerNode, name: &str, met: &mut usize) -> bool {
+            for n in nodes {
+                if std::ptr::eq(n, target) {
+                    return true;
+                }
+                if is_wrapper(n) {
+                    if walk(&n.children, target, name, met) {
+                        return true;
+                    }
+                } else if step_name(n) == name {
+                    *met += 1;
+                }
+            }
+            false
+        }
+        let mut met = 0;
+        walk(level, node, step_name(node), &mut met);
+        met
+    }
     fn names_along(children: &[OverseerNode], path: &[usize]) -> Vec<String> {
         let mut out = Vec::new();
         let mut level = children;
+        let mut walked = children;
         for &index in path {
-            let node = &level[index];
-            // Without the copies of contexts, which a path of names does not reach either - see
-            // `ActionExecutor::find_indices_by_name_path`.
-            let ordinal = level[..index]
-                .iter()
-                .filter(|sibling| sibling.name == node.name && !crate::contexts::is_copy(sibling))
-                .count();
+            let node = &walked[index];
+            walked = &node.children;
+            if is_wrapper(node) {
+                continue;
+            }
+            let ordinal = ordinal(level, node);
             out.push(if ordinal == 0 {
-                node.name.clone()
+                step_name(node).to_string()
             } else {
-                format!("{}#{}", node.name, ordinal)
+                format!("{}#{}", step_name(node), ordinal)
             });
             level = &node.children;
         }

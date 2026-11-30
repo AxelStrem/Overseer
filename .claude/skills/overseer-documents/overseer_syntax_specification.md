@@ -343,7 +343,9 @@ An entry of a list is named in one of three ways, and which one depends on who i
   the reason `key=` is worth declaring. In a list of plain values the type stands for the
   template: `string__1`, `int__2`. Actions and formulas can name an entry this way too.
 
-Two siblings of one name are `name` and `name#1`, in an address as in a path.
+Two nodes of one name at one level are `name` and `name#1`, in an address as in a path and in an
+action's path as in a formula's. A div with no name is looked through as it is everywhere: two
+`card`s each in a row of its own are `card` and `card#1`.
 
 A formula does not index a list. It reaches entries through the list's methods: `find` for an
 entry by its key, `filter` for those that match, `first` for the first of what is left. A path

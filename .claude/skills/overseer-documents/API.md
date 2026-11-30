@@ -246,7 +246,7 @@ never reaches the server.
 A node is named by its **address**: the names from the document's top node down, joined by `/`.
 It is the logical path of [the specification](overseer_syntax_specification.md#5-path-references):
 a `div` with no name is no step of it, and moving fields between rows changes no address. Two
-siblings of one name are `name` and `name#1`. Entries of a list that declares `key=` are named by
+nodes of one name at one level, unnamed divs looked through, are `name` and `name#1`. Entries of a list that declares `key=` are named by
 their key in brackets, `shopping/List/[2026-08-11T09:01:00Z]/amount`, and keep that address
 whatever is added or removed around them. Entries of a list without a key are named by position -
 `shopping/History/Bought__1`, `Bought__2` - and shift when one before them is removed; read the
