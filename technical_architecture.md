@@ -117,6 +117,12 @@ theme it is based on changes, as for the files its mounts and bases read.
 | `page_commands.rs` | the page's commands, their arguments read the same way for both front ends |
 | `server.rs`, `bin/server.rs` | the same, over HTTP |
 
+The page draws a document with one class, `OverseerRenderer` in `src/renderer.js`, written in
+parts: each part of what it does - tabs, lists, canvases, charts, themes, editing and the rest -
+is a class of its own in `src/renderer/`, and `renderer.js` copies their methods onto
+`OverseerRenderer`, so `this` in any of them is the renderer. What they share, outside the class,
+is in `src/renderer/shared.js`; `renderer.js` exports whatever the rest of the page imports.
+
 The page can draw a second document beside the open one, in the drawer: a pane (`src/pane.js`),
 an app of its own with a renderer of its own, which finds only the elements it drew and writes
 its theme on its own element rather than the page's root. Every command it sends names its

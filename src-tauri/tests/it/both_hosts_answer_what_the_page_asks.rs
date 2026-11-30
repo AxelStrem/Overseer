@@ -32,7 +32,19 @@ fn read(relative: &str) -> String {
 /// alone, and a page in the desktop app never asks it.
 fn asked_for() -> BTreeSet<String> {
     let mut found = BTreeSet::new();
-    for source in ["src/main.js", "src/renderer.js", "src/file-manager.js", "src/drawer.js", "src/calls.js", "src/pane.js"] {
+    let mut sources: Vec<String> = ["src/main.js", "src/renderer.js", "src/file-manager.js", "src/drawer.js", "src/calls.js", "src/pane.js"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    // The renderer's parts, one file each.
+    let parts = std::fs::read_dir(repo().join("src/renderer")).expect("could not list src/renderer");
+    for entry in parts {
+        let name = entry.expect("could not read src/renderer").file_name().to_string_lossy().into_owned();
+        if name.ends_with(".js") {
+            sources.push(format!("src/renderer/{}", name));
+        }
+    }
+    for source in &sources {
         let text = read(source);
         for needle in ["invoke('", "ask('"] {
             let mut rest = text.as_str();
