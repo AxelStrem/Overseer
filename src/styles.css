@@ -58,13 +58,6 @@ body {
     font-variant-numeric: var(--ov-numerals--css);
 }
 
-/* Layout */
-.app-container {
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-}
-
 /* The shell: a drawer at the left and the document beside it.
  *
  * The drawer holds what the header and the status bar used to - the documents kept to hand, the
@@ -176,11 +169,6 @@ body.drawer-folded #main {
 
 /* Opening a file and making one are the desktop's; a browser opens documents from the list. */
 body.in-browser .desktop-only {
-    display: none !important;
-}
-
-/* The list of every document is the server's; the desktop app opens files. */
-body:not(.in-browser) .browser-only {
     display: none !important;
 }
 
@@ -1883,7 +1871,6 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     min-width: 0;
 }
 
-
 /* The theme's `field/value-frame`: `none` draws a value as text, with no padded frame of its own. */
 .field-value {
     padding: var(--ov-field-value-frame--pad, 6px 8px);
@@ -1975,17 +1962,6 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
 }
 
 .date-field .field-value {
-    color: var(--ov-muted);
-}
-
-/* Timer Field */
-.timer-field .field-value {
-    color: var(--ov-muted);
-    font-variant-numeric: tabular-nums;
-}
-
-.timer-field .field-value:empty::after {
-    content: '\2014'; /* em dash placeholder */
     color: var(--ov-muted);
 }
 
@@ -2723,27 +2699,6 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     margin: 0 0 28px;
 }
 
-.welcome-screen {
-    justify-content: center;
-    align-items: center;
-    text-align: center;
-    padding: 40px;
-}
-
-.welcome-content h1 {
-    font-size: 48px;
-    font-weight: 700;
-    color: var(--ov-accent);
-    margin-bottom: 16px;
-}
-
-.welcome-content p {
-    font-size: 18px;
-    color: var(--ov-muted);
-    margin-bottom: 32px;
-    max-width: 500px;
-}
-
 .welcome-actions {
     display: flex;
     gap: 16px;
@@ -2770,32 +2725,6 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     background: color-mix(in srgb, var(--ov-accent) 82%, black);
     border-color: color-mix(in srgb, var(--ov-accent) 82%, black);
     color: white;
-}
-
-/* Error Screen */
-.error-screen {
-    justify-content: center;
-    align-items: center;
-    text-align: center;
-    padding: 40px;
-}
-
-.error-content h2 {
-    color: var(--ov-danger);
-    margin-bottom: 16px;
-}
-
-.error-details {
-    background: #fef2f2;
-    border: 1px solid #fecaca;
-    border-radius: var(--ov-radius);
-    padding: 16px;
-    margin: 16px 0;
-    font-family: var(--ov-mono);
-    font-size: 14px;
-    color: var(--ov-danger);
-    text-align: left;
-    max-width: 600px;
 }
 
 /* Status Bar */
@@ -2892,10 +2821,6 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     
     .layout-horizontal {
         flex-direction: column;
-    }
-    
-    .welcome-content h1 {
-        font-size: 36px;
     }
     
     .welcome-actions {
@@ -3160,12 +3085,6 @@ body.ov-backdrop-moving {
 
 [data-ov-mode="light"] {
     --hover-tint: rgba(20, 22, 26, 0.05);
-}
-
-[data-ov-mode="dark"] .error-details {
-    background: #1f1f1f;
-    border-color: #dc2626;
-    color: #f87171;
 }
 
 @media (prefers-color-scheme: dark) {

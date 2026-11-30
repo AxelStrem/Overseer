@@ -16841,19 +16841,12 @@ try {
     /**
      * Update DOM for cascade fields that were changed by backend processing
      */
-    updateDocumentForCascadeFields(oldDocument, newDocument, userChangedFields, cascadeFields = null) {
+    updateDocumentForCascadeFields(oldDocument, newDocument, userChangedFields, cascadeFields) {
         return profiled('  updateDocumentForCascadeFields', () => this._updateDocumentForCascadeFields(oldDocument, newDocument, userChangedFields, cascadeFields))
     }
-    _updateDocumentForCascadeFields(oldDocument, newDocument, userChangedFields, cascadeFields = null) {
+    _updateDocumentForCascadeFields(oldDocument, newDocument, userChangedFields, cascadeFields) {
         if (DEBUG_MODE) console.log('🔄 Updating DOM for cascade fields after backend processing')
-        // Use provided cascade fields if available, otherwise compute them
-        let fieldsToUpdate = cascadeFields
-        if (!fieldsToUpdate) {
-            // Find all fields that changed between old and new documents
-            const allChangedFields = this.findAllChangedFields(oldDocument, newDocument, '')
-            // Filter out user-changed fields to get only cascade fields
-            fieldsToUpdate = allChangedFields.filter(field => !userChangedFields.includes(field))
-        }
+        const fieldsToUpdate = cascadeFields
     if (DEBUG_MODE) console.log('🎯 Cascade fields to update:', fieldsToUpdate)
         // Update DOM for each cascade field
         for (let fieldPath of fieldsToUpdate) {
@@ -16865,52 +16858,6 @@ try {
                 this.updateSingleFieldInDOM(oldDocument, newDocument, fieldPath)
             } catch (e) {
                 if (DEBUG_MODE) console.warn(`Failed to update cascade field ${fieldPath}:`, e)
-            }
-        }
-    }
-
-    /**
-     * Recursively collect changed field paths
-     */
-    collectChangedFields(node1, node2, currentPath, changedFields) {
-        if (!node1 || !node2) return
-        // Normalize base path so it always includes the full chain from the root.
-        const basePath = currentPath || node1.name || ''
-
-        // Check computed parameters for changes
-        if (node1.parameters && node2.parameters) {
-            for (const [key, value1] of Object.entries(node1.parameters)) {
-                if (key.startsWith('_computed_')) {
-                    const value2 = node2.parameters[key]
-                    if (!this.valuesEqual(value1, value2)) {
-                        const fieldName = key.replace('_computed_', '')
-                        const fieldPath = fieldName === 'value' ? basePath : `${basePath}/${fieldName}`
-                        changedFields.push(fieldPath)
-                        if (DEBUG_MODE) console.log(`📝 Detected cascade change: ${fieldPath}`)
-                    }
-                }
-            }
-            // Also detect plain value changes (when computed absent but raw differs)
-            try {
-                const v1 = node1.parameters.value
-                const v2 = node2.parameters.value
-                const eq = (a,b) => JSON.stringify(a) === JSON.stringify(b)
-                if (!eq(v1, v2)) {
-                    changedFields.push(basePath)
-                    if (DEBUG_MODE) console.log(`📝 Detected raw value change: ${basePath}`)
-                }
-            } catch(_) {}
-        }
-
-        // Recursively check children (propagating full path prefix)
-        if (node1.children && node2.children) {
-            for (let i = 0; i < Math.min(node1.children.length, node2.children.length); i++) {
-                const child1 = node1.children[i]
-                const child2 = node2.children[i]
-                if (child1 && child2 && child1.name === child2.name) {
-                    const childPath = basePath ? `${basePath}/${child1.name}` : child1.name
-                    this.collectChangedFields(child1, child2, childPath, changedFields)
-                }
             }
         }
     }
@@ -16940,61 +16887,6 @@ try {
                 if (DEBUG_MODE) console.warn(`Failed to update element for ${fieldPath}:`, e)
             }
         }
-    }
-
-    /**
-     * Get computed value from document for a specific field path
-     */
-    getComputedValueFromDocument(documentArray, fieldPath) {
-        // Handle array document structure
-        if (Array.isArray(documentArray)) {
-            // Find the node with the matching name
-            const targetNode = documentArray.find(node => node.name === fieldPath)
-            if (targetNode && targetNode.parameters) {
-                // Check for computed value first, then regular value
-                if (targetNode.parameters._computed_value) {
-                    return targetNode.parameters._computed_value
-                }
-                if (targetNode.parameters.value) {
-                    return targetNode.parameters.value
-                }
-            }
-        }
-        
-        return undefined
-    }
-
-    /**
-     * Update element's display value
-     */
-    updateElementDisplayValue(element, newValue) {
-        if (!element) return
-
-        // Extract display value from OverseerValue
-        let displayValue = newValue
-        if (typeof newValue === 'object' && newValue !== null) {
-            if (newValue.Integer !== undefined) displayValue = newValue.Integer
-            else if (newValue.Float !== undefined) displayValue = newValue.Float
-            else if (newValue.String !== undefined) displayValue = newValue.String
-            else if (newValue.Boolean !== undefined) displayValue = newValue.Boolean
-        }
-
-        this.setTextWithIcons(element, displayValue)
-    if (DEBUG_MODE) console.log(`✅ Updated element display to: ${displayValue}`)
-    }
-
-    /**
-     * Compare two values for equality
-     */
-    valuesEqual(val1, val2) {
-        if (val1 === val2) return true
-        if (!val1 || !val2) return false
-        
-        if (typeof val1 === 'object' && typeof val2 === 'object') {
-            return JSON.stringify(val1) === JSON.stringify(val2)
-        }
-        
-        return false
     }
 
     /**

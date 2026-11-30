@@ -55,7 +55,6 @@ describe('the theme\'s mono font', () => {
     for (const selector of [
       '.string-field .field-value',
       '.number-field .field-value',
-      '.error-details',
       '.markdown-editor',
       ':is(.markdown-enabled, .markdown-preview) code',
     ]) {

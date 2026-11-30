@@ -720,68 +720,6 @@ tab Main {
         }
     }
 
-    /**
-     * Update only specific fields in the current document instead of replacing the entire document
-     */
-    updateDocumentSelectively(currentDocument, resolvedDocument, changedFieldPaths) {
-    if (DEBUG_MODE) console.log('🔧 Selectively updating document fields:', changedFieldPaths)
-        
-        for (const fieldPath of changedFieldPaths) {
-            try {
-                // Find the field in both documents and update the current one
-                const newValue = this.getFieldValueByPath(resolvedDocument, fieldPath)
-                if (newValue !== undefined) {
-                    this.setFieldValueByPath(currentDocument, fieldPath, newValue)
-                    if (DEBUG_MODE) console.log('🔧 Updated field:', fieldPath, 'to:', newValue)
-                }
-            } catch (error) {
-                console.warn('⚠️ Failed to update field selectively:', fieldPath, error)
-            }
-        }
-    }
-
-    /**
-     * Get a field value by path from a document
-     */
-    getFieldValueByPath(document, fieldPath) {
-        const pathParts = fieldPath.split('/')
-        let current = { children: document }
-        
-        for (const part of pathParts) {
-            if (current.children) {
-                current = current.children.find(child => child.name === part)
-                if (!current) return undefined
-            } else {
-                return undefined
-            }
-        }
-        
-        return current.parameters?.value
-    }
-
-    /**
-     * Set a field value by path in a document
-     */
-    setFieldValueByPath(document, fieldPath, newValue) {
-        const pathParts = fieldPath.split('/')
-        let current = { children: document }
-        
-        for (const part of pathParts) {
-            if (current.children) {
-                current = current.children.find(child => child.name === part)
-                if (!current) return false
-            } else {
-                return false
-            }
-        }
-        
-        if (current.parameters) {
-            current.parameters.value = newValue
-            return true
-        }
-        return false
-    }
-
     // Robust node resolver by canonical field path, tolerant to instance suffixes ("__N"),
     // ordinal segments ("#k"), and transparent wrappers.
     getNodeByPath(document, fieldPath) {
@@ -1455,25 +1393,6 @@ tab Main {
                 if (DEBUG_MODE) console.log('⏭️ Dropping superseded selective update', reevaluationTicket)
                 return { domOnly: false, success: false, superseded: true }
             }
-            try {
-                // Temporary instrumentation for aggregate debugging: surface total node params
-                const findTotal = (doc) => {
-                    try {
-                        if (Array.isArray(doc)) {
-                            for (const r of doc) { if (r && r.name === 'main') {
-                                const t = (r.children||[]).find(c=>c && c.name==='total')
-                                if (t) return t
-                            }}
-                        }
-                            // Also propagate guarded flags for this node path explicitly
-                            copyGuardedFlags(oldTotal, newTotal)
-                    } catch(_) {}
-                    return null
-                }
-                const tNode = findTotal(resolved)
-                // (Removed AGG TRACE instrumentation)
-            } catch(_) { /* ignore instrumentation errors */ }
-
             // Proactively augment changedFieldPaths with aggregate dependents whose formulas reference any of the changed base fields.
             // This helps ensure totals like $(L.map(|x| x/C).sum()) update immediately in the selective branch rather than relying
             // solely on later cascade diff detection (which in some nested transparent wrapper cases may miss a direct repaint).
