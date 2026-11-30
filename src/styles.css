@@ -4429,3 +4429,9 @@ body.ov-backdrop-moving {
 .markdown-formatted {
     max-width: 100%;
 }
+
+/* A tab sent as a stub, while it is read whole - see `readTabWhenShown`. */
+.tab-reading {
+    padding: 16px;
+    opacity: 0.6;
+}

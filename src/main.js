@@ -25,6 +25,7 @@ import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, 
 import { FileManager } from './file-manager.js'
 import { Drawer } from './drawer.js'
 import { Account } from './account.js'
+import { isStubTab, stubAbove, wholeTabsIn, rememberedWholeTabs } from './tab_stubs.js'
 // The page's own pages, as Overseer documents worked out ahead of time in the shipped theme, light
 // and dark: there is no server to work them out while a document loads, nor often when an error is
 // shown. See `src/pages` and the test `the_built_in_pages_are_bundled_resolved`.
@@ -350,13 +351,17 @@ export class OverseerApp {
             return none
         }
 
-        for (const change of changes || []) {
+        // A tab held as a stub takes nothing of what changed inside it: it is read whole when it
+        // is shown, as it then stands - see `readTab`. Its own parameters it takes, and stays one.
+        changes = (changes || []).filter((change) => !stubAbove(doc, change.path || []))
+        for (const change of changes) {
             if (change.kind === 'parameters' || change.kind === 'subtree') inSortedList(change.path)
             if (change.kind === 'parameters') {
                 const node = nodeAt(change.path)
                 if (!node) continue
                 if (!fits(change, node)) return misfit(change)
                 this._carryGuardedMarkers(node, change.parameters)
+                if (isStubTab(node) && change.parameters) change.parameters._stub = { Boolean: true }
                 const shows = this.drawnDifferently(node.parameters, change.parameters)
                 const moved = JSON.stringify(node.parameters?._ui_sort_key)
                     !== JSON.stringify(change.parameters?._ui_sort_key)
@@ -517,7 +522,9 @@ export class OverseerApp {
             if (DEBUG_MODE) this.setStatus(`DEBUG: File content loaded, length: ${content?.length || 'unknown'}`)
 
             // Parse the content
-            const overseerDocument = await this.ask('parse_overseer_content', { content, path: filePath })
+            // The tabs not shown come as stubs, asked for whole when they are - see `readTab`.
+            const wholeTabs = rememberedWholeTabs(filePath)
+            const overseerDocument = await this.ask('parse_overseer_content', { content, path: filePath, whole_tabs: wholeTabs, wholeTabs })
             // The text a resolve starts from, so the first edit need not upload the document.
             this._currentText = content
             this._textVersion = null
@@ -1814,7 +1821,8 @@ tab Main {
                 // change that failed is not in it, and the page shows what is.
                 const content = await this.textToWorkFrom()
                 if (typeof content !== 'string') throw new Error('no text to work the document out from')
-                const resolved = await this.ask('parse_overseer_content', { content, path: this.currentFile })
+                const wholeTabs = wholeTabsIn(this.currentDocument)
+                const resolved = await this.ask('parse_overseer_content', { content, path: this.currentFile, whole_tabs: wholeTabs, wholeTabs })
                 this._currentText = content
                 this._textVersion = null
                 if (this._isSupersededReevaluation(reevaluationTicket)) {
@@ -2090,9 +2098,14 @@ tab Main {
 
     /// Show the node at an address, as a press on a chip standing for it would - opening its folds
     /// and tabs, scrolling to it and marking it for a moment - or say in the status line why not.
-    revealAddress(address) {
+    async revealAddress(address) {
         if (!this.currentDocument || !this.renderer) return
-        const path = this.renderer.pathOfAddress(address)
+        let path = this.renderer.pathOfAddress(address)
+        // In a tab not read yet, or perhaps in one: read, and looked for again.
+        if (this.renderer.stubsInDocument().length > 0 && (!path || this.renderer.stubAround(this.renderer.findNodeByPath(this.currentDocument, path)))) {
+            await this.readTabsFor(path)
+            path = this.renderer.pathOfAddress(address)
+        }
         const why = path ? this.renderer.revealEntry(path) : 'not in this document'
         if (why) this.setStatus('Not shown', `${address}: ${why}`, 'warning')
     }
@@ -2188,7 +2201,8 @@ tab Main {
         const file = this.currentFile
         if (!file) return false
         const shown = JSON.stringify(this.showing())
-        const args = { path: file, listPath }
+        const wholeTabs = wholeTabsIn(this.currentDocument)
+        const args = { path: file, listPath, whole_tabs: wholeTabs, wholeTabs }
         if (until !== null && until !== undefined) args.until = String(until)
         const update = await this.ask('show_more_of_overseer_list', args)
         if (!update || file !== this.currentFile || !Array.isArray(update.nodes)) return false
@@ -2196,6 +2210,60 @@ tab Main {
         if (JSON.stringify(this.showing()) !== shown) return !!(await this.catchUp())
         this.showWhole(update)
         return true
+    }
+
+    /// Read whole a tab the page was sent as a stub, and draw it where it stands. Once at a time
+    /// for each: a second ask while the first is out waits for it. True when it was drawn.
+    readTab(stub) {
+        if (!isStubTab(stub) || !this.currentFile) return Promise.resolve(false)
+        if (!this._readingTabs) this._readingTabs = new Map()
+        if (!this._readingTabs.has(stub)) {
+            this._readingTabs.set(stub, this._readTab(stub, 3)
+                .catch((e) => {
+                    if (DEBUG_MODE) console.warn('[Overseer] reading a tab failed', e)
+                    return false
+                })
+                .finally(() => this._readingTabs.delete(stub)))
+        }
+        return this._readingTabs.get(stub)
+    }
+
+    /// The tab is worked out from the text this page holds, so it fits what is around it. An
+    /// answer that comes back after the page moved on - a change, a catch-up - is worked out from
+    /// the text as it was, and is asked for again from the new one; so is a tab the server no
+    /// longer knows the text for, once the page has caught up.
+    async _readTab(stub, tries) {
+        const file = this.currentFile
+        const at = this.renderer.indexPathOf(this.currentDocument, stub)
+        if (!at) return false
+        const shown = JSON.stringify(this.showing())
+        let tab = await this.ask('read_overseer_tab', { path: file, tab: at, ...this.showing() })
+        if (!tab && typeof this._currentText === 'string' && JSON.stringify(this.showing()) === shown) {
+            tab = await this.ask('read_overseer_tab', { path: file, tab: at, content: this._currentText })
+        }
+        if (file !== this.currentFile || !isStubTab(stub)) return false
+        const moved = JSON.stringify(this.showing()) !== shown || this.busyForCatchingUp()
+        if (!tab || moved) {
+            if (tries <= 1) return false
+            if (!tab && !moved) await this.catchUp()
+            return this._readTab(stub, tries - 1)
+        }
+        const level = at.length === 1 ? this.currentDocument : this.renderer.nodeAtIndexPath(this.currentDocument, at.slice(0, -1))?.children
+        if (!level || level[at[at.length - 1]] !== stub) return false
+        level[at[at.length - 1]] = tab
+        this.renderer.redrawStubbedTab(stub, tab)
+        return true
+    }
+
+    /// Read whole every tab a node at this path could be in, for something that has to find it:
+    /// the stub it is in, or every stub there is when it is not found.
+    async readTabsFor(path) {
+        const doc = this.currentDocument
+        if (!doc) return
+        const found = Array.isArray(path) ? this.renderer.findNodeByPath(doc, path) : null
+        const around = found ? this.renderer.stubAround(found) : null
+        const stubs = found ? (around ? [around] : []) : this.renderer.stubsInDocument()
+        for (const stub of stubs) await this.readTab(stub)
     }
 
     /// The text of the document as this page has it, fetched by its version if an answer only

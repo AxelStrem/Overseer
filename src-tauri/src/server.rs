@@ -659,6 +659,17 @@ fn arg_strings(args: &serde_json::Value, names: &[&str]) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The tabs a page wants whole, by index path - see `tab_stubs`. Nothing when it names none,
+/// and then every tab is sent whole.
+fn whole_tabs(args: &serde_json::Value) -> std::result::Result<Option<Vec<Vec<usize>>>, RequestError> {
+    match args.get("whole_tabs").or_else(|| args.get("wholeTabs")) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|e| RequestError::Rejected(format!("'whole_tabs' is not what it should be: {}", e))),
+    }
+}
+
 fn from_value<T: serde::de::DeserializeOwned>(
     args: &serde_json::Value,
     name: &str,
@@ -893,12 +904,37 @@ impl DocumentRoot {
                     ));
                 }
                 let named = document.unwrap_or_default();
-                let nodes = app_api::load_document_for(content, named, session).map_err(|e| {
+                let mut nodes = app_api::load_document_for(content, named, session).map_err(|e| {
                     RequestError::Failed(format!("could not resolve the document: {:?}", e))
                 })?;
                 // What its mounts were read from, for the page's watch to start from - see `watch`.
+                // Before the stubs, which leave out the mounts of the tabs not shown.
                 crate::watch::reads(&self.resolve(named)?, &crate::actions::mounts_held(&nodes));
+                if let Some(whole) = whole_tabs(args)? {
+                    crate::tab_stubs::stub_unshown_tabs(&mut nodes, &whole);
+                }
                 as_json(nodes)
+            }
+            // A tab the page was sent as a stub, whole - see `app_api::read_tab_at`.
+            "read_overseer_tab" => {
+                let named = document.ok_or_else(|| {
+                    RequestError::Rejected("'document' is required".into())
+                })?;
+                let at = self.resolve(named)?;
+                let tab: Vec<usize> = from_value(args, "tab")?;
+                let content = arg_str(args, &["content"]);
+                let version = arg_str(args, &["shown_version", "shownVersion"]);
+                as_json(
+                    app_api::read_tab_at(
+                        at.to_string_lossy().as_ref(),
+                        named,
+                        session,
+                        &tab,
+                        content,
+                        version.as_deref(),
+                    )
+                    .map_err(|e| RequestError::Failed(format!("could not read the tab: {:?}", e)))?,
+                )
             }
             "parse_overseer_content_selective_update" => {
                 let content = arg_str(args, &["content"])
@@ -1118,6 +1154,7 @@ impl DocumentRoot {
                         list,
                         session,
                         until.as_deref(),
+                        whole_tabs(args)?.as_deref(),
                     )
                     .map_err(|e| RequestError::Failed(format!("could not show more: {:?}", e)))?),
                 )

@@ -1699,7 +1699,8 @@ pub const UNREAD_VOCABULARY: &str = "_parts_vocabulary";
 /// The entries such a list holds but its window leaves out hold only what they write, and their
 /// chips would draw without the colour, icon or shape the template gives - grey, until a wider
 /// window worked them out. Their records are given beside those of the parts not read.
-fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
+/// The names of the lists the document's vocabularies name, by the last step of each path.
+pub(crate) fn vocabulary_list_names(nodes: &[OverseerNode]) -> std::collections::HashSet<String> {
     fn said(nodes: &[OverseerNode], names: &mut std::collections::HashSet<String>) {
         for node in nodes {
             for text in crate::contexts::vocabulary_texts(node) {
@@ -1713,6 +1714,12 @@ fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
             said(&node.children, names);
         }
     }
+    let mut names = std::collections::HashSet::new();
+    said(nodes, &mut names);
+    names
+}
+
+fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
     fn lists(
         nodes: &[OverseerNode],
         root: &[OverseerNode],
@@ -1781,8 +1788,7 @@ fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
             }
         }
     }
-    let mut names = std::collections::HashSet::new();
-    said(nodes, &mut names);
+    let names = vocabulary_list_names(nodes);
     let mut found = Vec::new();
     lists(nodes, nodes, &names, &mut Vec::new(), &mut found);
     for (at, records) in found {

@@ -302,9 +302,26 @@ async fn show_more_of_overseer_list(
     path: String,
     list_path: Vec<String>,
     until: Option<String>,
+    whole_tabs: Option<Vec<Vec<usize>>>,
 ) -> Result<ForThePage<app_api::ResolvedUpdate>> {
     beside(&request, || {
-        app_api::show_more_at(&path, &path, list_path, THE_WINDOW, until.as_deref()).map(app_api::for_the_page).map(ForThePage)
+        app_api::show_more_at(&path, &path, list_path, THE_WINDOW, until.as_deref(), whole_tabs.as_deref())
+            .map(app_api::for_the_page)
+            .map(ForThePage)
+    })
+}
+
+/// A tab the page was sent as a stub, whole, for this window - see `app_api::read_tab_at`.
+#[command]
+async fn read_overseer_tab(
+    request: tauri::ipc::Request<'_>,
+    path: String,
+    tab: Vec<usize>,
+    content: Option<String>,
+    shown_version: Option<String>,
+) -> Result<ForThePage<Option<OverseerNode>>> {
+    beside(&request, || {
+        app_api::read_tab_at(&path, &path, THE_WINDOW, &tab, content, shown_version.as_deref()).map(ForThePage)
     })
 }
 
@@ -410,7 +427,12 @@ async fn run_overseer_event(
 }
 
 #[command]
-async fn parse_overseer_content(request: tauri::ipc::Request<'_>, content: String, path: Option<String>) -> Result<ForThePage<Vec<OverseerNode>>> {
+async fn parse_overseer_content(
+    request: tauri::ipc::Request<'_>,
+    content: String,
+    path: Option<String>,
+    whole_tabs: Option<Vec<Vec<usize>>>,
+) -> Result<ForThePage<Vec<OverseerNode>>> {
     beside(&request, || {
         // The same call the server makes. This used to record where the server did not, because the
         // recording cost seventy per cent of an open and only an editor got that back; it now costs
@@ -420,7 +442,7 @@ async fn parse_overseer_content(request: tauri::ipc::Request<'_>, content: Strin
         // authored while the day this window had moved to was still being remembered - so the next
         // press stepped back from the remembered day and the display jumped a day at once.
         match path.as_deref() {
-            Some(named) => app_api::load_document_for(content, named, THE_WINDOW),
+            Some(named) => app_api::load_document_showing(content, named, THE_WINDOW, whole_tabs.as_deref()),
             None => app_api::load_document(content),
         }
         .map(ForThePage)
@@ -583,6 +605,7 @@ fn main() {
             run_overseer_on_load,
             run_overseer_tick,
             show_more_of_overseer_list,
+            read_overseer_tab,
             run_overseer_event,
             move_overseer_entry,
             copy_overseer_entry,

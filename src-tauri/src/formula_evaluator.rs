@@ -3546,7 +3546,7 @@ impl FormulaEvaluator {
 }
 
 impl FormulaEvaluator {
-    fn value_to_string(v: &OverseerValue) -> String {
+    pub(crate) fn value_to_string(v: &OverseerValue) -> String {
         match v {
             OverseerValue::Null => "".to_string(),
             OverseerValue::Integer(i) => i.to_string(),

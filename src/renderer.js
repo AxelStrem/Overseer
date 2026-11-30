@@ -32,6 +32,7 @@ import xmlLanguage from 'highlight.js/lib/languages/xml'
 import yamlLanguage from 'highlight.js/lib/languages/yaml'
 import { invoke } from '@tauri-apps/api/core'
 import { runCall } from './calls.js'
+import { isStubTab, stubsIn, rememberWholeTab } from './tab_stubs.js'
 import { TEXT_COMMANDS } from './text_commands.js'
 
 // The sentence a press the document refused gave - see `refuse` - or null for anything else that
@@ -3818,6 +3819,15 @@ export class OverseerRenderer {
                 if ((node.children && Array.isArray(node.children)) || (nodeTypeLower === 'calendar' && this.calendarViewOf(node))) {
                     // For list nodes, render in UI-sorted order using _ui_sort_key
                     const renderChildren = () => {
+                        // A tab sent as a stub holds nothing to draw yet: it is read whole when
+                        // it is shown - see `readTabWhenShown`.
+                        if (isStubTab(node)) {
+                            const waiting = document.createElement('div')
+                            waiting.className = 'tab-reading'
+                            waiting.textContent = 'Loading…'
+                            element.appendChild(waiting)
+                            return
+                        }
                         // A tree draws every row of itself, at every depth - see `treeOf`.
                         if (nodeTypeLower === 'list' && this.treeOf(node) && !this.entriesAreTabs(node)) {
                             this.drawTreeRows(element, node, path, nextInherited)
@@ -4462,6 +4472,64 @@ export class OverseerRenderer {
         }
         bar.dataset.showing = id
         if (remember) this.rememberTab(key, id)
+        this.readTabWhenShown(pages, id)
+    }
+
+    /// Once the drawing that showed it is done - a tab shown for a moment while the drawing
+    /// reaches the one chosen is not read - remember which tab of its system is shown, for the
+    /// next open to ask for it whole, and read it whole if it came as a stub.
+    readTabWhenShown(pages, id) {
+        const page = Array.from(pages.children).find((p) => p.dataset && p.dataset.tabId === id)
+        const node = page && page.dataset.uid && this._uidToNode ? this._uidToNode.get(page.dataset.uid) : null
+        if (!node) return
+        setTimeout(() => {
+            if (!page.isConnected || page.style.display === 'none') return
+            const doc = this.app && this.app.currentDocument
+            const at = doc ? this.indexPathOf(doc, node) : null
+            if (!at) return
+            rememberWholeTab(this.app.currentFile, at)
+            if (isStubTab(node) && typeof this.app.readTab === 'function') this.app.readTab(node)
+        }, 0)
+    }
+
+    /// Draw the whole tab read for a stub in the stub's place, shown or hidden as it was.
+    redrawStubbedTab(stub, tab) {
+        const page = this.drawnElementOf(stub)
+        if (!page || !page.classList.contains('tab-page') || !page.parentElement) {
+            this.renderDocument(this.app.currentDocument)
+            return
+        }
+        const path = Array.isArray(stub.__overseer_path) ? stub.__overseer_path : []
+        this.repaintTab(tab, page, path, { backgroundColor: this.colourHandedAt(page.parentElement) })
+        try { this.arrangeTables() } catch (_) { /* never break a repaint over a view */ }
+        try { this.arrangeBoards() } catch (_) { /* never break a repaint over a view */ }
+        try { this.arrangeTrees() } catch (_) { /* never break a repaint over a view */ }
+        try { this.arrangeGrips() } catch (_) { /* never break a repaint over a view */ }
+        try { this.applyFilters() } catch (_) { /* never break a repaint over a view */ }
+    }
+
+    /// The stub a node stands in, or null: the node itself when it is one.
+    stubAround(node) {
+        for (let at = node; at; at = this.parentOf(at)) {
+            if (isStubTab(at)) return at
+        }
+        return null
+    }
+
+    stubsInDocument() {
+        return stubsIn(this.app && this.app.currentDocument)
+    }
+
+    /// The node at an index path, or null.
+    nodeAtIndexPath(doc, path) {
+        let level = doc
+        let node = null
+        for (const index of path || []) {
+            node = level && level[index]
+            if (!node) return null
+            level = node.children || []
+        }
+        return node
     }
 
     /// As each tab is put in its system: the one chosen this session, as soon as it arrives; until
@@ -9138,6 +9206,32 @@ export class OverseerRenderer {
             const reach = read(chip.dataset.reach)
             if (!path && !reach) return
             event.stopPropagation()
+            // An entry in a tab not read yet: the tab is read, and the entry looked for in it.
+            const list = reach && Array.isArray(reach.list) ? this.findNodeByPath(this.app?.currentDocument, reach.list) : null
+            const stub = list ? this.stubAround(list) : null
+            if (stub && typeof this.app?.readTab === 'function') {
+                if (chip.classList.contains('chip-reading-back')) return
+                chip.classList.add('chip-reading-back')
+                this.app.readTab(stub).then((read) => {
+                    chip.classList.remove('chip-reading-back')
+                    if (!read) {
+                        this.sayWhyNotRevealed(chip, 'could not read its tab')
+                        return
+                    }
+                    const now = this.findNodeByPath(this.app.currentDocument, reach.list)
+                    const field = String((now && this.getParameterValue(now, 'key')) || 'tag')
+                    const entry = (now?.children || []).find((e) => String(this.entryValue(e, field) ?? '') === reach.key)
+                    if (entry) {
+                        const still = this.revealEntry([...reach.list, entry.name])
+                        if (still) this.sayWhyNotRevealed(chip, still)
+                    } else if (this.canReadBackTo(reach)) {
+                        this.readBackTo(reach).then((left) => { if (left) this.sayWhyNotRevealed(chip, left) })
+                    } else {
+                        this.sayWhyNotRevealed(chip, 'not found in the list')
+                    }
+                })
+                return
+            }
             const why = path ? this.whyNotRevealed(path) : 'not read'
             if (this.wantsReadingBack(why) && this.canReadBackTo(reach)) {
                 // Once: a second press while the first is out would only ask the server again.

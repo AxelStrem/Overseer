@@ -2395,6 +2395,42 @@ pub fn load_document_for(content: String, document: &str, session: &str) -> Resu
     resolve_selective(content, addresses, Some(looking_at))
 }
 
+/// The document as `load_document_for` works it out, with the tabs `whole` does not name sent as
+/// stubs - see `tab_stubs`. All of it when `whole` is not given, for a caller that draws no tabs.
+pub fn load_document_showing(
+    content: String,
+    document: &str,
+    session: &str,
+    whole: Option<&[Vec<usize>]>,
+) -> Result<Vec<OverseerNode>> {
+    let mut nodes = load_document_for(content, document, session)?;
+    if let Some(whole) = whole {
+        crate::tab_stubs::stub_unshown_tabs(&mut nodes, whole);
+    }
+    Ok(nodes)
+}
+
+/// The tab at an index path of the document a page shows, whole, for a tab it was sent as a stub
+/// - see `tab_stubs`. Worked out from the text the page holds - given, or named by its version -
+/// as this viewer sees it, so it fits what the page holds around it. Nothing when that text is no
+/// longer known, or no tab stands there: the page catches up, and asks again.
+pub fn read_tab_at(
+    path: &str,
+    document: &str,
+    session: &str,
+    tab: &[usize],
+    content: Option<String>,
+    shown_version: Option<&str>,
+) -> Result<Option<OverseerNode>> {
+    let text = match content {
+        Some(text) => Some(text),
+        None => shown_version.and_then(|version| text_of_version(path, version)),
+    };
+    let Some(text) = text else { return Ok(None) };
+    let nodes = load_document_for(text, document, session)?;
+    Ok(crate::tab_stubs::take_tab(nodes, tab))
+}
+
 /// A copy of the document as this viewer last saw it, while that still describes this text and
 /// what they hold - see `viewstate::worked_out` - brought up to the minute. Copied, and left where
 /// it is for their next press.
@@ -2427,6 +2463,7 @@ pub fn show_more_at(
     list_path: Vec<String>,
     session: &str,
     until: Option<&str>,
+    whole_tabs: Option<&[Vec<usize>]>,
 ) -> Result<ResolvedUpdate> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| OverseerError::IoError(format!("could not read the document: {}", e)))?;
@@ -2447,6 +2484,10 @@ pub fn show_more_at(
     let file_text = (shown != text).then_some(text);
     let reads = crate::actions::mounts_held(&nodes);
     crate::watch::reads(std::path::Path::new(path), &reads);
+    let mut nodes = nodes;
+    if let Some(whole) = whole_tabs {
+        crate::tab_stubs::stub_unshown_tabs(&mut nodes, whole);
+    }
     Ok(ResolvedUpdate {
         read_from: reads_version(&reads),
         text: shown,

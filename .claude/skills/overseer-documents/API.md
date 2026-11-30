@@ -557,3 +557,13 @@ and answers with the whole document as that session now sees it. With `until`, a
 it asks for that entry instead of a window: the session is shown it whatever the window says, and
 nothing between. A list kept in parts reads only the part that holds the key, and none for a key
 no part holds.
+
+`parse_overseer_content` and `show_more_of_overseer_list` take `whole_tabs`, the index paths of
+the tabs the page wants whole. Each other tab of a tab system is sent as a stub, marked
+`_stub`: its parameters, its `on` and `context` children, and the lists inside it that a
+vocabulary names. Those lists come without their entries, and their chips come as the records of
+`_parts_vocabulary`. A system none of whose tabs is named keeps its first tab that is not hidden.
+Without `whole_tabs` every tab is sent. `read_overseer_tab` (`tab`, an index path, and
+`shown_version` or `content`, the text the page holds) answers with that tab whole, worked out from
+that text for the session. It answers with nothing when the version is no longer known, or no tab
+stands there.

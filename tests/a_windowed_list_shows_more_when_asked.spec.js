@@ -93,7 +93,8 @@ describe('a windowed list shows more when asked', () => {
       : null)
     await app.showMoreOf(['t', 'Days'])
     const asked = invoke.mock.calls.filter(([cmd]) => cmd === 'show_more_of_overseer_list')
-    expect(asked).toEqual([['show_more_of_overseer_list', { path: 'p.os', listPath: ['t', 'Days'] }]])
+    // With the tabs it holds whole, for the answer to keep them so - see `tab_stubs`.
+    expect(asked).toEqual([['show_more_of_overseer_list', { path: 'p.os', listPath: ['t', 'Days'], whole_tabs: [[0]], wholeTabs: [[0]] }]])
     expect(dates()).toEqual(['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04'])
     expect(ask()).toBeNull()
   })
