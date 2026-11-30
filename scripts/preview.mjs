@@ -222,17 +222,10 @@ window.__preview = {
         if (part) parts.push(part)
         return parts
     },
+    // The nodes at a node's level of the address, as the page counts them: what a layout-only
+    // div or tab holds belongs to the level of the node around it.
     leaves(node) {
-        const out = []
-        const walk = (n) => {
-            for (const c of (n && n.children) || []) {
-                // As the engine has it: a div or tab with no name of its own is not on the path.
-                if (!c.name || (c.is_hierarchy_transparent && c.name === c.node_type)) walk(c)
-                else out.push(c)
-            }
-        }
-        walk(node)
-        return out
+        return window.app.renderer.namedLevel((node && node.children) || [])
     },
     // The value as the page shows it.
     valueOf(node) {
@@ -246,11 +239,23 @@ window.__preview = {
         }
         return v
     },
-    // The names the page drew the node under, from the address as a person writes it.
+    // The names the page drew the node under, from the address as a person writes it. The page's
+    // own resolver reads it first, so the preview reads an address as the page does - name#k, a
+    // [key] with escapes. What it does not read is the preview's own: [n] for an entry by its
+    // place, negative from the end, [name] for an entry by its name, and a [value] matched
+    // against the fields of a list with no key=.
     pathOf(address) {
+        const renderer = window.app.renderer
+        const doc = window.app.currentDocument
+        if (typeof address === 'string') {
+            let path = null
+            try { path = renderer.pathOfAddress(address) } catch (_) { path = null }
+            const node = path ? renderer.findNodeByPath(doc, path) : null
+            if (node) return { path, node }
+        }
         const parts = this.split(address)
         const out = []
-        let here = { children: window.app.currentDocument }
+        let here = { children: doc }
         for (const part of parts) {
             const keyed = part.match(/^\[(.*)\]$/)
             const named = this.leaves(here)
@@ -260,17 +265,23 @@ window.__preview = {
                 // A keyed list names an entry by its key field alone: another field that holds
                 // the same value - a parent, an after - is no match.
                 let field
-                try { field = here.node_type ? window.app.renderer.getParameterValue(here, 'key') : null } catch (_) { field = null }
+                try { field = here.node_type ? renderer.getParameterValue(here, 'key') : null } catch (_) { field = null }
                 const holds = field
                     ? (e) => this.leaves(e).some((f) => f.name === field && String(this.valueOf(f)) === key)
                     : (e) => this.leaves(e).some((f) => String(this.valueOf(f)) === key)
                 next = named.find((e) => e.name === key) || named.find(holds)
                 if (!next && /^-?\d+$/.test(key)) next = named[Number(key) < 0 ? named.length + Number(key) : Number(key)]
             } else {
+                // name#k is the k-th node of that name at the level, counted from 0; a step
+                // node whose own name holds a # is matched as itself first.
+                const ordinal = part.match(/^(.+)#(\d+)$/)
                 next = named.find((e) => e.name === part)
+                if (!next && ordinal) next = named.filter((e) => e.name === ordinal[1])[Number(ordinal[2])]
             }
             if (!next) return { missing: part, under: out }
-            out.push(next.name)
+            // Drawn as the page draws it: the second of two same-named nodes is name#1.
+            const before = named.slice(0, named.indexOf(next)).filter((e) => e.name === next.name).length
+            out.push(before > 0 ? next.name + '#' + before : next.name)
             here = next
         }
         return { path: out, node: here }
