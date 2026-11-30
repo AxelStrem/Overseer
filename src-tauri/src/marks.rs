@@ -284,6 +284,11 @@ pub const VIEW_PARAMETER: &str = "_view@";
 /// Where the page and the preview find what `report` found on a node.
 pub const SPELLING_PROBLEM: &str = "_spelling_problem";
 
+// Entry pickers - the names the notes give are `entry_picker`'s.
+
+/// Where the page and the preview find a parameter that names no field of each entry.
+pub const PICKER_PROBLEM: &str = "_picker_problem";
+
 // Tabs sent as stubs - the names the notes give are `tab_stubs`'s.
 
 /// Marks a tab sent without what it holds.

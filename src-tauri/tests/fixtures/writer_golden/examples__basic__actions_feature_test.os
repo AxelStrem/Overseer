@@ -38,11 +38,11 @@ div ActionFeatureTest (layout = vertical, spacing=8) {
 
     // Sorting demos
     button sort_title_asc (label="Sort Tasks by Title (A→Z)") {
-        on click { sort(list="/ActionFeatureTest/Tasks", by="$(x/title)", order="asc") }
+        on click { sort(list="/ActionFeatureTest/Tasks", by=$(|x| x/title), order="asc") }
     }
 
     button sort_title_desc (label="Sort Tasks by Title (Z→A)") {
-        on click { sort(list="/ActionFeatureTest/Tasks", by="$(x/title)", order="desc") }
+        on click { sort(list="/ActionFeatureTest/Tasks", by=$(|x| x/title), order="desc") }
     }
 
     // Simple value list

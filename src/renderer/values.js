@@ -342,6 +342,22 @@ export class ValueMethods {
         return String(said)
     }
 
+    /// The field of each entry a parameter names, as text: a board's `by`, a canvas's `x` and `y`,
+    /// a tree's `tree`, a narrowing box's `by`. Each takes a field name, or a lambda reading one
+    /// field of the entry - `by=$(|x| x/stage)` is `by="stage"`. These are written back, so a
+    /// lambda that works something out names no field: '' here, and the engine says why on the
+    /// node.
+    pickedField(node, name) {
+        const said = this.getParameterValue(node, name)
+        if (said === null || said === undefined || typeof said === 'object') return ''
+        const text = String(said).trim()
+        if (!text.startsWith('|')) return text
+        const read = /^\|\s*([\p{L}\p{N}_]+)\s*\|\s*(\S+)$/u.exec(text)
+        if (!read || !read[2].startsWith(read[1] + '/')) return ''
+        const field = read[2].slice(read[1].length + 1)
+        return /^[\p{L}\p{N}_-]+(\/[\p{L}\p{N}_-]+)*$/u.test(field) ? field : ''
+    }
+
     getParameterValue(node, parameterName) {
         // Special-case: internal computed fields already include the prefix
         // e.g. '_computed_series', '_computed_x_min', etc. Read them directly.

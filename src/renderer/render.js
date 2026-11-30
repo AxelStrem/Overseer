@@ -400,6 +400,7 @@ export class RenderMethods {
             try { this.drawInheritError(element, node, container) } catch (_) { /* drawn as written */ }
             try { this.drawInheritError(element, node, container, '_parse_error') } catch (_) { /* drawn as read */ }
             try { this.drawInheritError(element, node, container, '_spelling_problem') } catch (_) { /* drawn as written */ }
+            try { this.drawInheritError(element, node, container, '_picker_problem') } catch (_) { /* drawn as written */ }
 
             // Apply background-color with correct precedence:
             // 1) Own computed background-color when present

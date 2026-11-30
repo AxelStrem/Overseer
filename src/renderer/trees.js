@@ -20,8 +20,7 @@ export class TreeMethods {
      */
     treeOf(list) {
         if (String(list?.node_type || list?.type || '').toLowerCase() !== 'list') return ''
-        const said = this.getParameterValue(list, 'tree')
-        return said === null || said === undefined ? '' : String(said).trim()
+        return this.pickedField(list, 'tree')
     }
 
     /// Whether a list is the children of an entry of a tree that holds them nested, and so is

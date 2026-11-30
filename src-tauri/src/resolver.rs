@@ -713,11 +713,10 @@ fn narrow(
     // Display order, worked out from what the entries were written with. A sort key that needs a
     // value nothing has worked out yet cannot be answered here, and such an entry keeps its place
     // in the file rather than being guessed at.
-    let sort_source = match crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
-        Some(OverseerValue::Formula(s)) => s.to_string(),
-        Some(OverseerValue::String(s)) => s.clone(),
-        _ => String::new(),
-    };
+    let sort_source = crate::spellings::param(&node.parameters, "sort-by", &["sort_by"])
+        .and_then(crate::entry_picker::lambda_of)
+        .map(|s| s.into_owned())
+        .unwrap_or_default();
     let mut order: Vec<(usize, Option<OverseerValue>)> = Vec::with_capacity(entries.len());
     for at in &entries {
         let key = if sort_source.is_empty() {
@@ -915,10 +914,7 @@ fn branches_of(
     node: &OverseerNode,
     order: &[(usize, Option<OverseerValue>)],
 ) -> Option<std::collections::HashMap<usize, usize>> {
-    let tree = match node.parameters.get("tree") {
-        Some(OverseerValue::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
-        _ => return None,
-    };
+    let tree = crate::entry_picker::field_of(node.parameters.get("tree")).ok()??;
     let key = match node.parameters.get("key") {
         Some(OverseerValue::String(s)) if !s.is_empty() => s.clone(),
         _ => return None,
@@ -1495,6 +1491,7 @@ pub fn resolve_structure(nodes: &mut Vec<OverseerNode>) {
     }
     // After the templates, so that a spelling a template writes is said on each node made from it.
     crate::spellings::report(nodes);
+    crate::entry_picker::report(nodes);
 }
 
 /// A number written in a field holds the field's type: `float x = 1` is the float 1, and
@@ -1899,11 +1896,9 @@ fn refresh_sort_keys_holding(
             }
             path.push(level.segment(&node.name));
             named.push(node.name.clone());
-            let sort_by = match crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
-                Some(OverseerValue::Formula(s)) => &**s,
-                Some(OverseerValue::String(s)) => s.as_str(),
-                _ => "",
-            };
+            let sort_by = crate::spellings::param(&node.parameters, "sort-by", &["sort_by"])
+                .and_then(crate::entry_picker::lambda_of)
+                .unwrap_or_default();
             if node.node_type == "list" && !sort_by.is_empty() {
                 let holds = touched.iter().any(|t| {
                     t.len() >= named.len() && t.iter().zip(named.iter()).all(|(a, b)| a == b)
@@ -2141,25 +2136,10 @@ unsafe fn recursively_compute_chart_series(
                     let mut series: Vec<(f64, f64)> = Vec::new();
 
                     // Fetch x/y expressions
-                    let x_src = if let Some(val) = plot.parameters.get("x") {
-                        match val {
-                            OverseerValue::Formula(s) => Some(&**s),
-                            OverseerValue::String(s) => Some(s.as_str()),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
-                    let y_src = match plot.parameters.get("y") {
-                        Some(OverseerValue::Formula(s)) => Some(&**s),
-                        Some(OverseerValue::String(s)) => Some(s.as_str()),
-                        _ => None,
-                    };
-                    if x_src.is_none() || y_src.is_none() {
+                    let picked = |key: &str| plot.parameters.get(key).and_then(crate::entry_picker::lambda_of);
+                    let (Some(x_src), Some(y_src)) = (picked("x"), picked("y")) else {
                         continue;
-                    }
-                    let x_src = x_src.unwrap();
-                    let y_src = y_src.unwrap();
+                    };
 
                     for item in items {
                         // Build item path for context
@@ -2172,8 +2152,8 @@ unsafe fn recursively_compute_chart_series(
                             document_root,
                         );
 
-                        let x_val = FormulaEvaluator::evaluate_lambda_on_item(x_src, &ctx, item).ok();
-                        let y_val = FormulaEvaluator::evaluate_lambda_on_item(y_src, &ctx, item).ok();
+                        let x_val = FormulaEvaluator::evaluate_lambda_on_item(&x_src, &ctx, item).ok();
+                        let y_val = FormulaEvaluator::evaluate_lambda_on_item(&y_src, &ctx, item).ok();
 
                         if let (Some(xv), Some(yv)) = (to_f64(x_val), to_f64(y_val)) {
                             if xv.is_finite() && yv.is_finite() {
@@ -6557,13 +6537,8 @@ fn collect_sort_keys(
     // For list nodes, if sort-by parameter is present (as Formula or String), compute per-item keys
     if node.node_type == "list" {
         if let Some(sort_expr_val) = crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
-            let sort_src = match sort_expr_val {
-                OverseerValue::Formula(s) => &**s,
-                OverseerValue::String(s) => s.as_str(),
-                _ => "",
-            };
-            if !sort_src.is_empty() {
-                let parsed = FormulaEvaluator::parse_lambda(sort_src);
+            if let Some(sort_src) = crate::entry_picker::lambda_of(sort_expr_val) {
+                let parsed = FormulaEvaluator::parse_lambda(&sort_src);
                 for (idx, child) in node.children.iter().enumerate() {
                     // Build context for evaluating against the child; bind as current and provide parent
                     let mut path = current_path.clone();

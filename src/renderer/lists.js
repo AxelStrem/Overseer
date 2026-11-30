@@ -355,7 +355,7 @@ export class ListMethods {
     setUpBoard(element, node) {
         if (!element || !node) return
         if (String(this.getParameterValue(node, 'view') || '') !== 'board') return
-        const by = String(this.getParameterValue(node, 'by') ?? '').trim()
+        const by = this.pickedField(node, 'by')
         if (!by || this.entriesAreTabs(node)) return
         const field = this.boardFieldOf(node, by)
         // An empty vocabulary still makes a board: every entry stands among the values not listed.

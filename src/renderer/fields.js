@@ -258,7 +258,7 @@ export class FieldMethods {
      */
     createNarrowingBox(node, key) {
         const target = String(this.getParameterValue(node, 'narrows') || '').split('/').filter(Boolean)
-        const by = String(this.getParameterValue(node, 'by') || '')
+        const by = this.pickedField(node, 'by')
             .split(',').map(s => s.trim()).filter(Boolean)
         let narrowing = this._narrowings.get(key)
         if (!narrowing) {

@@ -465,6 +465,24 @@ no entries, a list that is not there, and what a `map` lambda gives for an entry
 
 A `tags` field read by a formula is a list of its labels (see "Tags").
 
+#### A parameter that picks from each entry
+
+A parameter that takes a value from each entry of a list takes either the name of a field or a
+lambda, and the two say the same: `sort-by="title"` is `sort-by=$(|x| x/title)`. These are a
+list's `sort-by` and `parts`, a plot's `x` and `y`, the `sort` action's `by`, a board's `by`, a
+canvas's `x` and `y`, a tree's `tree`, and the `by` of a box that narrows a list.
+
+```overseer
+list Tasks (entry=<Task>, view="board", by="stage", sort-by=$(|x| x/points > 3 ? 0 : 1)) { }
+list Lanes (entry=<Task>, view="board", by=$(|x| x/stage)) { }
+```
+
+A board, a canvas and a tree write the field back - a drop into a column, a card dragged, an entry
+moved under another - and a narrowing box searches it, so there a lambda must read one field of
+the entry, and means that field. One that works something out, `by=$(|x| x/points > 3 ? "big" :
+"small")`, has no field to write: the list shows a problem saying so, and is drawn as though the
+parameter were not there.
+
 #### Showing part of a list
 
 A long history costs what it costs to resolve, and most of it is not on screen. `window` says
@@ -1922,7 +1940,7 @@ can be a formula.
 | `set_in_list (list, key-field, key-value, field) = value` | writes one field of the entry holding that key |
 | `remove (list, key-field, key-value)` | takes away the entry holding that key |
 | `move (from, key-field, key-value, to, at)` | moves the entry to another list, or to place `at` in its own - counted from 0 at the front, or from the end when negative as `[-1]` is, `at=-1` the last place; a place past either end is that end. `to` and `at` can be formulas |
-| `sort (list, by, order, stable)` | puts the entries in the order `by` gives, `by="$(x/title)"` or the same without `$( )`, `asc` or `desc`, and writes that order |
+| `sort (list, by, order, stable)` | puts the entries in the order `by` gives - a field's name, `by="title"`, or a lambda, `by=$(\|x\| x/title)` - `asc` or `desc`, and writes that order |
 | `clear_list (list)` | takes away every entry |
 | `if (cond) { ... }` | runs the actions inside when the condition holds (see below) |
 | `each (in, as) { ... }` | runs the actions inside once for each item of a list (see "Going through a list") |
@@ -3788,6 +3806,7 @@ spelling to write - on the button or field, for one written in an action. It wil
 | `layout=` on a calendar | `view=` (`layout` as a direction stays) |
 | `kind=` on a `string` or `textbox` | `view=` (a chart's `kind` stays) |
 | `mode="elapsed"` or `"remaining"` on a `timestamp`, with a clock style in `format=` | `format="elapsed"` or `"remaining"`, with the clock style in `clock=` |
+| `by="$(x/title)"` on `sort`, a formula in quotes | the field's name, `by="title"`, or a lambda, `by=$(\|x\| x/title)` |
 | `- colour = ...` in a list entry or a backdrop layer, the colour of a chip or a layer | `- color = ...`, and `color` in the template the entry is made from; meanwhile a template that declares `color` draws an entry writing `colour` in the template's colour, and `me/colour` is still there beside `me/color` |
 
 Only what the text writes is looked at: a formula that works out to an old value is not reported.

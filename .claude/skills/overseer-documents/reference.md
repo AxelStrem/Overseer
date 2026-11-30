@@ -100,7 +100,7 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `set_in_list (list, key-field, key-value, field) = v` | write one field of a keyed entry |
 | `remove (list, key-field, key-value)` | take an entry away |
 | `move (from, key-field, key-value, to, at)` | to another list, or to place `at` |
-| `sort (list, by, order, stable)` | reorder and write the order: `by="$(x/title)"`, `order="desc"` |
+| `sort (list, by, order, stable)` | reorder and write the order: `by="title"` or `by=$(\|x\| x/title)`, `order="desc"` |
 | `clear_list (list)` | empty a list |
 | `if (cond) { ... }` | run the inner actions when `cond` holds |
 | `each (in, as) { ... }` | once per item; `t/done` inside with `as="t"` (default `item`) |

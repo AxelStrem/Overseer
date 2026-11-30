@@ -3696,11 +3696,9 @@ impl FormulaEvaluator {
             if list.node_type != "list" {
                 continue;
             }
-            if let Some(OverseerValue::String(tree)) = list.parameters.get("tree") {
-                if !tree.trim().is_empty() {
-                    found = Some((i, list, tree.trim().to_string()));
-                    break;
-                }
+            if let Ok(Some(tree)) = crate::entry_picker::field_of(list.parameters.get("tree")) {
+                found = Some((i, list, tree));
+                break;
             }
         }
         let Some((at, list, tree)) = found else {

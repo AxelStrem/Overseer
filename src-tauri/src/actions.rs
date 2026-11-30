@@ -2401,15 +2401,13 @@ impl ActionExecutor {
     /// sort (list, by, order?, stable?) - see `sort_list`.
     fn run_sort(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
         let list_path = Self::require_string(&action.parameters, "list")?;
-        let by_expr = match action.parameters.get("by") {
-            Some(OverseerValue::Formula(s)) => s.trim(),
-            Some(OverseerValue::String(s)) => s.trim(),
-            _ => return Err(OverseerError::ValidationError("sort.by must be a formula string".to_string())),
-        };
-        // Allow passing with $(...) wrapper; strip it if present
-        let by_expr = match by_expr.strip_prefix("$(").and_then(|s| s.strip_suffix(')')) {
-            Some(inner) => inner.trim().to_string(),
-            None => by_expr.to_string(),
+        let by_expr = match action.parameters.get("by").and_then(crate::entry_picker::lambda_of) {
+            Some(by) => by.into_owned(),
+            None => {
+                return Err(OverseerError::ValidationError(
+                    "sort: by= names a field of each entry, or is a lambda".to_string(),
+                ))
+            }
         };
         let order = match action.parameters.get("order") {
             Some(OverseerValue::String(s)) => s.to_lowercase(),
@@ -4880,10 +4878,7 @@ impl ActionExecutor {
     /// What a list's `tree=` names: the field of each entry that holds its children, or names
     /// its parent.
     fn tree_of(list: &OverseerNode) -> Option<String> {
-        match list.parameters.get("tree") {
-            Some(OverseerValue::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
-            _ => None,
-        }
+        crate::entry_picker::field_of(list.parameters.get("tree")).ok().flatten()
     }
 
     /// Refuse a move within a tree by a parent field that would give the entry a parent it
@@ -5939,6 +5934,11 @@ impl ActionExecutor {
         // out of an entry reads as its template's default, so a failure means the expression is
         // not a path in the language or the list holds entries of different shapes - a mistake
         // in the document that would otherwise answer ok and sort nothing.
+        //
+        // `by` is a lambda, or a formula with the entry bound to `x` - see `entry_picker`.
+        let by = FormulaEvaluator::parse_lambda(by_expr).map_err(|e| {
+            OverseerError::ValidationError(format!("sort.by could not be read: {}", e))
+        })?;
         let keys: Vec<OverseerValue> = FormulaEvaluator::reading(&snapshot, || {
             let mut keys = Vec::with_capacity(cur.children.len());
             for (i, child) in cur.children.iter().enumerate() {
@@ -5951,7 +5951,7 @@ impl ActionExecutor {
                 };
                 Self::add_bindings(&mut base_ctx, &snapshot);
                 let ctx = base_ctx.with_var("x", BoundValue::Node(child, None));
-                let key = FormulaEvaluator::evaluate_formula(by_expr, &ctx).map_err(|e| {
+                let key = FormulaEvaluator::evaluate_parsed_lambda_on_item(&by, &ctx, child).map_err(|e| {
                     OverseerError::ValidationError(format!(
                         "sort.by could not be worked out for entry {}: {}",
                         i, e

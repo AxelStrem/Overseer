@@ -20,8 +20,8 @@ export class CanvasMethods {
     setUpCanvas(element, node) {
         if (!element || !node) return
         if (String(this.getParameterValue(node, 'view') || '') !== 'canvas') return
-        const x = String(this.getParameterValue(node, 'x') ?? '').trim()
-        const y = String(this.getParameterValue(node, 'y') ?? '').trim()
+        const x = this.pickedField(node, 'x')
+        const y = this.pickedField(node, 'y')
         if (!x || !y || this.entriesAreTabs(node)) return
         element.dataset.canvasX = x
         element.dataset.canvasY = y

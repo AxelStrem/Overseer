@@ -9,6 +9,7 @@ pub mod bounded;
 pub mod contexts;
 pub mod dependencies;
 pub mod drawer;
+pub mod entry_picker;
 pub mod document_cache;
 pub mod document_disk;
 pub mod environment;

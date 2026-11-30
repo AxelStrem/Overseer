@@ -46,15 +46,13 @@ pub fn is_a_parts_folder(folder: &Path) -> bool {
 }
 
 /// Whether a list keeps its entries in parts, and with which key.
-pub fn key_of(list: &OverseerNode) -> Option<&str> {
+///
+/// The key is a field name or a lambda - see `entry_picker`.
+pub fn key_of(list: &OverseerNode) -> Option<std::borrow::Cow<'_, str>> {
     if list.node_type != "list" {
         return None;
     }
-    match list.parameters.get("parts") {
-        Some(OverseerValue::Formula(s)) if !s.trim().is_empty() => Some(&**s),
-        Some(OverseerValue::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
-        _ => None,
-    }
+    list.parameters.get("parts").and_then(crate::entry_picker::lambda_of)
 }
 
 /// Whether a key can name a file: anything a folder on any system can hold, and not a step out
@@ -849,7 +847,7 @@ fn keys_of(nodes: &[OverseerNode], indices: &[usize], address: &str) -> Option<V
                     nodes,
                 );
                 Some(
-                    match crate::formula_evaluator::FormulaEvaluator::evaluate_lambda_on_item(lambda, &context, child) {
+                    match crate::formula_evaluator::FormulaEvaluator::evaluate_lambda_on_item(&lambda, &context, child) {
                         Ok(value) => {
                             let key = plain(&value);
                             if usable(&key) {

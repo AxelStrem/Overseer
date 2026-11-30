@@ -23,6 +23,9 @@ enum Old {
     Value(&'static str, &'static str),
     /// The node's own name: an event, `on toggle`.
     Name(&'static str),
+    /// A parameter written as text that holds a formula, `by="$(x/title)"`, which reads `x`
+    /// without declaring it.
+    Quoted(&'static str),
     /// A key written `- name = ...` with that name: a field of a list entry, or of a theme's
     /// backdrop layer. A field a template declares under the old name is not one, so a
     /// document's own field of that name, which nothing reads for it, is left alone.
@@ -78,6 +81,11 @@ const OLD: &[Row] = &[
     Row { old: Old::Name("toggle"), on: &["on"], write: "on change" },
     Row { old: Old::Name("check"), on: &["on"], write: "on change with an if on the field's value" },
     Row { old: Old::Name("uncheck"), on: &["on"], write: "on change with an if on the field's value" },
+    Row {
+        old: Old::Quoted("by"),
+        on: &["sort"],
+        write: "the field's name, by=\"title\", or a lambda, by=$(|x| x/title)",
+    },
     Row { old: Old::Key("colour"), on: &[], write: "- color, and color in the template the entry is made from" },
 ];
 
@@ -104,6 +112,12 @@ fn found_on(node: &OverseerNode) -> Vec<String> {
             Old::Name(old) => (node.name == old).then(|| format!("on {}", old)),
             Old::Key(old) => (node.name == old && node.authored_dash).then(|| format!("- {}", old)),
             Old::Param(old) => node.parameters.contains_key(old).then(|| format!("{}=", old)),
+            Old::Quoted(param) => match node.parameters.get(param) {
+                Some(OverseerValue::String(s)) if s.trim_start().starts_with("$(") => {
+                    Some(format!("{}=\"{}\"", param, s.trim()))
+                }
+                _ => None,
+            },
             Old::Value(param, old) => match node.parameters.get(param) {
                 Some(OverseerValue::String(s)) if s.trim().eq_ignore_ascii_case(old) => {
                     Some(format!("{}=\"{}\"", param, old))

@@ -76,7 +76,7 @@ export class TagEnumMethods {
         // And which fields of the vocabulary's entries its picker finds in - unless it narrows a
         // list, where `by` names that list's fields instead.
         const searchBy = own && !own.view
-            ? String(this.getParameterValue(node, 'by') || '').split(',').map(s => s.trim()).filter(Boolean)
+            ? this.pickedField(node, 'by').split(',').map(s => s.trim()).filter(Boolean)
             : []
 
         const paint = () => {
