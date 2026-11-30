@@ -3047,7 +3047,9 @@ pub(crate) fn note_the_stack(node: &mut OverseerNode, errors: &[String], files: 
     );
 }
 
-/// Resolves templates for a single node and its children.
+/// Resolves templates for a single node and its children: a list's entries, a grid's or a
+/// calendar's cells, the node itself when it is an instance of a template, and then everything
+/// under it.
 /// Returns true if any progress was made in this pass, and adds to `missed` the name of each
 /// template it was asked for and could not find.
 fn resolve_node_templates(
@@ -3069,746 +3071,18 @@ fn resolve_node_templates(
         node.node_type
     );
 
-    // Check if the current node is a list that uses a template or simple type.
-    if node.node_type == "list" {
-        // Before anything is made from the template, so an entry kept in a part is made as one
-        // written in the document is - see `parts`. A list with a window reads only as much as
-        // that needs, and one a template gave is windowed here - see `window_the_list`. Not in a
-        // template being made ready to copy, which is at no address of the document.
-        let address = WALKED.with(|w| w.borrow().0.join("/"));
-        let windowed = window_of(node).is_some();
-        if windowed && WORKING_OUT.with(|on| on.borrow().is_empty()) {
-            if !WINDOWED.with(|w| w.borrow().contains(&address)) {
-                let mut trail: Vec<String> = address.split('/').map(str::to_string).collect();
-                window_the_list(node, all_nodes, &mut trail);
-            }
-        } else {
-            crate::parts::bring_in(node, &address, None, &[]);
-        }
-        // A list asked to draw as a table needs its column set worked out before anything else,
-        // while the template is in reach. Done first so that nothing here is holding a borrow on
-        // the parameters being written to.
-        let wants_a_table = matches!(
-            node.parameters.get("view"),
-            Some(OverseerValue::String(view)) if view == "table"
-        );
-        if wants_a_table {
-            let template_path = match node.parameters.get("entry") {
-                Some(OverseerValue::Template(path)) => Some(path.clone()),
-                _ => None,
-            };
-            if let Some(path) = template_path {
-                if let Some(template_node) = crate::bases::find(all_nodes, &path) {
-                    let template_node = as_a_template(template_node, &path, all_nodes, missed);
-                    let columns = table_columns(&template_node);
-                    node.parameters
-                        .insert("_columns".to_string(), OverseerValue::String(columns));
-                }
-            }
-        }
-
-        if let Some(entry_value) = node.parameters.get("entry") {
-            match entry_value {
-                OverseerValue::Template(template_path) => {
-                    debug_resolver!(
-                        "[RESOLVER] List {} uses template: {}",
-                        node.name,
-                        template_path
-                    );
-                    // Simplified path resolution: allow both <../Task> and <Task>, and
-                    // <base.os/Task> for a template of another file.
-                    let template_path = template_path.clone();
-                    let reference = crate::bases::reference(&template_path);
-                    let template_name = reference.name.as_str();
-                    debug_resolver!("[RESOLVER] Resolved template name: {}", template_name);
-
-                    let found = crate::bases::find_or_why(all_nodes, &template_path);
-                    if let Err(why) = &found {
-                        node.parameters.insert(
-                            crate::bases::ERROR.to_string(),
-                            OverseerValue::String(why.clone()),
-                        );
-                    }
-                    let found = found.ok().flatten().map(|template_node| {
-                        as_a_template(template_node, &template_path, all_nodes, missed)
-                    });
-                    if let Some(template_node) = found {
-                        // What the parts it has not read are made from, for their summaries.
-                        crate::partsums::keep_template(node, &template_node);
-                        debug_resolver!(
-                            "[RESOLVER] Found template node for {}, processing {} children",
-                            template_name,
-                            node.children.len()
-                        );
-                        let mut resolved_children = Vec::new();
-                        for (idx, list_item) in node.children.iter().enumerate() {
-                            // Out of view: kept exactly as it was written, with no template
-                            // copied onto it and nothing under it touched. This is where the
-                            // window earns most of what it saves - the guard in
-                            // `resolve_node_templates` only stops the walk from *descending*
-                            // into such an entry, and a list instantiates its own children here
-                            // rather than by walking into them.
-                            if not_worked_out(list_item) {
-                                resolved_children.push(list_item.clone());
-                                continue;
-                            }
-                            debug_resolver!(
-                                "[RESOLVER]   Processing list item {}: {} (type: {})",
-                                idx,
-                                list_item.name,
-                                list_item.node_type
-                            );
-                            if list_item.node_type == "-" {
-                                // An entry with more stacked on the list's template is made
-                                // from the two together - see `with_stacked`.
-                                let stacked = stack_of_entry(list_item)
-                                    .map(|stack| with_stacked(&template_node, &stack, all_nodes, missed));
-                                let template_node: &OverseerNode = match &stacked {
-                                    Some(stacked) => &stacked.template,
-                                    None => &template_node,
-                                };
-                                let note = |made: &mut OverseerNode| {
-                                    if let Some(stacked) = &stacked {
-                                        note_the_stack(made, &stacked.errors, &stacked.files);
-                                        if let Some(stack) = list_item.parameters.get(crate::bases::STACKED) {
-                                            made.parameters
-                                                .insert(crate::bases::STACKED.to_string(), stack.clone());
-                                        }
-                                    }
-                                };
-                                if !list_item.children.is_empty() {
-                                    debug_resolver!(
-                                        "[RESOLVER]     Complex list item with {} children",
-                                        list_item.children.len()
-                                    );
-                                    // Complex list item: create a node of the template's type
-                                    let mut resolved_item = OverseerNode {
-                                        name: {
-                                            let n = list_item.name.clone();
-                                            if n.is_empty() || n == "-" {
-                                                format!("{}__{}", template_node.name, idx + 1)
-                                            } else {
-                                                n
-                                            }
-                                        },
-                                        node_type: crate::types::Name::new(&template_node.name),
-                                        parameters: {
-                                            // Start with template parameters as base, but mark them as template-derived
-                                            let mut merged_params = crate::types::Params::new();
-
-                                            // Add template parameters with _template_ prefix to mark their origin
-                                            for (key, value) in &template_node.parameters {
-                                                merged_params.insert(
-                                                    format!("_template_{}", key),
-                                                    value.clone(),
-                                                );
-                                                merged_params.insert(key.clone(), value.clone());
-                                            }
-
-                                            // List item parameters override template parameters
-                                            for (key, value) in &list_item.parameters {
-                                                merged_params.insert(key.clone(), value.clone());
-                                                // This key is explicitly overridden; remove template marker so it persists on save
-                                                let marker = format!("_template_{}", key);
-                                                merged_params.remove(&marker);
-                                            }
-                                            // Record original type of this template instance (e.g., div)
-                                            merged_params.insert(
-                                                "_original_type".to_string(),
-                                                OverseerValue::String(
-                                                    template_node.node_type.to_string(),
-                                                ),
-                                            );
-                                            // Mark this node as coming from a template so serializer can suppress inherited children
-                                            merged_params.insert(
-                                                "_from_template".to_string(),
-                                                OverseerValue::Boolean(true),
-                                            );
-                                            merged_params
-                                        },
-                                        children: template_node.children.clone(),
-                                        is_hierarchy_transparent: template_node
-                                            .is_hierarchy_transparent,
-                                        ..Default::default()
-                                    };
-                                    resolved_item.adopt_template_snapshot(&template_node);
-                                    if resolved_item.source_snapshot.is_none() {
-                                        let (indent_unit, newline) = node
-                                            .source_snapshot
-                                            .as_ref()
-                                            .map(|snap| {
-                                                (snap.indent_unit.clone(), snap.newline.clone())
-                                            })
-                                            .unwrap_or((None, None));
-                                        resolved_item.synthesize_snapshot_with_style_recursive(
-                                            indent_unit,
-                                            newline,
-                                        );
-                                    }
-                                    // Mark all cloned children as template-derived so serializer can omit them unless overridden
-                                    for (c_idx, child) in
-                                        resolved_item.children.iter_mut().enumerate()
-                                    {
-                                        mark_template_child_recursive(child);
-                                        // Ensure override markers are clean on fresh clones; only true overrides will set these later
-                                        if child
-                                            .parameters
-                                            .remove("_explicit_child_override")
-                                            .is_some()
-                                        {
-                                            debug_resolver!("[RESOLVER] cleaned _explicit_child_override on clone child '{}')", child.name);
-                                        }
-                                        if child.parameters.remove("_override_present").is_some() {
-                                            debug_resolver!("[RESOLVER] cleaned _override_present on clone child '{}')", child.name);
-                                        }
-                                        // Assign ordering index after authored children (authored indices assigned at parse time). Since these are cloned now, just use sequence.
-                                        child.set_child_original_index(Some(c_idx));
-                                    }
-                                    // The walk is at the list here, and steps into the entry
-                                    // only once every entry is made: stepped into for the
-                                    // instances it expands, and put back as it was.
-                                    let walked = WALKED.with(|w| w.borrow().clone());
-                                    let stepped = step_into(&resolved_item);
-                                    if expand_unnamed_instances(&mut resolved_item, all_nodes, missed) {
-                                        local_progress = true;
-                                    }
-                                    step_out(stepped);
-                                    WALKED.with(|w| *w.borrow_mut() = walked);
-                                    merge_node(&mut resolved_item, &list_item.children, all_nodes);
-                                    // The entry's own text, rather than its template's: what it
-                                    // wrote is given back from it, as an instance's is - see
-                                    // `file_ops::rewrite_written`.
-                                    if let Some(snap) = list_item.source_snapshot.as_ref().filter(|snap| {
-                                        matches!(snap.origin, crate::types::SnapshotOrigin::Parsed)
-                                    }) {
-                                        resolved_item.source_snapshot = Some(snap.clone());
-                                        resolved_item.set_source_fingerprint(list_item.source_fingerprint());
-                                        resolved_item.source_key = list_item.source_key;
-                                    }
-                                    // After merging, recursively propagate authored_dash, explicit markers, and ordering from override tree
-                                    fn propagate_override_metadata(
-                                        src: &OverseerNode,
-                                        dst: &mut OverseerNode,
-                                    ) {
-                                        // If source was dash-authored and has a simple value override, mark destination
-                                        if src.authored_dash && src.parameters.contains_key("value")
-                                        {
-                                            dst.authored_dash = true;
-                                        }
-                                        // If source provides an explicit value override (has 'value' param and no non-internal extra params) mark explicit flags
-                                        if src.parameters.contains_key("value") {
-                                            // Remove template value marker so serializer treats it as explicit
-                                            dst.parameters.remove("_template_value");
-                                            dst.parameters.insert(
-                                                "_explicit_child_override".to_string(),
-                                                OverseerValue::Boolean(true),
-                                            );
-                                            dst.parameters.insert(
-                                                "_override_present".to_string(),
-                                                OverseerValue::Boolean(true),
-                                            );
-                                        }
-                                        // Preserve authored ordering index if present and destination not yet set or we want override precedence
-                                        if let Some(idx) = src.child_original_index() {
-                                            dst.set_child_original_index(Some(idx));
-                                        }
-                                        // Recurse for children: build map by name for dst
-                                        if !src.children.is_empty() {
-                                            for child_src in &src.children {
-                                                if let Some(child_dst) = dst
-                                                    .children
-                                                    .iter_mut()
-                                                    .find(|c| c.name == child_src.name)
-                                                {
-                                                    propagate_override_metadata(
-                                                        child_src, child_dst,
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    }
-                                    for ov in list_item.children.iter() {
-                                        if let Some(dst_child) = resolved_item
-                                            .children
-                                            .iter_mut()
-                                            .find(|c| c.name == ov.name)
-                                        {
-                                            propagate_override_metadata(ov, dst_child);
-                                        }
-                                    }
-
-                                    // Mark template-derived styling parameters for all field children
-                                    for child in resolved_item.children.iter_mut() {
-                                        // For field children, mark common styling parameters as template-derived
-                                        let styling_params = [
-                                            "width",
-                                            "margin",
-                                            "spacing",
-                                            "padding",
-                                            "margin-top",
-                                            "margin-bottom",
-                                            "margin-left",
-                                            "margin-right",
-                                            "padding-top",
-                                            "padding-bottom",
-                                            "padding-left",
-                                            "padding-right",
-                                            "color",
-                                            "font-color",
-                                            "background-color",
-                                            "font-size",
-                                        ];
-
-                                        for param in styling_params.iter() {
-                                            if let Some(value) = child.parameters.get(*param) {
-                                                // Mark this parameter as template-derived
-                                                child.parameters.insert(
-                                                    format!("_template_{}", param),
-                                                    value.clone(),
-                                                );
-                                            }
-                                        }
-                                    }
-                                    // Recursively infer '-' types based on template structure
-                                    infer_dash_types_from_template(
-                                        &mut resolved_item,
-                                        template_node,
-                                    );
-                                    note(&mut resolved_item);
-                                    resolved_children.push(resolved_item);
-                                } else if let Some(val) = list_item.parameters.get("value") {
-                                    debug_resolver!(
-                                        "[RESOLVER]     Simple value list item: {:?}",
-                                        val
-                                    );
-                                    // Simple value: create a node of the template's type, with value
-                                    let mut resolved_item = OverseerNode {
-                                        name: {
-                                            let n = list_item.name.clone();
-                                            if n.is_empty() || n == "-" {
-                                                format!("{}__{}", template_node.name, idx + 1)
-                                            } else {
-                                                n
-                                            }
-                                        },
-                                        node_type: crate::types::Name::new(&template_node.name),
-                                        parameters: {
-                                            // Start with template parameters as base
-                                            let mut merged_params =
-                                                template_node.parameters.clone();
-                                            merged_params.insert(
-                                                "_original_type".to_string(),
-                                                OverseerValue::String(
-                                                    template_node.node_type.to_string(),
-                                                ),
-                                            );
-                                            merged_params.insert("value".to_string(), val.clone());
-                                            merged_params
-                                        },
-                                        is_hierarchy_transparent: template_node
-                                            .is_hierarchy_transparent,
-                                        ..Default::default()
-                                    };
-                                    resolved_item.adopt_template_snapshot(&template_node);
-                                    if resolved_item.source_snapshot.is_none() {
-                                        let (indent_unit, newline) = node
-                                            .source_snapshot
-                                            .as_ref()
-                                            .map(|snap| {
-                                                (snap.indent_unit.clone(), snap.newline.clone())
-                                            })
-                                            .unwrap_or((None, None));
-                                        resolved_item.synthesize_snapshot_with_style_recursive(
-                                            indent_unit,
-                                            newline,
-                                        );
-                                    }
-                                    resolved_children.push(resolved_item);
-                                } else {
-                                    // '-' with empty block and no value => instantiate default template clone; else, fallback clone
-                                    if list_item.node_type == "-" {
-                                        debug_resolver!("[RESOLVER]     Empty '-' item -> instantiate template '{}__{}'", template_node.name, idx + 1);
-                                        let mut resolved_item = OverseerNode {
-                                            name: {
-                                                let n = list_item.name.clone();
-                                                if n.is_empty() || n == "-" {
-                                                    format!("{}__{}", template_node.name, idx + 1)
-                                                } else {
-                                                    n
-                                                }
-                                            },
-                                            node_type: crate::types::Name::new(&template_node.name),
-                                            parameters: {
-                                                let mut merged_params = crate::types::Params::new();
-                                                for (key, value) in &template_node.parameters {
-                                                    merged_params.insert(
-                                                        format!("_template_{}", key),
-                                                        value.clone(),
-                                                    );
-                                                    merged_params
-                                                        .insert(key.clone(), value.clone());
-                                                }
-                                                merged_params.insert(
-                                                    "_original_type".to_string(),
-                                                    OverseerValue::String(
-                                                        template_node.node_type.to_string(),
-                                                    ),
-                                                );
-                                                merged_params.insert(
-                                                    "_from_template".to_string(),
-                                                    OverseerValue::Boolean(true),
-                                                );
-                                                merged_params
-                                            },
-                                            children: template_node.children.clone(),
-                                            is_hierarchy_transparent: template_node
-                                                .is_hierarchy_transparent,
-                                            ..Default::default()
-                                        };
-                                        resolved_item.adopt_template_snapshot(&template_node);
-                                        if resolved_item.source_snapshot.is_none() {
-                                            let (indent_unit, newline) = node
-                                                .source_snapshot
-                                                .as_ref()
-                                                .map(|snap| {
-                                                    (snap.indent_unit.clone(), snap.newline.clone())
-                                                })
-                                                .unwrap_or((None, None));
-                                            resolved_item.synthesize_snapshot_with_style_recursive(
-                                                indent_unit,
-                                                newline,
-                                            );
-                                        }
-                                        for child in resolved_item.children.iter_mut() {
-                                            mark_template_child_recursive(child);
-                                            if child
-                                                .parameters
-                                                .remove("_explicit_child_override")
-                                                .is_some()
-                                            {
-                                                debug_resolver!("[RESOLVER] cleaned _explicit_child_override on clone child '{}')", child.name);
-                                            }
-                                            if child
-                                                .parameters
-                                                .remove("_override_present")
-                                                .is_some()
-                                            {
-                                                debug_resolver!("[RESOLVER] cleaned _override_present on clone child '{}')", child.name);
-                                            }
-                                        }
-                                        // Recursively infer '-' types based on template structure
-                                        infer_dash_types_from_template(
-                                            &mut resolved_item,
-                                            template_node,
-                                        );
-                                        note(&mut resolved_item);
-                                        resolved_children.push(resolved_item);
-                                    } else {
-                                        debug_resolver!(
-                                            "[RESOLVER]     Fallback: cloning list item as-is"
-                                        );
-                                        // Fallback: just clone
-                                        resolved_children.push(list_item.clone());
-                                    }
-                                }
-                            } else {
-                                debug_resolver!("[RESOLVER]   Not a complex list_item, passing through: {} (type: {})", list_item.name, list_item.node_type);
-                                // Not a complex list_item, pass through
-                                resolved_children.push(list_item.clone());
-                            }
-                        }
-                        debug_resolver!(
-                            "[RESOLVER] List resolution complete, {} -> {} children",
-                            node.children.len(),
-                            resolved_children.len()
-                        );
-                        // Only claim progress if this actually changed something. Rebuilding a
-                        // templated list produces the same children once it has settled, and
-                        // reporting that as progress meant the enclosing loop could never
-                        // converge - every document containing a templated list ran the full
-                        // ten passes, every time it was resolved.
-                        if node.children != resolved_children {
-                            node.children = resolved_children;
-                            local_progress = true;
-                        }
-                    } else {
-                        debug_resolver!(
-                            "[RESOLVER] Warning: Template not found: {}",
-                            template_name
-                        );
-                        // Template not found - might be resolved in a later pass. One in
-                        // another file is there or not whatever this document comes to hold.
-                        if reference.file.is_none() {
-                            missed.push(template_name.to_string());
-                        }
-                    }
-                }
-                OverseerValue::String(type_name) => {
-                    debug_resolver!(
-                        "[RESOLVER] List {} uses simple type: {}",
-                        node.name,
-                        type_name
-                    );
-                    // Handle simple type entries like entry=string
-                    let mut resolved_children = Vec::new();
-                    for (_i, list_item) in node.children.iter().enumerate() {
-                        if not_worked_out(list_item) {
-                            resolved_children.push(list_item.clone());
-                            continue;
-                        }
-                        debug_resolver!(
-                            "[RESOLVER]   Processing simple type list item {}: {} (type: {})",
-                            _i,
-                            list_item.name,
-                            list_item.node_type
-                        );
-                        if let Some(val) = list_item.parameters.get("value") {
-                            debug_resolver!(
-                                "[RESOLVER]     Converting to {} with value: {:?}",
-                                type_name,
-                                val
-                            );
-                            // The entry as it was read, given the list's type - not a new node in
-                            // its place. A new one had no source to be written back from, so the
-                            // list could not be replayed as written and every entry came out at
-                            // the list's own depth, and the gap after the list went. It never
-                            // showed while the parser dropped these values, because an entry with
-                            // no value was kept as it was.
-                            let mut resolved_item = list_item.clone();
-                            resolved_item.node_type = crate::types::Name::new(type_name);
-                            resolved_item.parameters.insert("value".to_string(), val.clone());
-                            // Named the way `append` names the ones it adds, rather than every
-                            // entry answering to `-`: an address has to tell them apart.
-                            if resolved_item.name.is_empty() || resolved_item.name == "-" {
-                                resolved_item.name = format!("{}__{}", type_name, _i + 1);
-                            }
-                            if list_item.source_snapshot.is_none() {
-                                let (indent_unit, newline) = node
-                                    .source_snapshot
-                                    .as_ref()
-                                    .map(|snap| (snap.indent_unit.clone(), snap.newline.clone()))
-                                    .unwrap_or((None, None));
-                                resolved_item
-                                    .synthesize_snapshot_with_style_recursive(indent_unit, newline);
-                            }
-                            resolved_children.push(resolved_item);
-                        } else {
-                            debug_resolver!(
-                                "[RESOLVER]     No value found, keeping as-is: {} (type: {})",
-                                list_item.name,
-                                list_item.node_type
-                            );
-                            resolved_children.push(list_item.clone());
-                        }
-                    }
-                    debug_resolver!(
-                        "[RESOLVER] Simple type list resolution complete, {} -> {} children",
-                        node.children.len(),
-                        resolved_children.len()
-                    );
-                    if node.children != resolved_children {
-                        node.children = resolved_children;
-                        local_progress = true;
-                    }
-                }
-                _ => {
-                    debug_resolver!(
-                        "[RESOLVER] List {} has unsupported entry parameter type: {:?}",
-                        node.name,
-                        entry_value
-                    );
-                }
-            }
-        } else {
-            debug_resolver!("[RESOLVER] List {} has no entry parameter", node.name);
-        }
+    if node.node_type == "list" && make_list_entries(node, all_nodes, missed) {
+        local_progress = true;
     }
-
     if matches!(node.node_type.as_str(), "grid" | "array") && make_grid_cells(node, all_nodes, missed) {
         local_progress = true;
     }
     if node.node_type == "calendar" && make_calendar_cells(node, all_nodes, missed) {
         local_progress = true;
     }
-
-    // If this node is a direct template instance (e.g., <Colorful> Instance { ... }),
-    // clone the template's parameters and children, then merge overrides from the instance.
-    let mut instantiating: Option<String> = None;
-    if let Some(template_path) = &node.template().map(str::to_string) {
-        debug_resolver!(
-            "[RESOLVER] Node {} has template: {}",
-            node.name,
-            template_path
-        );
-        let reference = crate::bases::reference(template_path);
-        let template_name = reference.name.as_str();
-        let key = crate::bases::short(template_path);
-        // An instance the template's own text holds, of a template already being copied above
-        // it, would be copied again inside every copy, without end. One the document wrote is
-        // finite however deep it goes, so only the first kind is refused.
-        let copied_from_template_text = node.parameters.contains_key("_template_node");
-        let found = if copied_from_template_text
-            && INSTANTIATING.with(|above| above.borrow().contains(&key))
-        {
-            Err(format!("'{}' holds an instance of itself", template_name))
-        } else {
-            crate::bases::find_or_why(all_nodes, template_path)
-        };
-        if let Err(why) = &found {
-            node.parameters.insert(
-                crate::bases::ERROR.to_string(),
-                OverseerValue::String(why.clone()),
-            );
-        }
-        let found = found
-            .ok()
-            .flatten()
-            .map(|template_node| as_a_template(template_node, template_path, all_nodes, missed));
-        // `<Card, Fancy>`: what follows the first is stacked on it - see `with_stacked`.
-        let (_, stack) = crate::bases::first_and_stacked(template_path);
-        let mut stack_errors = Vec::new();
-        let mut stack_files = Vec::new();
-        let found = found.map(|template_node| {
-            if stack.is_empty() {
-                return template_node;
-            }
-            let made = with_stacked(&template_node, &stack, all_nodes, missed);
-            stack_errors = made.errors;
-            stack_files = made.files;
-            made.template
-        });
-        if found.is_some() {
-            instantiating = Some(key);
-        }
-        if let Some(template_node) = found {
-            debug_resolver!(
-                "[RESOLVER] Instantiating template {} for instance {}",
-                template_name,
-                node.name
-            );
-
-            // Start with a clone of the template's declared component name as type (e.g., "Task"),
-            // mirroring list templating where we use the template's name as the instantiated type.
-            node.node_type = crate::types::Name::new(&template_node.name);
-            let mut merged_params = crate::types::Params::new();
-
-            // Mark template parameters and copy them as defaults
-            for (key, value) in &template_node.parameters {
-                merged_params.insert(format!("_template_{}", key), value.clone());
-                merged_params.insert(key.clone(), value.clone());
-            }
-
-            // Instance parameters override template parameters
-            for (key, value) in node.parameters.clone() {
-                // apply override and remove template marker so it persists
-                let marker = format!("_template_{}", key);
-                merged_params.insert(key.clone(), value);
-                merged_params.remove(&marker);
-            }
-
-            // Annotate with original type of template (e.g., div) so renderer can treat it as container
-            merged_params.insert(
-                "_original_type".to_string(),
-                OverseerValue::String(template_node.node_type.to_string()),
-            );
-            // Mark this node as coming from a template so serializer can suppress inherited children
-            merged_params.insert("_from_template".to_string(), OverseerValue::Boolean(true));
-            // Preserve the original template path for serialization (<T> I { ... })
-            merged_params.insert(
-                "_template_origin".to_string(),
-                OverseerValue::Template(template_path.clone()),
-            );
-
-            node.parameters = merged_params;
-            // Clone template children and then merge overrides from the instance, just like list entries
-            let instance_children = node.children.clone();
-            node.children = template_node.children.clone();
-            for child in node.children.iter_mut() {
-                mark_template_child_recursive(child);
-                child.mark_snapshot_as_template_clone();
-                if child.source_snapshot.is_none() {
-                    let (indent_unit, newline) = node
-                        .source_snapshot
-                        .as_ref()
-                        .map(|snap| (snap.indent_unit.clone(), snap.newline.clone()))
-                        .unwrap_or((None, None));
-                    child.synthesize_snapshot_with_style_recursive(indent_unit, newline);
-                }
-                // Ensure override markers are clean on fresh clones; only true overrides will set these later
-                if child
-                    .parameters
-                    .remove("_explicit_child_override")
-                    .is_some()
-                {
-                    debug_resolver!(
-                        "[RESOLVER] cleaned _explicit_child_override on inst child '{}')",
-                        child.name
-                    );
-                }
-                if child.parameters.remove("_override_present").is_some() {
-                    debug_resolver!(
-                        "[RESOLVER] cleaned _override_present on inst child '{}')",
-                        child.name
-                    );
-                }
-            }
-            if !instance_children.is_empty() {
-                // Taken from the children in their order: this list is stored on the node and
-                // read back by the serializer, so an order that varied between runs (as a
-                // HashMap's keys once did here) would make resolving the same document twice
-                // produce two different results.
-                let override_names: Vec<String> =
-                    instance_children.iter().map(|o| o.name.clone()).collect();
-                debug_resolver!(
-                    "[RESOLVER] instance '{}' overrides: {:?}",
-                    node.name,
-                    override_names
-                );
-                // Record explicit override names on the instance for serializer to consult
-                node.parameters.insert(
-                    "_explicit_overrides".to_string(),
-                    OverseerValue::String(override_names.join(",")),
-                );
-                // Under the instance's own key, as the walk into its children will be.
-                if let Some(key) = &instantiating {
-                    INSTANTIATING.with(|above| above.borrow_mut().push(key.clone()));
-                }
-                // Progress is claimed below whatever this expands, as the instance itself is made.
-                expand_unnamed_instances(node, all_nodes, missed);
-                if instantiating.is_some() {
-                    INSTANTIATING.with(|above| {
-                        above.borrow_mut().pop();
-                    });
-                }
-                merge_node(node, &instance_children, all_nodes);
-            }
-
-            // Recursively infer '-' types based on template structure
-            infer_dash_types_from_template(node, &template_node);
-
-            // Important: clear template reference so this instance isn't reprocessed in subsequent passes.
-            // Without this, later passes would treat inherited template children as explicit overrides.
-            node.set_template(None);
-
-            local_progress = true;
-        } else {
-            debug_resolver!(
-                "[RESOLVER] Warning: Template not found for node: {}",
-                template_name
-            );
-            if reference.file.is_none() && node.parameters.get(crate::bases::ERROR).is_none() {
-                missed.push(template_name.to_string());
-            }
-        }
-        // Whether the copy was made or not: a base missing now is to be read again once it
-        // is there.
-        if let Some(file) = &reference.file {
-            node.parameters.insert(
-                crate::bases::FROM.to_string(),
-                OverseerValue::String(crate::bases::path_of(file)),
-            );
-        }
-        note_the_stack(node, &stack_errors, &stack_files);
+    let instantiating = make_instance(node, all_nodes, missed);
+    if instantiating.is_some() {
+        local_progress = true;
     }
 
     // Recursively process children
@@ -3835,6 +3109,439 @@ fn resolve_node_templates(
         local_progress
     );
     local_progress
+}
+
+/// Makes the entries of a list from its `entry=`, a template or a field type, and says whether
+/// any of them changed.
+fn make_list_entries(
+    node: &mut OverseerNode,
+    all_nodes: &[OverseerNode],
+    missed: &mut Vec<String>,
+) -> bool {
+    // Before anything is made from the template, so an entry kept in a part is made as one
+    // written in the document is - see `parts`. A list with a window reads only as much as
+    // that needs, and one a template gave is windowed here - see `window_the_list`. Not in a
+    // template being made ready to copy, which is at no address of the document.
+    let address = WALKED.with(|w| w.borrow().0.join("/"));
+    let windowed = window_of(node).is_some();
+    if windowed && WORKING_OUT.with(|on| on.borrow().is_empty()) {
+        if !WINDOWED.with(|w| w.borrow().contains(&address)) {
+            let mut trail: Vec<String> = address.split('/').map(str::to_string).collect();
+            window_the_list(node, all_nodes, &mut trail);
+        }
+    } else {
+        crate::parts::bring_in(node, &address, None, &[]);
+    }
+    // A list asked to draw as a table needs its column set worked out before anything else,
+    // while the template is in reach. Done first so that nothing here is holding a borrow on
+    // the parameters being written to.
+    let wants_a_table = matches!(
+        node.parameters.get("view"),
+        Some(OverseerValue::String(view)) if view == "table"
+    );
+    if wants_a_table {
+        let template_path = match node.parameters.get("entry") {
+            Some(OverseerValue::Template(path)) => Some(path.clone()),
+            _ => None,
+        };
+        if let Some(path) = template_path {
+            if let Some(template_node) = crate::bases::find(all_nodes, &path) {
+                let template_node = as_a_template(template_node, &path, all_nodes, missed);
+                let columns = table_columns(&template_node);
+                node.parameters
+                    .insert("_columns".to_string(), OverseerValue::String(columns));
+            }
+        }
+    }
+
+    match node.parameters.get("entry").cloned() {
+        Some(OverseerValue::Template(template_path)) => {
+            make_entries_from_template(node, &template_path, all_nodes, missed)
+        }
+        Some(OverseerValue::String(type_name)) => make_entries_of_type(node, &type_name),
+        _ => false,
+    }
+}
+
+/// Makes each entry of a list from the list's template, `<../Task>`, `<Task>` or `<base.os/Task>`
+/// for one of another file, and says whether any of them changed. A template that is not there
+/// yet is named in `missed`, to be tried again on the next pass.
+fn make_entries_from_template(
+    node: &mut OverseerNode,
+    template_path: &str,
+    all_nodes: &[OverseerNode],
+    missed: &mut Vec<String>,
+) -> bool {
+    let reference = crate::bases::reference(template_path);
+    let found = crate::bases::find_or_why(all_nodes, template_path);
+    if let Err(why) = &found {
+        node.parameters.insert(
+            crate::bases::ERROR.to_string(),
+            OverseerValue::String(why.clone()),
+        );
+    }
+    let found = found
+        .ok()
+        .flatten()
+        .map(|template_node| as_a_template(template_node, template_path, all_nodes, missed));
+    let Some(template_node) = found else {
+        // One in another file is there or not whatever this document comes to hold.
+        if reference.file.is_none() {
+            missed.push(reference.name.clone());
+        }
+        return false;
+    };
+    // What the parts it has not read are made from, for their summaries.
+    crate::partsums::keep_template(node, &template_node);
+    let style = style_of(node);
+    let mut progress = false;
+    let mut resolved_children = Vec::with_capacity(node.children.len());
+    for (idx, list_item) in node.children.iter().enumerate() {
+        // Out of view: kept exactly as it was written, with no template copied onto it and
+        // nothing under it touched. This is where the window earns most of what it saves - the
+        // guard in `resolve_node_templates` only stops the walk from *descending* into such an
+        // entry, and a list instantiates its own children here rather than by walking into them.
+        if not_worked_out(list_item) || list_item.node_type != "-" {
+            resolved_children.push(list_item.clone());
+            continue;
+        }
+        // An entry with more stacked on the list's template is made from the two together - see
+        // `with_stacked`.
+        let stacked = stack_of_entry(list_item)
+            .map(|stack| with_stacked(&template_node, &stack, all_nodes, missed));
+        let template = stacked.as_ref().map_or(&template_node, |stacked| &stacked.template);
+        let mut made = OverseerNode {
+            name: entry_name(list_item, &template.name, idx),
+            ..Default::default()
+        };
+        if !list_item.children.is_empty() {
+            made.parameters = list_item.parameters.clone();
+            instantiate(&mut made, template, Made::Entry(&style));
+            if write_entry_block(&mut made, list_item, all_nodes, missed) {
+                progress = true;
+            }
+        } else if let Some(value) = list_item.parameters.get("value") {
+            made.parameters.insert("value".to_string(), value.clone());
+            instantiate(&mut made, template, Made::Value(&style));
+        } else {
+            instantiate(&mut made, template, Made::Entry(&style));
+        }
+        infer_dash_types_from_template(&mut made, template);
+        if let Some(stacked) = &stacked {
+            note_the_stack(&mut made, &stacked.errors, &stacked.files);
+            if let Some(stack) = list_item.parameters.get(crate::bases::STACKED) {
+                made.parameters
+                    .insert(crate::bases::STACKED.to_string(), stack.clone());
+            }
+        }
+        resolved_children.push(made);
+    }
+    // Only claim progress if this actually changed something. Rebuilding a templated list
+    // produces the same children once it has settled, and reporting that as progress meant the
+    // enclosing loop could never converge - every document containing a templated list ran the
+    // full ten passes, every time it was resolved.
+    if node.children != resolved_children {
+        node.children = resolved_children;
+        progress = true;
+    }
+    progress
+}
+
+/// Merges what an entry wrote in its block, `- { ... }`, into `made`, its copy of the template,
+/// and says whether an instance inside it was made on the way.
+fn write_entry_block(
+    made: &mut OverseerNode,
+    list_item: &OverseerNode,
+    all_nodes: &[OverseerNode],
+    missed: &mut Vec<String>,
+) -> bool {
+    // Placed after the children the entry writes, whose places the parser gave them.
+    for (place, child) in made.children.iter_mut().enumerate() {
+        child.set_child_original_index(Some(place));
+    }
+    // The walk is at the list here, and steps into the entry only once every entry is made:
+    // stepped into for the instances it expands, and put back as it was.
+    let walked = WALKED.with(|w| w.borrow().clone());
+    let stepped = step_into(made);
+    let progress = expand_unnamed_instances(made, all_nodes, missed);
+    step_out(stepped);
+    WALKED.with(|w| *w.borrow_mut() = walked);
+    merge_node(made, &list_item.children, all_nodes);
+    // The entry's own text, rather than its template's: what it wrote is given back from it, as
+    // an instance's is - see `file_ops::rewrite_written`.
+    if let Some(snap) = list_item
+        .source_snapshot
+        .as_ref()
+        .filter(|snap| matches!(snap.origin, crate::types::SnapshotOrigin::Parsed))
+    {
+        made.source_snapshot = Some(snap.clone());
+        made.set_source_fingerprint(list_item.source_fingerprint());
+        made.source_key = list_item.source_key;
+    }
+    for written in list_item.children.iter() {
+        if let Some(child) = made.children.iter_mut().find(|c| c.name == written.name) {
+            propagate_override_metadata(written, child);
+        }
+    }
+    progress
+}
+
+/// Carries what an entry's block wrote onto the field it was merged into, down through its
+/// children: that its value was written there, and where.
+fn propagate_override_metadata(src: &OverseerNode, dst: &mut OverseerNode) {
+    // If source was dash-authored and has a simple value override, mark destination
+    if src.authored_dash && src.parameters.contains_key("value") {
+        dst.authored_dash = true;
+    }
+    if src.parameters.contains_key("value") {
+        // Remove template value marker so serializer treats it as explicit
+        dst.parameters.remove("_template_value");
+        dst.parameters.insert(
+            "_explicit_child_override".to_string(),
+            OverseerValue::Boolean(true),
+        );
+        dst.parameters
+            .insert("_override_present".to_string(), OverseerValue::Boolean(true));
+    }
+    if let Some(idx) = src.child_original_index() {
+        dst.set_child_original_index(Some(idx));
+    }
+    for child_src in &src.children {
+        if let Some(child_dst) = dst.children.iter_mut().find(|c| c.name == child_src.name) {
+            propagate_override_metadata(child_src, child_dst);
+        }
+    }
+}
+
+/// Gives each entry of a list of a field type, `entry=string`, that type, and says whether any
+/// of them changed.
+fn make_entries_of_type(node: &mut OverseerNode, type_name: &str) -> bool {
+    let style = style_of(node);
+    let mut resolved_children = Vec::with_capacity(node.children.len());
+    for (idx, list_item) in node.children.iter().enumerate() {
+        let value = match list_item.parameters.get("value") {
+            Some(value) if !not_worked_out(list_item) => value,
+            _ => {
+                resolved_children.push(list_item.clone());
+                continue;
+            }
+        };
+        // The entry as it was read, given the list's type - not a new node in its place. A new
+        // one had no source to be written back from, so the list could not be replayed as
+        // written and every entry came out at the list's own depth, and the gap after the list
+        // went. It never showed while the parser dropped these values, because an entry with no
+        // value was kept as it was.
+        let mut resolved_item = list_item.clone();
+        resolved_item.node_type = crate::types::Name::new(type_name);
+        resolved_item.parameters.insert("value".to_string(), value.clone());
+        // Named the way `append` names the ones it adds, rather than every entry answering to
+        // `-`: an address has to tell them apart.
+        resolved_item.name = entry_name(list_item, type_name, idx);
+        if list_item.source_snapshot.is_none() {
+            resolved_item.synthesize_snapshot_with_style_recursive(style.0.clone(), style.1.clone());
+        }
+        resolved_children.push(resolved_item);
+    }
+    if node.children != resolved_children {
+        node.children = resolved_children;
+        return true;
+    }
+    false
+}
+
+/// What an entry of a list is called: the name it was given, else `<Template>__n` by its place,
+/// counted from 1 - the name `append` gives the ones it adds.
+fn entry_name(entry: &OverseerNode, template: &str, place: usize) -> String {
+    if entry.name.is_empty() || entry.name == "-" {
+        format!("{}__{}", template, place + 1)
+    } else {
+        entry.name.clone()
+    }
+}
+
+/// The indent and the newline a node was written with, for what is made under it with no text
+/// of its own.
+type Style = (Option<String>, Option<String>);
+
+fn style_of(node: &OverseerNode) -> Style {
+    node.source_snapshot
+        .as_ref()
+        .map(|snap| (snap.indent_unit.clone(), snap.newline.clone()))
+        .unwrap_or((None, None))
+}
+
+/// What `instantiate` makes.
+#[derive(Clone, Copy)]
+enum Made<'a> {
+    /// A list entry written with a block, `- { ... }` or `- { }`. It is made new: it takes its
+    /// template's source snapshot, or one in the list's style when the template has none.
+    Entry(&'a Style),
+    /// A list entry written as a value alone, `- "a"`, made new as an entry is. It is given
+    /// neither the template's children nor the marks of what the template gave: the writer
+    /// writes an entry as its value alone only while nothing says it was made from a template.
+    Value(&'a Style),
+    /// An instance, `<Card> one { ... }`. It keeps the source snapshot it was read with, and each
+    /// child of the template that has none is given one in the instance's style.
+    Instance,
+}
+
+/// Makes `made` a copy of `template` with what it wrote over it: the one step behind every list
+/// entry and every instance made from a template. `made` comes with its name and the parameters
+/// it wrote. It leaves with the template's name as its type, the template's parameters under its
+/// own, each the template gave marked `_template_<key>`, and copies of the template's children
+/// marked as the template's - so the writer leaves out whatever was not written. The children
+/// it wrote are the caller's to merge in.
+fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
+    let marked = !matches!(kind, Made::Value(_));
+    made.node_type = crate::types::Name::new(&template.name);
+    let written = std::mem::take(&mut made.parameters);
+    let mut parameters = crate::types::Params::new();
+    for (key, value) in &template.parameters {
+        if marked {
+            parameters.insert(format!("_template_{}", key), value.clone());
+        }
+        parameters.insert(key.clone(), value.clone());
+    }
+    for (key, value) in &written {
+        parameters.insert(key.clone(), value.clone());
+        parameters.remove(&format!("_template_{}", key));
+    }
+    // What the template was, a div say, so it is drawn and read as one.
+    parameters.insert(
+        "_original_type".to_string(),
+        OverseerValue::String(template.node_type.to_string()),
+    );
+    if marked {
+        parameters.insert("_from_template".to_string(), OverseerValue::Boolean(true));
+        made.children = template.children.clone();
+    }
+    made.parameters = parameters;
+    if let Made::Entry(style) | Made::Value(style) = kind {
+        made.is_hierarchy_transparent = template.is_hierarchy_transparent;
+        made.adopt_template_snapshot(template);
+        if made.source_snapshot.is_none() {
+            made.synthesize_snapshot_with_style_recursive(style.0.clone(), style.1.clone());
+        }
+    }
+    for child in made.children.iter_mut() {
+        mark_as_template_copy(child);
+    }
+    if let Made::Instance = kind {
+        let style = style_of(made);
+        for child in made.children.iter_mut().filter(|c| c.source_snapshot.is_none()) {
+            child.synthesize_snapshot_with_style_recursive(style.0.clone(), style.1.clone());
+        }
+    }
+}
+
+/// Marks a fresh copy of what a template holds as the template's, and clears the marks of an
+/// override it carried from the template: only what the copy's own instance writes sets them.
+fn mark_as_template_copy(node: &mut OverseerNode) {
+    mark_template_child_recursive(node);
+    node.parameters.remove("_explicit_child_override");
+    node.parameters.remove("_override_present");
+}
+
+/// Makes `node` from its template when it is an instance of one, `<Colorful> Instance { ... }`:
+/// a copy of the template with the instance's own block merged onto it. Gives the template's key
+/// when it was made, for the walk into its children.
+fn make_instance(
+    node: &mut OverseerNode,
+    all_nodes: &[OverseerNode],
+    missed: &mut Vec<String>,
+) -> Option<String> {
+    let template_path = node.template()?.to_string();
+    let template_path = &template_path;
+    let reference = crate::bases::reference(template_path);
+    let template_name = reference.name.as_str();
+    let key = crate::bases::short(template_path);
+    // An instance the template's own text holds, of a template already being copied above it,
+    // would be copied again inside every copy, without end. One the document wrote is finite
+    // however deep it goes, so only the first kind is refused.
+    let copied_from_template_text = node.parameters.contains_key("_template_node");
+    let found = if copied_from_template_text
+        && INSTANTIATING.with(|above| above.borrow().contains(&key))
+    {
+        Err(format!("'{}' holds an instance of itself", template_name))
+    } else {
+        crate::bases::find_or_why(all_nodes, template_path)
+    };
+    if let Err(why) = &found {
+        node.parameters.insert(
+            crate::bases::ERROR.to_string(),
+            OverseerValue::String(why.clone()),
+        );
+    }
+    let found = found
+        .ok()
+        .flatten()
+        .map(|template_node| as_a_template(template_node, template_path, all_nodes, missed));
+    // `<Card, Fancy>`: what follows the first is stacked on it - see `with_stacked`.
+    let (_, stack) = crate::bases::first_and_stacked(template_path);
+    let mut stack_errors = Vec::new();
+    let mut stack_files = Vec::new();
+    let found = found.map(|template_node| {
+        if stack.is_empty() {
+            return template_node;
+        }
+        let made = with_stacked(&template_node, &stack, all_nodes, missed);
+        stack_errors = made.errors;
+        stack_files = made.files;
+        made.template
+    });
+    let instantiating = found.as_ref().map(|_| key);
+    if let Some(template_node) = found {
+        let instance_children = std::mem::take(&mut node.children);
+        instantiate(node, &template_node, Made::Instance);
+        // Preserve the original template path for serialization (<T> I { ... })
+        node.parameters.insert(
+            "_template_origin".to_string(),
+            OverseerValue::Template(template_path.clone()),
+        );
+        if !instance_children.is_empty() {
+            // Taken from the children in their order: this list is stored on the node and read
+            // back by the serializer, so an order that varied between runs (as a HashMap's keys
+            // once did here) would make resolving the same document twice produce two different
+            // results.
+            let override_names: Vec<String> =
+                instance_children.iter().map(|o| o.name.clone()).collect();
+            // Record explicit override names on the instance for serializer to consult
+            node.parameters.insert(
+                "_explicit_overrides".to_string(),
+                OverseerValue::String(override_names.join(",")),
+            );
+            // Under the instance's own key, as the walk into its children will be.
+            if let Some(key) = &instantiating {
+                INSTANTIATING.with(|above| above.borrow_mut().push(key.clone()));
+            }
+            // Progress is claimed whatever this expands, as the instance itself is made.
+            expand_unnamed_instances(node, all_nodes, missed);
+            if instantiating.is_some() {
+                INSTANTIATING.with(|above| {
+                    above.borrow_mut().pop();
+                });
+            }
+            merge_node(node, &instance_children, all_nodes);
+        }
+
+        infer_dash_types_from_template(node, &template_node);
+
+        // Important: clear template reference so this instance isn't reprocessed in subsequent
+        // passes. Without this, later passes would treat inherited template children as explicit
+        // overrides.
+        node.set_template(None);
+    } else if reference.file.is_none() && node.parameters.get(crate::bases::ERROR).is_none() {
+        missed.push(template_name.to_string());
+    }
+    // Whether the copy was made or not: a base missing now is to be read again once it is there.
+    if let Some(file) = &reference.file {
+        node.parameters.insert(
+            crate::bases::FROM.to_string(),
+            OverseerValue::String(crate::bases::path_of(file)),
+        );
+    }
+    note_the_stack(node, &stack_errors, &stack_files);
+    instantiating
 }
 
 /// Set on a grid or an array once its cells are made, so that a later pass leaves them as they are.
@@ -4018,16 +3725,10 @@ fn named(ready: &OverseerNode, name: String) -> OverseerNode {
 /// grid or a calendar, each then a copy of it, rather than marked through again for each: a year
 /// of days cost a walk of the whole template per day.
 fn cell_made_ready(node: &OverseerNode, cell: &OverseerNode) -> OverseerNode {
-    let (indent_unit, newline) = node
-        .source_snapshot
-        .as_ref()
-        .map(|snap| (snap.indent_unit.clone(), snap.newline.clone()))
-        .unwrap_or((None, None));
+    let (indent_unit, newline) = style_of(node);
     let mut one = cell.clone();
     one.is_hierarchy_transparent = false;
-    mark_template_child_recursive(&mut one);
-    one.parameters.remove("_explicit_child_override");
-    one.parameters.remove("_override_present");
+    mark_as_template_copy(&mut one);
     if one.source_snapshot.is_none() {
         one.synthesize_snapshot_with_style_recursive(indent_unit, newline);
     }
