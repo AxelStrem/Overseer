@@ -93,7 +93,7 @@ describe('backend integration: unnamed wrapper aggregate recomputes', () => {
     // Realistic invoke mock: delegate to actual backend logic would require spawning rust; here
     // we simulate by calling selective parser endpoint only to round-trip the document through backend.
     // For integration within frontend test environment, we reuse existing selective/formula behaviors by
-    // invoking parse_overseer_content_selective and parse_overseer_content with current serialized doc text.
+    // invoking parse_overseer_content_selective_with_text and parse_overseer_content with current serialized doc text.
     // We embed raw overseer text generation minimal: only needed for backend parse; assume serializer not required.
     const serializeDoc = (nodes) => JSON.stringify(nodes) // backend parser expects .os normally; we bypass by echoing pre-parsed nodes in tests.
 
@@ -101,9 +101,9 @@ describe('backend integration: unnamed wrapper aggregate recomputes', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'serialize_overseer_nodes') return Promise.resolve('DOC')
-      if (cmd === 'save_overseer_file' || cmd==='save_overseer_file_with_original') return Promise.resolve(null)
+      if (cmd === 'save_overseer_file') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
-      if (cmd === 'parse_overseer_content_selective' || cmd === 'parse_overseer_content') {
+      if (cmd === 'parse_overseer_content_selective_with_text' || cmd === 'parse_overseer_content') {
         // Simulated backend: apply changed field value patches (camelCase args from frontend)
         const changedVals = (args && (args.changedFieldValues || args.changed_field_values)) || {}
         const applyPath = (rootDoc, path, ov) => {

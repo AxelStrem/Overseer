@@ -61,9 +61,6 @@ describe('Link proxy rendering', () => {
       if (cmd === 'parse_overseer_content') {
         return Promise.resolve(deepClone(currentDoc))
       }
-      if (cmd === 'parse_overseer_content_selective') {
-        return Promise.resolve(deepClone(currentDoc))
-      }
       if (cmd === 'execute_overseer_event') {
         // For this test, simply echo back nodes without changes
         return Promise.resolve(deepClone(args.nodes))
@@ -123,7 +120,6 @@ describe('Link proxy rendering', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
   if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-  if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       return Promise.reject(new Error('unknown command: ' + cmd))
     })
@@ -172,7 +168,6 @@ describe('Link proxy rendering', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       return Promise.reject(new Error('unknown command: ' + cmd))
     })
@@ -229,7 +224,6 @@ describe('Link proxy rendering', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') {
         // Simulate a button click under View that sets View/link to point to B
         const nodes = deepClone(args.nodes)
@@ -283,7 +277,6 @@ describe('Link proxy rendering', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       return Promise.reject(new Error('unknown command: ' + cmd))
     })
@@ -319,7 +312,6 @@ describe('Link proxy rendering', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       return Promise.reject(new Error('unknown command: ' + cmd))
     })

@@ -63,10 +63,6 @@ describe('Fallback formulas rendering', () => {
         v.parameters._computed_value = { Null: null }
         return Promise.resolve(doc)
       }
-      if (cmd === 'parse_overseer_content_selective') {
-        // No change on selective for this test
-        return Promise.resolve(currentDoc)
-      }
       return Promise.reject(new Error('unknown command: ' + cmd))
     })
 

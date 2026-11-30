@@ -931,44 +931,6 @@ impl DocumentRoot {
             // Those that send an instruction rather than a document. The page names what to
             // change and the backend changes what is on disk, so a write made in between - the
             // bot recording a meal, another tab - is still there afterwards.
-            "append_overseer_entry" => {
-                let named = document
-                    .ok_or_else(|| RequestError::Rejected("'document' is required".into()))?;
-                let at = self.resolve(named)?;
-                let list = arg_strings(args, &["list_path", "listPath"]);
-                let fields: std::collections::HashMap<String, OverseerValue> =
-                    match args.get("fields") {
-                        Some(serde_json::Value::Null) | None => Default::default(),
-                        Some(given) => serde_json::from_value(given.clone()).map_err(|e| {
-                            RequestError::Rejected(format!("'fields' is not field to value: {}", e))
-                        })?,
-                    };
-                as_json(
-                    app_api::for_the_page(app_api::append_entry_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        list,
-                        fields,
-                        session,
-                    )
-                    .map_err(|e| RequestError::from_event("could not append", e))?),
-                )
-            }
-            "remove_overseer_entry" => {
-                let named = document
-                    .ok_or_else(|| RequestError::Rejected("'document' is required".into()))?;
-                let at = self.resolve(named)?;
-                let entry = arg_strings(args, &["entry_path", "entryPath"]);
-                as_json(
-                    app_api::for_the_page(app_api::remove_entry_at(
-                        at.to_string_lossy().as_ref(),
-                        named,
-                        entry,
-                        session,
-                    )
-                    .map_err(|e| RequestError::from_event("could not remove", e))?),
-                )
-            }
             "move_overseer_entry" => {
                 let named = document
                     .ok_or_else(|| RequestError::Rejected("'document' is required".into()))?;
@@ -1200,18 +1162,6 @@ impl DocumentRoot {
                     .ok_or_else(|| RequestError::Rejected("'event_name' is required".into()))?;
                 as_json(app_api::execute_event_on_text(content, path, event).map_err(|e| {
                     RequestError::from_event("could not run the event", e)
-                })?)
-            }
-            "parse_overseer_content_selective" => {
-                let content = arg_str(args, &["content"])
-                    .ok_or_else(|| RequestError::Rejected("'content' is required".into()))?;
-                let changed = arg_strings(args, &["changed_fields", "changedFields"]);
-                let values = args
-                    .get("changedFieldValues")
-                    .or_else(|| args.get("changed_field_values"))
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
-                as_json(app_api::resolve_selective(content, changed, values).map_err(|e| {
-                    RequestError::Failed(format!("could not resolve the document: {:?}", e))
                 })?)
             }
             "parse_overseer_content_selective_with_text" => {
@@ -1815,28 +1765,12 @@ impl DocumentRoot {
         let _held = crate::writelock::lock(&path);
 
         let text = match cmd {
-            "save_overseer_file_with_original" => {
-                let regenerated = arg_str(args, &["regenerated"]).ok_or_else(|| {
-                    RequestError::Rejected("'regenerated' is required".into())
-                })?;
-                // What the page was working from. If the file no longer says that, something
-                // else has written since - the bot, or another tab - and this text was built
-                // without it. Refusing is the only answer that cannot lose the other write.
-                Self::refuse_if_moved_on(
-                    &path,
-                    &name,
-                    arg_str(args, &["original"]).as_deref(),
-                    arg_str(args, &["original_version", "originalVersion"]).as_deref(),
-                )?;
-                crate::app_api::canonicalize_document(&regenerated)
-            }
             "save_overseer_file_from_text" => {
                 let content = arg_str(args, &["content"])
                     .ok_or_else(|| RequestError::Rejected("'content' is required".into()))?;
-                // The check was written for `save_overseer_file_with_original` and then the
-                // page stopped using that command: sending the text already in hand is far
-                // cheaper than uploading the document, so every save has come through here,
-                // where nothing was checked. Same question, asked here too.
+                // What the page was working from. If the file no longer says that, something
+                // else has written since - the bot, or another tab - and this text was built
+                // without it. Refusing is the only answer that cannot lose the other write.
                 Self::refuse_if_moved_on(
                     &path,
                     &name,

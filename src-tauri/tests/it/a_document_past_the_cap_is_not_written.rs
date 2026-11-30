@@ -152,24 +152,6 @@ fn an_append_that_crosses_the_figure_is_refused() {
     nothing_was_written(&sandbox, &documents, &was, refused);
 }
 
-#[test]
-fn a_page_instruction_that_crosses_the_figure_is_refused_in_a_sentence() {
-    let _serial = serial();
-    let was = just_within();
-    let (sandbox, documents) = sandbox("instruction", &was);
-    let refused = documents
-        .command(
-            Some("big.os"),
-            "append_overseer_entry",
-            &serde_json::json!({
-                "list_path": ["t", "Rows"],
-                "fields": { "word": { "String": "w".repeat(1000) } },
-            }),
-        )
-        .expect_err("refused");
-    nothing_was_written(&sandbox, &documents, &was, refused);
-}
-
 /// A press writes its mounts first, so what it wrote there would stay if the refusal came from
 /// the document's own write.
 #[test]

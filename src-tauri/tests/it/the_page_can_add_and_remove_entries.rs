@@ -9,7 +9,8 @@
 //! Most shape changes already went as instructions without anybody arranging it: an Add button
 //! and a Remove button are presses, and a press has been an instruction since `instructions`.
 //! What was left was the page doing it directly - materialising a row for a day that is not in
-//! the history yet, so a field on it can be edited.
+//! the history yet, so a field on it can be edited - and that now goes as an instruction of its
+//! own (`ensure_overseer_entry`). So these tests press, as the page does.
 //!
 //! An entry added or taken out renames every entry after it, so the names the page is holding
 //! no longer mean what they did. What it is told is therefore not "this value moved" but "here
@@ -28,10 +29,25 @@ const DOCUMENT: &str = r#"tab day (label="Day", mutable=true) {
         div Meal (layout="horizontal") {
             string food = ""
             int portions = 1
+
+            button remove (label="Remove") {
+                on click {
+                    remove (list="/day/intake", key-field="food", key-value=$(../food))
+                }
+            }
         }
     }
 
     int recorded = 0
+
+    button add (label="Add") {
+        on click {
+            append (list="../intake") {
+                - food = "toast"
+                - portions = 2
+            }
+        }
+    }
 
     list intake (entry=<Meal>, layout="vertical") {
         - {
@@ -63,40 +79,38 @@ fn names(service: &DocumentRoot, address: &str) -> Vec<String> {
         .unwrap_or_else(|| panic!("no such address: {}", address))
 }
 
-fn add(service: &DocumentRoot, fields: serde_json::Value) -> serde_json::Value {
-    let list = names(service, "day/intake");
+fn press(service: &DocumentRoot, address: &str) -> serde_json::Value {
+    let path = names(service, address);
     service
         .command_for(
             "alice",
             Some("d.os"),
-            "append_overseer_entry",
-            &json!({ "list_path": list, "fields": fields }),
+            "run_overseer_event",
+            &json!({ "node_path": path, "event_name": "click" }),
         )
-        .expect("the append was refused")
+        .expect("the press was refused")
+}
+
+fn add(service: &DocumentRoot) -> serde_json::Value {
+    press(service, "day/add")
 }
 
 fn take_out(service: &DocumentRoot, entry: &str) -> serde_json::Value {
-    let path = names(service, &format!("day/intake/{}", entry));
-    service
-        .command_for(
-            "alice",
-            Some("d.os"),
-            "remove_overseer_entry",
-            &json!({ "entry_path": path }),
-        )
-        .expect("the removal was refused")
+    press(service, &format!("day/intake/{}/remove", entry))
 }
 
 fn entries(root: &std::path::Path) -> usize {
-    on_disk(root).matches("- food = ").count()
+    // Counted inside the list only: the Add button writes a food of its own.
+    let text = on_disk(root);
+    text[text.find("list intake").expect("the list")..].matches("- food = ").count()
 }
 
 #[test]
-fn an_entry_can_be_added_by_naming_the_list() {
+fn an_entry_can_be_added_by_a_press() {
     serialised(|| {
         let root = a_root("add");
         let service = DocumentRoot::new(&root).expect("open the root");
-        add(&service, json!({ "food": { "String": "toast" }, "portions": { "Integer": 2 } }));
+        add(&service);
 
         let text = on_disk(&root);
         assert!(text.contains(r#"- food = "toast""#), "the entry did not land:\n{}", text);
@@ -113,7 +127,7 @@ fn the_document_it_was_added_to_is_not_disturbed() {
         let root = a_root("quiet");
         let service = DocumentRoot::new(&root).expect("open the root");
         let before = on_disk(&root);
-        add(&service, json!({ "food": { "String": "toast" } }));
+        add(&service);
         let after = on_disk(&root);
 
         let gone: Vec<&str> = before.lines().filter(|l| !after.lines().any(|a| a == *l)).collect();
@@ -131,7 +145,7 @@ fn a_write_made_while_the_page_was_open_survives_an_append() {
         service
             .set_at("d.os", "day/recorded", overseer::types::OverseerValue::Integer(7))
             .expect("the other write");
-        add(&service, json!({ "food": { "String": "toast" } }));
+        add(&service);
 
         let text = on_disk(&root);
         assert!(text.contains("int recorded = 7"), "the other write was thrown away:\n{}", text);
@@ -144,7 +158,7 @@ fn an_entry_can_be_taken_out_again() {
     serialised(|| {
         let root = a_root("remove");
         let service = DocumentRoot::new(&root).expect("open the root");
-        add(&service, json!({ "food": { "String": "toast" } }));
+        add(&service);
         assert_eq!(entries(&root), 2);
 
         take_out(&service, "Meal__1");
@@ -169,7 +183,7 @@ fn the_list_is_described_by_its_entries() {
         let service = DocumentRoot::new(&root).expect("open the root");
         service.open_for("alice", "d.os").expect("the page opens it");
 
-        let answer = add(&service, json!({ "food": { "String": "toast" } }));
+        let answer = add(&service);
         let changes = answer
             .get("changes")
             .and_then(|c| c.as_array())
@@ -198,16 +212,16 @@ fn a_page_that_has_not_opened_it_is_given_the_document() {
         let service = DocumentRoot::new(&root).expect("open the root");
         // The path first: asking for it works the document out, which is the very thing being
         // taken away here.
-        let list = names(&service, "day/intake");
+        let path = names(&service, "day/add");
         overseer::app_api::forget_baseline();
         let answer = service
             .command_for(
                 "alice",
                 Some("d.os"),
-                "append_overseer_entry",
-                &json!({ "list_path": list, "fields": { "food": { "String": "toast" } } }),
+                "run_overseer_event",
+                &json!({ "node_path": path, "event_name": "click" }),
             )
-            .expect("the append was refused");
+            .expect("the press was refused");
         assert!(
             answer.get("nodes").and_then(|n| n.as_array()).is_some_and(|n| !n.is_empty()),
             "neither changes nor a document came back: {}",
@@ -221,29 +235,11 @@ fn each_one_is_a_step_to_take_back() {
     serialised(|| {
         let root = a_root("undo");
         let service = DocumentRoot::new(&root).expect("open the root");
-        add(&service, json!({ "food": { "String": "toast" } }));
+        add(&service);
         assert_eq!(overseer::undo::depth(&root, "d.os"), 1, "no step to take it back");
 
         service.undo("d.os").expect("undo");
         assert_eq!(entries(&root), 1, "undo did not take the entry out again");
         assert!(on_disk(&root).contains(r#"- food = "porridge""#));
-    });
-}
-
-#[test]
-fn appending_to_something_that_is_not_a_list_is_refused() {
-    // Loudly, rather than writing somewhere unexpected. The page builds these paths itself.
-    serialised(|| {
-        let root = a_root("refuse");
-        let service = DocumentRoot::new(&root).expect("open the root");
-        let not_a_list = names(&service, "day/recorded");
-        let answer = service.command_for(
-            "alice",
-            Some("d.os"),
-            "append_overseer_entry",
-            &json!({ "list_path": not_a_list, "fields": {} }),
-        );
-        assert!(answer.is_err(), "appending to a field was accepted");
-        assert_eq!(on_disk(&root), DOCUMENT, "a refused append still wrote");
     });
 }

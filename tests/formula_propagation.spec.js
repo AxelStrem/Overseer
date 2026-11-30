@@ -81,7 +81,7 @@ describe('Formula propagation', () => {
       if (cmd === 'serialize_overseer_nodes') return Promise.resolve('DOC')
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
-      if (cmd === 'parse_overseer_content_selective') {
+      if (cmd === 'parse_overseer_content_selective_with_text') {
         // A selective resolve recomputes dependent values, so g is updated here alongside f.
         // This mock used to leave g stale and let the follow-up full resolve fix it, which is
         // what the frontend actually did at the time; it no longer makes a second call, and a

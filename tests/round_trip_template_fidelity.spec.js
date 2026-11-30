@@ -67,7 +67,6 @@ describe('Round-trip template fidelity (no unintended materialization)', () => {
         // Let backend parse for real in app code path; we simulate already-parsed empty structure only if needed.
         return Promise.resolve(deepClone(currentDoc))
       }
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       // In this JS test environment, synthesize the regenerated text by returning the original
@@ -79,10 +78,6 @@ describe('Round-trip template fidelity (no unintended materialization)', () => {
       // Saving now writes the text the app already holds; only the command differs.
       if (cmd === 'save_overseer_file_from_text') {
         lastSerializedText = args.content
-        return Promise.resolve(null)
-      }
-      if (cmd === 'save_overseer_file_with_original') {
-        lastSerializedText = args.regenerated
         return Promise.resolve(null)
       }
       return Promise.reject(new Error('unknown command: '+cmd))

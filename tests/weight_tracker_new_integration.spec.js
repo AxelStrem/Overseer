@@ -97,11 +97,9 @@ describe('weight_tracker_new integration: dynamic link, phantom materialize, and
       // the page serialized one: a change that goes as an instruction serializes nothing, so
       // such a copy predates the write and answering with it would undo it.
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(app.currentDocument))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(app.currentDocument))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       if (cmd === 'serialize_overseer_nodes') { lastSerialized = deepClone(args.nodes); currentDoc = deepClone(args.nodes); return Promise.resolve('DOC') }
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
-      if (cmd === 'save_overseer_file_with_original') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
       return Promise.reject(new Error('unknown command: '+cmd))
     })

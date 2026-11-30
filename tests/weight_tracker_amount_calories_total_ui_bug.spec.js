@@ -159,7 +159,7 @@ describe('UI: editing amount in link-proxy with unnamed wrappers updates calorie
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') {
+      if (cmd === 'parse_overseer_content_selective_with_text') {
         // emulate formula propagation caused by prior edits
         const docClone = deepClone(currentDoc)
         recomputeDerived(docClone)
@@ -174,7 +174,6 @@ describe('UI: editing amount in link-proxy with unnamed wrappers updates calorie
         return Promise.resolve('DOC')
       }
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
-      if (cmd === 'save_overseer_file_with_original') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
       return Promise.reject(new Error('unknown command: '+cmd))
     })

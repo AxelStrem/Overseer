@@ -172,11 +172,10 @@ describe('unnamed wrapper + label + list UI updates', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
-      if (cmd === 'parse_overseer_content_selective') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
+      if (cmd === 'parse_overseer_content_selective_with_text') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       if (cmd === 'serialize_overseer_nodes') { currentDoc = deepClone(args.nodes); return Promise.resolve('DOC') }
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
-      if (cmd === 'save_overseer_file_with_original') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
       return Promise.reject(new Error('unknown command: '+cmd))
     })
@@ -205,11 +204,10 @@ describe('unnamed wrapper + label + list UI updates', () => {
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       // For this scenario, both selective and full recompute C
       if (cmd === 'parse_overseer_content') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
-      if (cmd === 'parse_overseer_content_selective') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
+      if (cmd === 'parse_overseer_content_selective_with_text') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       if (cmd === 'serialize_overseer_nodes') { currentDoc = deepClone(args.nodes); return Promise.resolve('DOC') }
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
-      if (cmd === 'save_overseer_file_with_original') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
       return Promise.reject(new Error('unknown command: '+cmd))
     })
@@ -236,11 +234,10 @@ describe('unnamed wrapper + label + list UI updates', () => {
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       // For this scenario, both selective and full recompute C
       if (cmd === 'parse_overseer_content') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
-      if (cmd === 'parse_overseer_content_selective') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
+      if (cmd === 'parse_overseer_content_selective_with_text') { const doc = deepClone(currentDoc); computeCProductForFirstListItem(doc); return Promise.resolve(doc) }
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       if (cmd === 'serialize_overseer_nodes') { currentDoc = deepClone(args.nodes); return Promise.resolve('DOC') }
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
-      if (cmd === 'save_overseer_file_with_original') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
       return Promise.reject(new Error('unknown command: '+cmd))
     })

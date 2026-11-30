@@ -169,19 +169,6 @@ async fn save_overseer_audio(path: String, mime: String, data: String) -> Result
     })
 }
 
-// Save a regenerated document provided by the caller. We canonicalize via the serializer so
-// snapshot-driven trivia (comments/whitespace) is reapplied without needing the original text.
-#[command]
-async fn save_overseer_file_with_original(
-    path: String,
-    regenerated: String,
-    _original: String,
-) -> Result<()> {
-    let regenerated_canonical = app_api::canonicalize_document(&regenerated);
-    app_api::write_file_keeping_a_step_back(&path, &regenerated_canonical)
-        .map_err(|e| OverseerError::IoError(format!("Failed to save file: {}", e)))
-}
-
 #[command]
 async fn save_overseer_file(path: String, content: String) -> Result<()> {
     let regenerated = app_api::canonicalize_document(&content);
@@ -322,26 +309,6 @@ async fn show_more_of_overseer_list(
     })
 }
 
-/// Add an entry to a list, with whatever fields the page has for it.
-#[command]
-async fn append_overseer_entry(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    list_path: Vec<String>,
-    fields: Option<std::collections::HashMap<String, OverseerValue>>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        app_api::append_entry_at(
-            &path,
-            &path,
-            list_path,
-            fields.unwrap_or_default(),
-            THE_WINDOW,
-        )
-        .map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
 /// Make sure a list has the entry a view is pointed at, and apply the edit that asked for it.
 ///
 /// A view onto a key the list lacks shows the template as a preview; editing a field in it makes
@@ -356,18 +323,6 @@ async fn ensure_overseer_entry(
     beside(&request, || {
         let _showing = app_api::describing_for(shown_version);
         app_api::ensure_entry_at(&path, &path, wanted, THE_WINDOW).map(app_api::for_the_page).map(ForThePage)
-    })
-}
-
-/// And take one out.
-#[command]
-async fn remove_overseer_entry(
-    request: tauri::ipc::Request<'_>,
-    path: String,
-    entry_path: Vec<String>,
-) -> Result<ForThePage<app_api::ResolvedUpdate>> {
-    beside(&request, || {
-        app_api::remove_entry_at(&path, &path, entry_path, THE_WINDOW).map(app_api::for_the_page).map(ForThePage)
     })
 }
 
@@ -473,20 +428,7 @@ async fn parse_overseer_content(request: tauri::ipc::Request<'_>, content: Strin
     })
 }
 
-#[command]
-async fn parse_overseer_content_selective(
-    request: tauri::ipc::Request<'_>,
-    content: String,
-    changed_fields: Vec<String>,
-    changed_field_values: Option<std::collections::HashMap<String, OverseerValue>>,
-) -> Result<ForThePage<Vec<OverseerNode>>> {
-    beside(&request, || {
-        app_api::resolve_selective(content, changed_fields, changed_field_values).map(ForThePage)
-    })
-}
-
-
-/// `parse_overseer_content_selective`, also returning the serialized document.
+/// Resolve an edited document selectively, also returning the serialized document.
 ///
 /// The caller keeps that text and sends it back for the next edit, instead of uploading the
 /// document each time.
@@ -631,9 +573,7 @@ fn main() {
             save_overseer_audio,
             save_overseer_file,
             save_overseer_file_from_text,
-            save_overseer_file_with_original,
             parse_overseer_content,
-            parse_overseer_content_selective,
             parse_overseer_content_selective_with_text,
             parse_overseer_content_selective_update,
             undo_overseer_file,
@@ -645,8 +585,6 @@ fn main() {
             run_overseer_tick,
             show_more_of_overseer_list,
             run_overseer_event,
-            append_overseer_entry,
-            remove_overseer_entry,
             move_overseer_entry,
             copy_overseer_entry,
             set_overseer_entry_fields,

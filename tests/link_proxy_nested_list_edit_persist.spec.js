@@ -55,7 +55,7 @@ describe('Edit persistence inside a nested list under link proxy', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
+      if (cmd === 'parse_overseer_content_selective_with_text') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       return Promise.reject(new Error('unknown command: ' + cmd))
     })

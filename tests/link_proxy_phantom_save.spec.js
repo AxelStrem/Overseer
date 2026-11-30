@@ -72,10 +72,8 @@ describe('a preview made real reaches the file without the document being saved'
       // the page serialized one: a change that goes as an instruction serializes nothing, so
       // such a copy predates the write and answering with it would undo it.
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(app.currentDocument))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(app.currentDocument))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
-      if (cmd === 'save_overseer_file_with_original') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
       return Promise.reject(new Error('unknown command: ' + cmd))
     })

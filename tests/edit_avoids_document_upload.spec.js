@@ -74,7 +74,7 @@ function installBackend(calls) {
       installBackend.lastContent = args.content
       return { nodes: deepClone(installBackend.doc), text: 'DOC-TEXT' }
     }
-    if (cmd === 'parse_overseer_content_selective' || cmd === 'parse_overseer_content') {
+    if (cmd === 'parse_overseer_content') {
       return deepClone(installBackend.doc)
     }
     if (cmd === 'load_overseer_file') return 'FILE-TEXT'

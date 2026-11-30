@@ -94,7 +94,7 @@ describe('Dynamic link via Prev/Next shows phantom for missing dates', () => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
+      if (cmd === 'parse_overseer_content_selective_with_text') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') {
         const nodes = deepClone(args.nodes)
         const find = (nodesArr, parts) => { let cur = { children: nodesArr }; for (const seg of parts){ const [b,o]=seg.includes('#')?seg.split('#'):[seg,'0']; const ms=(cur.children||[]).filter(c=>c && c.name===b); const idx=parseInt(o,10); if (idx>=ms.length) return null; cur=ms[idx] } return cur }

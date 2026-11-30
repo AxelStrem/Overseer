@@ -107,7 +107,7 @@ function installBackend(delayMs) {
       installBackend.lastSent = JSON.parse(new TextDecoder().decode(args))
       return 'DOC'
     }
-    if (cmd === 'parse_overseer_content_selective' || cmd === 'parse_overseer_content') {
+    if (cmd === 'parse_overseer_content') {
       // Answer from what the frontend sent at the time of this call, as the backend does.
       const answer = deepClone(installBackend.lastSent || [])
       const wait = typeof delayMs === 'function' ? delayMs(installBackend.call_index++) : delayMs

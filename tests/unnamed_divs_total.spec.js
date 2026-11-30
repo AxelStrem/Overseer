@@ -112,7 +112,7 @@ describe('Unnamed divs: total aggregate updates after editing A or B', () => {
       if (cmd === 'serialize_overseer_nodes') {
         return Promise.resolve('DOC')
       }
-      if (cmd === 'parse_overseer_content_selective') {
+      if (cmd === 'parse_overseer_content_selective_with_text') {
         // mimic backend returning fully updated tree (easier than patch path for this test)
         const list = currentDoc[0].children.find(n=>n.name==='L')
         let sum = 0

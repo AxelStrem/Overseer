@@ -62,7 +62,6 @@ describe('Link proxy phantom preview and lazy creation', () => {
       // the page serialized one: a change that goes as an instruction serializes nothing, so
       // such a copy predates the write and answering with it would undo it.
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(app.currentDocument))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(app.currentDocument))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       return Promise.reject(new Error('unknown command: ' + cmd))
     })

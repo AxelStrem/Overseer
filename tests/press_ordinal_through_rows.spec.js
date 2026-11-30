@@ -79,7 +79,7 @@ describe('two same-named nodes, each in a row of its own', () => {
         return Promise.resolve(null)
       }
       if (cmd === 'serialize_overseer_nodes') return Promise.resolve('DOC')
-      if (cmd === 'parse_overseer_content' || cmd === 'parse_overseer_content_selective') {
+      if (cmd === 'parse_overseer_content') {
         return Promise.resolve(deepClone(window.app.currentDocument))
       }
       return Promise.resolve(null)

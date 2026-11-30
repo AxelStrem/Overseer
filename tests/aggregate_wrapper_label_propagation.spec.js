@@ -50,7 +50,7 @@ describe('Wrapper+label propagation', () => {
     // crude mock backend: just echo currentDoc and (pretend) recompute C and total deterministically
     invoke.mockImplementation((cmd, args) => {
       if (cmd === 'serialize_overseer_nodes') return Promise.resolve('DOC')
-      if (cmd === 'parse_overseer_content_selective' || cmd === 'parse_overseer_content') {
+      if (cmd === 'parse_overseer_content_selective_with_text' || cmd === 'parse_overseer_content') {
         // Manually recompute C = A*B, total = sum of each C (single item)
         const clone = JSON.parse(JSON.stringify(currentDoc))
         const list = clone[0].children.find(n=>n.name==='L')

@@ -43,8 +43,8 @@ fn a_document_can_be_saved_from_the_page() {
     documents
         .command(
             None,
-            "save_overseer_file_with_original",
-            &serde_json::json!({ "path": "doc.os", "regenerated": CHANGED, "original": original }),
+            "save_overseer_file_from_text",
+            &serde_json::json!({ "path": "doc.os", "content": CHANGED, "original": original }),
         )
         .expect("save");
     assert_eq!(text(&sandbox.root), CHANGED);
@@ -62,8 +62,8 @@ fn a_stale_page_cannot_discard_what_was_written_since() {
 
     let outcome = documents.command(
         None,
-        "save_overseer_file_with_original",
-        &serde_json::json!({ "path": "doc.os", "regenerated": CHANGED, "original": stale_baseline }),
+        "save_overseer_file_from_text",
+        &serde_json::json!({ "path": "doc.os", "content": CHANGED, "original": stale_baseline }),
     );
     match outcome {
         Err(RequestError::Rejected(message)) => {

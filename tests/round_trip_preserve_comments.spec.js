@@ -91,10 +91,6 @@ describe('Round-trip save preserves comments around link proxies', () => {
         lastSavedMerged = args.content
         return Promise.resolve(null)
       }
-      if (cmd === 'save_overseer_file_with_original') {
-        lastSavedMerged = args.regenerated // In actual flow merge happens rust-side; here we just capture
-        return Promise.resolve(null)
-      }
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'execute_overseer_event') return Promise.resolve(null)

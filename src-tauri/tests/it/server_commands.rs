@@ -62,7 +62,6 @@ fn refuses_to_save() {
     // outright rather than left to fail somewhere less obvious.
     for cmd in [
         "save_overseer_file",
-        "save_overseer_file_with_original",
         "save_overseer_file_from_text",
     ] {
         let outcome = examples().command(Some(TRACKER), cmd, &json!({}));

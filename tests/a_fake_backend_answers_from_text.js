@@ -19,7 +19,8 @@ export function answeringFromText(older, text = 'DOC') {
     return async (cmd, args) => {
         if (cmd === 'parse_overseer_content_selective_with_text') {
             await told()
-            const nodes = await older('parse_overseer_content_selective', args)
+            // The older fake answers this command with the document alone, as it was written to.
+            const nodes = await older(cmd, args)
             return { nodes, text }
         }
         if (cmd === 'execute_overseer_event_with_text') {

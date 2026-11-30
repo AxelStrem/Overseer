@@ -109,11 +109,10 @@ describe('Expected: edit of amount under unnamed wrapper in linked list item upd
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
+      if (cmd === 'parse_overseer_content_selective_with_text') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       if (cmd === 'serialize_overseer_nodes') { lastSerialized = deepClone(args.nodes); return Promise.resolve('DOC') }
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
-      if (cmd === 'save_overseer_file_with_original') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
       return Promise.reject(new Error('unknown command: '+cmd))
     })

@@ -72,7 +72,7 @@ describe('Dynamic link switches to existing list item via Prev/Next buttons', ()
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective') return Promise.resolve(deepClone(currentDoc))
+      if (cmd === 'parse_overseer_content_selective_with_text') return Promise.resolve(deepClone(currentDoc))
       if (cmd === 'execute_overseer_event') {
         const nodes = deepClone(args.nodes)
         // Resolve clicked node by path

@@ -57,7 +57,7 @@ describe('Timestamp precision day display', () => {
       if (cmd === 'parse_overseer_content') {
         return Promise.resolve(deepClone(currentDoc))
       }
-      if (cmd === 'parse_overseer_content_selective') {
+      if (cmd === 'parse_overseer_content_selective_with_text') {
         return Promise.resolve(deepClone(currentDoc))
       }
       if (cmd === 'execute_overseer_event') {

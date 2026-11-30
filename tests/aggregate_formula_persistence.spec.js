@@ -56,7 +56,7 @@ describe('Aggregate formula persistence', () => {
     invoke.mockImplementation((cmd, args) => {
       const deepClone = (o) => JSON.parse(JSON.stringify(o))
       if (cmd === 'serialize_overseer_nodes') return Promise.resolve('DOC')
-      if (cmd === 'parse_overseer_content_selective' || cmd === 'parse_overseer_content') {
+      if (cmd === 'parse_overseer_content') {
         // Simulate backend computing C and aggregate total but REGRESSIVELY DROPPING the formula (value -> Null)
         const clone = deepClone(currentDoc)
         const list = clone[0].children.find(n=>n.name==='L')
