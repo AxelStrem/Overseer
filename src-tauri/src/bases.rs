@@ -268,8 +268,8 @@ pub fn find(document: &[OverseerNode], path: &str) -> Option<OverseerNode> {
 /// of the document's own, or one that cannot be had.
 pub fn find_beside(dir: &Path, path: &str) -> Option<OverseerNode> {
     let found = reference(path);
-    let base = load(&as_key(&locate(&found.file?, Some(dir)))).ok()?;
-    by_name(&base, &found.name).cloned()
+    let base = load(&as_key(&locate(found.file.as_ref()?, Some(dir)))).ok()?;
+    by_reference(&base, path, &found).cloned()
 }
 
 /// The kinds of node the engine and the page choose what to do by. An instance's type is its
@@ -305,10 +305,10 @@ pub fn find_or_why(document: &[OverseerNode], path: &str) -> Result<Option<Overs
         ));
     }
     match &found.file {
-        None => Ok(by_name(document, &found.name).cloned()),
+        None => Ok(by_reference(document, path, &found).cloned()),
         Some(file) => {
             let base = load(file)?;
-            match by_name(&base, &found.name) {
+            match by_reference(&base, path, &found) {
                 Some(node) => Ok(Some(node.clone())),
                 None => Err(format!("no '{}' in {}", found.name, file_name(file))),
             }
@@ -323,7 +323,7 @@ pub fn in_document<'a>(document: &'a [OverseerNode], path: &str) -> Option<&'a O
     if found.file.is_some() || is_type(&found.name) {
         return None;
     }
-    by_name(document, &found.name)
+    by_reference(document, path, &found)
 }
 
 /// An entry of a list a reference names, `<Catalog/[apple]>` or `<foods.os/Catalog/[apple]>`,
@@ -460,6 +460,32 @@ fn by_place<'a>(nodes: &'a [OverseerNode], path: &[String]) -> Option<&'a Overse
         node = step(&node.children, name)?;
     }
     Some(node)
+}
+
+/// The node a template reference names: by its name, the first of that name anywhere - even for
+/// a reference that writes where it is, `<lib/Task>`, unless the lookup is strict about that, when
+/// such a reference finds the node at its place - see `lookup::Fallback::TemplateByLastStep`. A
+/// relative one, `<../lib/Task>`, says no place from the top, and is found by its name.
+fn by_reference<'a>(nodes: &'a [OverseerNode], written: &str, found: &Reference) -> Option<&'a OverseerNode> {
+    let named = by_name(nodes, &found.name);
+    let first = references(written).into_iter().next().unwrap_or_default();
+    let past_file = match &found.file {
+        Some(file) => first.get(file.len()..).unwrap_or("").trim_start_matches('/'),
+        None => first.as_str(),
+    };
+    if found.path.len() < 2 || past_file.starts_with('.') {
+        return named;
+    }
+    let placed = by_place(nodes, &found.path);
+    let same = match (named, placed) {
+        (Some(a), Some(b)) => std::ptr::eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if !same && crate::lookup::may(crate::lookup::Fallback::TemplateByLastStep, || first.clone()) {
+        return named;
+    }
+    placed
 }
 
 fn by_name<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {

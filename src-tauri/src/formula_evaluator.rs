@@ -788,6 +788,23 @@ impl FormulaEvaluator {
         None
     }
 
+    /// A parameter read by its name, the way a name on a node is read: before a child of the same
+    /// name, unless the lookup is strict about that - see `lookup::Fallback::ParamBeforeChild`.
+    /// The child is only looked for when something is watching, as it costs a walk of the
+    /// children on every such read.
+    fn param_before_child<'n>(node: &'n OverseerNode, name: &str) -> Option<&'n OverseerValue> {
+        let value = Self::get_effective_param(&node.parameters, name)?;
+        if crate::lookup::watched()
+            && Self::accessible_child(node, name).is_some()
+            && !crate::lookup::may(crate::lookup::Fallback::ParamBeforeChild, || {
+                format!("{} on {}", name, node.name)
+            })
+        {
+            return None;
+        }
+        Some(value)
+    }
+
     fn get_effective_param<'p>(
         params: &'p crate::types::Params,
         key: &str,
@@ -2013,7 +2030,7 @@ impl FormulaEvaluator {
         }
         // 1) Try current node's parameters by exact field name
         // Safety-first: use effective/computed value to avoid self-recursive evaluation.
-        if let Some(val) = Self::get_effective_param(&context.current_node.parameters, field_name) {
+        if let Some(val) = Self::param_before_child(context.current_node, field_name) {
             return Ok(val.clone());
         }
 
@@ -2061,7 +2078,7 @@ impl FormulaEvaluator {
                         field_name
                     );
                     // a) Ancestor parameters by key: use effective/computed only (avoid evaluating raw formulas here)
-                    if let Some(val) = Self::get_effective_param(&ancestor.parameters, field_name) {
+                    if let Some(val) = Self::param_before_child(ancestor, field_name) {
                         return Ok(val.clone());
                     }
                     // b) Child of ancestor by name
@@ -2095,6 +2112,9 @@ impl FormulaEvaluator {
                     } else {
                         None
                     };
+                    let found_below = found_below.filter(|_| {
+                        crate::lookup::may(crate::lookup::Fallback::BelowAncestors, || format!("{} under {}", field_name, ancestor_path.join("/")))
+                    });
                     if let Some(val) = found_below {
                         let mut walked = ancestor_path.to_vec();
                         walked.extend(below);
@@ -2113,7 +2133,26 @@ impl FormulaEvaluator {
         }
 
         // 4) Fallback: search the entire document for a node with this name and return its value
-        if let Some(node) = FormulaEvaluator::find_node_by_name(context.document_root, field_name) {
+        // The top of the document is the last of the ancestors: what stands there, a top-level
+        // wrapper looked through, is in scope of everything below it.
+        let at_the_top = FormulaEvaluator::top_level(context.document_root).find_map(|n| {
+            if crate::addressing::is_wrapper(n) {
+                Self::accessible_child(n, field_name)
+            } else {
+                (n.name == field_name).then_some(n)
+            }
+        });
+        if let Some(node) = at_the_top {
+            return FormulaEvaluator::get_effective_value_for_node(
+                node,
+                &[node.name.clone()],
+                context.document_root,
+            );
+        }
+        let anywhere = FormulaEvaluator::find_node_by_name(context.document_root, field_name).filter(|_| {
+            crate::lookup::may(crate::lookup::Fallback::AnywhereByName, || format!("{} from {}", field_name, context.node_path.join("/")))
+        });
+        if let Some(node) = anywhere {
             debug_evaluator!(
                 "[EVAL] Global fallback found node '{}' at root search",
                 field_name
@@ -2294,7 +2333,7 @@ impl FormulaEvaluator {
             // the field: `/game/seed` recorded `game` as well, and every cell of the board under
             // it then reached each cell's `roll`.
             // Final segment can be either a parameter on current or a child node's value
-            if let Some(val) = Self::get_effective_param(&current.parameters, last) {
+            if let Some(val) = Self::param_before_child(current, last) {
                 crate::dependencies::note_read(&p);
                 if let OverseerValue::Formula(formula_expr) = val {
                     let child_ctx =
@@ -2318,8 +2357,11 @@ impl FormulaEvaluator {
                 );
             }
             crate::dependencies::note_read(&p);
+            let below = || {
+                crate::lookup::may(crate::lookup::Fallback::BelowAncestors, || format!("/{} from {}", segments.join("/"), context.node_path.join("/")))
+            };
             // Fallback: deep search within found_start subtree
-            if let Some(v) = FormulaEvaluator::find_value_by_name_deep(found_start, last) {
+            if let Some(v) = FormulaEvaluator::find_value_by_name_deep(found_start, last).filter(|_| below()) {
                 return Ok(v);
             }
             // NEW Fallback: search upwards across ancestors for a descendant with this name
@@ -2327,7 +2369,7 @@ impl FormulaEvaluator {
             while up_end > 0 {
                 let anc = &context.node_path[..up_end];
                 if let Some(node) = Self::resolve_path_to_node(anc, context.document_root) {
-                    if let Some(v) = FormulaEvaluator::find_value_by_name_deep(node, last) {
+                    if let Some(v) = FormulaEvaluator::find_value_by_name_deep(node, last).filter(|_| below()) {
                         return Ok(v);
                     }
                 }
@@ -2389,8 +2431,8 @@ impl FormulaEvaluator {
                             }
                             // Deep-search fallback for single-segment access like x/field
                             if path.len() == 2 {
-                                if let Some(v) =
-                                    FormulaEvaluator::find_value_by_name_deep(*start, seg)
+                                if let Some(v) = FormulaEvaluator::find_value_by_name_deep(*start, seg)
+                                    .filter(|_| crate::lookup::may(crate::lookup::Fallback::BelowBoundNode, || format!("{} from {}", path.join("/"), context.node_path.join("/"))))
                                 {
                                     return Ok(v);
                                 }
@@ -2436,7 +2478,9 @@ impl FormulaEvaluator {
                 } else if path.len() == 2 {
                     // If we couldn't traverse and it's a simple x/field shape, deep-search under the bound node
                     let target = &path[1];
-                    if let Some(v) = FormulaEvaluator::find_value_by_name_deep(*start, target) {
+                    if let Some(v) = FormulaEvaluator::find_value_by_name_deep(*start, target)
+                        .filter(|_| crate::lookup::may(crate::lookup::Fallback::BelowBoundNode, || format!("{} from {}", path.join("/"), context.node_path.join("/"))))
+                    {
                         return Ok(v);
                     }
                 }
@@ -2595,7 +2639,7 @@ impl FormulaEvaluator {
         }
         // Final segment can be either a parameter key or a child node with value
         let last = remaining.last().unwrap();
-        if let Some(val) = Self::get_effective_param(&current.parameters, last) {
+        if let Some(val) = Self::param_before_child(current, last) {
             if let OverseerValue::Formula(formula_expr) = val {
                 // Evaluate parameter formula on-demand at this node
                 let mut p = ancestor_segments.to_vec();
@@ -2654,6 +2698,7 @@ impl FormulaEvaluator {
         // a descendant with the right name may belong to something else entirely, while a
         // child of an ancestor is what somebody writing `../` meant. Nearest first, so the
         // record's own field wins over a field of whatever holds the record.
+        let what = || format!("{} from {}", path.join("/"), context.node_path.join("/"));
         let mut up = ancestor_segments.len();
         while up > 0 {
             let anc = &context.node_path[..up];
@@ -2662,6 +2707,7 @@ impl FormulaEvaluator {
                     .get_accessible_children()
                     .into_iter()
                     .find_step(last)
+                    .filter(|_| crate::lookup::may(crate::lookup::Fallback::ClimbPastOneStep, what))
                 {
                     let mut reached = anc.to_vec();
                     reached.push(step_name(last));
@@ -2680,7 +2726,9 @@ impl FormulaEvaluator {
         while end > 0 {
             let anc = &context.node_path[..end];
             if let Some(node) = Self::resolve_path_to_node(anc, context.document_root) {
-                if let Some(v) = Self::find_value_by_name_deep(node, last) {
+                if let Some(v) = Self::find_value_by_name_deep(node, last)
+                    .filter(|_| crate::lookup::may(crate::lookup::Fallback::BelowAncestors, what))
+                {
                     return Ok(v);
                 }
             }
@@ -2820,7 +2868,10 @@ impl FormulaEvaluator {
                 } else if path.len() == 2 {
                     // Deep-search under the bound node for the single target segment
                     let target = &path[1];
-                    if let Some(found_node) = Self::find_node_by_name_deep(*start, target) {
+                    let found_node = Self::find_node_by_name_deep(*start, target).filter(|_| {
+                        crate::lookup::may(crate::lookup::Fallback::BelowBoundNode, || format!("{}.{} from {}", path.join("/"), param, context.node_path.join("/")))
+                    });
+                    if let Some(found_node) = found_node {
                         if let Some(v) = Self::get_effective_param(&found_node.parameters, param) {
                             if let OverseerValue::Formula(formula_expr) = v {
                                 let child_ctx = EvaluationContext::new_with_current(

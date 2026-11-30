@@ -3047,10 +3047,32 @@ impl ActionExecutor {
             (seg, None)
         }
         // The child at a position among a node's own children, negative counting from the end.
+        //
+        // Every child, when the list holds anything beside its entries - a handler, a context, a
+        // wrapper - is counted unless the lookup is strict about it: see
+        // `lookup::Fallback::PositionCountsEveryChild`.
         fn at_position(node: &OverseerNode, n: i64) -> Option<usize> {
+            let entry = |c: &OverseerNode| {
+                c.node_type != "on" && !crate::contexts::is_context(c) && !crate::addressing::is_wrapper(c)
+            };
             let len = node.children.len() as i64;
             let at = if n < 0 { len + n } else { n };
-            (0..len).contains(&at).then_some(at as usize)
+            let every = (0..len).contains(&at).then_some(at as usize);
+            if node.children.iter().all(entry) {
+                return every;
+            }
+            let entries: Vec<usize> = (0..node.children.len()).filter(|i| entry(&node.children[*i])).collect();
+            let count = entries.len() as i64;
+            let at = if n < 0 { count + n } else { n };
+            let strict = (0..count).contains(&at).then(|| entries[at as usize]);
+            if every != strict
+                && crate::lookup::may(crate::lookup::Fallback::PositionCountsEveryChild, || {
+                    format!("{}[{}]", node.name, n)
+                })
+            {
+                return every;
+            }
+            strict
         }
         // Parse a segment of the form "name#k" into (name, ordinal)
         fn parse_seg(seg: &str) -> (&str, Option<usize>) {
@@ -3086,7 +3108,10 @@ impl ActionExecutor {
         fn child_chains(cur: &OverseerNode, target: &str, out: &mut Vec<Vec<usize>>, prefix: &mut Vec<usize>) {
             for (i, ch) in cur.children.iter().enumerate() {
                 prefix.push(i);
-                if is_named(ch, target) {
+                let a_wrapper_by_its_type = crate::addressing::is_wrapper(ch)
+                    && is_named(ch, target)
+                    && !crate::lookup::may(crate::lookup::Fallback::WrapperStep, || target.to_string());
+                if is_named(ch, target) && !a_wrapper_by_its_type {
                     out.push(prefix.clone());
                 } else if ch.is_hierarchy_transparent {
                     child_chains(ch, target, out, prefix);
@@ -3158,7 +3183,11 @@ impl ActionExecutor {
             let candidates = match ord {
                 Some(k) => find_kth_through_wrappers(cur, base, k)
                     .filter(|chain| !crate::contexts::is_copy(descend(cur, chain)))
-                    .or_else(|| find_kth_direct_child(cur, base, k).map(|i| vec![i]))
+                    .or_else(|| {
+                        find_kth_direct_child(cur, base, k).map(|i| vec![i]).filter(|_| {
+                            crate::lookup::may(crate::lookup::Fallback::WrapperStep, || seg.to_string())
+                        })
+                    })
                     .into_iter()
                     .collect(),
                 None => {

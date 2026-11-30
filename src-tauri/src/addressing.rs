@@ -243,7 +243,13 @@ pub fn step_among<'a>(nodes: &'a [OverseerNode], segment: &str) -> Option<&'a Ov
         }
         None
     }
-    walk(nodes, name, which, &mut 0).or_else(|| nodes.iter().filter(|n| n.name == name).nth(which))
+    walk(nodes, name, which, &mut 0).or_else(|| {
+        nodes
+            .iter()
+            .filter(|n| n.name == name)
+            .nth(which)
+            .filter(|_| crate::lookup::may(crate::lookup::Fallback::WrapperStep, || segment.to_string()))
+    })
 }
 
 /// The node a whole path names, built the way the resolver and the dependency graph build them -
