@@ -75,6 +75,67 @@ fn a_stale_page_cannot_discard_what_was_written_since() {
     assert_eq!(text(&sandbox.root), meanwhile, "the other write was lost");
 }
 
+/// A save on top of a document someone else has written since, by the command and by what the
+/// page says it started from.
+fn refused_on_a_moved_on_file(tag: &str, cmd: &str, started_from: fn(&str) -> serde_json::Value) {
+    let (sandbox, documents) = sandbox(tag);
+    let baseline = text(&sandbox.root);
+    let meanwhile = "tab t (label=\"T\", mutable=true) {\n    int amount = 2\n}\n";
+    std::fs::write(sandbox.root.join("doc.os"), meanwhile).unwrap();
+
+    let mut args = started_from(&baseline);
+    args["path"] = "doc.os".into();
+    args["content"] = CHANGED.into();
+    match documents.command(None, cmd, &args) {
+        Err(RequestError::Rejected(message)) => {
+            assert!(message.contains("changed since this page loaded it"), "{}", message);
+            assert!(message.contains("'doc.os'"), "names the document as asked: {}", message);
+            assert!(
+                !message.contains(&sandbox.root.to_string_lossy().to_string()),
+                "a refusal must not show where the documents live: {}",
+                message
+            );
+        }
+        Err(other) => panic!("{} refused for the wrong reason: {:?}", cmd, other),
+        Ok(_) => panic!("{} allowed a stale save", cmd),
+    }
+    assert_eq!(text(&sandbox.root), meanwhile, "{} lost the other write", cmd);
+}
+
+#[test]
+fn a_stale_save_by_version_is_refused() {
+    let _shared = shared();
+    refused_on_a_moved_on_file("stale_version", "save_overseer_file_from_text", |was| {
+        serde_json::json!({ "original_version": overseer::app_api::version_of(was) })
+    });
+}
+
+#[test]
+fn a_stale_save_of_a_whole_document_is_refused() {
+    let _shared = shared();
+    refused_on_a_moved_on_file("stale_whole", "save_overseer_file", |was| {
+        serde_json::json!({ "original": was })
+    });
+    refused_on_a_moved_on_file("stale_whole_version", "save_overseer_file", |was| {
+        serde_json::json!({ "original_version": overseer::app_api::version_of(was) })
+    });
+}
+
+#[test]
+fn a_save_by_a_version_that_still_holds_is_written() {
+    let _shared = shared();
+    let (sandbox, documents) = sandbox("fresh_version");
+    let version = overseer::app_api::version_of(&text(&sandbox.root));
+    documents
+        .command(
+            None,
+            "save_overseer_file_from_text",
+            &serde_json::json!({ "path": "doc.os", "content": CHANGED, "original_version": version }),
+        )
+        .expect("save");
+    assert_eq!(text(&sandbox.root), CHANGED);
+}
+
 #[test]
 fn saving_stays_inside_the_document_root() {
     let _shared = shared();

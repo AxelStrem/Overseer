@@ -1771,12 +1771,13 @@ impl DocumentRoot {
                 // What the page was working from. If the file no longer says that, something
                 // else has written since - the bot, or another tab - and this text was built
                 // without it. Refusing is the only answer that cannot lose the other write.
-                Self::refuse_if_moved_on(
+                app_api::refuse_if_moved_on(
                     &path,
                     &name,
                     arg_str(args, &["original"]).as_deref(),
                     arg_str(args, &["original_version", "originalVersion"]).as_deref(),
-                )?;
+                )
+                .map_err(RequestError::Rejected)?;
                 let guarded: Vec<crate::app_api::GuardedRevert> = args
                     .get("guarded")
                     .and_then(|g| serde_json::from_value(g.clone()).ok())
@@ -1788,12 +1789,13 @@ impl DocumentRoot {
             "save_overseer_file" => {
                 let content = arg_str(args, &["content"])
                     .ok_or_else(|| RequestError::Rejected("'content' is required".into()))?;
-                Self::refuse_if_moved_on(
+                app_api::refuse_if_moved_on(
                     &path,
                     &name,
                     arg_str(args, &["original"]).as_deref(),
                     arg_str(args, &["original_version", "originalVersion"]).as_deref(),
-                )?;
+                )
+                .map_err(RequestError::Rejected)?;
                 crate::app_api::canonicalize_document(&content)
             }
             other => {
@@ -2079,40 +2081,6 @@ impl DocumentRoot {
         Ok((outcome, answered))
     }
 
-    /// Refuse a save built on a document that has since moved on.
-    ///
-    /// A page holds the text it loaded and sends it back to be written; if the file no longer
-    /// says that, something else has written since - the bot, or another tab - and this text
-    /// was built without it. There is no merge to attempt here and no safe overwrite: the
-    /// honest answer is to say so and let the person reload.
-    fn refuse_if_moved_on(
-        path: &std::path::Path,
-        name: &str,
-        was: Option<&str>,
-        // The same said by version, which is all a page holds of a file it last heard of from an
-        // instruction's answer - see `app_api::for_the_page`.
-        version: Option<&str>,
-    ) -> std::result::Result<(), RequestError> {
-        if was.is_none() && version.is_none() {
-            return Ok(());
-        }
-        // A document being written for the first time has nothing to have moved on from.
-        let Ok(on_disk) = std::fs::read_to_string(path) else {
-            return Ok(());
-        };
-        let still = match was {
-            Some(was) => crate::app_api::still_says_what_it_did(&on_disk, Some(was)),
-            None => crate::app_api::still_is_version(&on_disk, version),
-        };
-        if still {
-            return Ok(());
-        }
-        Err(RequestError::Rejected(format!(
-            "'{}' has changed since this page loaded it. Saving now would throw that change away, so nothing has been written. Open the document again and make the edit.",
-            name
-        )))
-    }
-
     /// Put a document back the way it was before the last write.
     ///
     /// Not a reversal of what was done - the previous text is simply written back, which is why
@@ -2124,26 +2092,15 @@ impl DocumentRoot {
     /// otherwise become the newest step, and the history would never move.
     pub fn undo(&self, name: &str) -> std::result::Result<serde_json::Value, RequestError> {
         let path = self.resolve_for(name, crate::access::Need::Edit)?;
-        let _held = crate::writelock::lock(&path);
-        // Beside the file, where every writer keeps it - see `undo::beside`.
-        let (folder, file) = crate::undo::beside(&path)
-            .ok_or_else(|| RequestError::Rejected(format!("'{}' is not a document", name)))?;
-        let Some((previous, along)) = crate::undo::take_along(&folder, &file) else {
-            return Err(RequestError::Rejected(format!(
-                "there is nothing to take back for '{}'",
-                name
-            )));
-        };
-        let undone = std::fs::read_to_string(&path).ok();
-        crate::writelock::replace(&path, previous.as_bytes())
-            .map_err(|e| RequestError::Failed(format!("could not replace '{}': {}", name, e)))?;
-        crate::watch::wrote(&path);
-        if let Some(undone) = undone.filter(|undone| *undone != previous) {
-            let dir = Some(path.clone());
-            self.within(dir, || app_api::put_back_from(&path, undone));
-        }
-        // What the step wrote through the document's mounts goes back with it.
-        let left_alone = app_api::take_back_along(&path, along);
+        // Within the document, for the cached copy `undo_named` puts back from the text it took
+        // back to read it as this asker's settings say.
+        let (steps_left, left_alone) = self
+            .within(Some(path.clone()), || app_api::undo_named(&path, name))
+            .map_err(|e| match e {
+                OverseerError::IoError(why) => RequestError::Failed(why),
+                OverseerError::ValidationError(why) => RequestError::Rejected(why),
+                other => RequestError::Failed(other.to_string()),
+            })?;
         self.journal(serde_json::json!({
             "at": chrono::Utc::now().to_rfc3339(),
             "document": name,
@@ -2151,7 +2108,7 @@ impl DocumentRoot {
         }));
         Ok(serde_json::json!({
             "undone": name,
-            "steps_left": crate::undo::depth(&folder, &file),
+            "steps_left": steps_left,
             "left_alone": left_alone,
         }))
     }
@@ -2169,27 +2126,14 @@ impl DocumentRoot {
         text: &str,
     ) -> std::result::Result<(), RequestError> {
         // Every write the server makes itself comes through here - see `access`.
-        if !crate::access::may(path, crate::access::Need::Edit) {
-            return Err(RequestError::ReadOnly(crate::access::READ_ONLY.into()));
-        }
-        app_api::refuse_oversized(name, path, text).map_err(RequestError::Refused)?;
-        // Before the write, and only when there is something to keep: a document being created
-        // has nothing to go back to.
-        if let Ok(previous) = std::fs::read_to_string(path) {
-            // And only when something moved. A write that says what the file already says is
-            // not a change; a step recorded for it is an undo that does nothing, and it makes
-            // the count of what is left mean something other than how many will.
-            if previous == text {
-                return Ok(());
+        let allowed = crate::access::may(path, crate::access::Need::Edit);
+        app_api::write_keeping_a_step_back(path, name, text, allowed).map_err(|not| match not {
+            app_api::NotWritten::ReadOnly => RequestError::ReadOnly(crate::access::READ_ONLY.into()),
+            app_api::NotWritten::Refused(why) => RequestError::Refused(why),
+            app_api::NotWritten::Failed(e) => {
+                RequestError::Failed(format!("could not replace '{}': {}", name, e))
             }
-            if let Some((folder, file)) = crate::undo::beside(path) {
-                crate::undo::remember(&folder, &file, &previous);
-            }
-        }
-        crate::writelock::replace(path, text.as_bytes())
-            .map_err(|e| RequestError::Failed(format!("could not replace '{}': {}", name, e)))?;
-        crate::watch::wrote(path);
-        Ok(())
+        })
     }
 
     /// One line per write, next to the documents. Not a transaction log - the document itself

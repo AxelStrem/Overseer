@@ -170,12 +170,27 @@ async fn save_overseer_audio(path: String, mime: String, data: String) -> Result
 }
 
 #[command]
-async fn save_overseer_file(path: String, content: String) -> Result<()> {
+async fn save_overseer_file(
+    path: String,
+    content: String,
+    original: Option<String>,
+    original_version: Option<String>,
+) -> Result<()> {
+    refuse_if_moved_on(&path, original.as_deref(), original_version.as_deref())?;
     let regenerated = app_api::canonicalize_document(&content);
     app_api::write_file_keeping_a_step_back(&path, &regenerated)
         .map_err(|e| OverseerError::IoError(format!("Failed to save file: {}", e)))
 }
 
+
+/// What the window was working from, if it said: when the file no longer says that, something
+/// else has written since - the server, the bot, another window - and the text in hand was built
+/// without it. See `app_api::refuse_if_moved_on`, which the server asks too.
+fn refuse_if_moved_on(path: &str, was: Option<&str>, version: Option<&str>) -> Result<()> {
+    let at = std::path::Path::new(path);
+    let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    app_api::refuse_if_moved_on(at, &named, was, version).map_err(OverseerError::ValidationError)
+}
 
 /// Save a document the caller holds as text, restoring guarded fields to what was authored.
 #[command]
@@ -188,23 +203,7 @@ async fn save_overseer_file_from_text(
     // instruction's answer - see `app_api::for_the_page`.
     original_version: Option<String>,
 ) -> Result<()> {
-    // What the window was working from. If the file no longer says that, something else has
-    // written since - the server, the bot, another window - and this text was built without
-    // it. Writing anyway discards that write and says nothing.
-    if original.is_some() || original_version.is_some() {
-        if let Ok(on_disk) = std::fs::read_to_string(&path) {
-            let still = match original.as_deref() {
-                Some(was) => app_api::still_says_what_it_did(&on_disk, Some(was)),
-                None => app_api::still_is_version(&on_disk, original_version.as_deref()),
-            };
-            if !still {
-                return Err(OverseerError::ValidationError(format!(
-                    "'{}' has changed since it was opened here. Saving now would throw that change away, so nothing has been written. Open it again and make the edit.",
-                    path
-                )));
-            }
-        }
-    }
+    refuse_if_moved_on(&path, original.as_deref(), original_version.as_deref())?;
     let text = app_api::save_document_from_text(content, guarded.unwrap_or_default())?;
     app_api::write_file_keeping_a_step_back(&path, &text)
         .map_err(|e| OverseerError::IoError(format!("Failed to save file: {}", e)))

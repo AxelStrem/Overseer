@@ -54,6 +54,27 @@ tab log (label=\"Log\", mutable=true) {
 ";
 
 #[test]
+fn the_refusal_names_the_document_as_asked_and_a_new_file_is_never_refused() {
+    let _shared = shared();
+    let dir = std::env::temp_dir().join(format!("overseer_moved_on_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.join("log.os");
+
+    // Nothing on disk yet: a first save has nothing to have moved on from.
+    assert!(app_api::refuse_if_moved_on(&at, "log.os", Some(DOCUMENT), None).is_ok());
+
+    std::fs::write(&at, AFTER_SOMEONE_ELSE_WROTE).unwrap();
+    let refusal = app_api::refuse_if_moved_on(&at, "log.os", Some(DOCUMENT), None).unwrap_err();
+    assert!(refusal.contains("'log.os'"), "{}", refusal);
+    assert!(!refusal.contains(&dir.to_string_lossy().to_string()), "{}", refusal);
+    let by_version = app_api::version_of(DOCUMENT);
+    assert!(app_api::refuse_if_moved_on(&at, "log.os", None, Some(&by_version)).is_err());
+    assert!(app_api::refuse_if_moved_on(&at, "log.os", None, None).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_file_that_has_not_moved_is_saved() {
     let _shared = shared();
     assert!(app_api::still_says_what_it_did(DOCUMENT, Some(DOCUMENT)));

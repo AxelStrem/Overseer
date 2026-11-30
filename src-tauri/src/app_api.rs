@@ -2902,6 +2902,42 @@ pub fn still_is_version(on_disk: &str, version: Option<&str>) -> bool {
     }
 }
 
+/// Refuse a save built on a document that has since moved on - the check both doors make before
+/// they write a text a page or window sends back.
+///
+/// `was` is the text the caller started from, `version` the same said by version, which is all a
+/// page holds of a file it last heard of from an instruction's answer - see `for_the_page`. A
+/// caller that says neither is not checked, and nor is a file not yet on disk: a document being
+/// written for the first time has nothing to have moved on from. There is no merge to attempt and
+/// no safe overwrite, so the refusal says so and leaves the person to open the document again.
+///
+/// `name` is the document as the caller asked for it, never a path on this machine, because the
+/// refusal is shown to whoever asked.
+pub fn refuse_if_moved_on(
+    path: &std::path::Path,
+    name: &str,
+    was: Option<&str>,
+    version: Option<&str>,
+) -> std::result::Result<(), String> {
+    if was.is_none() && version.is_none() {
+        return Ok(());
+    }
+    let Ok(on_disk) = std::fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let still = match was {
+        Some(was) => still_says_what_it_did(&on_disk, Some(was)),
+        None => still_is_version(&on_disk, version),
+    };
+    if still {
+        return Ok(());
+    }
+    Err(format!(
+        "'{}' has changed since this page loaded it. Saving now would throw that change away, so nothing has been written. Open the document again and make the edit.",
+        name
+    ))
+}
+
 /// A text named in a few bytes.
 ///
 /// FNV-1a rather than the standard library's hasher, whose output may change from one build to
@@ -3037,39 +3073,67 @@ pub fn open_beside(path: &str) -> crate::environment::Open {
 
 /// Write a document, keeping what it said so the write can be taken back.
 ///
-/// The server has its own version of this, because it has a root directory and a document name.
-/// Both keep the history beside the file - see `undo::beside`.
+/// The server writes through `write_keeping_a_step_back` too, naming the document as it was asked
+/// for. Both keep the history beside the file - see `undo::beside`.
 pub fn write_file_keeping_a_step_back(path: &str, text: &str) -> std::io::Result<()> {
     let at = std::path::Path::new(path);
     // Every write the page's instructions make comes through here, on a server for someone it
     // may not let change this document - see `access`.
-    write_keeping_a_step_back(at, text, crate::access::may(at, crate::access::Need::Edit))
+    let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    write_keeping_a_step_back(at, &named, text, crate::access::may(at, crate::access::Need::Edit))
+        .map_err(std::io::Error::from)
 }
 
-/// The same, once whoever is asking has been asked about the file - `allowed` is the answer.
-fn write_keeping_a_step_back(at: &std::path::Path, text: &str, allowed: bool) -> std::io::Result<()> {
-    if !allowed {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            crate::access::READ_ONLY,
-        ));
-    }
-    let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-    refuse_oversized(&named, at, text).map_err(std::io::Error::other)?;
-    if let Some((beside, named)) = crate::undo::beside(at) {
-        if let Ok(previous) = std::fs::read_to_string(at) {
-            // A write that says what the file already says is not a change, and recording a step
-            // for it makes an undo that does nothing. That was not rare once every change began
-            // saving itself: a button that moves a `guarded` field does something visible and
-            // correctly leaves the file alone, so every press left an empty step behind and the
-            // count stopped meaning how many undos would move anything.
-            if previous == text {
-                return Ok(());
+/// Why a write was not made: whoever asked may not change the file, the text was refused - too
+/// large - or the file could not be written. Kept apart so each door can answer in its own terms.
+#[derive(Debug)]
+pub enum NotWritten {
+    ReadOnly,
+    Refused(String),
+    Failed(std::io::Error),
+}
+
+impl From<NotWritten> for std::io::Error {
+    fn from(not: NotWritten) -> Self {
+        match not {
+            NotWritten::ReadOnly => {
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, crate::access::READ_ONLY)
             }
+            NotWritten::Refused(why) => std::io::Error::other(why),
+            NotWritten::Failed(e) => e,
+        }
+    }
+}
+
+/// The same, once whoever is asking has been asked about the file - `allowed` is the answer -
+/// with `name` the document as it is to be called in a refusal. Every write either door makes of
+/// a document comes through here.
+pub(crate) fn write_keeping_a_step_back(
+    at: &std::path::Path,
+    name: &str,
+    text: &str,
+    allowed: bool,
+) -> std::result::Result<(), NotWritten> {
+    if !allowed {
+        return Err(NotWritten::ReadOnly);
+    }
+    refuse_oversized(name, at, text).map_err(NotWritten::Refused)?;
+    // Before the write, and only when there is something to keep: a document being created has
+    // nothing to go back to.
+    if let Ok(previous) = std::fs::read_to_string(at) {
+        // A write that says what the file already says is not a change, and recording a step
+        // for it makes an undo that does nothing. That was not rare once every change began
+        // saving itself: a button that moves a `guarded` field does something visible and
+        // correctly leaves the file alone, so every press left an empty step behind and the
+        // count stopped meaning how many undos would move anything.
+        if previous == text {
+            return Ok(());
+        }
+        if let Some((beside, named)) = crate::undo::beside(at) {
             crate::undo::remember(&beside, &named, &previous);
         }
     }
-    crate::writelock::replace(at, text.as_bytes())?;
+    crate::writelock::replace(at, text.as_bytes()).map_err(NotWritten::Failed)?;
     crate::watch::wrote(at);
     Ok(())
 }
@@ -3182,7 +3246,8 @@ pub fn write_through_mounts(
                 crate::undo::remember(&beside, &named, "");
             }
         }
-        write_keeping_a_step_back(at, &write.text, allowed)?;
+        let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        write_keeping_a_step_back(at, &named, &write.text, allowed)?;
         along.push(crate::undo::Along { file: write.file, wrote: write.text });
     }
     Ok(along)
@@ -3244,19 +3309,27 @@ pub fn take_back_along(document: &std::path::Path, along: Vec<crate::undo::Along
 /// swapping between the same two states.
 pub fn undo_document(path: &str) -> Result<(usize, Vec<String>)> {
     let at = std::path::Path::new(path);
+    let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    undo_named(at, &named)
+}
+
+/// The same, with `name` the document as it is to be called in a refusal - the server's name as
+/// asked, never a path on this machine, since the refusal is shown to whoever asked. A refusal is
+/// a `ValidationError`, a file that could not be written an `IoError`.
+pub fn undo_named(at: &std::path::Path, name: &str) -> Result<(usize, Vec<String>)> {
     let _held = crate::writelock::lock(at);
     let Some((beside, named)) = crate::undo::beside(at) else {
-        return Err(OverseerError::ValidationError(format!("'{}' has no directory", path)));
+        return Err(OverseerError::ValidationError(format!("'{}' is not a document", name)));
     };
     let Some((previous, along)) = crate::undo::take_along(&beside, &named) else {
         return Err(OverseerError::ValidationError(format!(
             "there is nothing to take back for '{}'",
-            named
+            name
         )));
     };
     let undone = std::fs::read_to_string(at).ok();
     crate::writelock::replace(at, previous.as_bytes())
-        .map_err(|e| OverseerError::IoError(format!("could not write '{}': {}", named, e)))?;
+        .map_err(|e| OverseerError::IoError(format!("could not replace '{}': {}", name, e)))?;
     crate::watch::wrote(at);
     if let Some(undone) = undone.filter(|undone| *undone != previous) {
         put_back_from(at, undone);
