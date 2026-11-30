@@ -1,124 +1,152 @@
+div (hidden=true) {
+    div Card (padding=8, spacing=8, layout=vertical) {
+        context theme {
+            - text = "#1e293b"
+        }
+        text title (padding=0, margin=0, value-padding="0 2px") = ""
+        text body (padding=0, margin=0, value-padding="0 2px") = ""
+    }
+    <Card> Cell (width=100px, height=60px, padding=4, spacing=0, margin=0, background-color=#f0f0f0, border-style=solid 1px black) {
+        - body (hidden=true)
+    }
+    <Cell> Row (height=35px, background-color=#f9f9f9, border-style=none, border-bottom=solid 1px #ccc, border-radius=0px) { }
+    <Row> Header (height=40px, background-color=#333, border-bottom=solid 2px black, border-top=solid 2px black) {
+        context theme {
+            - text = "white"
+        }
+    }
+    <Card> Metric (width=200px, height=120px, border-style=default) {
+        - body (font-size=22px, font-weight=bold)
+        +text change (padding=0, margin=0, value-padding="0 2px", font-size=12px) = ""
+    }
+    <Card> Panel (height=300px, overflow-y=auto) { }
+}
+
 tab grid_examples {
-    text title = "Advanced Grid Layout Examples (golden)"
-    
+    text heading = "Advanced Grid Layout Examples (golden)"
+
     text basic_grid_title = "1. Basic Grid with Fixed Sizes and Overflow Clamping: (golden)"
     div basic_grid (layout=horizontal, spacing=0, margin=10) {
-        div cell1 (width=100px, height=60px, background-color=#f0f0f0, border-style=solid 1px black) {
-            text content = "This is a lot of content that should be clamped when it exceeds the fixed 100px width (golden)"
+        <Cell> cell1 (overflow=hidden) {
+            - title = "This is a lot of content that is clamped where it exceeds the fixed 100px width (golden)"
+            - body = " (golden)"
         }
-        div cell2 (width=100px, height=60px, background-color=#e0e0e0, border-style=solid 1px black) {
-            text content = "Cell 2 (golden)"
+        <Cell> cell2 (background-color=#e0e0e0) {
+            - title = "Cell 2 (golden)"
+            - body = " (golden)"
         }
-        div cell3 (width=100px, height=60px, background-color=#d0d0d0, border-style=solid 1px black) {
-            text content = "Cell 3 (golden)"
+        <Cell> cell3 (background-color=#d0d0d0) {
+            - title = "Cell 3 (golden)"
+            - body = " (golden)"
         }
     }
-    
+
     text selective_borders_title = "2. Table-like Layout with Selective Borders: (golden)"
-    div table_header (layout=horizontal, spacing=0, margin=10) {
-        div header1 (width=120px, height=40px, background-color=#333, border-top=solid 2px black, border-bottom=solid 2px black, border-left=solid 2px black) {
-            context theme {
-                - text = "white"
-            }
-            text content = "Name (golden)"
+    div table_header (layout=horizontal, spacing=0, margin=0, padding=0, border-style=none) {
+        <Header> header1 (width=120px, border-left=solid 2px black) {
+            - title = "Name (golden)"
+            - body = " (golden)"
         }
-        div header2 (width=80px, height=40px, background-color=#333, border-top=solid 2px black, border-bottom=solid 2px black) {
-            context theme {
-                - text = "white"
-            }
-            text content = "Age (golden)"
+        <Header> header2 (width=80px) {
+            - title = "Age (golden)"
+            - body = " (golden)"
         }
-        div header3 (width=100px, height=40px, background-color=#333, border-top=solid 2px black, border-bottom=solid 2px black, border-right=solid 2px black) {
-            context theme {
-                - text = "white"
-            }
-            text content = "Status (golden)"
+        <Header> header3 (border-right=solid 2px black) {
+            - title = "Status (golden)"
+            - body = " (golden)"
         }
     }
-    
-    div table_row1 (layout=horizontal, spacing=0, margin=0) {
-        div cell1 (width=120px, height=35px, background-color=#f9f9f9, border-bottom=solid 1px #ccc, border-left=solid 2px black) {
-            text content = "John Doe (golden)"
+
+    div table_row1 (layout=horizontal, spacing=0, margin=0, padding=0, border-style=none) {
+        <Row> cell1 (width=120px, border-left=solid 2px black) {
+            - title = "John Doe (golden)"
+            - body = " (golden)"
         }
-        div cell2 (width=80px, height=35px, background-color=#f9f9f9, border-bottom=solid 1px #ccc) {
-            text content = "25 (golden)"
+        <Row> cell2 (width=80px) {
+            - title = "25 (golden)"
+            - body = " (golden)"
         }
-        div cell3 (width=100px, height=35px, background-color=#f9f9f9, border-bottom=solid 1px #ccc, border-right=solid 2px black) {
-            text content = "Active (golden)"
-        }
-    }
-    
-    div table_row2 (layout=horizontal, spacing=0, margin=0) {
-        div cell1 (width=120px, height=35px, background-color=#ffffff, border-bottom=solid 1px #ccc, border-left=solid 2px black) {
-            text content = "Jane Smith (golden)"
-        }
-        div cell2 (width=80px, height=35px, background-color=#ffffff, border-bottom=solid 1px #ccc) {
-            text content = "30 (golden)"
-        }
-        div cell3 (width=100px, height=35px, background-color=#ffffff, border-bottom=solid 1px #ccc, border-right=solid 2px black) {
-            text content = "Inactive (golden)"
+        <Row> cell3 (border-right=solid 2px black) {
+            - title = "Active (golden)"
+            - body = " (golden)"
         }
     }
-    
-    div table_row3 (layout=horizontal, spacing=0, margin=0) {
-        div cell1 (width=120px, height=35px, background-color=#f9f9f9, border-bottom=solid 2px black, border-left=solid 2px black) {
-            text content = "Bob Johnson (golden)"
+
+    div table_row2 (layout=horizontal, spacing=0, margin=0, padding=0, border-style=none) {
+        <Row> cell1 (width=120px, background-color=#ffffff, border-left=solid 2px black) {
+            - title = "Jane Smith (golden)"
+            - body = " (golden)"
         }
-        div cell2 (width=80px, height=35px, background-color=#f9f9f9, border-bottom=solid 2px black) {
-            text content = "35 (golden)"
+        <Row> cell2 (width=80px, background-color=#ffffff) {
+            - title = "30 (golden)"
+            - body = " (golden)"
         }
-        div cell3 (width=100px, height=35px, background-color=#f9f9f9, border-bottom=solid 2px black, border-right=solid 2px black) {
-            text content = "Active (golden)"
+        <Row> cell3 (background-color=#ffffff, border-right=solid 2px black) {
+            - title = "Inactive (golden)"
+            - body = " (golden)"
         }
     }
-    
+
+    div table_row3 (layout=horizontal, spacing=0, margin=0, padding=0, border-style=none) {
+        <Row> cell1 (width=120px, border-bottom=solid 2px black, border-left=solid 2px black) {
+            - title = "Bob Johnson (golden)"
+            - body = " (golden)"
+        }
+        <Row> cell2 (width=80px, border-bottom=solid 2px black) {
+            - title = "35 (golden)"
+            - body = " (golden)"
+        }
+        <Row> cell3 (border-bottom=solid 2px black, border-right=solid 2px black) {
+            - title = "Active (golden)"
+            - body = " (golden)"
+        }
+    }
+
     text dashboard_title = "3. Dashboard Grid with Mixed Content: (golden)"
     div dashboard (layout=vertical, spacing=10, margin=20) {
         div dashboard_row1 (layout=horizontal, spacing=10) {
-            div metric_card1 (width=200px, height=120px, background-color=#e3f2fd, border-style=default, border-left=solid 4px #2196f3) {
-                text metric_title = "Total Users (golden)"
-                text metric_value = "1,247 (golden)"
-                text metric_change = "+12% this month (golden)"
+            <Metric> metric_card1 (background-color=#e3f2fd, border-left=solid 4px #2196f3) {
+                - title = "Total Users (golden)"
+                - body = "1,247 (golden)"
+                - change = "+12% this month (golden)"
             }
-            div metric_card2 (width=200px, height=120px, background-color=#f3e5f5, border-style=default, border-left=solid 4px #9c27b0) {
-                text metric_title = "Revenue (golden)"
-                text metric_value = "$45,230 (golden)"
-                text metric_change = "+8% this month (golden)"
+            <Metric> metric_card2 (background-color=#f3e5f5, border-left=solid 4px #9c27b0) {
+                - title = "Revenue (golden)"
+                - body = "$45,230 (golden)"
+                - change = "+8% this month (golden)"
             }
-            div metric_card3 (width=200px, height=120px, background-color=#e8f5e8, border-style=default, border-left=solid 4px #4caf50) {
-                text metric_title = "Conversion (golden)"
-                text metric_value = "3.24% (golden)"
-                text metric_change = "+0.3% this month (golden)"
+            <Metric> metric_card3 (background-color=#e8f5e8, border-left=solid 4px #4caf50) {
+                - title = "Conversion (golden)"
+                - body = "3.24% (golden)"
+                - change = "+0.3% this month (golden)"
             }
         }
-        
+
         div dashboard_row2 (layout=horizontal, spacing=10) {
-            div chart_area (width=420px, height=200px, background-color=#fafafa, border-style=solid 1px #ddd) {
-                text chart_title = "Performance Chart (golden)"
-                text chart_placeholder = "[Chart visualization would go here] (golden)"
+            <Card> chart_area (width=420px, height=200px, background-color=#fafafa, border-style=solid 1px #ddd) {
+                - title = "Performance Chart (golden)"
+                - body = "[Chart visualization would go here] (golden)"
             }
-            div activity_feed (width=200px, height=200px, background-color=#fff, border-style=solid 1px #ddd) {
-                text feed_title = "Recent Activity (golden)"
-                text activity1 = "User signed up (golden)"
-                text activity2 = "Order completed (golden)"
-                text activity3 = "Payment received (golden)"
+            <Card> activity_feed (width=200px, height=200px, overflow-y=auto, background-color=#fff, border-style=solid 1px #ddd) {
+                - title = "Recent Activity (golden)"
+                - body = "User signed up\n\nOrder completed\n\nPayment received (golden)"
             }
         }
     }
-    
+
     text mixed_units_title = "4. Mixed Unit Types and Responsive Design: (golden)"
     div responsive_grid (layout=horizontal, spacing=5, margin=10) {
         div fixed_sidebar (width=200px, height=300px, background-color=#263238, border-right=solid 2px #37474f) {
             text sidebar_title = "Fixed Sidebar (golden)"
             text sidebar_content = "200px wide, always consistent (golden)"
         }
-        div flexible_content (width=60%, height=300px, background-color=#f5f5f5, border-style=solid 1px #ddd) {
-            text content_title = "Flexible Content (golden)"
-            text content_description = "60% width, adapts to container size (golden)"
+        <Panel> flexible_content (width=60%, background-color=#f5f5f5, border-style=solid 1px #ddd) {
+            - title = "Flexible Content (golden)"
+            - body = "60% width, adapts to container size (golden)"
         }
-        div action_panel (width=150px, height=300px, background-color=#fff3e0, border-left=solid 2px #ff9800) {
-            text panel_title = "Action Panel (golden)"
-            text panel_content = "150px fixed width for controls (golden)"
+        <Panel> action_panel (width=150px, background-color=#fff3e0, border-left=solid 2px #ff9800) {
+            - title = "Action Panel (golden)"
+            - body = "150px fixed width for controls (golden)"
         }
     }
 }

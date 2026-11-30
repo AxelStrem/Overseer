@@ -3419,6 +3419,13 @@ div (overflow-x=auto) {
 }
 ```
 
+A stated size is the size of the box, not of what it holds. What does not fit is drawn past its
+edge, as an `on-top` marker taller than its bar is meant to be, unless the box says `overflow=hidden`
+to clip it or `overflow=auto` to scroll it. The fields inside keep their own spacing too, so a small
+cell holds a line of text only when it says how little: `spacing=0` and `margin=0` on the cell, and
+`padding=0` and `value-padding` on its fields. A coloured cell keeps the theme's text colour, so a
+light one on a dark theme says `context theme { - text = "#1e293b" }` for what is inside it.
+
 #### Hiding Labels:
 
 A field shows its `label` beside or above its value. `hide-labels=true` on a field hides its own,
