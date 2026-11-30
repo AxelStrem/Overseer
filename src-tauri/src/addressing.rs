@@ -280,6 +280,15 @@ pub fn indices_at_path(nodes: &[OverseerNode], path: &str) -> Option<Vec<usize>>
     look(nodes, wanted, &mut trail).then_some(trail)
 }
 
+/// The node these child indices reach from the top, to change.
+pub(crate) fn node_at_indices_mut<'a>(nodes: &'a mut [OverseerNode], at: &[usize]) -> Option<&'a mut OverseerNode> {
+    let (first, rest) = at.split_first()?;
+    let mut node = nodes.get_mut(*first)?;
+    for i in rest {
+        node = node.children.get_mut(*i)?;
+    }
+    Some(node)
+}
 /// The children a node has for addressing, with the child indices that reach each.
 ///
 /// A wrapper contributes what is inside it rather than itself, so the path to a node under one

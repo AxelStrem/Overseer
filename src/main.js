@@ -21,7 +21,7 @@ const DEBUG_MODE = (() => {
 // Quiet belongs at the call site, where you can see it. Replacing a global takes the console
 // away from someone who has not agreed to give it up.
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid } from './renderer.js'
+import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, isWrapperNode } from './renderer.js'
 import { FileManager } from './file-manager.js'
 import { Drawer } from './drawer.js'
 import { Account } from './account.js'
@@ -133,6 +133,36 @@ export class OverseerApp {
         this.currentDocument = newDoc
     }
 
+    /// Every node of a document with the path the server reads it by: a wrapper adds no step,
+    /// and a repeated name is numbered across the level it shares with its namesakes, whichever
+    /// row each sits in. It is the engine's `addressing::Level`, and the page's `childPathFor`
+    /// names nodes the same way. These paths go out with a save, and the server puts authored
+    /// values back where they name.
+    ///
+    /// They used to be built here from the raw tree, a wrapper an empty step and a name numbered
+    /// inside one wrapper. For the second of two cards each in a row of its own, the server found
+    /// nothing there, and the viewer's value reached the file.
+    eachNodeWithPath(doc, visit) {
+        // One count of names per level: a wrapper's children are counted with its owner's.
+        const walk = (nodes, prefix, seen) => {
+            for (const node of nodes) {
+                if (!node || typeof node !== 'object') continue
+                const children = Array.isArray(node.children) ? node.children : []
+                if (isWrapperNode(node)) {
+                    walk(children, prefix, seen)
+                    continue
+                }
+                const name = node.name || node.node_type || node.type || 'child'
+                const ordinal = seen.get(name) || 0
+                seen.set(name, ordinal + 1)
+                const path = prefix.concat(ordinal === 0 ? name : `${name}#${ordinal}`)
+                visit(node, path)
+                walk(children, path, new Map())
+            }
+        }
+        walk(Array.isArray(doc) ? doc : [doc], [], new Map())
+    }
+
     // Guarded fields, with the value the document authored for each.
     //
     // `mutable="guarded"` means a change stays in the open document and never reaches disk.
@@ -140,32 +170,18 @@ export class OverseerApp {
     // is how navigating a day updates the view - so it cannot be saved as it stands. This is
     // the authored values travel alongside the text, as the few fields that differ, and are put
     // back before it is written.
-    //
-    // Segments carry an ordinal when siblings share a name, so a path through several unnamed
-    // wrappers still names one node.
     collectGuardedReverts(doc) {
         const out = []
         const isTrue = (v) => v === true || (v && typeof v === 'object' && v.Boolean === true)
-        const visit = (nodes, prefix) => {
-            const seen = new Map()
-            for (const n of nodes || []) {
-                if (!n || typeof n !== 'object') continue
-                const name = n.name || ''
-                const ordinal = seen.get(name) || 0
-                seen.set(name, ordinal + 1)
-                const path = prefix.concat(ordinal === 0 ? name : `${name}#${ordinal}`)
-                const p = n.parameters || {}
-                if (isTrue(p._guarded_edit)) {
-                    if (isTrue(p._guarded_was_new_override)) {
-                        out.push({ path: path.join('/'), value: null })
-                    } else if (p._guarded_original_value !== undefined) {
-                        out.push({ path: path.join('/'), value: p._guarded_original_value })
-                    }
-                }
-                if (Array.isArray(n.children)) visit(n.children, path)
+        this.eachNodeWithPath(doc, (n, path) => {
+            const p = n.parameters || {}
+            if (!isTrue(p._guarded_edit)) return
+            if (isTrue(p._guarded_was_new_override)) {
+                out.push({ path: path.join('/'), value: null })
+            } else if (p._guarded_original_value !== undefined) {
+                out.push({ path: path.join('/'), value: p._guarded_original_value })
             }
-        }
-        visit(Array.isArray(doc) ? doc : [doc], [])
+        })
         return out
     }
 
@@ -183,26 +199,15 @@ export class OverseerApp {
     collectViewerValues(doc) {
         const out = new Map()
         const isTrue = (v) => v === true || (v && typeof v === 'object' && v.Boolean === true)
-        const visit = (nodes, prefix) => {
-            const seen = new Map()
-            for (const n of nodes || []) {
-                if (!n || typeof n !== 'object') continue
-                const name = n.name || ''
-                const ordinal = seen.get(name) || 0
-                seen.set(name, ordinal + 1)
-                const path = prefix.concat(ordinal === 0 ? name : `${name}#${ordinal}`)
-                const p = n.parameters || {}
-                if (isTrue(p._guarded_edit)) {
-                    out.set(path.join('/'), {
-                        value: p.value,
-                        original: p._guarded_original_value,
-                        wasNew: p._guarded_was_new_override
-                    })
-                }
-                if (Array.isArray(n.children)) visit(n.children, path)
-            }
-        }
-        visit(Array.isArray(doc) ? doc : [doc], [])
+        this.eachNodeWithPath(doc, (n, path) => {
+            const p = n.parameters || {}
+            if (!isTrue(p._guarded_edit)) return
+            out.set(path.join('/'), {
+                value: p.value,
+                original: p._guarded_original_value,
+                wasNew: p._guarded_was_new_override
+            })
+        })
         return out
     }
 
@@ -213,27 +218,16 @@ export class OverseerApp {
     restoreViewerValues(doc, kept) {
         if (!kept || kept.size === 0) return 0
         let put = 0
-        const visit = (nodes, prefix) => {
-            const seen = new Map()
-            for (const n of nodes || []) {
-                if (!n || typeof n !== 'object') continue
-                const name = n.name || ''
-                const ordinal = seen.get(name) || 0
-                seen.set(name, ordinal + 1)
-                const path = prefix.concat(ordinal === 0 ? name : `${name}#${ordinal}`)
-                const held = kept.get(path.join('/'))
-                if (held) {
-                    if (!n.parameters) n.parameters = {}
-                    n.parameters.value = held.value
-                    n.parameters._guarded_edit = { Boolean: true }
-                    if (held.original !== undefined) n.parameters._guarded_original_value = held.original
-                    if (held.wasNew !== undefined) n.parameters._guarded_was_new_override = held.wasNew
-                    put += 1
-                }
-                if (Array.isArray(n.children)) visit(n.children, path)
-            }
-        }
-        visit(Array.isArray(doc) ? doc : [doc], [])
+        this.eachNodeWithPath(doc, (n, path) => {
+            const held = kept.get(path.join('/'))
+            if (!held) return
+            if (!n.parameters) n.parameters = {}
+            n.parameters.value = held.value
+            n.parameters._guarded_edit = { Boolean: true }
+            if (held.original !== undefined) n.parameters._guarded_original_value = held.original
+            if (held.wasNew !== undefined) n.parameters._guarded_was_new_override = held.wasNew
+            put += 1
+        })
         return put
     }
 

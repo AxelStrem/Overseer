@@ -41,6 +41,12 @@ pub(crate) fn get_field_value_by_path(nodes: &[OverseerNode], path: &str) -> Opt
     if path_parts.is_empty() {
         return None;
     }
+    // The engine's own form first: a wrapper adds no step, and a repeated name is numbered
+    // across the level it shares with its namesakes, whichever row each sits in. The two below
+    // number inside one wrapper, and cannot find the second of two cards each in a row.
+    if let Some(node) = crate::addressing::node_at_path(nodes, path) {
+        return node.parameters.get("value").cloned();
+    }
     // Try strict first
     if let Some(node) = find_node_by_path(nodes, &path_parts) {
         return node.parameters.get("value").cloned();
@@ -3320,9 +3326,15 @@ pub fn save_document_from_text(content: String, guarded: Vec<GuardedRevert>) -> 
             resolver::resolve_document(&mut nodes);
             for revert in guarded {
                 let parts: Vec<&str> = revert.path.split('/').filter(|p| !p.is_empty()).collect();
-                let node = match find_node_by_path_mut(&mut nodes, &parts) {
-                    Some(n) => Some(n),
-                    None => find_node_by_path_mut_transparent(&mut nodes, &parts),
+                // Found as the page and the actions name it - see `get_field_value_by_path` -
+                // and only then by the older finders, which number a name inside one wrapper.
+                let at = crate::addressing::indices_at_path(&nodes, &parts.join("/"));
+                let node = match at {
+                    Some(at) => crate::addressing::node_at_indices_mut(&mut nodes, &at),
+                    None => match find_node_by_path_mut(&mut nodes, &parts) {
+                        Some(n) => Some(n),
+                        None => find_node_by_path_mut_transparent(&mut nodes, &parts),
+                    },
                 };
                 if let Some(node) = node {
                     match revert.value {

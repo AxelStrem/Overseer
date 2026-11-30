@@ -338,6 +338,14 @@ export const millisecondsSaid = (said) => {
     return null
 }
 
+/// Whether a node is only layout: a div with no name of its own, or a name that is only its type
+/// said twice. No path names it, so what it holds belongs to its parent's level - the engine's
+/// `addressing::is_wrapper`.
+export const isWrapperNode = (node) => !!(node && node.is_hierarchy_transparent === true
+    && (!node.name
+        || String(node.name).toLowerCase()
+           === String(node.node_type || node.type || '').toLowerCase()))
+
 /// Text with its icons taken out, for places that can only hold text: a title attribute, the
 /// window's title, a search over names. A chip says its key.
 export const textWithoutIcons = (s) => {
@@ -2067,10 +2075,7 @@ export class OverseerRenderer {
     /// Whether a node is only layout: a div with no name of its own, or a name that is only its
     /// type said twice. No address names it, so what it holds belongs to its parent's level.
     isWrapperNode(node) {
-        return !!(node && node.is_hierarchy_transparent === true
-            && (!node.name
-                || String(node.name).toLowerCase()
-                   === String(node.node_type || node.type || '').toLowerCase()))
+        return isWrapperNode(node)
     }
 
     /// The nodes whose children a wrapper's children are numbered among, remembered as each walk

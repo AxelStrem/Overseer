@@ -90,3 +90,67 @@ fn an_override_created_only_in_session_is_not_written() {
         saved
     );
 }
+
+/// Two cards of the same name, each in a row of its own. A row is an unnamed wrapper, which no
+/// path names, so the second card is `card#1` across the tab - the path the page and the actions
+/// both give it.
+const CARDS: &str = r#"tab t (mutable=true) {
+    div (layout="horizontal") {
+        div card {
+            int count (mutable="guarded") = 1
+        }
+    }
+    div (layout="horizontal") {
+        div card {
+            int count (mutable="guarded") = 10
+        }
+    }
+}
+"#;
+
+fn counts(text: &str) -> Vec<i64> {
+    fn collect(nodes: &[OverseerNode], out: &mut Vec<i64>) {
+        for n in nodes {
+            if n.name == "count" {
+                if let Some(OverseerValue::Integer(i)) = n.parameters.get("value") {
+                    out.push(*i);
+                }
+            }
+            collect(&n.children, out);
+        }
+    }
+    let nodes = app_api::load_document(text.to_string()).expect("reopen");
+    let mut out = Vec::new();
+    collect(&nodes, &mut out);
+    out
+}
+
+#[test]
+fn a_guarded_value_in_the_second_of_two_namesakes_in_rows_is_written_as_authored() {
+    let _serial = serial();
+    DocumentManager::set_current_document(None);
+    let edited = CARDS.replace("= 10", "= 42");
+
+    let saved = app_api::save_document_from_text(
+        edited,
+        vec![GuardedRevert {
+            path: "t/card#1/count".to_string(),
+            value: Some(OverseerValue::Integer(10)),
+        }],
+    )
+    .expect("save");
+
+    assert_eq!(counts(&saved), vec![1, 10], "the viewer's value reached the file:\n{}", saved);
+}
+
+#[test]
+fn a_viewers_write_to_the_second_of_two_namesakes_in_rows_is_taken_back_out() {
+    let _serial = serial();
+    DocumentManager::set_current_document(None);
+    let edited = CARDS.replace("= 10", "= 42");
+
+    let text = app_api::without_the_viewers_values(&edited, CARDS, &["t/card#1/count".to_string()])
+        .expect("parses");
+
+    assert_eq!(counts(&text), vec![1, 10], "the viewer's value reached the file:\n{}", text);
+}

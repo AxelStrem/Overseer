@@ -842,14 +842,14 @@ pub fn window_again(nodes: &mut Vec<OverseerNode>, list: &str) -> Option<Vec<Str
     // Its entries taken out of the document while it is narrowed, so the sort is worked out against
     // the rest of it without a copy of the whole.
     let mut node = {
-        let slot = node_at_indices_mut(nodes, &at)?;
+        let slot = crate::addressing::node_at_indices_mut(nodes, &at)?;
         let entries = std::mem::take(&mut slot.children);
         let mut node = slot.clone();
         node.children = entries;
         node
     };
     let restore = |nodes: &mut Vec<OverseerNode>, node: OverseerNode| {
-        if let Some(slot) = node_at_indices_mut(nodes, &at) {
+        if let Some(slot) = crate::addressing::node_at_indices_mut(nodes, &at) {
             *slot = node;
         }
     };
@@ -917,15 +917,6 @@ fn make_entries(node: &mut OverseerNode, names: &[String], root: &[OverseerNode]
         *slot = made;
     }
     true
-}
-
-fn node_at_indices_mut<'a>(nodes: &'a mut [OverseerNode], at: &[usize]) -> Option<&'a mut OverseerNode> {
-    let (first, rest) = at.split_first()?;
-    let mut node = nodes.get_mut(*first)?;
-    for i in rest {
-        node = node.children.get_mut(*i)?;
-    }
-    Some(node)
 }
 
 /// For a list drawn as a tree by a field naming each entry's parent (`tree="parent"`), the place
