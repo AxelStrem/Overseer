@@ -324,7 +324,8 @@ shown on the field, never some other node of that name found further up or furth
 A path that ends in `.name` reads a parameter of the node it reaches rather than its value:
 `$(../title.label)`, `$(../stage.color)`. A bare name is looked for among parameters too: on this
 node and then on each ancestor, its children before its parameters, so `$(label)` reads the label
-of the node it sits on, unless the node has a child called `label`.
+of the node it sits on, unless the node has a child called `label`. The last step of any path is
+read the same way: `$(../box/limit)` is `box`'s child `limit`, else its parameter `limit`.
 
 A div with no name is layout and nothing else, and is no step of any path. A field in a row inside
 `div Box` counts `..` from Box, exactly as it would outside the row, so grouping fields for the

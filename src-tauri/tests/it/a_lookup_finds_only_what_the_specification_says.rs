@@ -275,3 +275,80 @@ fn a_press_in_an_unnamed_div_at_the_top_reaches_what_is_beside_it() {
     assert!(result.is_ok(), "{:?}", result);
     assert_eq!(value_at(&nodes, "count"), Some(OverseerValue::Integer(1)));
 }
+
+#[test]
+fn a_list_at_the_top_in_an_unnamed_div_is_found_by_its_name_for_a_method() {
+    let _guard = serial();
+    // A wrapper is no step at the top either: the name is found for a value and for a list alike.
+    let nodes = resolved(
+        r#"div (hidden=true) {
+    div Item {
+        int n = 0
+    }
+}
+div (layout="horizontal") {
+    int base = 10
+    list Items (entry=<Item>) {
+        - { - n = 1 }
+        - { - n = 2 }
+    }
+}
+tab t {
+    int count = $(Items.count())
+    int total = $(base + Items.sum(|x| x/n))
+}
+"#,
+    );
+    assert_eq!(value_at(&nodes, "t/count"), Some(OverseerValue::Integer(2)));
+    assert_eq!(value_at(&nodes, "t/total"), Some(OverseerValue::Integer(13)));
+}
+
+#[test]
+fn an_absolute_path_starts_at_the_top_through_an_unnamed_div() {
+    let _guard = serial();
+    let nodes = resolved(
+        r#"div (layout="horizontal") {
+    div standing {
+        int calories = 1800
+    }
+}
+tab t {
+    int read = $(/standing/calories)
+}
+"#,
+    );
+    assert_eq!(value_at(&nodes, "t/read"), Some(OverseerValue::Integer(1800)));
+}
+
+#[test]
+fn a_parameter_is_read_the_same_by_a_bare_name_and_by_a_path() {
+    let _guard = serial();
+    let nodes = resolved(
+        r#"tab t {
+    div box (limit=$(2 + 3)) {
+        int bare = $(limit)
+        int up = $(../limit)
+        int param = $(/t/box.limit)
+    }
+    int from_outside = $(box/limit)
+}
+"#,
+    );
+    for address in ["t/box/bare", "t/box/up", "t/box/param", "t/from_outside"] {
+        assert_eq!(value_at(&nodes, address), Some(OverseerValue::Integer(5)), "{}", address);
+    }
+}
+
+#[test]
+fn parameters_that_read_each_other_end_rather_than_loop() {
+    let _guard = serial();
+    let nodes = resolved(
+        r#"tab t {
+    div box (a=$(b), b=$(a)) {
+        int read = $(a)
+    }
+}
+"#,
+    );
+    assert!(overseer::addressing::find(&nodes, "t/box/read").is_some());
+}

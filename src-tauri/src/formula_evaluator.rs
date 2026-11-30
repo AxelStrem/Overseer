@@ -57,6 +57,20 @@ pub enum BoundValue<'a> {
     Value(OverseerValue),
 }
 
+/// Where a formula's path led - see `FormulaEvaluator::walk`.
+struct Walk<'a, 's> {
+    /// The node the steps reached.
+    node: &'a OverseerNode,
+    /// The path walked to it, as the resolver and the dependency graph name nodes. For a name
+    /// bound to an entry, `list/*/...` when the chain said which list, and empty when not - see
+    /// `BoundValue::Node`.
+    path: Vec<String>,
+    /// The last step, when it names no child of `node`: a value read takes it as a parameter.
+    last: Option<&'s str>,
+    /// Whether the walk began at a name a lambda bound to an entry.
+    bound: bool,
+}
+
 /// The read of the list a method chain runs over, recorded once the chain is done, however it
 /// ends: the list whole, or only which entries it holds when every entry was reached through a
 /// lambda - see `FormulaEvaluator::reads_entries_one_by_one`.
@@ -548,16 +562,6 @@ impl FormulaEvaluator {
             }
         }
         None
-    }
-
-    /// A parameter read by its name, the way a name on a node is read: a child of the same name
-    /// comes first, so a parameter is read only when the node has no such child.
-    fn param_before_child<'n>(node: &'n OverseerNode, name: &str) -> Option<&'n OverseerValue> {
-        let value = Self::get_effective_param(&node.parameters, name)?;
-        if Self::accessible_child(node, name).is_some() {
-            return None;
-        }
-        Some(value)
     }
 
     fn get_effective_param<'p>(
@@ -1652,143 +1656,133 @@ impl FormulaEvaluator {
         }
     }
 
-    /// Resolve a simple field reference within the current node
+    /// A bare name's value: what a lambda bound to it, or what `walk` finds by it.
     fn resolve_field_reference(
-        field_name: &str,
+        field_name: &String,
         context: &EvaluationContext,
     ) -> Result<OverseerValue, OverseerError> {
-        debug_evaluator!(
-            "[EVAL] resolve_field_reference '{}' at {:?}",
-            field_name,
-            context.node_path
-        );
-        // Strategy:
-        // 0) Lambda-bound variable lookup
-        if let Some(bound) = context.var_bindings.get(field_name) {
-            debug_evaluator!("[EVAL] '{}' bound in lambda: {:?}", field_name, bound);
-            return match bound {
-                BoundValue::Value(v) => Ok(v.clone()),
-                BoundValue::Node(n, list) => {
-                    Self::note_read_through(list, &[]);
-                    if let Some(v) = Self::value_of_node(n) {
-                        Ok(v)
-                    } else {
-                        Err(OverseerError::FormulaError(format!(
-                            "Bound node '{}' has no value",
-                            field_name
-                        )))
-                    }
-                }
-            };
+        if let Some(BoundValue::Value(v)) = context.var_bindings.get(field_name) {
+            return Ok(v.clone());
         }
-        // 1) Try current node's parameters by exact field name
-        // Safety-first: use effective/computed value to avoid self-recursive evaluation.
-        if let Some(val) = Self::param_before_child(context.current_node, field_name) {
-            return Ok(val.clone());
-        }
+        Self::value_at_the_end_of(std::slice::from_ref(field_name), context)
+    }
 
-        // 2) Try to find a child node with this name and return its effective value (value or fallback)
-        if let Some(child) = context
-            .current_node
-            .get_accessible_children()
-            .into_iter()
-            .find(|c| c.name == field_name)
-        {
-            debug_evaluator!("[EVAL] Found child '{}' under current node", field_name);
-            let mut path = context.node_path.clone();
-            let mut below = Vec::new();
-            if Self::trail_to_child(context.current_node, field_name, &mut below) {
-                path.extend(below);
-            } else {
-                path.push(child.name.clone());
-            }
-            return FormulaEvaluator::get_effective_value_for_node(
-                child,
-                &path,
-                context.document_root,
-            );
+    /// A path's value: `../field`, `/a/x`, `x/field`, `box/size`.
+    fn resolve_path_reference(
+        path: &[String],
+        context: &EvaluationContext,
+    ) -> Result<OverseerValue, OverseerError> {
+        let names_nothing = match Self::steps_up(path) {
+            Some((_, idx)) => idx == path.len(),
+            None => path.len() < 2 && path.first().is_none_or(|first| first == "/"),
+        };
+        if names_nothing {
+            return Err(OverseerError::FormulaError(format!(
+                "Path names nothing to read: {}",
+                path.join("/")
+            )));
         }
+        Self::value_at_the_end_of(path, context)
+    }
 
-        // 3) Look up in parent scope: siblings or parent parameters
-        if !context.node_path.is_empty() {
-            // Walk up the ancestor chain from nearest parent to root. A wrapper is no step of its
-            // path, which is its parent's already, so its parent is the whole path: dropping a
-            // step there skipped the entry a wrapper sits in, and a card's unnamed div found the
-            // first entry's `open` rather than its own.
-            let nearest = if crate::addressing::is_wrapper(context.current_node) {
-                context.node_path.len()
-            } else {
-                context.node_path.len() - 1
-            };
-            for end in (1..=nearest).rev() {
-                let ancestor_path = &context.node_path[..end];
-                if let Some(ancestor) =
-                    FormulaEvaluator::resolve_path_to_node(ancestor_path, context.document_root)
-                {
-                    debug_evaluator!(
-                        "[EVAL] Searching ancestor {:?} for '{}'",
-                        ancestor_path,
-                        field_name
-                    );
-                    // a) Ancestor parameters by key: use effective/computed only (avoid evaluating raw formulas here)
-                    if let Some(val) = Self::param_before_child(ancestor, field_name) {
-                        return Ok(val.clone());
-                    }
-                    // b) Child of ancestor by name
-                    if let Some(child) = ancestor
-                        .get_accessible_children()
-                        .into_iter()
-                        .find(|c| c.name == field_name)
-                    {
-                        debug_evaluator!(
-                            "[EVAL] Found ancestor child '{}' under {:?}",
-                            field_name,
-                            ancestor_path
-                        );
-                        let mut path = ancestor_path.to_vec();
-                        let mut below = Vec::new();
-                        if Self::trail_to_child(ancestor, field_name, &mut below) {
-                            path.extend(below);
-                        } else {
-                            path.push(child.name.clone());
-                        }
-                        return FormulaEvaluator::get_effective_value_for_node(
-                            child,
-                            &path,
-                            context.document_root,
-                        );
-                    }
-                }
+    /// The value at the end of a path: the node's value, or a parameter of the node the steps
+    /// before the last reached when the last names no child there.
+    fn value_at_the_end_of(
+        path: &[String],
+        context: &EvaluationContext,
+    ) -> Result<OverseerValue, OverseerError> {
+        let Some(walk) = Self::walk(path, context, true) else {
+            return Err(OverseerError::FormulaError(match path {
+                [name] => format!("Unknown field '{}' in current scope", name),
+                _ => format!("Path not found: {}", path.join("/")),
+            }));
+        };
+        let unknown = |name: &str| {
+            OverseerError::FormulaError(format!("Unknown field '{}' at target path", name))
+        };
+        let Some(name) = walk.last else {
+            if !walk.bound {
+                return Self::get_effective_value_for_node(walk.node, &walk.path, context.document_root);
             }
+            crate::dependencies::note_read(&walk.path);
+            if let Some(v) = Self::value_of_node(walk.node) {
+                return Ok(v);
+            }
+            // Not worked out, and outside a pass, where there is no knowing where the entry is:
+            // worked out as though it stood under the node asking.
+            if let Some(OverseerValue::Formula(f)) = walk.node.parameters.get("value") {
+                let mut at = context.node_path.clone();
+                at.push(walk.node.name.clone());
+                let ctx = EvaluationContext::new_with_current(walk.node, at, context.document_root);
+                return FormulaEvaluator::evaluate_formula(f, &ctx);
+            }
+            return Err(OverseerError::FormulaError(format!(
+                "Bound node '{}' has no value",
+                path.join("/")
+            )));
+        };
+        // Where the last step was taken from, whether it finds the parameter there or nothing -
+        // see `dependencies`. The node itself rather than the parameter: a change to a parameter
+        // is a change to its node.
+        crate::dependencies::note_read(&walk.path);
+        let (root, at) = Self::where_formulas_run(&walk, context);
+        match Self::get_effective_param(&walk.node.parameters, name) {
+            Some(OverseerValue::Formula(f)) => {
+                let ctx = EvaluationContext::new_with_current(walk.node, at, root);
+                FormulaEvaluator::evaluate_formula(f, &ctx)
+            }
+            Some(v) => Ok(v.clone()),
+            // A `value` written as a formula nobody has worked out yet: the node's value, worked
+            // out where the node is.
+            None if name == "value" && walk.node.parameters.get("value").is_some() => {
+                Self::get_effective_value_for_node(walk.node, &at, root)
+            }
+            None => Err(unknown(name)),
         }
+    }
 
-        // 3) If current node is a simple field node (int/string/etc.), allow shorthand resolving its own value
-        if field_name == "value" {
-            if let Some(v) = Self::get_effective_param(&context.current_node.parameters, "value") {
-                return Ok(v.clone());
+    /// A parameter of the node a path names: `../field.color`.
+    fn resolve_path_param(
+        path: &[String],
+        param: &str,
+        context: &EvaluationContext,
+    ) -> Result<OverseerValue, OverseerError> {
+        let Some(walk) = Self::walk(path, context, false).filter(|walk| walk.last.is_none()) else {
+            return Err(OverseerError::FormulaError(format!(
+                "Path not found: {}.{}",
+                path.join("/"),
+                param
+            )));
+        };
+        crate::dependencies::note_read(&walk.path);
+        let (root, at) = Self::where_formulas_run(&walk, context);
+        match Self::get_effective_param(&walk.node.parameters, param) {
+            Some(OverseerValue::Formula(f)) => {
+                let ctx = EvaluationContext::new_with_current(walk.node, at, root);
+                FormulaEvaluator::evaluate_formula(f, &ctx)
             }
+            Some(v) => Ok(Self::value_for_param_extraction(v)),
+            None => Err(OverseerError::FormulaError(format!(
+                "Parameter '{}' not found on node",
+                param
+            ))),
         }
+    }
 
-        // 4) The top of the document is the last of the ancestors: what stands there, a top-level
-        // wrapper looked through, is in scope of everything below it.
-        let at_the_top = FormulaEvaluator::top_level(context.document_root).find_map(|n| {
-            if crate::addressing::is_wrapper(n) {
-                Self::accessible_child(n, field_name)
-            } else {
-                (n.name == field_name).then_some(n)
-            }
-        });
-        if let Some(node) = at_the_top {
-            return FormulaEvaluator::get_effective_value_for_node(
-                node,
-                &[node.name.clone()],
-                context.document_root,
-            );
+    /// Where a formula of the node a walk reached is worked out: the path walked, or for a name
+    /// bound to an entry - whose path is the list's, `list/*/...` - where the pass has the entry,
+    /// and outside a pass the path of the node asking, the best there is.
+    fn where_formulas_run<'r>(
+        walk: &Walk,
+        context: &EvaluationContext<'r>,
+    ) -> (&'r [OverseerNode], Vec<String>) {
+        if !walk.bound {
+            return (context.document_root, walk.path.clone());
         }
-        Err(OverseerError::FormulaError(format!(
-            "Unknown field '{}' in current scope",
-            field_name
-        )))
+        match Self::path_in_pass(walk.node) {
+            Some((root, real)) => (root, real),
+            None => (context.document_root, context.node_path.clone()),
+        }
     }
 
     /// How far up a relative path starts, and where its names begin.
@@ -1807,23 +1801,6 @@ impl FormulaEvaluator {
             idx += 1;
         }
         Some((hops, idx))
-    }
-
-    /// Resolve a path reference like ../field, ../../other or ./own
-    fn resolve_path_reference(
-        path: &[String],
-        context: &EvaluationContext,
-    ) -> Result<OverseerValue, OverseerError> {
-        Self::follow_path_reference(path, context).or_else(|why| {
-            let Some((at, rest)) = Self::past_a_copy(path, context) else {
-                return Err(why);
-            };
-            let Some(node) = Self::resolve_path_to_node(&at, context.document_root) else {
-                return Err(why);
-            };
-            let from = EvaluationContext::new_with_current(node, at, context.document_root);
-            Self::follow_path_reference(&rest, &from).map_err(|_| why)
-        })
     }
 
     /// Where a `/` or `..` path that found nothing went into a copy of a context, and the steps
@@ -1854,638 +1831,6 @@ impl FormulaEvaluator {
             node = next;
         }
         None
-    }
-
-    fn follow_path_reference(
-        path: &[String],
-        context: &EvaluationContext,
-    ) -> Result<OverseerValue, OverseerError> {
-        debug_evaluator!(
-            "[EVAL] resolve_path_reference {:?} at {:?}",
-            path,
-            context.node_path
-        );
-        if path.is_empty() {
-            return Err(OverseerError::FormulaError(
-                "Empty path reference".to_string(),
-            ));
-        }
-
-        // Case 0: "/"-anchored paths (within current container/nearest ancestor containing first segment)
-        if path[0] == "/" {
-            let segments = &path[1..];
-            if segments.is_empty() {
-                return Err(OverseerError::FormulaError(
-                    "Path missing target after /".to_string(),
-                ));
-            }
-            // Find nearest ancestor that contains the first segment as a child; fallback to current
-            let mut base_path = context.node_path.clone();
-            let mut found_start = context.current_node;
-            let first_seg = &segments[0];
-            let mut end = context.node_path.len();
-            let mut found = false;
-            while end > 0 {
-                if let Some(candidate) = Self::resolve_path_to_node(
-                    &context.node_path[..end].to_vec(),
-                    context.document_root,
-                ) {
-                    if candidate
-                        .get_accessible_children()
-                        .into_iter()
-                        .find_step(first_seg).is_some()
-                    {
-                        found_start = candidate;
-                        base_path = context.node_path[..end].to_vec();
-                        debug_evaluator!(
-                            "[EVAL] '/' anchored base {:?} chosen for first seg '{}'",
-                            base_path,
-                            first_seg
-                        );
-                        found = true;
-                        break;
-                    }
-                }
-                end -= 1;
-            }
-            let mut skip_first = false;
-            if !found {
-                // Fallback: treat as absolute root path if a top-level node matches first segment
-                if let Some(root_match) =
-                    FormulaEvaluator::top_level(context.document_root).find_step(first_seg)
-                {
-                    found_start = root_match;
-                    base_path = vec![first_seg.clone()];
-                    debug_evaluator!(
-                        "[EVAL] '/' absolute base {:?} chosen at root for first seg '{}'",
-                        base_path,
-                        first_seg
-                    );
-                    skip_first = true;
-                }
-            }
-            // Traverse all but last via children names from found_start
-            let mut current = found_start;
-            let mut p = base_path.clone();
-            let start_idx = if skip_first { 1 } else { 0 };
-            for seg in &segments[start_idx..segments.len().saturating_sub(1)] {
-                if let Some(next) = current
-                    .get_accessible_children()
-                    .into_iter()
-                    .find_step(seg)
-                {
-                    p.push(step_name(seg));
-                    current = next;
-                } else {
-                    return Err(OverseerError::FormulaError(format!(
-                        "Path segment not found: {}",
-                        seg
-                    )));
-                }
-            }
-            let last = segments.last().unwrap();
-            // Where this read landed - see `dependencies`. Recorded here rather than at the path
-            // helper, which is also used to probe ancestors while looking for a base: recording
-            // those made every value look as though it read its own container.
-            //
-            // The node the last step was taken from only when the read is of one of its
-            // parameters, or finds nothing there. A field read of it is recorded as
-            // the field: `/game/seed` recorded `game` as well, and every cell of the board under
-            // it then reached each cell's `roll`.
-            // Final segment can be either a parameter on current or a child node's value
-            if let Some(val) = Self::param_before_child(current, last) {
-                crate::dependencies::note_read(&p);
-                if let OverseerValue::Formula(formula_expr) = val {
-                    let child_ctx =
-                        EvaluationContext::new_with_current(current, p, context.document_root);
-                    return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
-                }
-                return Ok(val.clone());
-            }
-            if let Some(child) = current
-                .get_accessible_children()
-                .into_iter()
-                .find_step(last)
-            {
-                // Return the child's effective value (handles computed, raw, and fallback-on-demand)
-                p.push(step_name(last));
-                crate::dependencies::note_read(&p);
-                return FormulaEvaluator::get_effective_value_for_node(
-                    child,
-                    &p,
-                    context.document_root,
-                );
-            }
-            crate::dependencies::note_read(&p);
-            return Err(OverseerError::FormulaError(format!(
-                "Unknown field '{}' at target path",
-                last
-            )));
-        }
-
-        // Case A: identifier-based relative path (e.g., GrandChild/Inner/x)
-        if Self::steps_up(path).is_none() {
-            // If first segment is a bound variable naming a node, resolve relative to it
-            if let Some(BoundValue::Node(start, list)) = context.var_bindings.get(&path[0]) {
-                // Traverse remaining segments from the bound node
-                if path.len() == 1 {
-                    Self::note_read_through(list, &[]);
-                    // Just the variable name; return its value param if present
-                    if let Some(v) = Self::value_of_node(start) {
-                        return Ok(v);
-                    }
-                    return Err(OverseerError::FormulaError(format!(
-                        "Bound node '{}' has no value",
-                        path[0]
-                    )));
-                }
-                let mut node = *start;
-                let mut traversed_all = true;
-                for (i, seg) in path[1..].iter().enumerate() {
-                    if let Some(next) = node
-                        .get_accessible_children()
-                        .into_iter()
-                        .find_step(seg)
-                    {
-                        node = next;
-                    } else {
-                        // Whatever is found from here is found on or under the node reached.
-                        Self::note_read_through(list, &path[1..1 + i]);
-                        // Allow final segment to be a parameter on current node
-                        if i == path.len() - 2 {
-                            // since we skipped first, len-2 is last index here
-                            if let Some(v) = Self::get_effective_param(&node.parameters, seg) {
-                                return Ok(v.clone());
-                            }
-                            // If raw parameter exists as a Formula, evaluate it on-demand at this node
-                            if let Some(OverseerValue::Formula(formula_expr)) =
-                                node.parameters.get(seg)
-                            {
-                                let child_ctx = EvaluationContext::new_with_current(
-                                    node,
-                                    context.node_path.clone(),
-                                    context.document_root,
-                                );
-                                return FormulaEvaluator::evaluate_formula(
-                                    formula_expr,
-                                    &child_ctx,
-                                );
-                            }
-                        }
-                        traversed_all = false;
-                        break;
-                    }
-                }
-                if traversed_all {
-                    Self::note_read_through(list, &path[1..]);
-                    // Prefer node's value
-                    if let Some(v) = Self::value_of_node(node) {
-                        return Ok(v);
-                    }
-                    // If no computed value yet and raw value is a Formula, evaluate it now in the child's context
-                    if let Some(OverseerValue::Formula(formula_expr)) = node.parameters.get("value")
-                    {
-                        // Build a best-effort path by appending this node's name to the current path
-                        let mut p = context.node_path.clone();
-                        p.push(node.name.clone());
-                        let child_ctx =
-                            EvaluationContext::new_with_current(node, p, context.document_root);
-                        return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
-                    }
-                    // Or treat last as parameter on that node
-                    if let Some(last) = path.last() {
-                        if let Some(v) = Self::get_effective_param(&node.parameters, last) {
-                            return Ok(v.clone());
-                        }
-                        // If raw parameter exists as a Formula, evaluate it on-demand at this node
-                        if let Some(OverseerValue::Formula(formula_expr)) =
-                            node.parameters.get(last)
-                        {
-                            let child_ctx = EvaluationContext::new_with_current(
-                                node,
-                                context.node_path.clone(),
-                                context.document_root,
-                            );
-                            return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
-                        }
-                    }
-                }
-                return Err(OverseerError::FormulaError(format!(
-                    "Path not found from bound var: {}",
-                    path.join("/")
-                )));
-            }
-            // Try from current node upward until a matching child chain is found
-            let mut end = context.node_path.len();
-            while end > 0 {
-                let anc_path = &context.node_path[..end];
-                if let Some(mut node) =
-                    FormulaEvaluator::resolve_path_to_node(anc_path, context.document_root)
-                {
-                    let mut traversed_all = true;
-                    for (i, seg) in path.iter().enumerate() {
-                        if let Some(next) = node
-                            .get_accessible_children()
-                            .into_iter()
-                            .find_step(seg)
-                        {
-                            node = next;
-                        } else {
-                            // Allow final segment to be a parameter on current node
-                            if i == path.len() - 1 {
-                                if let Some(v) = Self::get_effective_param(&node.parameters, seg) {
-                                    return Ok(v.clone());
-                                }
-                                // If raw parameter exists as a Formula, evaluate it on-demand at this node
-                                if let Some(OverseerValue::Formula(formula_expr)) =
-                                    node.parameters.get(seg)
-                                {
-                                    let p = anc_path.to_vec();
-                                    let child_ctx = EvaluationContext::new_with_current(
-                                        node,
-                                        p,
-                                        context.document_root,
-                                    );
-                                    return FormulaEvaluator::evaluate_formula(
-                                        formula_expr,
-                                        &child_ctx,
-                                    );
-                                }
-                            }
-                            traversed_all = false;
-                            break;
-                        }
-                    }
-                    if traversed_all {
-                        // If we ended on a node (e.g., x), return its effective value (supports fallback)
-                        let mut p = anc_path.to_vec();
-                        p.extend(path.iter().cloned());
-                        return FormulaEvaluator::get_effective_value_for_node(
-                            node,
-                            &p,
-                            context.document_root,
-                        );
-                    }
-                }
-                end -= 1;
-            }
-            // Extra root-level fallback: if first segment matches a top-level node, start from there
-            if let Some(first) = path.first() {
-                if let Some(mut node) = FormulaEvaluator::top_level(context.document_root).find_step(first) {
-                    if path.len() == 1 {
-                        return FormulaEvaluator::get_effective_value_for_node(
-                            node,
-                            &[step_name(first)],
-                            context.document_root,
-                        );
-                    }
-                    let mut p = vec![step_name(first)];
-                    for (i, seg) in path.iter().enumerate().skip(1) {
-                        if let Some(next) = node
-                            .get_accessible_children()
-                            .into_iter()
-                            .find_step(seg)
-                        {
-                            p.push(step_name(seg));
-                            node = next;
-                        } else {
-                            if i == path.len() - 1 {
-                                if let Some(v) = Self::get_effective_param(&node.parameters, seg) {
-                                    return Ok(v.clone());
-                                }
-                                if let Some(OverseerValue::Formula(formula_expr)) =
-                                    node.parameters.get(seg)
-                                {
-                                    let child_ctx = EvaluationContext::new_with_current(
-                                        node,
-                                        p,
-                                        context.document_root,
-                                    );
-                                    return FormulaEvaluator::evaluate_formula(
-                                        formula_expr,
-                                        &child_ctx,
-                                    );
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    // Ended on a node; return its effective value
-                    return FormulaEvaluator::get_effective_value_for_node(
-                        node,
-                        &p,
-                        context.document_root,
-                    );
-                }
-            }
-            return Err(OverseerError::FormulaError(format!(
-                "Path not found: {}",
-                path.join("/")
-            )));
-        }
-
-        // Case B: ../-prefixed paths, and ./ ones, which are the same with no hops
-        let (hops, idx) = Self::steps_up(path).ok_or_else(|| {
-            OverseerError::FormulaError("Path must start with '..' or './'".to_string())
-        })?;
-        // Remaining path after hopping up
-        let remaining = &path[idx..];
-        if remaining.is_empty() {
-            return Err(OverseerError::FormulaError(
-                "Path missing target after ..".to_string(),
-            ));
-        }
-
-        // Compute ancestor path by removing `hops` segments from the end of node_path
-        if context.node_path.len() < hops {
-            return Err(OverseerError::FormulaError(
-                "Path climbs above root".to_string(),
-            ));
-        }
-        let ancestor_segments = &context.node_path[..context.node_path.len() - hops];
-        let ancestor = Self::resolve_path_to_node(ancestor_segments, context.document_root)
-            .ok_or_else(|| OverseerError::FormulaError("Ancestor not found".to_string()))?;
-
-        // Resolve remaining path against ancestor
-        let mut current = ancestor;
-        for seg in &remaining[..remaining.len().saturating_sub(1)] {
-            // Navigate through named children
-            if let Some(next) = current
-                .get_accessible_children()
-                .into_iter()
-                .find_step(seg)
-            {
-                current = next;
-            } else {
-                return Err(OverseerError::FormulaError(format!(
-                    "Path segment not found: {}",
-                    seg
-                )));
-            }
-        }
-        // Final segment can be either a parameter key or a child node with value
-        let last = remaining.last().unwrap();
-        if let Some(val) = Self::param_before_child(current, last) {
-            if let OverseerValue::Formula(formula_expr) = val {
-                // Evaluate parameter formula on-demand at this node
-                let mut p = ancestor_segments.to_vec();
-                // include traversed segments to reach 'current'
-                if !remaining.is_empty() {
-                    p.extend(remaining[..remaining.len() - 1].iter().cloned());
-                }
-                let child_ctx =
-                    EvaluationContext::new_with_current(current, p, context.document_root);
-                return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
-            }
-            return Ok(val.clone());
-        }
-        if let Some(child) = current
-            .get_accessible_children()
-            .into_iter()
-            .find_step(last)
-        {
-            // Return the child's effective value (supports fallback)
-            let mut p = ancestor_segments.to_vec();
-            if !remaining.is_empty() {
-                p.extend(remaining[..remaining.len() - 1].iter().cloned());
-            }
-            p.push(step_name(last));
-            return FormulaEvaluator::get_effective_value_for_node(
-                child,
-                &p,
-                context.document_root,
-            );
-        }
-
-        // A `..` is one step up, and the name is looked for there and nowhere else: a name that
-        // has moved, or is misspelt, is a problem rather than some other node of that name.
-        Err(OverseerError::FormulaError(format!(
-            "Unknown field '{}' at target path",
-            last
-        )))
-    }
-
-    /// Resolve a path reference with parameter extraction like ../field.color
-    fn resolve_path_param(
-        path: &[String],
-        param: &str,
-        context: &EvaluationContext,
-    ) -> Result<OverseerValue, OverseerError> {
-        debug_evaluator!(
-            "[EVAL] resolve_path_param {:?}.{} at {:?}",
-            path,
-            param,
-            context.node_path
-        );
-        if path.is_empty() {
-            return Err(OverseerError::FormulaError(
-                "Empty path for param extraction".to_string(),
-            ));
-        }
-        // Current-container anchored path: ["/", seg1, seg2, ...] (nearest ancestor containing seg1)
-        if path[0] == "/" {
-            let segments = &path[1..];
-            if segments.is_empty() {
-                return Err(OverseerError::FormulaError(
-                    "Path missing target after / for param".to_string(),
-                ));
-            }
-            // Find nearest ancestor containing first segment
-            let mut start = context.current_node;
-            let mut p = context.node_path.clone();
-            let first = &segments[0];
-            let mut end = context.node_path.len();
-            let mut found = false;
-            while end > 0 {
-                if let Some(candidate) = Self::resolve_path_to_node(
-                    &context.node_path[..end].to_vec(),
-                    context.document_root,
-                ) {
-                    if candidate
-                        .get_accessible_children()
-                        .into_iter()
-                        .find_step(first).is_some()
-                    {
-                        start = candidate;
-                        p = context.node_path[..end].to_vec();
-                        found = true;
-                        break;
-                    }
-                }
-                end -= 1;
-            }
-            let mut skip_first = false;
-            if !found {
-                if let Some(root_match) = FormulaEvaluator::top_level(context.document_root).find_step(first) {
-                    start = root_match;
-                    p = vec![first.clone()];
-                    skip_first = true;
-                    debug_evaluator!(
-                        "[EVAL] '/' absolute base {:?} for param chosen at root for first seg '{}'",
-                        p,
-                        first
-                    );
-                }
-            }
-            let mut node = start;
-            let start_idx = if skip_first { 1 } else { 0 };
-            for seg in &segments[start_idx..] {
-                if let Some(next) = node
-                    .get_accessible_children()
-                    .into_iter()
-                    .find_step(seg)
-                {
-                    p.push(step_name(seg));
-                    node = next;
-                } else {
-                    return Err(OverseerError::FormulaError(format!(
-                        "Path segment not found: {}",
-                        seg
-                    )));
-                }
-            }
-            if let Some(v) = Self::get_effective_param(&node.parameters, param) {
-                if let OverseerValue::Formula(formula_expr) = v {
-                    let child_ctx =
-                        EvaluationContext::new_with_current(node, p, context.document_root);
-                    return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
-                }
-                return Ok(Self::value_for_param_extraction(v));
-            }
-            return Err(OverseerError::FormulaError(format!(
-                "Parameter '{}' not found on node",
-                param
-            )));
-        }
-        // Identifier-based path from nearest ancestor
-        if Self::steps_up(path).is_none() {
-            // Variable-anchored: start from bound node if available
-            if let Some(BoundValue::Node(start, list)) = context.var_bindings.get(&path[0]) {
-                let mut node = *start;
-                let mut ok = true;
-                for seg in path.iter().skip(1) {
-                    if let Some(next) = node
-                        .get_accessible_children()
-                        .into_iter()
-                        .find_step(seg)
-                    {
-                        node = next;
-                    } else {
-                        ok = false;
-                        break;
-                    }
-                }
-                Self::note_read_through(list, if ok { &path[1..] } else { &[] });
-                if ok {
-                    if let Some(v) = Self::get_effective_param(&node.parameters, param) {
-                        if let OverseerValue::Formula(formula_expr) = v {
-                            let child_ctx = EvaluationContext::new_with_current(
-                                node,
-                                context.node_path.clone(),
-                                context.document_root,
-                            );
-                            return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
-                        }
-                        return Ok(Self::value_for_param_extraction(v));
-                    }
-                }
-                return Err(OverseerError::FormulaError(format!(
-                    "Parameter '{}' not found on node",
-                    param
-                )));
-            }
-            let mut end = context.node_path.len();
-            while end > 0 {
-                let anc_path = &context.node_path[..end];
-                if let Some(mut node) =
-                    FormulaEvaluator::resolve_path_to_node(anc_path, context.document_root)
-                {
-                    let mut ok = true;
-                    for seg in path {
-                        if let Some(next) = node
-                            .get_accessible_children()
-                            .into_iter()
-                            .find_step(seg)
-                        {
-                            node = next;
-                        } else {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if ok {
-                        if let Some(v) = Self::get_effective_param(&node.parameters, param) {
-                            if let OverseerValue::Formula(formula_expr) = v {
-                                let mut p = anc_path.to_vec();
-                                p.extend(path.iter().cloned());
-                                let child_ctx = EvaluationContext::new_with_current(
-                                    node,
-                                    p,
-                                    context.document_root,
-                                );
-                                return FormulaEvaluator::evaluate_formula(
-                                    formula_expr,
-                                    &child_ctx,
-                                );
-                            }
-                            return Ok(Self::value_for_param_extraction(v));
-                        }
-                        // If parameter not found, error
-                        return Err(OverseerError::FormulaError(format!(
-                            "Parameter '{}' not found on node",
-                            param
-                        )));
-                    }
-                }
-                end -= 1;
-            }
-            return Err(OverseerError::FormulaError(format!(
-                "Path not found: {}.{}",
-                path.join("/"),
-                param
-            )));
-        }
-
-        // ../ path, or ./ with no hops
-        let (hops, idx) = Self::steps_up(path).ok_or_else(|| {
-            OverseerError::FormulaError("Path must start with '..' or './'".to_string())
-        })?;
-        let remaining = &path[idx..];
-        if context.node_path.len() < hops {
-            return Err(OverseerError::FormulaError(
-                "Path climbs above root".to_string(),
-            ));
-        }
-        let ancestor_segments = &context.node_path[..context.node_path.len() - hops];
-        let mut current = Self::resolve_path_to_node(ancestor_segments, context.document_root)
-            .ok_or_else(|| OverseerError::FormulaError("Ancestor not found".to_string()))?;
-        for seg in remaining {
-            if let Some(next) = current
-                .get_accessible_children()
-                .into_iter()
-                .find_step(seg)
-            {
-                current = next;
-            } else {
-                return Err(OverseerError::FormulaError(format!(
-                    "Path segment not found: {}",
-                    seg
-                )));
-            }
-        }
-        if let Some(v) = Self::get_effective_param(&current.parameters, param) {
-            if let OverseerValue::Formula(formula_expr) = v {
-                let mut p = ancestor_segments.to_vec();
-                p.extend(remaining.iter().cloned());
-                let child_ctx = EvaluationContext::new(p, context.document_root);
-                return FormulaEvaluator::evaluate_formula(formula_expr, &child_ctx);
-            }
-            return Ok(Self::value_for_param_extraction(v));
-        }
-        Err(OverseerError::FormulaError(format!(
-            "Parameter '{}' not found on node",
-            param
-        )))
     }
 
     /// For parameter extraction, convert complex visual types to String for text fields
@@ -5140,80 +4485,9 @@ impl FormulaEvaluator {
         context: &'a EvaluationContext,
     ) -> Option<(Vec<String>, &'a OverseerNode)> {
         match expr {
-            FormulaExpression::PathReference(path) => Self::resolve_path_and_node(path, context),
+            FormulaExpression::PathReference(path) => Self::node_at_the_end_of(path, context),
             FormulaExpression::FieldReference(name) => {
-                if let Some(BoundValue::Node(n, list)) = context.var_bindings.get(name) {
-                    let walked = match list {
-                        Some(list) => {
-                            let mut walked = list.to_vec();
-                            walked.push(crate::dependencies::EVERY_ENTRY.to_string());
-                            walked
-                        }
-                        None => Vec::new(),
-                    };
-                    return Some((walked, *n));
-                }
-                // First, try child of the current node (rare but valid)
-                if let Some(child) = context
-                    .current_node
-                    .get_accessible_children()
-                    .into_iter()
-                    .find(|c| &c.name == name)
-                {
-                    let mut walked = context.node_path.clone();
-                    walked.push(child.name.clone());
-                    return Some((walked, child));
-                }
-                // Next, try immediate parent for siblings
-                if let Some(parent) = context.parent_node {
-                    if let Some(sib) = parent
-                        .get_accessible_children()
-                        .into_iter()
-                        .find(|c| &c.name == name)
-                    {
-                        let mut walked = Vec::new();
-                        if context.node_path.len() >= 1 {
-                            walked = context.node_path[..context.node_path.len() - 1].to_vec();
-                            walked.push(sib.name.clone());
-                        }
-                        return Some((walked, sib));
-                    }
-                }
-                // Then, walk ancestors using node_path in the document snapshot and search each ancestor's children
-                if !context.node_path.is_empty() {
-                    // Start from the parent of current and go up to root
-                    let mut end = context.node_path.len();
-                    while end > 0 {
-                        let parent_end = end - 1;
-                        if parent_end == 0 {
-                            // At top-level: search among document root nodes (siblings of current)
-                            if let Some(found) =
-                                FormulaEvaluator::top_level(context.document_root).find(|n| &n.name == name)
-                            {
-                                return Some((vec![found.name.clone()], found));
-                            }
-                            break;
-                        }
-                        if let Some(parent) = FormulaEvaluator::resolve_path_to_node(
-                            &context.node_path[..parent_end],
-                            context.document_root,
-                        ) {
-                            if let Some(sib) = parent
-                                .get_accessible_children()
-                                .into_iter()
-                                .find(|c| &c.name == name)
-                            {
-                                // Where it was found, not where the search began - a list named
-                                // from three levels down is still that list.
-                                let mut walked = context.node_path[..parent_end].to_vec();
-                                walked.push(sib.name.clone());
-                                return Some((walked, sib));
-                            }
-                        }
-                        end -= 1;
-                    }
-                }
-                None
+                Self::node_at_the_end_of(std::slice::from_ref(name), context)
             }
             // `Days.at(day)/meals`: the one node the base names, and a step down from it for each
             // segment. The path is where the node really is, so a read of it is recorded there -
@@ -5439,171 +4713,232 @@ impl FormulaEvaluator {
         }
     }
 
-    /// The node a reference names, and the path walked to reach it.
-    ///
-    /// The path is what lets a read be recorded against whatever is being worked out - see
-    /// `dependencies`. It comes back empty when there is nothing meaningful to record: a name
-    /// bound to a list element inside a lambda has no path of its own, and needs none, because
-    /// the list it came from was resolved by one of the other branches and a read of the list
-    /// covers everything in it - unless the chain said which list the element is an entry of,
-    /// when it is the path below every entry, `list/*/field` - see `BoundValue::Node`.
-    fn resolve_path_and_node<'a>(
+    /// The node a path names, and the path walked to reach it - empty for a name bound to a list
+    /// element when the chain did not say which list, and `list/*/...` when it did: the read is
+    /// then of every entry's - see `BoundValue::Node`.
+    fn node_at_the_end_of<'a>(
         path: &[String],
         context: &'a EvaluationContext,
     ) -> Option<(Vec<String>, &'a OverseerNode)> {
-        Self::follow_path_and_node(path, context).or_else(|| {
-            let (at, rest) = Self::past_a_copy(path, context)?;
-            Self::follow_from_ancestors(&at, &rest, context.document_root)
-        })
+        let walk = Self::walk(path, context, false)?;
+        walk.last.is_none().then_some((walk.path, walk.node))
     }
 
-    fn follow_path_and_node<'a>(
-        path: &[String],
+    /// Where a formula's path leads. One walk, for a value and for a node:
+    ///
+    /// - `/a/...` from the nearest ancestor holding `a`, else from the top of the document;
+    /// - `..` one step up from the node the formula belongs to, each further `..` another, and
+    ///   `.` the node itself;
+    /// - `x/...` from the node a lambda bound to `x`;
+    /// - a bare name, or `a/b`, from the node itself, then from each ancestor, then from the top.
+    ///
+    /// Each step is a child - `name`, or `name#k` for the k-th of that name. The last may name
+    /// none, and is then left in `last`, for a value read to take as a parameter of the node the
+    /// steps before it reached: a child first, a parameter only where there is no such child.
+    /// With `params`, a bare name or `a/b` is found on the nearest node where it is either; without,
+    /// only where it is a child. A `/` or `..` path that found nothing there is tried once more
+    /// past a copy of a context - see `past_a_copy`.
+    fn walk<'a, 's>(
+        path: &'s [String],
         context: &'a EvaluationContext,
-    ) -> Option<(Vec<String>, &'a OverseerNode)> {
-        if path.is_empty() {
-            return None;
+        params: bool,
+    ) -> Option<Walk<'a, 's>> {
+        let here = Self::walk_here(path, context, params);
+        let found = |walk: &Walk| walk.last.is_none_or(|name| params && Self::has_param(walk.node, name));
+        if here.as_ref().is_some_and(found) {
+            return here;
         }
-        if path[0] == "/" {
-            // Nearest ancestor that has the first segment as a child, else the document root.
-            let segments = &path[1..];
-            if segments.is_empty() {
-                return None;
-            }
-            let mut start = context.current_node;
-            let mut walked: Vec<String> = context.node_path.clone();
-            let mut p_end = context.node_path.len();
-            let mut found = false;
-            while p_end > 0 {
-                if let Some(candidate) = Self::resolve_path_to_node(
-                    &context.node_path[..p_end].to_vec(),
-                    context.document_root,
-                ) {
-                    if candidate
-                        .get_accessible_children()
-                        .into_iter()
-                        .find_step(&segments[0]).is_some()
-                    {
-                        start = candidate;
-                        walked = context.node_path[..p_end].to_vec();
-                        found = true;
-                        break;
-                    }
-                }
-                p_end -= 1;
-            }
-            let mut skip_first = false;
-            if !found {
-                if let Some(root_match) =
-                    FormulaEvaluator::top_level(context.document_root).find_step(&segments[0])
-                {
-                    start = root_match;
-                    walked = vec![segments[0].clone()];
-                    skip_first = true;
-                }
-            }
-            let mut current = start;
-            let start_idx = if skip_first { 1 } else { 0 };
-            for seg in &segments[start_idx..] {
-                current = current
-                    .get_accessible_children()
+        let past = Self::past_a_copy(path, context).and_then(|(at, rest)| {
+            let rest = &path[path.len() - rest.len()..];
+            Self::from_scope(&at, None, rest, context.document_root, params)
+        });
+        past.or(here)
+    }
+
+    fn walk_here<'a, 's>(
+        path: &'s [String],
+        context: &'a EvaluationContext,
+        params: bool,
+    ) -> Option<Walk<'a, 's>> {
+        let (first, rest) = path.split_first()?;
+        let root = context.document_root;
+        let anywhere = |_: &OverseerNode, _: &str| true;
+        if first == "/" {
+            let (name, _) = rest.split_first()?;
+            let anchored = Self::in_scope(&context.node_path, Some(context.current_node), root, |node, at| {
+                node.get_accessible_children()
                     .into_iter()
-                    .find_step(seg)?;
-                walked.push(step_name(seg));
+                    .find_step(name)
+                    .is_some()
+                    .then(|| Self::steps_from(node, at, rest, anywhere))
+            });
+            if let Some(walk) = anchored {
+                return walk;
             }
-            return Some((walked, current));
+            let top = Self::at_the_top(root, name)?;
+            return Self::steps_from(top, &[step_name(name)], &rest[1..], anywhere);
         }
         if let Some((hops, idx)) = Self::steps_up(path) {
-            if context.node_path.len() < hops {
-                return None;
-            }
-            let ancestor_segments = &context.node_path[..context.node_path.len() - hops];
-            let mut current = Self::resolve_path_to_node(ancestor_segments, context.document_root)?;
-            let mut walked: Vec<String> = ancestor_segments.to_vec();
-            for seg in &path[idx..] {
-                current = current
-                    .get_accessible_children()
-                    .into_iter()
-                    .find_step(seg)?;
-                walked.push(step_name(seg));
-            }
-            return Some((walked, current));
+            let at = &context.node_path[..context.node_path.len().checked_sub(hops)?];
+            let node = Self::resolve_path_to_node(at, root)?;
+            return Self::steps_from(node, at, &path[idx..], anywhere);
         }
-        // A name bound to a list element. No path, by design - see the note above - unless a
-        // method chain said which list it is an entry of, when the read is of every entry's.
-        if let Some(BoundValue::Node(start, list)) = context.var_bindings.get(&path[0]) {
-            let mut current = *start;
-            for seg in &path[1..] {
-                current = current
-                    .get_accessible_children()
-                    .into_iter()
-                    .find_step(seg)?;
-            }
-            let walked = match list {
+        if let Some(BoundValue::Node(node, list)) = context.var_bindings.get(first) {
+            let mut walk = Self::steps_from(node, &[], rest, anywhere)?;
+            walk.bound = true;
+            walk.path = match list {
                 Some(list) => list
                     .iter()
                     .cloned()
                     .chain(std::iter::once(crate::dependencies::EVERY_ENTRY.to_string()))
-                    .chain(path[1..].iter().cloned())
+                    .chain(walk.path)
                     .collect(),
                 None => Vec::new(),
             };
-            return Some((walked, current));
+            return Some(walk);
         }
-        Self::follow_from_ancestors(&context.node_path, path, context.document_root)
+        Self::from_scope(&context.node_path, Some(context.current_node), path, root, params)
     }
 
-    /// The nearest ancestor from which the whole path can be followed, and where that lands.
-    fn follow_from_ancestors<'a>(
+    /// A bare name or `a/b`, followed from the nearest node in scope it can be - see `in_scope` -
+    /// and then from the top of the document.
+    fn from_scope<'a, 's>(
         from: &[String],
-        path: &[String],
+        here: Option<&'a OverseerNode>,
+        steps: &'s [String],
         root: &'a [OverseerNode],
-    ) -> Option<(Vec<String>, &'a OverseerNode)> {
-        let mut end = from.len();
-        while end > 0 {
-            if let Some(mut node) = Self::resolve_path_to_node(&from[..end], root) {
-                let mut walked: Vec<String> = from[..end].to_vec();
-                let mut ok = true;
-                for seg in path {
-                    if let Some(next) = node
-                        .get_accessible_children()
-                        .into_iter()
-                        .find_step(seg)
-                    {
-                        node = next;
-                        walked.push(step_name(seg));
-                    } else {
-                        ok = false;
-                        break;
-                    }
+        params: bool,
+    ) -> Option<Walk<'a, 's>> {
+        let first = steps.first()?;
+        let param = |node: &OverseerNode, name: &str| params && Self::has_param(node, name);
+        Self::in_scope(from, here, root, |node, at| Self::steps_from(node, at, steps, param)).or_else(|| {
+            let top = Self::at_the_top(root, first)?;
+            Self::steps_from(top, &[step_name(first)], &steps[1..], param)
+        })
+    }
+
+    /// The first answer `look` gives on the nodes a name is in scope of, nearest first, each with
+    /// its path: the node itself, at `from`, then each ancestor. A wrapper is no step of its path,
+    /// which is its parent's already, so its parent is the whole of `from` - dropping a step there
+    /// skipped the entry a wrapper sits in. Without `here`, the first is the node at `from`.
+    fn in_scope<'a, T>(
+        from: &[String],
+        here: Option<&'a OverseerNode>,
+        root: &'a [OverseerNode],
+        mut look: impl FnMut(&'a OverseerNode, &[String]) -> Option<T>,
+    ) -> Option<T> {
+        let nearest = match here {
+            Some(node) => {
+                if let Some(found) = look(node, from) {
+                    return Some(found);
                 }
-                if ok {
-                    return Some((walked, node));
+                if crate::addressing::is_wrapper(node) {
+                    from.len()
+                } else {
+                    from.len().saturating_sub(1)
                 }
             }
-            end -= 1;
+            None => from.len(),
+        };
+        (1..=nearest)
+            .rev()
+            .find_map(|end| look(Self::resolve_path_to_node(&from[..end], root)?, &from[..end]))
+    }
+
+    /// What a first step names at the top of the document, which is no ancestor's child: a
+    /// document's top-level nodes, a top-level wrapper looked through, and the copies of the
+    /// contexts it sees there - its own and the environment's, `host/themes`. A copy before
+    /// anything else so named, as a bare name finds it at the top, and never a declaration, which
+    /// is worked out only in its copies.
+    fn at_the_top<'a>(root: &'a [OverseerNode], step: &str) -> Option<&'a OverseerNode> {
+        let (name, which) = crate::addressing::split_step(step);
+        if which == 0 {
+            if let Some(copy) =
+                Self::top_level(root).find(|n| crate::contexts::is_copy(n) && n.name == name)
+            {
+                return Some(copy);
+            }
         }
-        // Then the top, which is no ancestor's child: a document's top-level nodes, and the copies
-        // of the contexts it sees there - its own and the environment's, `host/themes`. A copy
-        // before anything else so named, as a bare name finds it at the top, and never a
-        // declaration, which is worked out only in its copies.
-        let (first, rest) = path.split_first()?;
-        let top = Self::top_level(root)
-            .find(|n| crate::contexts::is_copy(n) && &n.name == first)
-            .or_else(|| {
-                root.iter()
-                    .find(|n| !crate::contexts::is_context(n) && &n.name == first)
-            })?;
-        let mut node = top;
-        let mut walked = vec![top.name.clone()];
-        for seg in rest {
-            node = node
-                .get_accessible_children()
-                .into_iter()
-                .find_step(seg)?;
-            walked.push(step_name(seg));
+        fn among<'a>(
+            nodes: &'a [OverseerNode],
+            name: &str,
+            which: usize,
+            met: &mut usize,
+        ) -> Option<&'a OverseerNode> {
+            for node in nodes {
+                if crate::addressing::is_wrapper(node) {
+                    if let Some(found) = among(&node.children, name, which, met) {
+                        return Some(found);
+                    }
+                } else if node.name == name && !crate::contexts::is_declaration(node) {
+                    if *met == which {
+                        return Some(node);
+                    }
+                    *met += 1;
+                }
+            }
+            None
         }
-        Some((walked, node))
+        among(root, name, which, &mut 0)
+    }
+
+    /// `steps` followed down from `start`, which is at `base`. Every step but the last must name a
+    /// child; the last may name none, and is then the walk's `last` if `last_may_be` takes it.
+    fn steps_from<'a, 's>(
+        start: &'a OverseerNode,
+        base: &[String],
+        steps: &'s [String],
+        last_may_be: impl Fn(&OverseerNode, &str) -> bool,
+    ) -> Option<Walk<'a, 's>> {
+        let mut node = start;
+        // Whether every step went to a child the node holds itself, when the path walked is the
+        // steps as written; one lifted out of a transparent child is looked for again by its trail.
+        let mut direct = true;
+        let mut taken = 0;
+        for step in steps {
+            let Some(next) = node.get_accessible_children().into_iter().find_step(step) else {
+                break;
+            };
+            direct &= node.children.iter().any(|c| std::ptr::eq(c, next));
+            node = next;
+            taken += 1;
+        }
+        let last = match &steps[taken..] {
+            [] => None,
+            [name] if last_may_be(node, name) => Some(name.as_str()),
+            _ => return None,
+        };
+        let mut path = base.to_vec();
+        if direct {
+            path.extend(steps[..taken].iter().map(|step| step_name(step)));
+        } else {
+            Self::trail_down(start, &steps[..taken], &mut path);
+        }
+        Some(Walk { node, path, last, bound: false })
+    }
+
+    /// The path of `steps` taken down from `node`, as the resolver names it: a wrapper is looked
+    /// through and adds no step, while a transparent node with a name of its own keeps its step -
+    /// see `trail_to_child`.
+    fn trail_down(mut node: &OverseerNode, steps: &[String], path: &mut Vec<String>) {
+        for step in steps {
+            let (name, which) = crate::addressing::split_step(step);
+            let mut trail = Vec::new();
+            if which == 0 && Self::trail_to_child(node, name, &mut trail) {
+                path.extend(trail);
+            } else {
+                path.push(step_name(step));
+            }
+            match node.get_accessible_children().into_iter().find_step(step) {
+                Some(next) => node = next,
+                None => return,
+            }
+        }
+    }
+
+    /// Whether a node has a parameter of this name, worked out or not.
+    fn has_param(node: &OverseerNode, name: &str) -> bool {
+        node.parameters.get(name).is_some()
     }
 
     /// The child of this node reachable by name, without allocating a list of them all.
