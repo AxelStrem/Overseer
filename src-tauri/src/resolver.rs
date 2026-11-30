@@ -7694,6 +7694,149 @@ mod tests {
         }
     }
 
+    /// The series a document's one plot draws, as (x, y) pairs.
+    fn series_of_the_plot(input: &str) -> Vec<(f64, f64)> {
+        let mut nodes = crate::parser::parse_document(input).unwrap().1;
+        super::resolve_document(&mut nodes);
+        fn plot_in(node: &OverseerNode) -> Option<&OverseerNode> {
+            if node.node_type == "plot" {
+                return Some(node);
+            }
+            node.children.iter().find_map(plot_in)
+        }
+        let plot = nodes.iter().find_map(plot_in).expect("a plot");
+        match plot.parameters.get("_computed_series") {
+            Some(OverseerValue::String(s)) => serde_json::from_str(s).expect("valid series json"),
+            other => panic!("expected _computed_series string, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn a_plot_source_filter_reads_dot_dot_from_the_chart() {
+        let series = series_of_the_plot(
+            r#"
+        div Root {
+            int threshold = 15
+            list History (entry=record) {
+                - { int t = 1 int reps = 12 }
+                - { int t = 2 int reps = 18 }
+                - { int t = 3 int reps = 22 }
+            }
+            chart C {
+                plot P (source=$(/Root/History.filter(|x| x/reps > ../threshold)), x=$(|x| x/t), y=$(|x| x/reps))
+            }
+        }
+        "#,
+        );
+        assert_eq!(series, vec![(2.0, 18.0), (3.0, 22.0)]);
+    }
+
+    #[test]
+    fn a_plot_source_finds_an_entry_by_its_key() {
+        let series = series_of_the_plot(
+            r#"
+        div Root {
+            list History (entry=record, key="name") {
+                - { string name = "a" int t = 1 int reps = 12 }
+                - { string name = "b" int t = 2 int reps = 18 }
+            }
+            chart C {
+                plot P (source=$(/Root/History.find("b")), x=$(|x| x/t), y=$(|x| x/reps))
+            }
+        }
+        "#,
+        );
+        assert_eq!(series, vec![(2.0, 18.0)]);
+    }
+
+    #[test]
+    fn a_plot_source_filters_then_finds() {
+        let series = series_of_the_plot(
+            r#"
+        div Root {
+            list History (entry=record, key="name") {
+                - { string name = "a" int t = 1 int reps = 12 }
+                - { string name = "b" int t = 2 int reps = 18 }
+                - { string name = "c" int t = 3 int reps = 22 }
+            }
+            chart C {
+                plot P (source=$(/Root/History.filter(|x| x/reps > 15).find("c")), x=$(|x| x/t), y=$(|x| x/reps))
+            }
+        }
+        "#,
+        );
+        assert_eq!(series, vec![(3.0, 22.0)]);
+    }
+
+    #[test]
+    fn a_plot_source_reaches_a_list_through_an_unnamed_div() {
+        let series = series_of_the_plot(
+            r#"
+        div Root {
+            int factor = 10
+            div {
+                list History (entry=record) {
+                    - { int t = 1 int reps = 12 }
+                    - { int t = 2 int reps = 18 }
+                }
+            }
+            chart C {
+                plot P (source=$(/Root/History.filter(|x| x/reps > 15)), x=$(|x| x/t), y=$(|x| x/reps * ../../factor))
+            }
+        }
+        "#,
+        );
+        assert_eq!(series, vec![(2.0, 180.0)]);
+    }
+
+    #[test]
+    fn a_plot_source_by_path_alone_draws_every_entry() {
+        let series = series_of_the_plot(
+            r#"
+        div Root {
+            list History (entry=record) {
+                - { int t = 1 int reps = 12 }
+                - { int t = 2 int reps = 18 }
+            }
+            chart C {
+                plot P (source=$( /Root/History ), x=$(|x| x/t), y=$(|x| x/reps))
+            }
+        }
+        "#,
+        );
+        assert_eq!(series, vec![(1.0, 12.0), (2.0, 18.0)]);
+    }
+
+    #[test]
+    fn a_plot_source_gives_the_logical_path_of_its_list() {
+        let input = r#"
+        div Root {
+            div {
+                list History (entry=record, key="name") {
+                    - { string name = "a" int reps = 12 }
+                    - { string name = "b" int reps = 18 }
+                }
+            }
+            chart C { }
+        }
+        "#;
+        let mut nodes = crate::parser::parse_document(input).unwrap().1;
+        super::resolve_document(&mut nodes);
+        let chart_path = vec!["Root".to_string(), "C".to_string()];
+        for source in [
+            "/Root/History",
+            "History",
+            "../History",
+            "/Root/History.filter(|x| x/reps > 15)",
+            "History.find(\"b\")",
+        ] {
+            let ctx = EvaluationContext::new(chart_path.clone(), &nodes);
+            let (path, _) = FormulaEvaluator::evaluate_list_source_nodes(source, &ctx)
+                .unwrap_or_else(|e| panic!("{}: {:?}", source, e));
+            assert_eq!(path, vec!["Root".to_string(), "History".to_string()], "{}", source);
+        }
+    }
+
     // Note: additional integration tests for templated list items can be added once renderer/runtime semantics are finalized.
 
     #[test]

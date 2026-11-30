@@ -444,259 +444,34 @@ impl FormulaEvaluator {
         s.push_str(formula);
         s
     }
-    /// Evaluate a list-source expression used for plots, returning the base path and filtered items (nodes).
-    /// Supported forms:
-    /// - Path only: /A/B or Rel/Path -> returns children of the container
-    /// - Method chain with filter/find on a container: /A/B.filter(|x| ...), /A/B.find(key)
-    ///   Map/reduce/aggregates are not supported here (return error).
+    /// The list a plot's `source=` names, as the path of the list and the entries it draws.
+    ///
+    /// A path or a name gives every entry of the list it names; a method chain on one - `filter`,
+    /// `find`, `first` - gives what the chain narrows it to, worked out by `eval_expr_to_nodes` as
+    /// in any other formula, so a lambda's `..` goes up from the chart the plot is in. The path is
+    /// the list's own whatever the chain does, because the plot reads each entry it draws below it.
     pub fn evaluate_list_source_nodes<'a>(
         expr_src: &str,
         context: &'a EvaluationContext,
     ) -> Result<(Vec<String>, Vec<&'a OverseerNode>), OverseerError> {
-        let expr = match Self::parse_expression(expr_src) {
-            Ok(e) => e,
-            Err(_) => {
-                return Err(OverseerError::FormulaError(
-                    "invalid formula error".to_string(),
-                ))
-            }
-        };
-
-        // Resolve a base expression to (path, node)
-        fn resolve_base<'a>(
-            base: &FormulaExpression,
-            ctx: &'a EvaluationContext,
-        ) -> Option<(Vec<String>, &'a OverseerNode)> {
-            match base {
-                FormulaExpression::PathReference(path) => {
-                    // Similar to resolve_path_to_node_any, but track the path vector as we go
-                    if path.is_empty() {
-                        return None;
-                    }
-                    if path[0] == "/" {
-                        let segments = &path[1..];
-                        if segments.is_empty() {
-                            return None;
-                        }
-                        // Find nearest ancestor containing first seg, else treat as absolute root
-                        let mut start = ctx.current_node;
-                        let mut p: Vec<String> = ctx.node_path.clone();
-                        let mut end = ctx.node_path.len();
-                        let mut found = false;
-                        while end > 0 {
-                            if let Some(candidate) = FormulaEvaluator::resolve_path_to_node(
-                                &ctx.node_path[..end].to_vec(),
-                                ctx.document_root,
-                            ) {
-                                if candidate
-                                    .get_accessible_children()
-                                    .into_iter()
-                                    .find_step(&segments[0]).is_some()
-                                {
-                                    start = candidate;
-                                    p = ctx.node_path[..end].to_vec();
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            end -= 1;
-                        }
-                        let mut skip_first = false;
-                        if !found {
-                            if let Some(root_match) =
-                                FormulaEvaluator::top_level(ctx.document_root).find_step(&segments[0])
-                            {
-                                start = root_match;
-                                p = vec![segments[0].clone()];
-                                skip_first = true;
-                            }
-                        }
-                        let mut current = start;
-                        let start_idx = if skip_first { 1 } else { 0 };
-                        for seg in &segments[start_idx..] {
-                            if let Some(next) = current
-                                .get_accessible_children()
-                                .into_iter()
-                                .find_step(seg)
-                            {
-                                p.push(step_name(seg));
-                                current = next;
-                            } else {
-                                return None;
-                            }
-                        }
-                        Some((p, current))
-                    } else if let Some((hops, idx)) = FormulaEvaluator::steps_up(path) {
-                        // Parent hops, none for `./`
-                        if ctx.node_path.len() < hops {
-                            return None;
-                        }
-                        let mut p = ctx.node_path[..ctx.node_path.len() - hops].to_vec();
-                        let mut current =
-                            FormulaEvaluator::resolve_path_to_node(&p, ctx.document_root)?;
-                        for seg in &path[idx..] {
-                            if let Some(next) = current
-                                .get_accessible_children()
-                                .into_iter()
-                                .find_step(seg)
-                            {
-                                p.push(step_name(seg));
-                                current = next;
-                            } else {
-                                return None;
-                            }
-                        }
-                        Some((p, current))
-                    } else {
-                        // Identifier-based from nearest ancestor
-                        let mut end = ctx.node_path.len();
-                        while end > 0 {
-                            let anc_path = &ctx.node_path[..end];
-                            if let Some(mut node) =
-                                FormulaEvaluator::resolve_path_to_node(anc_path, ctx.document_root)
-                            {
-                                let mut p = anc_path.to_vec();
-                                let mut ok = true;
-                                for seg in path {
-                                    if let Some(next) = node
-                                        .get_accessible_children()
-                                        .into_iter()
-                                        .find_step(seg)
-                                    {
-                                        p.push(step_name(seg));
-                                        node = next;
-                                    } else {
-                                        ok = false;
-                                        break;
-                                    }
-                                }
-                                if ok {
-                                    return Some((p, node));
-                                }
-                            }
-                            end -= 1;
-                        }
-                        None
-                    }
-                }
-                FormulaExpression::FieldReference(name) => {
-                    // Try bound var first
-                    if let Some(BoundValue::Node(n, _)) = ctx.var_bindings.get(name) {
-                        return Some((ctx.node_path.clone(), *n));
-                    }
-                    // Try children of current
-                    if let Some(child) = ctx
-                        .current_node
-                        .get_accessible_children()
-                        .into_iter()
-                        .find(|c| &c.name == name)
-                    {
-                        let mut p = ctx.node_path.clone();
-                        p.push(child.name.clone());
-                        return Some((p, child));
-                    }
-                    None
-                }
-                _ => None,
-            }
-        }
-
+        let expr = Self::parse_expression(expr_src)
+            .map_err(|_| OverseerError::FormulaError("invalid formula error".to_string()))?;
         match &expr {
-            FormulaExpression::PathReference(_) => {
-                if let Some((p, base)) = resolve_base(&expr, context) {
-                    // The list an aggregate runs over, recorded as a whole - a change to any
-                    // entry has to reach whatever adds them up. See `dependencies`.
-                    crate::dependencies::note_read(&p);
-                    let items = base.get_accessible_children();
-                    return Ok((p, items));
-                }
-                Err(OverseerError::FormulaError("Path not found".to_string()))
+            FormulaExpression::PathReference(_) | FormulaExpression::FieldReference(_) => {
+                let (walked, list) = Self::named_node(&expr, context)
+                    .ok_or_else(|| OverseerError::FormulaError("Path not found".to_string()))?;
+                // The list a plot runs over, recorded as a whole - a change to any entry has to
+                // reach the series it draws. See `dependencies`.
+                crate::dependencies::note_read(&walked);
+                Ok((walked, list.get_accessible_children()))
             }
-            FormulaExpression::MethodChain { base, calls } => {
-                let (base_path, base_node) = resolve_base(base, context).ok_or_else(|| {
-                    OverseerError::FormulaError("Base path not found".to_string())
+            FormulaExpression::MethodChain { base, .. } => {
+                let (walked, _) = Self::named_node(base, context)
+                    .ok_or_else(|| OverseerError::FormulaError("Base path not found".to_string()))?;
+                let entries = Self::eval_expr_to_nodes(&expr, context, false).ok_or_else(|| {
+                    OverseerError::FormulaError("Unsupported source expression".to_string())
                 })?;
-                // The same again for the other way a chain reaches its list.
-                crate::dependencies::note_read(&base_path);
-                let mut list: Vec<&OverseerNode> = base_node.get_accessible_children();
-                let current_container = base_node;
-                for call in calls {
-                    match call.name.as_str() {
-                        "filter" => {
-                            let lambda = call.args.get(0).ok_or_else(|| {
-                                OverseerError::FormulaError("filter() requires 1 arg".to_string())
-                            })?;
-                            let mut out: Vec<&OverseerNode> = Vec::new();
-                            for n in list.into_iter() {
-                                let item_ctx = EvaluationContext::new_with_current_and_parent(
-                                    n,
-                                    Some(current_container),
-                                    {
-                                        let mut p = base_path.clone();
-                                        p.push(n.name.clone());
-                                        p
-                                    },
-                                    context.document_root,
-                                );
-                                let keep_bool =
-                                    match Self::eval_lambda(lambda, None, Some(n), None, &item_ctx)
-                                    {
-                                        Ok(v) => Self::value_to_bool(&v).unwrap_or(false),
-                                        Err(_) => false,
-                                    };
-                                if keep_bool {
-                                    out.push(n);
-                                }
-                            }
-                            list = out;
-                        }
-                        "find" => {
-                            let key_val_expr = call.args.get(0).ok_or_else(|| {
-                                OverseerError::FormulaError("find() requires 1 arg".to_string())
-                            })?;
-                            let key_field = if let Some(OverseerValue::String(k)) =
-                                current_container.parameters.get("key")
-                            {
-                                k.clone()
-                            } else {
-                                return Err(OverseerError::ValidationError(
-                                    "find() base does not declare a key parameter".to_string(),
-                                ));
-                            };
-                            let mut found: Option<&OverseerNode> = None;
-                            let target = Self::evaluate_expression(key_val_expr, context)?;
-                            for n in list.into_iter() {
-                                if let Some(ch) = Self::key_of(n, &key_field)
-                                {
-                                    if let Some(v) = Self::value_of_node(ch).as_ref()
-                                    {
-                                        if Self::compare_values(v, &target)
-                                            .map(|o| o == std::cmp::Ordering::Equal)
-                                            .unwrap_or(false)
-                                        {
-                                            found = Some(n);
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            list = match found {
-                                Some(n) => {
-                                    crate::resolver::note_reached(n);
-                                    vec![n]
-                                }
-                                None => vec![],
-                            };
-                        }
-                        other => {
-                            return Err(OverseerError::FormulaError(format!(
-                                "Unsupported method in source: {}",
-                                other
-                            )));
-                        }
-                    }
-                }
-                Ok((base_path, list))
+                Ok((walked, entries))
             }
             _ => Err(OverseerError::FormulaError(
                 "Unsupported source expression".to_string(),

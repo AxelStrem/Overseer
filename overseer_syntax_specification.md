@@ -3115,6 +3115,8 @@ A `chart` draws its `plot`s, one series or one figure each. `kind` says how: `li
 width when it states no height: `aspect-ratio="16:9"`, `"4/3"` or a number.
 
 A line plot reads a list: `source` names it, and `x` and `y` are lambdas giving each entry's point.
+The source may narrow the list first with `filter`, `find` or `first`, as any formula does -
+`source=$(/exercise/History.filter(|x| x/eid == ../shown))`, its `..` going up from the chart.
 
 ```overseer
 chart trend (height=320px, width=100%) {
