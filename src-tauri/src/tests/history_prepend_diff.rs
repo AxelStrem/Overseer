@@ -45,7 +45,7 @@ fn prepending_history_entry_only_adds_new_block() {
     hist.children.insert(0, new_entry);
 
     // Serialize regenerated canonical
-    let regenerated = crate::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let regenerated = crate::file_ops::FileOperations::serialize_nodes(&nodes).expect("serialize");
 
     // Diff logic: ensure original is contained in regenerated (minus the new first block) with identical indentation
     // Strategy: locate the new timestamp line and remove its surrounding entry block from merged, then compare remaining

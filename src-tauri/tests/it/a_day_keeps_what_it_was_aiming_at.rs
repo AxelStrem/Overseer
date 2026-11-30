@@ -178,7 +178,7 @@ fn freezing_happens_once_and_not_again() {
         let text = on_disk(&root);
         let nodes = overseer::app_api::load_document(text.clone()).expect("resolve");
         let again =
-            overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+            overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("serialize");
         assert!(again.contains("- target = 1800"), "it was refrozen at the new figure:\n{}", again);
         // The mark is internal and must never be written down: a document carrying it would
         // freeze its fields all over again on being read, at whatever the figure had become.
@@ -208,7 +208,7 @@ fn the_frozen_value_survives_being_written_and_read_again() {
         let text = on_disk(&root);
         let nodes = overseer::app_api::load_document(text.clone()).expect("resolve");
         let written =
-            overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+            overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("serialize");
         assert!(
             written.contains("- target = 1800"),
             "the frozen value did not survive a write:\n{}",

@@ -137,7 +137,7 @@ fn saved_again(root: &Path) -> String {
         overseer::resolver::resolve_document(&mut nodes);
         nodes
     });
-    overseer::OverseerFileHandler::serialize_nodes(&nodes).unwrap()
+    overseer::FileOperations::serialize_nodes(&nodes).unwrap()
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn a_save_gives_back_what_was_written() {
             overseer::resolver::resolve_document(&mut nodes);
             nodes
         });
-        let saved = overseer::OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+        let saved = overseer::FileOperations::serialize_nodes(&nodes).unwrap();
         assert_eq!(saved, day);
     }
 }

@@ -97,7 +97,7 @@ fn a_dash_followed_by_a_name_is_still_a_field() {
 fn it_is_written_back_as_it_was_read() {
     let _shared = shared();
     let nodes = app_api::load_document(DOCUMENT.to_string()).expect("open");
-    let saved = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+    let saved = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("save");
     assert_eq!(saved, DOCUMENT);
 }
 

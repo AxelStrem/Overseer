@@ -88,6 +88,6 @@ fn a_worked_out_link_is_never_saved() {
     let _shared = shared();
     let text = days();
     let nodes = app_api::load_document(text.clone()).expect("load");
-    let saved = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+    let saved = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("save");
     assert_eq!(saved, text);
 }

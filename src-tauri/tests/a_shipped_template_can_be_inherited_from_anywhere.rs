@@ -4,7 +4,7 @@
 //! ever read.
 
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 use std::path::{Path, PathBuf};
@@ -92,7 +92,7 @@ fn a_document_anywhere_inherits_the_shipped_project_template() {
     let mut found = Vec::new();
     errors(&nodes, &mut found);
     assert!(found.is_empty(), "{:?}", found);
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DERIVED);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DERIVED);
 
     assert_eq!(read(&root, "project/name"), text("Elsewhere"));
     assert_eq!(read(&root, "project/Items/[one]/stage"), text("filed"));

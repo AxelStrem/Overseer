@@ -8,7 +8,7 @@
 //! instance's block, against its template.
 
 use crate::common::serial;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser::parse_document;
 use overseer::resolver;
 use overseer::types::{OverseerNode, OverseerValue};
@@ -190,7 +190,7 @@ fn round_trip(source: &str, reformat: bool) -> String {
     if reformat {
         drop_fingerprints(&mut nodes);
     }
-    OverseerFileHandler::serialize_nodes(&nodes).expect("serialize")
+    FileOperations::serialize_nodes(&nodes).expect("serialize")
 }
 
 const FROM_A_NODE: &str = r#"context sunset {

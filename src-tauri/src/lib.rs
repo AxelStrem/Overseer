@@ -41,5 +41,5 @@ pub mod watch;
 pub mod writelock;
 
 // Re-export common types for convenience in integration tests
-pub use file_ops::OverseerFileHandler;
+pub use file_ops::FileOperations;
 pub use types::*;

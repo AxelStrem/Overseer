@@ -10,7 +10,7 @@
 
 use crate::common::{serial, shared};
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::{OverseerNode, OverseerValue};
 
 
@@ -151,7 +151,7 @@ fn the_document_comes_back_as_it_was_written() {
     // Through JSON, as the page has it: infinity and NaN must survive the trip.
     let across: Vec<OverseerNode> =
         serde_json::from_str(&serde_json::to_string(&nodes).expect("json")).expect("json");
-    let saved = app_api::canonicalize_document(&OverseerFileHandler::serialize_nodes(&across).expect("save"));
+    let saved = app_api::canonicalize_document(&FileOperations::serialize_nodes(&across).expect("save"));
     assert_eq!(saved, text);
 }
 

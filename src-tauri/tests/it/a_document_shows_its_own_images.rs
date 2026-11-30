@@ -98,7 +98,7 @@ fn the_desktop_app_reads_images_beside_the_open_file_as_the_server_does() {
 #[test]
 fn an_image_node_is_read_with_its_path_and_written_back_as_it_was() {
     let _serial = serial();
-    use overseer::file_ops::OverseerFileHandler;
+    use overseer::file_ops::FileOperations;
     use overseer::{parser, resolver};
     overseer::source_registry::SourceRegistry::reset();
     let original = "tab pantry {\n    image plate (width=50%) = \"images/plate.png\"\n    text note = \"![plate](images/plate.png)\"\n}\n";
@@ -108,5 +108,5 @@ fn an_image_node_is_read_with_its_path_and_written_back_as_it_was() {
     assert_eq!(plate.node_type, "image");
     assert_eq!(plate.name, "plate");
     assert!(plate.parameters.contains_key("width"));
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).expect("serializes"), original);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).expect("serializes"), original);
 }

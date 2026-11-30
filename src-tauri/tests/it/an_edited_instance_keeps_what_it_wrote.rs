@@ -8,7 +8,7 @@
 
 use crate::common::shared;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 
@@ -141,7 +141,7 @@ fn saved_after(text: &str, path: &str, value: &str) -> String {
     changed.insert(path.to_string(), OverseerValue::String(value.to_string()));
     let nodes = app_api::resolve_selective(text.to_string(), vec![path.to_string()], Some(changed))
         .unwrap();
-    OverseerFileHandler::serialize_nodes(&nodes).unwrap()
+    FileOperations::serialize_nodes(&nodes).unwrap()
 }
 
 fn a_root(tag: &str, text: &str) -> std::path::PathBuf {
@@ -163,7 +163,7 @@ fn written_through_the_server(tag: &str, text: &str, address: &str, value: Overs
 fn an_unedited_instance_saves_as_it_was_written() {
     let _shared = shared();
     let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DOC);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn each_edit_changes_only_its_own_line_from_the_page() {
         );
         // Saved once more, it stays as it is.
         let nodes = app_api::load_document(saved.clone()).unwrap();
-        assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), saved);
+        assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), saved);
     }
 }
 
@@ -208,7 +208,7 @@ fn each_edit_changes_only_its_own_line_from_the_server() {
 fn parameter_set(text: &str, target: &str, value: OverseerValue) -> String {
     let mut nodes = app_api::load_document(text.to_string()).unwrap();
     overseer::actions::ActionExecutor::assign_value(&mut nodes, target, value).unwrap();
-    OverseerFileHandler::serialize_nodes(&nodes).unwrap()
+    FileOperations::serialize_nodes(&nodes).unwrap()
 }
 
 #[test]

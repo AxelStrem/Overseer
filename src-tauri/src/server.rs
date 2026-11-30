@@ -1772,7 +1772,7 @@ impl DocumentRoot {
             app_api::parts_to_write(&mut nodes, report.as_ref(), &path, true, &mut through_mounts)
                 .map_err(RequestError::ReadOnly)?;
             phase.mark("parts");
-            let serialized = crate::file_ops::OverseerFileHandler::serialize_nodes(&nodes)
+            let serialized = crate::file_ops::FileOperations::serialize_nodes(&nodes)
                 .map_err(|e| RequestError::Failed(format!("could not serialize: {}", e)))?;
             phase.mark("serialize");
             Ok::<_, RequestError>((outcome, nodes, serialized, report, settled_quickly, through_mounts, before, owed_a_reading))

@@ -71,7 +71,7 @@ fn has(node: &OverseerNode, key: &str) -> bool {
 #[test]
 fn a_save_gives_back_what_was_written() {
     let _guard = serial();
-    let saved = overseer::OverseerFileHandler::serialize_nodes(&loaded()).unwrap();
+    let saved = overseer::FileOperations::serialize_nodes(&loaded()).unwrap();
     assert_eq!(saved, DOC);
 }
 

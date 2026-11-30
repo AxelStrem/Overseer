@@ -139,7 +139,7 @@ fn the_file_gets_back_what_it_wrote() {
     let _guard = serial();
     let source = "tab p {\r\n    context vocabulary {\r\n        - items = \"/p/Items\"\r\n        + people = \"@/p/People\"\r\n    }\r\n    string note = \"\"\r\n}\r\n";
     let nodes = resolved(source);
-    let written = overseer::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let written = overseer::FileOperations::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(written, source);
 }
 

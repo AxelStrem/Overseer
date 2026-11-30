@@ -4,7 +4,7 @@
 
 use crate::common::shared;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::{BorderStyle, Color, CssSize, OverseerNode, OverseerValue};
 
 fn find<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
@@ -26,7 +26,7 @@ fn first_param(source: &str, key: &str) -> OverseerValue {
 
 fn written(source: &str) -> String {
     let (_rest, nodes) = overseer::parser::parse_document(source).expect("parse");
-    OverseerFileHandler::serialize_nodes(&nodes).expect("serialize")
+    FileOperations::serialize_nodes(&nodes).expect("serialize")
 }
 
 const SIZES: [(&str, CssSize); 9] = [

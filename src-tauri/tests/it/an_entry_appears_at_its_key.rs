@@ -13,7 +13,7 @@
 
 use crate::common::serial;
 use overseer::actions::ActionExecutor;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser::parse_document;
 use overseer::resolver;
 use overseer::types::{OverseerNode, OverseerValue};
@@ -185,7 +185,7 @@ fn the_entry_is_frozen_the_way_a_day_made_any_other_way_is() {
     let mut nodes = a_document();
     ask_for_the_day(&mut nodes);
     resolver::resolve_document(&mut nodes);
-    let text = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let text = FileOperations::serialize_nodes(&nodes).expect("serialize");
     let after_the_key = text
         .rsplit("2026-08-05")
         .next()
@@ -205,7 +205,7 @@ fn the_entry_is_written_with_the_same_indentation_as_the_others() {
     let mut nodes = a_document();
     ask_for_the_day(&mut nodes);
     resolver::resolve_document(&mut nodes);
-    let text = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let text = FileOperations::serialize_nodes(&nodes).expect("serialize");
     let lines: Vec<&str> = text
         .lines()
         .filter(|l| l.trim_start().starts_with("- date = "))
@@ -247,7 +247,7 @@ fn an_entry_made_first_is_indented_like_the_rest() {
     let mut nodes = a_document();
     ask_for_the_day_at_the_front(&mut nodes);
     resolver::resolve_document(&mut nodes);
-    let text = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let text = FileOperations::serialize_nodes(&nodes).expect("serialize");
     let indents: Vec<usize> = text
         .lines()
         .filter(|l| l.trim_start().starts_with("- date = "))

@@ -1316,7 +1316,7 @@ fn parse_formula_value(input: &str) -> IResult<&str, OverseerValue> {
 
 /// Parse quoted strings, undoing the escaping the serializer applies.
 ///
-/// The other half of `OverseerFileHandler::escape_string`. Read with `take_until("\"")`, a
+/// The other half of `FileOperations::escape_string`. Read with `take_until("\"")`, a
 /// value containing a quotation mark ended at the first one and left the remainder of the
 /// sentence as tokens in the middle of a list - which is a corrupt document, discovered later
 /// and nowhere near the prose that caused it.

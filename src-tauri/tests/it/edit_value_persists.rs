@@ -9,7 +9,7 @@
 use crate::common::serial;
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::*;
 
 fn find<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
@@ -53,7 +53,7 @@ fn value_sent_without_the_document_survives_a_save() {
         "the edit was not applied"
     );
 
-    let saved = OverseerFileHandler::serialize_nodes(&edited).unwrap();
+    let saved = FileOperations::serialize_nodes(&edited).unwrap();
     let reopened = app_api::load_document(saved).unwrap();
     assert_eq!(
         value_of(&reopened, "Exercise__1", "reps"),

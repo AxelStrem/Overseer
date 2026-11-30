@@ -1,5 +1,5 @@
 use crate::common::shared;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use std::fs;
 use std::path::Path;
 
@@ -36,7 +36,7 @@ fn merge_preserves_comment_counts_over_examples() {
             continue;
         }; // skip parse failures silently
         overseer::resolver::resolve_document(&mut nodes);
-        let regen = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let regen = FileOperations::serialize_nodes(&nodes).expect("serialize");
         let regen_comments: Vec<&str> = regen
             .lines()
             .filter(|l| l.trim_start().starts_with("//"))

@@ -223,7 +223,7 @@ fn a_list_asked_for_more_saves_back_as_it_was_written() {
         let service = DocumentRoot::new(&root).expect("open the root");
         ask_for_more(&service, "alice");
         let alice = service.open_for("alice", "p.os").expect("open");
-        let written = overseer::file_ops::OverseerFileHandler::serialize_nodes(&alice).expect("serialize");
+        let written = overseer::file_ops::FileOperations::serialize_nodes(&alice).expect("serialize");
         assert_eq!(written, log());
     })
 }

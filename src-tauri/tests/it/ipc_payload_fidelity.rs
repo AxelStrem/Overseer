@@ -7,7 +7,7 @@
 //! stay byte-faithful.
 
 use crate::common::serialised;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 use overseer::types::OverseerNode;
@@ -47,7 +47,7 @@ fn nodes_that_crossed_the_ipc_boundary_still_round_trip() {
             "precondition: the snapshot must not survive serde, or this test proves nothing"
         );
 
-        let out = OverseerFileHandler::serialize_nodes(&payload).expect("serialize nodes");
+        let out = FileOperations::serialize_nodes(&payload).expect("serialize nodes");
         assert_eq!(
             out, original,
             "a document saved through the IPC boundary drifted from its source"
@@ -66,7 +66,7 @@ fn explicit_type_keywords_survive_the_ipc_boundary() {
 
         let nodes = parse(&original);
         let out =
-            OverseerFileHandler::serialize_nodes(&across_ipc(&nodes)).expect("serialize nodes");
+            FileOperations::serialize_nodes(&across_ipc(&nodes)).expect("serialize nodes");
 
         assert_eq!(
             out.matches("int p1").count(),
@@ -91,7 +91,7 @@ fn nested_bodies_are_not_emptied_across_the_ipc_boundary() {
              }\n";
         let nodes = parse(source);
         let out =
-            OverseerFileHandler::serialize_nodes(&across_ipc(&nodes)).expect("serialize nodes");
+            FileOperations::serialize_nodes(&across_ipc(&nodes)).expect("serialize nodes");
 
         assert!(
             out.contains("set (mode=\"value\", path=\"/root/x\")"),

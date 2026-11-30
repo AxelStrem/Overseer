@@ -5,7 +5,7 @@
 
 use crate::common::{serial, shared};
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::*;
 
 const DOC: &str = r#"tab t (label="T", mutable=true) {
@@ -92,7 +92,7 @@ fn every_element_is_made_and_named_by_its_letters() {
 fn an_untouched_array_saves_as_it_was_written() {
     let _guard = serial();
     let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DOC);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn an_element_set_since_is_written_into_the_block() {
     let mut nodes = app_api::load_document(DOC.to_string()).unwrap();
     set(&mut nodes, "t/Week/A/steps", OverseerValue::Integer(5));
     set(&mut nodes, "t/Scores/C", OverseerValue::Integer(9));
-    let saved = OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+    let saved = FileOperations::serialize_nodes(&nodes).unwrap();
     let expected = DOC
         .replace(
             "        - C {\n",
@@ -112,7 +112,7 @@ fn an_element_set_since_is_written_into_the_block() {
     let reread = app_api::load_document(saved.clone()).unwrap();
     assert_eq!(int(value_at(&reread, "t/Week/A/steps")), 5);
     assert_eq!(int(value_at(&reread, "t/Scores/C")), 9);
-    assert_eq!(OverseerFileHandler::serialize_nodes(&reread).unwrap(), saved);
+    assert_eq!(FileOperations::serialize_nodes(&reread).unwrap(), saved);
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn an_element_written_past_the_end_is_kept_and_said() {
     let scores = overseer::addressing::find(&nodes, "t/Scores").expect("the array");
     let why = scores.parameters.get("_inherit_error").expect("a problem said");
     assert!(matches!(why, OverseerValue::String(s) if s.contains("element D")), "{:?}", why);
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), doc);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
 }
 
 #[test]

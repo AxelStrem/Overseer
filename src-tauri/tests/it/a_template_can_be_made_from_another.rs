@@ -10,7 +10,7 @@
 
 use crate::common::serial;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::{OverseerNode, OverseerValue};
 
@@ -140,7 +140,7 @@ fn an_inherited_button_works_on_an_entry() {
 fn saved_untouched_it_is_the_same_bytes() {
     let _serial = serial();
     let nodes = app_api::load_document(DOCUMENT.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DOCUMENT);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOCUMENT);
 }
 
 #[test]
@@ -215,5 +215,5 @@ fn two_templates_made_from_each_other_still_resolve() {
 }
 "#;
     let nodes = app_api::load_document(document.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), document);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), document);
 }

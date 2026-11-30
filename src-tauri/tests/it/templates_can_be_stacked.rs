@@ -99,7 +99,7 @@ fn on_disk(root: &Path) -> String {
 
 fn saved_again(content: &str) -> String {
     let nodes = overseer::app_api::load_document(content.to_string()).unwrap();
-    overseer::OverseerFileHandler::serialize_nodes(&nodes).unwrap()
+    overseer::FileOperations::serialize_nodes(&nodes).unwrap()
 }
 
 #[test]

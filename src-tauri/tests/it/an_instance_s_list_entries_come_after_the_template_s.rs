@@ -9,7 +9,7 @@
 use crate::common::{serial, shared};
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 
@@ -128,7 +128,7 @@ fn read(text: &str) -> Vec<String> {
 /// Resolves a document, and checks that saving it gives back the same bytes.
 fn resolved(text: &str) -> Vec<String> {
     let nodes = app_api::load_document(text.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), text);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), text);
     names(&nodes)
 }
 
@@ -156,7 +156,7 @@ fn press(button: &str) -> (std::result::Result<(), String>, String) {
     let after = std::fs::read_to_string(root.join("d.os")).unwrap();
     // What was written reads back as itself.
     let nodes = DocumentManager::with_document(Some(root.clone()), || app_api::load_document(after.clone())).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), after, "a second save of {} changed the file", button);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), after, "a second save of {} changed the file", button);
     (outcome, after)
 }
 

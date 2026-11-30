@@ -277,11 +277,11 @@ pub fn mounts_written(nodes: &Vec<OverseerNode>, report: Option<&Changed>) -> Ve
             continue;
         }
         let Ok(theirs) = ActionExecutor::load_mounted_document(file) else { continue };
-        let Ok(untouched) = crate::file_ops::OverseerFileHandler::serialize_nodes(&theirs) else { continue };
+        let Ok(untouched) = crate::file_ops::FileOperations::serialize_nodes(&theirs) else { continue };
         let mut changed = std::sync::Arc::unwrap_or_clone(theirs);
         let Some(place) = node_at_names(&mut changed, &inside) else { continue };
         *place = embed.clone();
-        let Ok(text) = crate::file_ops::OverseerFileHandler::serialize_nodes(&changed) else { continue };
+        let Ok(text) = crate::file_ops::FileOperations::serialize_nodes(&changed) else { continue };
         if text == untouched {
             continue;
         }
@@ -6214,7 +6214,7 @@ div Ext {
             Some(&OverseerValue::Boolean(true))
         );
         // Round-trip through serialization + parse + resolve and ensure value stays true
-        let ser = crate::file_ops::OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+        let ser = crate::file_ops::FileOperations::serialize_nodes(&nodes).unwrap();
         let (_rem, mut n3) = parse_document(&ser).unwrap();
         resolve_document(&mut n3);
         let flag2 = find(&n3, &["R", "L", "Item", "flag"]).unwrap();
@@ -6595,7 +6595,7 @@ div Ext {
 
     #[test]
     fn test_inherited_background_not_persisted_after_action_and_save() {
-        use crate::file_ops::OverseerFileHandler;
+        use crate::file_ops::FileOperations;
         // Simulate an Exercise with inherited background-color and a Done button that sets a timestamp
         let input = r#"
         div Exercise (background-color=#ffcccc) {
@@ -6617,7 +6617,7 @@ div Ext {
         // Re-resolve after mutation (mimic UI loop)
         resolver::resolve_document(&mut nodes);
         // Serialize and ensure children of History do not persist inherited background-color
-        let out = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize");
         // Only the parent Exercise should carry background-color param
         assert!(out.contains("div Exercise (background-color=#ffcccc)"));
         let mentions = out.matches("background-color").count();
@@ -6685,7 +6685,7 @@ div Ext {
 #[cfg(test)]
 mod tests_clone_from_template {
     use super::*;
-    use crate::file_ops::OverseerFileHandler;
+    use crate::file_ops::FileOperations;
     use crate::parser::parse_document;
 
     #[test]
@@ -6729,7 +6729,7 @@ button D (label="button 3") {
         assert!(ActionExecutor::execute_event(&mut nodes, &vec!["C".into()], "click").is_ok());
         assert!(ActionExecutor::execute_event(&mut nodes, &vec!["D".into()], "click").is_ok());
         // Serialize and verify list entries are objects with named field overrides
-        let s = OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+        let s = FileOperations::serialize_nodes(&nodes).unwrap();
         assert!(s.contains("list L ("));
         assert!(s.contains("entry=<T>"));
         assert!(s.contains("key=\"i\""));
@@ -6844,7 +6844,7 @@ button Add { on click { append (template="<ExerciseRecord>", list="/L") { - x = 
 #[cfg(test)]
 mod tests_append_with_inline_overrides {
     use super::*;
-    use crate::file_ops::OverseerFileHandler;
+    use crate::file_ops::FileOperations;
     use crate::parser::parse_document;
 
     #[test]
@@ -6856,7 +6856,7 @@ button Add { on click { append (template="<T>", list="/L") { - a = "hello" - b =
 "#;
         let mut nodes = parse_document(input).unwrap().1;
     assert!(ActionExecutor::execute_event(&mut nodes, &vec!["Add".into()], "click").is_ok());
-        let s = OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+        let s = FileOperations::serialize_nodes(&nodes).unwrap();
         assert!(s.contains("list L ("));
         assert!(s.contains("- {"));
         assert!(s.contains("- a = \"hello\""));
@@ -6918,7 +6918,7 @@ button Add { on click {
             Some(&OverseerValue::Float(60.0))
         );
         // Serialize and check that the per_item block is emitted with nested overrides
-    let s = OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+    let s = FileOperations::serialize_nodes(&nodes).unwrap();
         assert!(s.contains("list Intake (entry=<MealRecord>)"), "{}", s);
         // Must have a nested per_item override block, not flattened fields
         assert!(

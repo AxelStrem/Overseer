@@ -137,7 +137,7 @@ fn it_saves_as_it_was_written() {
         overseer::resolver::resolve_document(&mut nodes);
         nodes
     });
-    let written = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serializes");
+    let written = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("serializes");
     assert_eq!(written, DOC);
 }
 

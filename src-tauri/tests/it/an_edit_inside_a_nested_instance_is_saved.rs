@@ -7,7 +7,7 @@
 
 use crate::common::serial;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 
@@ -72,7 +72,7 @@ fn edited_from_the_page() -> Vec<OverseerNode> {
 fn an_unedited_document_saves_as_it_was_written() {
     let _guard = serial();
     let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DOC);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
 }
 
 #[test]
@@ -80,28 +80,28 @@ fn an_edit_from_the_page_is_saved_on_its_entry() {
     let _guard = serial();
     let nodes = edited_from_the_page();
     assert_eq!(input_of(&nodes, 2), Some(OverseerValue::Integer(9)), "not edited in memory");
-    let saved = OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+    let saved = FileOperations::serialize_nodes(&nodes).unwrap();
     assert_eq!(saved, expected());
     let reread = app_api::load_document(saved.clone()).unwrap();
     assert_eq!(input_of(&reread, 2), Some(OverseerValue::Integer(9)), "did not read back");
     let unedited = app_api::load_document(DOC.to_string()).unwrap();
     assert_eq!(input_of(&reread, 1), input_of(&unedited, 1), "the other entry changed");
-    assert_eq!(OverseerFileHandler::serialize_nodes(&reread).unwrap(), saved);
+    assert_eq!(FileOperations::serialize_nodes(&reread).unwrap(), saved);
 }
 
 #[test]
 fn an_edit_from_the_page_is_saved_after_the_round_trip_to_it() {
     let _guard = serial();
     let nodes = across_ipc(&edited_from_the_page());
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), expected());
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), expected());
 }
 
 #[test]
 fn a_document_saved_twice_says_the_edit_once() {
     let _guard = serial();
     let nodes = edited_from_the_page();
-    let once = OverseerFileHandler::serialize_nodes(&nodes).unwrap();
-    let twice = OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+    let once = FileOperations::serialize_nodes(&nodes).unwrap();
+    let twice = FileOperations::serialize_nodes(&nodes).unwrap();
     assert_eq!(twice, once);
 }
 
@@ -116,7 +116,7 @@ fn an_edit_by_an_action_is_saved_on_its_entry() {
         OverseerValue::Integer(9),
     )
     .expect("set the value");
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), expected());
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), expected());
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn an_edit_to_a_nested_override_already_written_changes_only_it() {
     let nodes = app_api::resolve_selective(written.clone(), vec![ADDRESS.to_string()], Some(changed))
         .expect("the edit");
     assert_eq!(
-        OverseerFileHandler::serialize_nodes(&nodes).unwrap(),
+        FileOperations::serialize_nodes(&nodes).unwrap(),
         written.replace("- input = 9", "- input = 10")
     );
 }

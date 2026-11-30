@@ -390,7 +390,7 @@ tab t (label="T") {
     assert_eq!(contexts(&nodes), once, "the copies of the first time are not kept beside the new");
     assert_eq!(value_of(&nodes, "inside"), "red");
     assert_eq!(
-        overseer::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize"),
+        overseer::FileOperations::serialize_nodes(&nodes).expect("serialize"),
         source
     );
 }
@@ -400,6 +400,6 @@ fn the_file_gets_back_what_it_wrote() {
     let _serial = serial();
     let source = "context mode = \"light\"\r\ncontext theme {\r\n    string surface = $(mode == \"dark\" ? \"black\" : \"white\")\r\n}\r\n\r\ntab t (label=\"T\") {\r\n    div side {\r\n        // the night side\r\n        context mode = \"dark\"\r\n        context theme {\r\n            - surface = \"grey\"\r\n        }\r\n        string inside = $(theme/surface)\r\n    }\r\n}\r\n";
     let nodes = resolved(source);
-    let written = overseer::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let written = overseer::FileOperations::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(written, source);
 }

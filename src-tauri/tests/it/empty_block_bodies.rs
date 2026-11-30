@@ -10,7 +10,7 @@
 //! children, for instance. The tests therefore drop the fingerprint to force that path.
 
 use crate::common::serialised;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 use overseer::types::OverseerNode;
@@ -22,7 +22,7 @@ fn round_trip(source: &str) -> String {
     overseer::source_registry::SourceRegistry::reset();
     let (_rest, mut nodes) = parser::parse_document(source).expect("parse");
     resolver::resolve_document(&mut nodes);
-    OverseerFileHandler::serialize_nodes(&nodes).expect("serialize")
+    FileOperations::serialize_nodes(&nodes).expect("serialize")
 }
 
 /// Serialize after forcing every node through the formatter, as happens once a node has been
@@ -38,7 +38,7 @@ fn round_trip_reformatted(source: &str) -> String {
         }
     }
     drop_fingerprints(&mut nodes);
-    OverseerFileHandler::serialize_nodes(&nodes).expect("serialize")
+    FileOperations::serialize_nodes(&nodes).expect("serialize")
 }
 
 #[test]

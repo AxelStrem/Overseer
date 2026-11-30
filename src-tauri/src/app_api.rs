@@ -8,7 +8,7 @@
 
 use crate::marks;
 use crate::actions::ActionExecutor;
-use crate::file_ops::OverseerFileHandler;
+use crate::file_ops::FileOperations;
 use crate::parser::parse_document;
 use crate::resolver;
 use crate::types::*;
@@ -22,7 +22,7 @@ pub fn canonicalize_document(text: &str) -> String {
     match parse_document(text) {
         Ok((_rem, mut nodes)) => {
             resolver::resolve_document(&mut nodes);
-            OverseerFileHandler::serialize_nodes(&nodes).unwrap_or_else(|_| text.to_string())
+            FileOperations::serialize_nodes(&nodes).unwrap_or_else(|_| text.to_string())
         }
         Err(_) => text.to_string(),
     }
@@ -762,7 +762,7 @@ pub struct FieldToEdit {
 ///
 /// So the text is made the authority: what the caller is given is what its text produces.
 fn as_its_text_reads(nodes: &[OverseerNode]) -> Result<(String, Vec<OverseerNode>)> {
-    let text = OverseerFileHandler::serialize_nodes(nodes).map_err(|e| {
+    let text = FileOperations::serialize_nodes(nodes).map_err(|e| {
         OverseerError::SerializationError(format!("Failed to serialize resolved document: {}", e))
     })?;
     let reparsed = load_document(text.clone())?;
@@ -779,7 +779,7 @@ fn finish_update(
     resolved: Vec<OverseerNode>,
     baseline: Option<Vec<OverseerNode>>,
 ) -> Result<ResolvedUpdate> {
-    let text = OverseerFileHandler::serialize_nodes(&resolved).map_err(|e| {
+    let text = FileOperations::serialize_nodes(&resolved).map_err(|e| {
         OverseerError::SerializationError(format!("Failed to serialize resolved document: {}", e))
     })?;
     finish_update_with(was, text, resolved, baseline, None, false, None)
@@ -974,7 +974,7 @@ pub fn execute_event_update(
             // done it this way round.
             crate::document_cache::add_to_graph(&was, crate::dependencies::take_recording());
             let phase = std::time::Instant::now();
-            let text = OverseerFileHandler::serialize_nodes(&nodes).ok()?;
+            let text = FileOperations::serialize_nodes(&nodes).ok()?;
             if resolver::profile_enabled() {
                 eprintln!("[PHASE] press serialize {:.1} ms", phase.elapsed().as_secs_f64() * 1000.0);
             }
@@ -1653,7 +1653,7 @@ fn change_or_look(
         .map_err(OverseerError::ValidationError)?;
     phase.mark("settle");
 
-    let serialized = OverseerFileHandler::serialize_nodes(&nodes)
+    let serialized = FileOperations::serialize_nodes(&nodes)
         .map_err(|e| OverseerError::SerializationError(format!("could not serialize: {}", e)))?;
     phase.mark("serialize");
 
@@ -1981,7 +1981,7 @@ pub(crate) fn read_again_from_its_text(
         return None;
     }
     let started = std::time::Instant::now();
-    let text = OverseerFileHandler::serialize_nodes(nodes).ok()?;
+    let text = FileOperations::serialize_nodes(nodes).ok()?;
     let (_rest, mut fresh) = parse_document(&text).ok()?;
     ActionExecutor::preload_mounts(&mut fresh);
     let record = recording_is_on() && !resolver::is_keeping_anything_in_view();
@@ -2462,7 +2462,7 @@ pub fn show_more_at(
     let shown = if crate::viewstate::overlay(session, document).is_empty() {
         text.clone()
     } else {
-        OverseerFileHandler::serialize_nodes(&nodes)
+        FileOperations::serialize_nodes(&nodes)
             .map_err(|e| OverseerError::SerializationError(format!("could not serialize: {}", e)))?
     };
     let file_text = (shown != text).then_some(text);
@@ -3600,7 +3600,7 @@ pub fn save_document_from_text(content: String, guarded: Vec<GuardedRevert>) -> 
                     node.set_source_fingerprint(None);
                 }
             }
-            OverseerFileHandler::serialize_nodes(&nodes).map_err(|e| {
+            FileOperations::serialize_nodes(&nodes).map_err(|e| {
                 OverseerError::SerializationError(format!("Failed to serialize document: {}", e))
             })
         }
@@ -3640,7 +3640,7 @@ pub fn execute_event_on_text(
 
 
 fn with_text(nodes: Vec<OverseerNode>) -> Result<ResolvedDocument> {
-    let text = OverseerFileHandler::serialize_nodes(&nodes).map_err(|e| {
+    let text = FileOperations::serialize_nodes(&nodes).map_err(|e| {
         OverseerError::SerializationError(format!("Failed to serialize resolved document: {}", e))
     })?;
     // This pairing is what the caller now holds, and the baseline the next change

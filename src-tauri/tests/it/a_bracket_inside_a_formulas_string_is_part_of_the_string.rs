@@ -61,7 +61,7 @@ fn a_formula_holding_a_bracket_in_a_string_evaluates() {
 fn a_formula_holding_a_bracket_in_a_string_is_written_back_unchanged() {
     let _shared = shared();
     let nodes = app_api::load_document(DOCUMENT.to_string()).expect("open");
-    let saved = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+    let saved = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("save");
     assert_eq!(saved, DOCUMENT);
 }
 

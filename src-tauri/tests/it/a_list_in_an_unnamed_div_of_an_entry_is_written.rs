@@ -200,7 +200,7 @@ fn a_second_save_gives_back_the_first() {
         add(&file, "[a]", form, "one");
         let first = std::fs::read_to_string(&file).unwrap();
         let nodes = opened(&file);
-        let again = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+        let again = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("save");
         assert_eq!(again, first, "{} changed on its second save", tag);
     }
 }

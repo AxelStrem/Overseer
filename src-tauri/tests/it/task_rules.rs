@@ -333,7 +333,7 @@ fn the_document_survives_a_load_and_a_save() {
     let text = tasks_text();
     let canonical = app_api::canonicalize_document(&text);
     let nodes = app_api::load_document(canonical.clone()).expect("load");
-    let saved = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+    let saved = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("save");
     assert_eq!(app_api::canonicalize_document(&saved), canonical, "the document drifted on save");
 }
 

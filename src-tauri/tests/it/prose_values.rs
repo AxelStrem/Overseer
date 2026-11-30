@@ -8,7 +8,7 @@
 
 use crate::common::shared;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::{OverseerNode, OverseerValue};
 
 /// A document holding one string, and what comes back after a save and a reload.
@@ -24,7 +24,7 @@ fn round_trip(value: &str) -> String {
 "
     );
     let nodes = app_api::load_document(text).expect("load");
-    let saved = OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+    let saved = FileOperations::serialize_nodes(&nodes).expect("save");
     let again = app_api::load_document(saved).expect("the saved document no longer parses");
     match find(&again, "note") {
         Some(OverseerValue::String(s)) => s,
@@ -102,7 +102,7 @@ fn the_document_around_it_is_still_intact() {
 }
 ";
     let nodes = app_api::load_document(text.to_string()).expect("load");
-    let saved = OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+    let saved = FileOperations::serialize_nodes(&nodes).expect("save");
     let again = app_api::load_document(saved.clone()).expect("the document no longer parses");
 
     fn list<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {

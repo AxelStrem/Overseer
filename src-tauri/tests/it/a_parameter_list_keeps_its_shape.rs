@@ -15,7 +15,7 @@
 //! node can be rebuilt without the text it came from.
 
 use crate::common::shared;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 
 const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
 
@@ -43,7 +43,7 @@ const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
 /// Parse, resolve, write - what `save_document_from_text` does.
 fn through_a_save(source: &str) -> String {
     let nodes = overseer::app_api::load_document(source.to_string()).expect("resolve");
-    OverseerFileHandler::serialize_nodes(&nodes).expect("serialize")
+    FileOperations::serialize_nodes(&nodes).expect("serialize")
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn writing_to_one_field_leaves_the_wrapped_ones_alone() {
         overseer::types::OverseerValue::Integer(2500),
     )
     .expect("set");
-    let written = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let written = FileOperations::serialize_nodes(&nodes).expect("serialize");
 
     let changed: Vec<(usize, &str, &str)> = DOCUMENT
         .lines()

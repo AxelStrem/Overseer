@@ -7,7 +7,7 @@
 use crate::common::serial;
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 
 const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
@@ -83,7 +83,7 @@ fn try_press(button: &str) -> (Result<(), String>, String) {
     // What was written reads back as itself: the change is not one a later save would undo or
     // reformat.
     let nodes = DocumentManager::with_document(Some(root.clone()), || app_api::load_document(after.clone())).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), after, "a second save of {} changed the file", button);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), after, "a second save of {} changed the file", button);
     (outcome, after)
 }
 

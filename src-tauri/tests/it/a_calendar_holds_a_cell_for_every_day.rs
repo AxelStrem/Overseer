@@ -5,7 +5,7 @@
 
 use crate::common::{serial, shared};
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 use serde_json::json;
@@ -135,14 +135,14 @@ fn a_name_that_is_no_day_is_said() {
     let steps = overseer::addressing::find(&nodes, "t/Steps").expect("the calendar");
     let why = steps.parameters.get("_inherit_error").expect("a problem said");
     assert!(matches!(why, OverseerValue::String(s) if s.contains("B3")), "{:?}", why);
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), doc);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
 }
 
 #[test]
 fn an_untouched_calendar_saves_as_it_was_written() {
     let _guard = serial();
     let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DOC);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
 }
 
 #[test]
@@ -181,9 +181,9 @@ fn an_edit_from_the_page_is_written_into_the_block_in_date_order() {
             "        - 2026-11-03 {\n            - commits = 1\n        }\n        - 2026-11-04 {\n",
         )
         .replace("        - 2026-02-03 = 4000\n", "        - 2026-02-03 = 4000\n        - 2026-02-20 = 9000\n");
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), expected);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), expected);
     let reread = app_api::load_document(expected.clone()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&reread).unwrap(), expected);
+    assert_eq!(FileOperations::serialize_nodes(&reread).unwrap(), expected);
 }
 
 #[test]

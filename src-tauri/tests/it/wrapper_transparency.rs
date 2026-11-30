@@ -283,7 +283,7 @@ fn load_and_save(text: &str) -> String {
     let nodes = overseer::app_api::load_document(text.to_string()).expect("load");
     let across_ipc: Vec<OverseerNode> =
         serde_json::from_str(&serde_json::to_string(&nodes).expect("to json")).expect("from json");
-    let out = overseer::file_ops::OverseerFileHandler::serialize_nodes(&across_ipc)
+    let out = overseer::file_ops::FileOperations::serialize_nodes(&across_ipc)
         .expect("serialize");
     overseer::app_api::canonicalize_document(&out)
 }

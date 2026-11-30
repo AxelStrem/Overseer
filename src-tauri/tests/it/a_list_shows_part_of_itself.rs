@@ -272,7 +272,7 @@ fn what_is_out_of_view_still_saves_back_as_it_was_written() {
     // outcome of this feature.
     let text = log(10, Some(3));
     let nodes = app_api::load_document(text.clone()).expect("load");
-    let written = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes)
+    let written = overseer::file_ops::FileOperations::serialize_nodes(&nodes)
         .expect("serialize");
     let again = app_api::canonicalize_document(&written);
     assert_eq!(

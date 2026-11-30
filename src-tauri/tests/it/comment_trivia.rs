@@ -1,7 +1,7 @@
 //! Serializer handling of standalone comment trivia.
 
 use crate::common::serial;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 
@@ -9,7 +9,7 @@ fn round_trip(source: &str) -> String {
     overseer::source_registry::SourceRegistry::reset();
     let (_rest, mut nodes) = parser::parse_document(source).expect("document should parse");
     resolver::resolve_document(&mut nodes);
-    OverseerFileHandler::serialize_nodes(&nodes).expect("serialize nodes")
+    FileOperations::serialize_nodes(&nodes).expect("serialize nodes")
 }
 
 #[test]

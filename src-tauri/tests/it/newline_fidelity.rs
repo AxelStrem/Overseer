@@ -8,7 +8,7 @@
 //! only covers whichever style happens to be checked out right now.
 
 use crate::common::serialised;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 use overseer::types::OverseerNode;
@@ -43,7 +43,7 @@ fn round_trip(source: &str) -> String {
     overseer::source_registry::SourceRegistry::reset();
     let (_rest, mut nodes) = parser::parse_document(source).expect("document should parse");
     resolver::resolve_document(&mut nodes);
-    OverseerFileHandler::serialize_nodes(&nodes).expect("serialize nodes")
+    FileOperations::serialize_nodes(&nodes).expect("serialize nodes")
 }
 
 /// Round-trip mirroring a runtime save, where snapshots have been dropped.
@@ -52,7 +52,7 @@ fn round_trip_without_snapshots(source: &str) -> String {
     let (_rest, mut nodes) = parser::parse_document(source).expect("document should parse");
     resolver::resolve_document(&mut nodes);
     strip_snapshots(&mut nodes);
-    OverseerFileHandler::serialize_nodes(&nodes).expect("serialize nodes")
+    FileOperations::serialize_nodes(&nodes).expect("serialize nodes")
 }
 
 fn describe(text: &str) -> String {

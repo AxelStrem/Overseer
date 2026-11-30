@@ -1,5 +1,5 @@
 use crate::common::serial;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 use overseer::source_registry::SourceRegistry;
@@ -189,7 +189,7 @@ fn serializer_round_trips_golden_fixtures() {
         );
         resolver::resolve_document(&mut nodes);
 
-        let regenerated = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize nodes");
+        let regenerated = FileOperations::serialize_nodes(&nodes).expect("serialize nodes");
         let actual_metrics = analyze_fixture(&regenerated);
 
         if regenerated != source {

@@ -8,7 +8,7 @@
 
 use crate::common::serial;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::OverseerNode;
 
 // Both tests here parse the same text, and two things that outlive a parse are keyed by it: the
@@ -33,7 +33,7 @@ fn load_and_save(text: &str) -> String {
     let nodes = app_api::load_document(text.to_string()).expect("load");
     let across_ipc: Vec<OverseerNode> =
         serde_json::from_str(&serde_json::to_string(&nodes).expect("to json")).expect("from json");
-    let serialized = OverseerFileHandler::serialize_nodes(&across_ipc).expect("serialize");
+    let serialized = FileOperations::serialize_nodes(&across_ipc).expect("serialize");
     app_api::canonicalize_document(&serialized)
 }
 

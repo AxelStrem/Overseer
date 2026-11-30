@@ -6,7 +6,7 @@
 use crate::common::serial;
 use overseer::app_api;
 use overseer::dependencies;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 use overseer::types::*;
@@ -161,5 +161,5 @@ fn depth_outside_an_entry_of_a_tree_is_an_error() {
 fn a_tree_with_depths_saves_as_it_was_written() {
     let _guard = serial();
     let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DOC);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
 }

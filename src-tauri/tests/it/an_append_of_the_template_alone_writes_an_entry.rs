@@ -85,7 +85,7 @@ fn documents(file: &str, list: &str) -> Vec<String> {
 
 fn saved_again(file: &str) -> String {
     let nodes = app_api::load_document(on_disk(file)).expect("open");
-    overseer::OverseerFileHandler::serialize_nodes(&nodes).expect("save")
+    overseer::FileOperations::serialize_nodes(&nodes).expect("save")
 }
 
 #[test]

@@ -6,7 +6,7 @@
 //! its string handle - the mechanism a consumed-food record relies on.
 
 use crate::common::serialised;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::formula_evaluator::FormulaEvaluator;
 use overseer::parser;
 use overseer::resolver;
@@ -92,7 +92,7 @@ fn catalog_parses_and_round_trips() {
     serialised(|| {
         let original = source();
         let nodes = document();
-        let out = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize");
         assert_eq!(out, original, "foods.os did not round-trip byte-for-byte");
     });
 }

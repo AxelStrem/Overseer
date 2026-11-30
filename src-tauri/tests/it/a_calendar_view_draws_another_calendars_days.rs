@@ -5,7 +5,7 @@
 
 use crate::common::serial;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 use serde_json::json;
@@ -112,7 +112,7 @@ fn the_calendar_makes_each_day_once_for_itself_and_its_views() {
 fn a_view_saves_nothing_and_the_document_as_it_was_written() {
     let _guard = serial();
     let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DOC);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn an_edit_of_a_day_recolours_it_and_is_written_into_the_calendar() {
         "        - 2026-11-04 {\n",
         "        - 2026-11-03 {\n            - total = 3000\n        }\n        - 2026-11-04 {\n",
     );
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), expected);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), expected);
 }
 
 #[test]

@@ -13,7 +13,7 @@
 
 use crate::common::serial;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 use overseer::types::{OverseerNode, OverseerValue};
@@ -153,7 +153,7 @@ fn load_and_save(text: &str) -> String {
     let nodes = app_api::load_document(text.to_string()).expect("load");
     let across: Vec<OverseerNode> =
         serde_json::from_str(&serde_json::to_string(&nodes).expect("json")).expect("json");
-    app_api::canonicalize_document(&OverseerFileHandler::serialize_nodes(&across).expect("save"))
+    app_api::canonicalize_document(&FileOperations::serialize_nodes(&across).expect("save"))
 }
 
 #[test]

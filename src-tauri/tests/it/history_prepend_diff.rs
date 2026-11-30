@@ -1,5 +1,5 @@
 use crate::common::shared;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::OverseerValue;
 
 // Focused synthetic test: start with two similar list entries, prepend a new one via
@@ -58,7 +58,7 @@ fn prepend_duplicate_list_entry_preserves_existing_indentation() {
     }
     history_list.children.insert(0, new_entry);
 
-    let regenerated = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let regenerated = FileOperations::serialize_nodes(&nodes).expect("serialize");
 
     fn extract_blocks(s: &str) -> Vec<Vec<&str>> {
         let mut blocks = Vec::new();

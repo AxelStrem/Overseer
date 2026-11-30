@@ -76,7 +76,7 @@ fn rebuilt(text: &str) -> String {
     let nodes = overseer::app_api::load_document(text.to_string()).expect("resolve");
     let across: Vec<OverseerNode> =
         serde_json::from_str(&serde_json::to_string(&nodes).expect("to json")).expect("from json");
-    overseer::file_ops::OverseerFileHandler::serialize_nodes(&across).expect("serialize")
+    overseer::file_ops::FileOperations::serialize_nodes(&across).expect("serialize")
 }
 
 #[test]

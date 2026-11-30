@@ -15,7 +15,7 @@
 
 use crate::common::shared;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::OverseerNode;
 
 const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
@@ -96,7 +96,7 @@ fn it_writes_back_exactly_as_it_was_written() {
     // The one that matters. Read the document, serialize it, and require the same bytes:
     // anything else is damage to the file rather than a bug on screen.
     let nodes = app_api::load_document(DOCUMENT.to_string()).expect("load");
-    let written = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let written = FileOperations::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(written, DOCUMENT, "the document did not survive a round trip");
 }
 
@@ -104,11 +104,11 @@ fn it_writes_back_exactly_as_it_was_written() {
 fn it_survives_being_round_tripped_twice() {
     let _shared = shared();
     // A serializer that is stable only on the first pass is not stable.
-    let once = OverseerFileHandler::serialize_nodes(
+    let once = FileOperations::serialize_nodes(
         &app_api::load_document(DOCUMENT.to_string()).expect("load"),
     )
     .expect("serialize");
-    let twice = OverseerFileHandler::serialize_nodes(
+    let twice = FileOperations::serialize_nodes(
         &app_api::load_document(once.clone()).expect("reload"),
     )
     .expect("serialize again");
@@ -160,6 +160,6 @@ fn a_field_with_no_body_is_untouched_by_any_of_this() {
 }
 "#;
     let nodes = app_api::load_document(PLAIN.to_string()).expect("load");
-    let written = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let written = FileOperations::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(written, PLAIN, "an ordinary document stopped round-tripping");
 }

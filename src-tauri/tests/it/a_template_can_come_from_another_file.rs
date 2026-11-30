@@ -7,7 +7,7 @@
 
 use crate::common::serial;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 use std::path::{Path, PathBuf};
@@ -323,7 +323,7 @@ fn a_missing_base_says_so_and_is_kept_as_written() {
     assert!(found.iter().any(|why| why == "no 'NotThere' in base.os"), "{:?}", found);
     // No folder in what is shown.
     assert!(found.iter().all(|why| !why.contains('/') && !why.contains('\\')), "{:?}", found);
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), doc);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
 }
 
 #[test]
@@ -347,7 +347,7 @@ fn a_changed_base_is_read_again() {
 fn a_derived_document_saves_only_its_edits() {
     let _guard = serial();
     let root = folder("untouched", &[("base.os", BASE), ("d.os", DERIVED)]);
-    assert_eq!(OverseerFileHandler::serialize_nodes(&worked_out(&root)).unwrap(), DERIVED);
+    assert_eq!(FileOperations::serialize_nodes(&worked_out(&root)).unwrap(), DERIVED);
 
     let cases = [
         (

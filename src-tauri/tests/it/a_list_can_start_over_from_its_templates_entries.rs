@@ -8,7 +8,7 @@
 use crate::common::{serial, shared};
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 
@@ -143,7 +143,7 @@ fn read(text: &str) -> Vec<String> {
 /// and rebuilt from nothing but the nodes.
 fn resolved(text: &str) -> Vec<OverseerNode> {
     let mut nodes = app_api::load_document(text.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), text);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), text);
     fn drop_fingerprints(nodes: &mut [OverseerNode]) {
         for n in nodes.iter_mut() {
             n.set_source_fingerprint(None);
@@ -152,7 +152,7 @@ fn resolved(text: &str) -> Vec<OverseerNode> {
     }
     let kept = nodes.clone();
     drop_fingerprints(&mut nodes);
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), text, "rebuilt");
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), text, "rebuilt");
     kept
 }
 
@@ -180,7 +180,7 @@ fn press(instance: &str, button: &str) -> String {
     let after = std::fs::read_to_string(root.join("d.os")).unwrap();
     // What was written reads back as itself.
     let nodes = DocumentManager::with_document(Some(root.clone()), || app_api::load_document(after.clone())).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), after, "a second save of {} changed the file", button);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), after, "a second save of {} changed the file", button);
     assert!(after.contains("- Items (base=none)"), "the list no longer starts over:\n{}", after);
     // The template's entries are written once, in the template.
     assert_eq!(after.matches("- name = \"a\"").count(), 1, "{}", after);

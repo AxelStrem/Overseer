@@ -12,7 +12,7 @@ use chrono::{Local, TimeZone, Utc};
 use overseer::actions::ActionExecutor;
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::formula_evaluator::FormulaEvaluator;
 use overseer::types::{OverseerNode, OverseerValue};
 use std::path::Path;
@@ -160,7 +160,7 @@ fn rebuilt(document: &Path) -> Result<(String, Applied, bool), String> {
     DocumentManager::with_document(directory, || {
         let mut nodes = app_api::load_document(original).map_err(|e| format!("could not load: {e:?}"))?;
         let applied = edit(&mut nodes);
-        let saved = OverseerFileHandler::serialize_nodes(&nodes).map_err(|e| format!("could not serialize: {e}"))?;
+        let saved = FileOperations::serialize_nodes(&nodes).map_err(|e| format!("could not serialize: {e}"))?;
         app_api::load_document(saved.clone()).map_err(|e| format!("the rebuilt text does not load: {e:?}"))?;
         Ok((saved, applied, crlf))
     })

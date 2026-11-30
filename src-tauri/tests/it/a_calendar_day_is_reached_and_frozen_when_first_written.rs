@@ -186,7 +186,7 @@ fn a_day_a_press_makes_freezes_its_fields() {
     assert!(text.contains("- target = 1800"), "the day did not freeze its target:\n{}", text);
     assert!(text.contains("- name = \"toast\""), "the meal was not written:\n{}", text);
     let nodes = overseer::app_api::load_document(text.clone()).expect("resolve");
-    let again = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let again = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(again, text, "the document moved when nothing changed");
 }
 
@@ -264,7 +264,7 @@ fn a_day_a_press_inside_it_makes_freezes_its_fields() {
     assert!(the_day(&text, "2026-11-04").contains("- name = \"apple\""), "the meal was not written:
 {}", text);
     let nodes = overseer::app_api::load_document(text.clone()).expect("resolve");
-    let again = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let again = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(again, text, "the document moved when nothing changed");
 }
 

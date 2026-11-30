@@ -67,7 +67,7 @@ fn press_add(text: &str) -> String {
     let mut nodes = app_api::load_document(text.to_string()).expect("load");
     let path = addressing::name_path(&nodes, "t/add").expect("the button");
     ActionExecutor::execute_event(&mut nodes, &path, "click").expect("press");
-    overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize")
+    overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("serialize")
 }
 
 #[test]

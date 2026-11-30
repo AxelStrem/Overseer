@@ -7,6 +7,38 @@ use crate::types::*;
 
 pub struct FileOperations;
 
+/// Where a node is being written, as the writer walks down the tree: what one call passes the
+/// next.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    level: usize,
+    /// Written as an entry of a list's body, `- { ... }`.
+    in_list_body: bool,
+    /// The indent of one level, where a node has no text of its own to take one from.
+    unit: &'a str,
+    /// The indent of the entries around this one in its list.
+    list_indent_hint: Option<&'a str>,
+    /// An entry of a list the template gave: written in full, its template's children and all.
+    force_emit_template_children: bool,
+}
+
+impl<'a> At<'a> {
+    fn level(level: usize, unit: &'a str) -> Self {
+        At {
+            level,
+            in_list_body: false,
+            unit,
+            list_indent_hint: None,
+            force_emit_template_children: false,
+        }
+    }
+
+    /// A child written as any node is, one level down.
+    fn child(self) -> Self {
+        At::level(self.level + 1, self.unit)
+    }
+}
+
 struct FormattingPreferences {
     indent_unit: String,
     newline: String,
@@ -109,18 +141,6 @@ impl FileOperations {
         }
     }
 
-    /// Whether a marker says the *node* came from a template.
-    ///
-    /// Every `_template_*` marker is left by a template, on what it made - a parameter it gave
-    /// (`_template_label`), or the node itself (`_template_node`). Styles used to be copied from a
-    /// container onto everything inside it with the same marker, and a group inside a coloured
-    /// template read as wholly the template's: the meal card's twenty-three lines were written
-    /// back as `div (layout="horizontal", margin=0) {}`. Nothing is copied that way now, so the
-    /// marker means what it says again.
-    fn marks_a_template_node(key: &str) -> bool {
-        marks::is_template_key(key)
-    }
-
     /// A list its template gave, named by an instance with a dash: `- Items (base=none)`. It
     /// resolves to a `list`, and it is still the instance's override of one, so its line keeps
     /// the dash when it is written from the node rather than from its own text.
@@ -137,11 +157,7 @@ impl FileOperations {
         if trivia.is_empty() {
             return;
         }
-        let mut normalized = if trivia.contains("\r\n") {
-            trivia.replace("\r\n", "\n")
-        } else {
-            trivia.to_string()
-        };
+        let mut normalized = trivia.replace("\r\n", "\n");
         if normalized.is_empty() {
             return;
         }
@@ -294,25 +310,197 @@ impl FileOperations {
     /// a formula whose worked-out value naturally differs from the formula it was written as,
     /// and writing that into an entry would freeze a computed number into the document.
     fn value_written_into(node: &OverseerNode) -> Option<&OverseerValue> {
-        if !matches!(
-            node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-            Some(OverseerValue::Boolean(true))
-        ) {
+        if !Self::is_explicit_override(node) {
             return None;
         }
         let value = node.parameters.get("value")?;
         // A node carrying parameters of its own needs more than `- name = value` to describe it,
         // and that is a shape this does not attempt.
-        let says_more = node.parameters.iter().any(|(k, _)| {
+        if Self::has_parameters_of_its_own(node) || !node.children.is_empty() {
+            return None;
+        }
+        Some(value)
+    }
+
+    fn is_explicit_override(node: &OverseerNode) -> bool {
+        matches!(
+            node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
+            Some(OverseerValue::Boolean(true))
+        )
+    }
+
+    /// Whether a node has a parameter beside its value that its template did not give it.
+    fn has_parameters_of_its_own(node: &OverseerNode) -> bool {
+        node.parameters.iter().any(|(k, _)| {
             let key = k.as_str();
             !key.starts_with('_')
                 && key != "value"
                 && !node.parameters.contains_key(&marks::template_of(key))
-        });
-        if says_more || !node.children.is_empty() {
+        })
+    }
+
+    /// The value a child of an instance is written with as `- name = value`, if that says all
+    /// there is to say of it: it has a value, nothing else of its own, no body but its template's,
+    /// and the value was written over the template's or differs from it.
+    fn value_override(node: &OverseerNode) -> Option<&OverseerValue> {
+        let value = node.parameters.get("value")?;
+        if Self::has_parameters_of_its_own(node) || !Self::has_only_the_templates_body(node) {
             return None;
         }
-        Some(value)
+        let differs_from_template = node
+            .parameters
+            .get(marks::TEMPLATE_VALUE)
+            .is_some_and(|given| given != value);
+        (Self::is_explicit_override(node) || differs_from_template).then_some(value)
+    }
+
+    /// The value overrides inside a wrapper the template gave, which the instance writes as its
+    /// own `- name = value` lines, since an address does not name the wrapper either.
+    ///
+    /// Down through wrappers and into leaves, and no further: what is hoisted is only true of
+    /// something that is effectively the instance's own child, so a node standing for itself
+    /// ends the search, whatever is inside it. Without that, a template instance used inside a
+    /// wrapper had its own overrides copied into every record: `- input = $(../../amount)` on
+    /// each of them, saying something the entry never said and could not have meant.
+    fn hoisted_overrides<'a>(node: &'a OverseerNode, out: &mut Vec<(&'a OverseerNode, &'a OverseerValue)>) {
+        if let Some(value) = Self::value_override(node) {
+            out.push((node, value));
+        }
+        for child in &node.children {
+            let only_a_value_with_the_templates_body = child.parameters.contains_key("value")
+                && Self::has_only_the_templates_body(child);
+            let stands_for_itself = !child.children.is_empty()
+                && !child.is_hierarchy_transparent
+                && !only_a_value_with_the_templates_body;
+            if !stands_for_itself {
+                Self::hoisted_overrides(child, out);
+            }
+        }
+    }
+
+    /// Whether a node writes only what differs from its template: an instance, a list entry
+    /// made from one, or something a template gave.
+    fn writes_only_overrides(node: &OverseerNode) -> bool {
+        node.template().is_some()
+            || matches!(
+                node.parameters.get(marks::FROM_TEMPLATE),
+                Some(OverseerValue::Boolean(true))
+            )
+            || Self::is_template_derived(node)
+    }
+
+    /// Write one child of a node that writes only what differs from its template, and say
+    /// whether that took care of it; a child it did not is written in full, as any node is.
+    ///
+    /// The same rules for a list entry's body and an instance's block. They were once two passes
+    /// that had drifted apart, and the block's still dropped what the entry's had learnt to
+    /// keep: a value edited in a wrapper of an instance written without a block of its own.
+    ///
+    /// `level` is the depth of the node; `template_list_entry` says the child is an entry of a
+    /// list the template gave, made from the list's own template, which is written in full.
+    fn write_instance_child(
+        child: &OverseerNode,
+        output: &mut String,
+        child_indent: &str,
+        level: usize,
+        unit: &str,
+        template_list_entry: bool,
+    ) -> Result<bool> {
+        if template_list_entry {
+            return Ok(false);
+        }
+        let is_template_child = Self::is_template_derived(child);
+        let explicit = Self::is_explicit_override(child);
+
+        if is_template_child && child.is_hierarchy_transparent && !Self::wrapper_holds_a_written_list(child)
+        {
+            // Values only: a list in the wrapper that the entry wrote into is no
+            // `- name = value`, and hoisting the values beside it would skip it. Such a wrapper
+            // is written through below, list and values both.
+            let mut hoisted = Vec::new();
+            Self::hoisted_overrides(child, &mut hoisted);
+            if !hoisted.is_empty() {
+                Self::start_line(output);
+                for (leaf, value) in hoisted {
+                    output.push_str(&format!(
+                        "{}- {} = {}\n",
+                        child_indent,
+                        leaf.name,
+                        Self::serialize_value_with_node(leaf, value)
+                    ));
+                }
+                return Ok(true);
+            }
+        }
+
+        // A template child carries no override of its own when a field within it is set, since
+        // the mark goes on the field; skipped whole, everything written into it went with it - a
+        // write reporting success and changing nothing, as setting a day's target in tracker_v2,
+        // two containers below the entry, once did. What is inside is said the way a nested
+        // list is: the container named, the overrides inside. A wrapper stands for nothing and
+        // is not named, so what is inside it is written as the instance's own, which is what its
+        // address says too.
+        if is_template_child && !explicit {
+            if !child.children.is_empty() && child.node_type == "div" {
+                let names_itself = !crate::addressing::is_wrapper(child);
+                let (body_indent, body_level) = if names_itself {
+                    (format!("{}{}", child_indent, unit), level + 2)
+                } else {
+                    (child_indent.to_string(), level + 1)
+                };
+                let mut inside = String::new();
+                if Self::write_overrides_inside(child, &mut inside, &body_indent, body_level, unit)? {
+                    Self::start_line(output);
+                    if names_itself {
+                        output.push_str(&format!(
+                            "{}{} {} {{\n",
+                            child_indent, child.node_type, child.name
+                        ));
+                    }
+                    output.push_str(&inside);
+                    if names_itself {
+                        output.push_str(&format!("{}}}\n", child_indent));
+                    }
+                }
+            }
+            return Ok(true);
+        }
+
+        // An instance of another template that the template gave, with something set inside it:
+        // the override an edit writes, `- per_100g { - calories = 45 }`, holding only what was
+        // set here. Written whole, it repeated the template's reference in every such entry,
+        // with the template's own overrides beside it.
+        if is_template_child
+            && Self::is_a_nested_instance(child)
+            && Self::written_mark(child).is_none()
+            && Self::holds_a_marked_edit(child)
+        {
+            Self::start_line(output);
+            Self::write_added(child, output, child_indent, unit, false)?;
+            return Ok(true);
+        }
+
+        if let Some(value) = Self::value_override(child) {
+            Self::start_line(output);
+            output.push_str(&format!(
+                "{}- {} = {}\n",
+                child_indent,
+                child.name,
+                Self::serialize_value_with_node(child, value)
+            ));
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Leave the output at the start of a line of its own, with no blank or half-written line
+    /// before it.
+    fn start_line(output: &mut String) {
+        Self::drop_trailing_whitespace_line(output);
+        Self::trim_trailing_blank_lines(output);
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
     }
 
     /// Write what was written inside `node` as the body of an entry override, and say whether
@@ -342,7 +530,7 @@ impl FileOperations {
                 // Written after a line of its own, as it will stand: into an empty buffer, the
                 // spacing rules take it for the top of a file and give it blank lines of its own.
                 let mut list = String::from("\n");
-                Self::serialize_node_context(child, &mut list, level, false, unit, None, false)?;
+                Self::serialize_node_context(child, &mut list, At::level(level, unit))?;
                 // Only the line put there: the list's own leading trivia may have taken it already,
                 // and cutting a character regardless cut a space off the list's indent.
                 output.push_str(list.strip_prefix('\n').unwrap_or(&list));
@@ -385,10 +573,7 @@ impl FileOperations {
     /// supplies, so it is written whole wherever it sits.
     fn is_a_written_list(node: &OverseerNode) -> bool {
         node.node_type == "list"
-            && matches!(
-                node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-                Some(OverseerValue::Boolean(true))
-            )
+            && Self::is_explicit_override(node)
     }
 
     /// Whether a wrapper holds such a list, looking through the wrappers inside it.
@@ -428,6 +613,68 @@ impl FileOperations {
 
             break;
         }
+    }
+
+    /// Take the spaces and tabs off the end of the output.
+    fn trim_end_spaces(buffer: &mut String) {
+        let kept = buffer.trim_end_matches([' ', '\t']).len();
+        buffer.truncate(kept);
+    }
+
+    /// Take the blank lines, and the spaces ending the last line, off the end of the output,
+    /// keeping the newline that ends it if there was one.
+    fn trim_trailing_blank_lines(buffer: &mut String) {
+        Self::trim_end_spaces(buffer);
+        if buffer.ends_with('\n') {
+            buffer.pop();
+            Self::trim_end_spaces(buffer);
+            buffer.push('\n');
+        }
+        loop {
+            if !buffer.ends_with('\n') || buffer.len() < 2 {
+                break;
+            }
+            let idx = buffer.len() - 1;
+            let mut scan = idx;
+            let mut only_ws = true;
+            while scan > 0 {
+                scan -= 1;
+                let ch = buffer.as_bytes()[scan] as char;
+                if ch == '\n' {
+                    break;
+                }
+                if !ch.is_whitespace() {
+                    only_ws = false;
+                    break;
+                }
+            }
+            if only_ws {
+                buffer.truncate(scan + 1);
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Give a node back as its text says, after the trivia read before it.
+    ///
+    /// A node with no trivia of its own before it, at the start of a line, is given its indent:
+    /// the gap before it was read as part of the node before, and that node, given a block it
+    /// did not have, wrote the gap after its block, where trimming took it.
+    fn replay(output: &mut String, node: &OverseerNode, leading: &str, text: &str, allow: bool, at: At) {
+        let emitted = Self::emit_leading_trivia(
+            output,
+            leading,
+            node,
+            allow,
+            at.level,
+            at.in_list_body,
+            at.unit,
+        );
+        if !emitted && !at.in_list_body && output.ends_with('\n') {
+            output.push_str(&at.unit.repeat(at.level));
+        }
+        output.push_str(&text.replace("\r\n", "\n"));
     }
 
     fn emit_trailing_trivia(snapshot: &Option<std::sync::Arc<NodeSourceSnapshot>>, output: &mut String) {
@@ -614,26 +861,10 @@ impl FileOperations {
         indent_level: usize,
         indent_unit: &str,
     ) -> Result<()> {
-        Self::serialize_node_context(
-            node,
-            output,
-            indent_level,
-            false,
-            indent_unit,
-            None,
-            false,
-        )
+        Self::serialize_node_context(node, output, At::level(indent_level, indent_unit))
     }
 
-    fn serialize_node_context(
-        node: &OverseerNode,
-        output: &mut String,
-        indent_level: usize,
-        in_list_body: bool,
-        fallback_indent_unit: &str,
-        list_indent_hint: Option<&str>,
-        force_emit_template_children: bool,
-    ) -> Result<()> {
+    fn serialize_node_context(node: &OverseerNode, output: &mut String, at: At) -> Result<()> {
         // A mount's children belong to another file. Loading one fills them in, which changes
         // the node's fingerprint, so the snapshot fast path stops replaying the authored
         // `{ }` and the fallback formatter writes the whole mounted document into the host.
@@ -642,23 +873,21 @@ impl FileOperations {
         if node.node_type == "mount" && !node.children.is_empty() {
             let mut declaration_only = node.clone();
             declaration_only.children.clear();
-            return Self::serialize_node_context(
-                &declaration_only,
-                output,
-                indent_level,
-                in_list_body,
-                fallback_indent_unit,
-                list_indent_hint,
-                force_emit_template_children,
-            );
+            return Self::serialize_node_context(&declaration_only, output, at);
         }
 
-        let snapshot = Self::snapshot_for(node);
-        let fallback_indent_unit = if fallback_indent_unit.is_empty() {
-            "    "
-        } else {
-            fallback_indent_unit
+        let at = At {
+            unit: if at.unit.is_empty() { "    " } else { at.unit },
+            ..at
         };
+        let At {
+            level: indent_level,
+            in_list_body,
+            unit: fallback_indent_unit,
+            list_indent_hint,
+            force_emit_template_children,
+        } = at;
+        let snapshot = Self::snapshot_for(node);
 
         let inline_patched = if let Some(snap) = snapshot.as_ref() {
             if matches!(snap.origin, SnapshotOrigin::Parsed) {
@@ -718,9 +947,7 @@ impl FileOperations {
                         // have put it.
                         let line_start = output.rfind('\n').map(|at| at + 1).unwrap_or(0);
                         if !output[line_start..].trim().is_empty() {
-                            while output.ends_with(' ') || output.ends_with('\t') {
-                                output.pop();
-                            }
+                            Self::trim_end_spaces(output);
                             output.push('\n');
                         } else {
                             output.truncate(line_start);
@@ -751,46 +978,14 @@ impl FileOperations {
                 if matches!(snap.origin, SnapshotOrigin::Parsed)
                     && Self::children_match_snapshots(node)
                 {
-                    if !snap.leading_trivia.is_empty() {
-                        Self::emit_leading_trivia(
-                            output,
-                            &snap.leading_trivia,
-                            node,
-                            allow_snapshot_trivia,
-                            indent_level,
-                            in_list_body,
-                            fallback_indent_unit,
-                        );
-                    }
-                    if snap.full_text.contains('\r') {
-                        let normalized = snap.full_text.replace("\r\n", "\n");
-                        output.push_str(&normalized);
-                    } else {
-                        output.push_str(&snap.full_text);
-                    }
+                    Self::replay(output, node, &snap.leading_trivia, &snap.full_text, allow_snapshot_trivia, at);
                     return Ok(());
                 }
             }
         }
 
         if let (Some(snap), Some(patched_text)) = (snapshot.as_ref(), inline_patched.as_ref()) {
-            if !snap.leading_trivia.is_empty() {
-                Self::emit_leading_trivia(
-                    output,
-                    &snap.leading_trivia,
-                    node,
-                    allow_snapshot_trivia,
-                    indent_level,
-                    in_list_body,
-                    fallback_indent_unit,
-                );
-            }
-            if patched_text.contains('\r') {
-                let normalized = patched_text.replace("\r\n", "\n");
-                output.push_str(&normalized);
-            } else {
-                output.push_str(patched_text);
-            }
+            Self::replay(output, node, &snap.leading_trivia, patched_text, allow_snapshot_trivia, at);
             return Ok(());
         }
 
@@ -800,33 +995,12 @@ impl FileOperations {
                     // An entry dragged here from another depth of a tree reads the same, and
                     // is given back at the depth of the entries around it.
                     if let Some((was, now)) = Self::moved_from(snap, in_list_body, list_indent_hint) {
-                        Self::emit_leading_trivia(
-                            output,
-                            &Self::shift_lines(&snap.leading_trivia, &was, now),
-                            node,
-                            allow_snapshot_trivia,
-                            indent_level,
-                            in_list_body,
-                            fallback_indent_unit,
-                        );
-                        output.push_str(&Self::at_indent(&snap.full_text.replace("\r\n", "\n"), now));
+                        let text = Self::at_indent(&snap.full_text.replace("\r\n", "\n"), now);
+                        let leading = Self::shift_lines(&snap.leading_trivia, &was, now);
+                        Self::replay(output, node, &leading, &text, allow_snapshot_trivia, at);
                         return Ok(());
                     }
-                    Self::emit_leading_trivia(
-                        output,
-                        &snap.leading_trivia,
-                        node,
-                        allow_snapshot_trivia,
-                        indent_level,
-                        in_list_body,
-                        fallback_indent_unit,
-                    );
-                    if snap.full_text.contains('\r') {
-                        let normalized = snap.full_text.replace("\r\n", "\n");
-                        output.push_str(&normalized);
-                    } else {
-                        output.push_str(&snap.full_text);
-                    }
+                    Self::replay(output, node, &snap.leading_trivia, &snap.full_text, allow_snapshot_trivia, at);
                     return Ok(());
                 }
             }
@@ -864,9 +1038,7 @@ impl FileOperations {
                 output.push('\n');
             }
             if !output.is_empty() && !output.ends_with('\n') {
-                    while output.ends_with(' ') || output.ends_with('\t') {
-                        output.pop();
-                    }
+                    Self::trim_end_spaces(output);
                 output.push('\n');
             }
         }
@@ -895,11 +1067,7 @@ impl FileOperations {
             // next save reflowed it and differed from the one before.
             if in_list_body {
                 let mut required_indent = snapshot.as_ref().and_then(|snap| {
-                    let text = if snap.full_text.contains("\r\n") {
-                        snap.full_text.replace("\r\n", "\n")
-                    } else {
-                        snap.full_text.to_string()
-                    };
+                    let text = snap.full_text.replace("\r\n", "\n");
                     for line in text.lines() {
                         if line.trim().is_empty() {
                             continue;
@@ -974,256 +1142,26 @@ impl FileOperations {
                     output.push_str("{\n");
                 }
                 let body_start = output.len();
-                // Suppress template-derived children for instances and emit concise overrides
-                let suppress_template_children = node.template().is_some()
-                    || matches!(
-                        node.parameters.get(marks::FROM_TEMPLATE),
-                        Some(OverseerValue::Boolean(true))
-                    )
-                    || matches!(
-                        node.parameters.get(marks::TEMPLATE_NODE),
-                        Some(OverseerValue::Boolean(true))
-                    )
-                    || node
-                        .parameters
-                        .keys()
-                        .any(|k| Self::marks_a_template_node(k));
+                let suppress_template_children = Self::writes_only_overrides(node);
                 for child in &node.children {
-                    let child_snapshot = Self::snapshot_for(child);
-                    let child_indent = child_snapshot
-                        .as_ref()
+                    let child_indent = Self::snapshot_for(child)
                         .and_then(|snap| snap.indent_unit.clone())
                         .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level + 1));
-                    let is_template_child_flag = matches!(
-                        child.parameters.get(marks::TEMPLATE_NODE),
-                        Some(OverseerValue::Boolean(true))
-                    );
-                    let has_template_param_markers =
-                        child.parameters.keys().any(|k| Self::marks_a_template_node(k));
-                    let is_template_child = is_template_child_flag || has_template_param_markers;
-                    let has_explicit_override = matches!(
-                        child.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-                        Some(OverseerValue::Boolean(true))
-                    );
-                    // Not gated on the instance's `_explicit_overrides` list: an edit made since
-                    // it was read is not on it, and gating on it dropped such edits.
-
-                    // Special-case: if this child is a transparent wrapper and any of its descendants
-                    // were explicitly overridden, emit those descendant overrides concisely here and skip the wrapper.
-                    //
-                    // Values only, though: a list in the wrapper that the entry wrote into is no
-                    // `- name = value`, and hoisting the values beside it would skip it. Such a
-                    // wrapper is left to the branch below, which writes both.
                     if suppress_template_children
-                        && is_template_child
-                        && child.is_hierarchy_transparent
-                        && !Self::wrapper_holds_a_written_list(child)
+                        && Self::write_instance_child(
+                            child,
+                            output,
+                            &child_indent,
+                            indent_level,
+                            fallback_indent_unit,
+                            false,
+                        )?
                     {
-                        // Collect descendant value-only overrides that should be emitted concisely.
-                        // Criteria:
-                        //  - value present AND no non-internal, non-value params AND no children
-                        //  - AND (explicit override marker present OR value differs from template default if available)
-                        fn collect_descendant_value_overrides<'a>(
-                            node: &'a OverseerNode,
-                            out: &mut Vec<(&'a str, &'a OverseerValue)>,
-                        ) {
-                            // Check current node
-                            let has_value = node.parameters.contains_key("value");
-                            if has_value {
-                                let non_internal_non_value_params = node
-                                    .parameters
-                                    .iter()
-                                    .filter(|(k, _)| {
-                                        let ks = k.as_str();
-                                        if ks.starts_with('_') || ks == "value" {
-                                            return false;
-                                        }
-                                        // Ignore template-derived params (have a corresponding _template_ marker)
-                                        let marker = marks::template_of(ks);
-                                        !node.parameters.contains_key(&marker)
-                                    })
-                                    .count();
-                                // A field the template gives a body (an `on change`) is
-                                // still only a value, see `has_only_the_templates_body`.
-                                let only_value_override = non_internal_non_value_params == 0
-                                    && (node.children.is_empty()
-                                        || FileOperations::has_only_the_templates_body(node));
-                                if only_value_override {
-                                    let explicit = matches!(
-                                        node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-                                        Some(OverseerValue::Boolean(true))
-                                    );
-                                    let val = node.parameters.get("value").unwrap();
-                                    let differs_from_template =
-                                        match node.parameters.get(marks::TEMPLATE_VALUE) {
-                                            Some(tv) => tv != val,
-                                            None => false,
-                                        };
-                                    if explicit || differs_from_template {
-                                        out.push((node.name.as_str(), val));
-                                    }
-                                }
-                            }
-                            // Down through wrappers and into leaves, and no further. What is
-                            // hoisted here is written as `- name = value` on the entry, which
-                            // is only true of something that is effectively the entry's own
-                            // child - so a node standing for itself ends the search, whatever
-                            // is inside it.
-                            //
-                            // Without that, a template instance used inside a wrapper had its
-                            // own overrides copied into every record: `- input = $(../../amount)`
-                            // on each of them, saying something the entry never said and could
-                            // not have meant.
-                            for ch in &node.children {
-                                let only_a_value_with_the_templates_body =
-                                    ch.parameters.contains_key("value")
-                                        && FileOperations::has_only_the_templates_body(ch);
-                                let stands_for_itself = !ch.children.is_empty()
-                                    && !ch.is_hierarchy_transparent
-                                    && !only_a_value_with_the_templates_body;
-                                if stands_for_itself {
-                                    continue;
-                                }
-                                collect_descendant_value_overrides(ch, out);
-                            }
-                        }
-                        let mut desc_overrides: Vec<(&str, &OverseerValue)> = Vec::new();
-                        // Always collect any explicit descendant value overrides; do not filter by instance list.
-                        collect_descendant_value_overrides(child, &mut desc_overrides);
-                        if !desc_overrides.is_empty() {
-                            Self::drop_trailing_whitespace_line(output);
-                            if !output.ends_with('\n') {
-                                output.push('\n');
-                            }
-                            for (n, v) in desc_overrides {
-                                output.push_str(&format!(
-                                    "{}- {} = {}\n",
-                                    child_indent,
-                                    n,
-                                    Self::serialize_value_with_node(child, v)
-                                ));
-                            }
-                            continue; // Skip normal emission of the transparent wrapper
-                        }
-                    }
-                    // Skip template-derived children that are not explicitly overridden - but
-                    // not before asking whether anything was written *inside* one.
-                    //
-                    // A container standing for itself - a named div, a nested record - carries no
-                    // override of its own when a field within it is set, because the marker goes
-                    // on the field. So the container was skipped and everything written into it
-                    // went with it: the write landed in memory, the action reported the address it
-                    // had written, and the document was serialized without it. That is a write
-                    // reporting success and changing nothing, and it is why setting a day's target
-                    // in tracker_v2 - two containers below the entry - never reached the file,
-                    // while a field the entry holds directly always did.
-                    //
-                    // An entry cannot say `- target_calories = 2000` for this: that names a child
-                    // of the entry, and this one is a child of `targets`. It says it the way a
-                    // nested list is already said - the container named, the overrides inside.
-                    if suppress_template_children && is_template_child && (!has_explicit_override) {
-                        if !child.children.is_empty() && child.node_type == "div" {
-                            // A wrapper stands for nothing and is not named, so what is inside it
-                            // is written as the entry's own - which is what its address says too.
-                            let names_itself = !crate::addressing::is_wrapper(child);
-                            let (body_indent, body_level) = if names_itself {
-                                (format!("{}{}", child_indent, fallback_indent_unit), indent_level + 2)
-                            } else {
-                                (child_indent.clone(), indent_level + 1)
-                            };
-                            let mut inside = String::new();
-                            if Self::write_overrides_inside(
-                                child,
-                                &mut inside,
-                                &body_indent,
-                                body_level,
-                                fallback_indent_unit,
-                            )? {
-                                Self::drop_trailing_whitespace_line(output);
-                                if !output.ends_with('\n') {
-                                    output.push('\n');
-                                }
-                                if names_itself {
-                                    output.push_str(&format!(
-                                        "{}{} {} {{\n",
-                                        child_indent, child.node_type, child.name
-                                    ));
-                                }
-                                output.push_str(&inside);
-                                if names_itself {
-                                    output.push_str(&format!("{}}}\n", child_indent));
-                                }
-                            }
-                        }
                         continue;
-                    }
-                    // An instance of another template that the entry's template gave, with something
-                    // set inside it: the override an edit writes, `- per_100g { - calories = 45 }`,
-                    // holding only what was set here. Written whole, it repeated the template's
-                    // reference in every such entry, with the template's own overrides beside it.
-                    if suppress_template_children
-                        && is_template_child
-                        && Self::is_a_nested_instance(child)
-                        && Self::written_mark(child).is_none()
-                        && Self::holds_a_marked_edit(child)
-                    {
-                        Self::drop_trailing_whitespace_line(output);
-                        if !output.ends_with('\n') {
-                            output.push('\n');
-                        }
-                        Self::write_added(child, output, &child_indent, fallback_indent_unit, false)?;
-                        continue;
-                    }
-                    if suppress_template_children {
-                        let has_value = child.parameters.contains_key("value");
-                        let non_internal_non_value_params = child
-                            .parameters
-                            .iter()
-                            .filter(|(k, _)| {
-                                let ks = k.as_str();
-                                if ks.starts_with('_') || ks == "value" {
-                                    return false;
-                                }
-                                let marker = marks::template_of(ks);
-                                !child.parameters.contains_key(&marker)
-                            })
-                            .count();
-                        let only_value_override = has_value
-                            && non_internal_non_value_params == 0
-                            && Self::has_only_the_templates_body(child);
-                        if only_value_override {
-                            let val = child.parameters.get("value").unwrap();
-                            let differs_from_template =
-                                match child.parameters.get(marks::TEMPLATE_VALUE) {
-                                    Some(tv) => tv != val,
-                                    None => false,
-                                };
-                            if has_explicit_override || differs_from_template {
-                                Self::drop_trailing_whitespace_line(output);
-                                if !output.ends_with('\n') {
-                                    output.push('\n');
-                                }
-                                output.push_str(&format!(
-                                    "{}- {} = {}\n",
-                                    child_indent,
-                                    child.name,
-                                    Self::serialize_value_with_node(child, val)
-                                ));
-                                continue;
-                            }
-                        }
                     }
                     // Fallback: serialize child normally inside the block (not as list body)
                     // so field lines and nested blocks render correctly.
-                    Self::serialize_node_context(
-                        child,
-                        output,
-                        indent_level + 1,
-                        false,
-                        fallback_indent_unit,
-                        None,
-                        false,
-                    )?;
+                    Self::serialize_node_context(child, output, at.child())?;
                 }
                 if node.children.is_empty() {
                     if let Some(body_text) = snapshot
@@ -1241,9 +1179,7 @@ impl FileOperations {
                     Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
                     return Ok(());
                 }
-                while output.ends_with(' ') || output.ends_with('\t') {
-                    output.pop();
-                }
+                Self::trim_end_spaces(output);
                 if !output.ends_with('\n') {
                     output.push('\n');
                 }
@@ -1270,15 +1206,7 @@ impl FileOperations {
                     output.push_str(&node.name);
                     output.push_str(" {\n");
                     for child in &node.children {
-                        Self::serialize_node_context(
-                            child,
-                            output,
-                            indent_level + 1,
-                            false,
-                            fallback_indent_unit,
-                            None,
-                            false,
-                        )?;
+                        Self::serialize_node_context(child, output, at.child())?;
                     }
                     output.push_str(&format!("{}}}\n", indent));
                     Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
@@ -1424,11 +1352,7 @@ impl FileOperations {
         } else {
             let mut header_trailing = if let Some(snap) = snapshot.as_ref() {
                 let trailing = if !snap.header.trailing.is_empty() {
-                    if snap.header.trailing.contains("\r\n") {
-                        snap.header.trailing.replace("\r\n", "\n")
-                    } else {
-                        snap.header.trailing.clone()
-                    }
+                    snap.header.trailing.replace("\r\n", "\n")
                 } else {
                     let header_start = snap.header_span.0.saturating_sub(snap.span.0);
                     let header_end = snap.header_span.1.saturating_sub(snap.span.0);
@@ -1444,11 +1368,7 @@ impl FileOperations {
                         }
                         if whitespace_start < header_text.len() {
                             let whitespace = &header_text[whitespace_start..];
-                            if whitespace.contains("\r\n") {
-                                whitespace.replace("\r\n", "\n")
-                            } else {
-                                whitespace.to_string()
-                            }
+                            whitespace.replace("\r\n", "\n")
                         } else {
                             String::new()
                         }
@@ -1470,6 +1390,18 @@ impl FileOperations {
                     header_trailing = " ".to_string();
                 }
             }
+            // A node read without a block - `<Card> c` - is given one when something is written
+            // into it, and what followed its header is the gap to the next node, up to its indent,
+            // not the space before a brace. Written there, the brace went on a line of its own; it
+            // goes after the block instead.
+            let mut gap_after_block = None;
+            if assigned.is_none()
+                && snapshot
+                    .as_ref()
+                    .is_some_and(|snap| snap.body.child_envelope.open.is_none())
+            {
+                gap_after_block = Some(std::mem::replace(&mut header_trailing, " ".to_string()));
+            }
             // With a value already written, the snapshot's header trailing is the whitespace
             // that sat before the `=` - replaying it here would put it after the value instead.
             if assigned.is_some() {
@@ -1481,11 +1413,7 @@ impl FileOperations {
                 .as_ref()
                 .and_then(|snap| snap.body.child_envelope.open.as_ref())
                 .map(|slice| {
-                    if slice.text.contains("\r\n") {
-                        slice.text.replace("\r\n", "\n")
-                    } else {
-                        slice.text.clone()
-                    }
+                    slice.text.replace("\r\n", "\n")
                 })
                 .unwrap_or_else(|| "{".to_string());
             let open_fragment_text = open_fragment;
@@ -1514,49 +1442,6 @@ impl FileOperations {
             // The line after `{` copied as it was read holds the node's own `}` when the block
             // closes on that line, and the closing brace is then not written a second time.
             let mut close_written_inline = false;
-            let trim_trailing_whitespace = |buffer: &mut String| {
-                while buffer.ends_with(' ') || buffer.ends_with('\t') {
-                    buffer.pop();
-                }
-                if buffer.ends_with('\n') {
-                    buffer.pop();
-                    while buffer.ends_with(' ') || buffer.ends_with('\t') {
-                        buffer.pop();
-                    }
-                    buffer.push('\n');
-                }
-                loop {
-                    if !buffer.ends_with('\n') {
-                        break;
-                    }
-                    let mut idx = buffer.len();
-                    if idx == 0 {
-                        break;
-                    }
-                    idx -= 1; // point to newline character
-                    if idx == 0 {
-                        break;
-                    }
-                    let mut scan = idx;
-                    let mut only_ws = true;
-                    while scan > 0 {
-                        scan -= 1;
-                        let ch = buffer.as_bytes()[scan] as char;
-                        if ch == '\n' {
-                            break;
-                        }
-                        if !ch.is_whitespace() {
-                            only_ws = false;
-                            break;
-                        }
-                    }
-                    if only_ws {
-                        buffer.truncate(scan + 1);
-                    } else {
-                        break;
-                    }
-                }
-            };
             if let Some(snap) = snapshot.as_ref() {
                 if let Some(open_slice) = snap.body.child_envelope.open.as_ref() {
                     let open_end = open_slice.span.1.saturating_sub(snap.span.0);
@@ -1696,33 +1581,7 @@ impl FileOperations {
                     }
                 }
             }
-            // Suppress template-derived children for any node that originated from a template (standalone instances or list entries)
-            let suppress_template_children = node.template().is_some()
-                || matches!(
-                    node.parameters.get(marks::FROM_TEMPLATE),
-                    Some(OverseerValue::Boolean(true))
-                )
-                || matches!(
-                    node.parameters.get(marks::TEMPLATE_NODE),
-                    Some(OverseerValue::Boolean(true))
-                )
-                || node
-                    .parameters
-                    .keys()
-                    .any(|k| Self::marks_a_template_node(k));
-            // Pre-parse explicit override names list on the instance (if present)
-            let explicit_names: Option<Vec<String>> = if let Some(OverseerValue::String(list)) =
-                node.parameters.get(marks::EXPLICIT_OVERRIDES)
-            {
-                let v: Vec<String> = list
-                    .split(',')
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .collect();
-                Some(v)
-            } else {
-                None
-            };
+            let suppress_template_children = Self::writes_only_overrides(node);
             let mut inline_consumed = inline_consumed_children;
             for child in &node.children {
                 if inline_consumed > 0 {
@@ -1732,176 +1591,28 @@ impl FileOperations {
                 if open_fragment_needs_multiline {
                     ensure_open_fragment_multiline(output);
                     open_fragment_needs_multiline = false;
-                    trim_trailing_whitespace(output);
+                    Self::trim_trailing_blank_lines(output);
                 }
-                let child_snapshot = Self::snapshot_for(child);
-                let child_indent = child_snapshot
-                    .as_ref()
+                let child_indent = Self::snapshot_for(child)
                     .and_then(|snap| snap.indent_unit.clone())
                     .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level + 1));
-                // Skip template-derived children unless they were explicitly overridden
-                let is_template_child_flag = matches!(
-                    child.parameters.get(marks::TEMPLATE_NODE),
-                    Some(OverseerValue::Boolean(true))
-                );
-                let has_template_param_markers =
-                    child.parameters.keys().any(|k| Self::marks_a_template_node(k));
-                let is_template_child = is_template_child_flag || has_template_param_markers;
-                // Only treat as includeable if it was explicitly overridden by the source, not just equal/diff logic
-                let has_explicit_override = matches!(
-                    child.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-                    Some(OverseerValue::Boolean(true))
-                );
-                // Additional safety: in a template instance, only consider overrides that were explicitly named in the instance source
-                let mut listed_in_instance_overrides = true;
-                if suppress_template_children {
-                    if let Some(names) = &explicit_names {
-                        if !names.is_empty() {
-                            listed_in_instance_overrides = names.iter().any(|n| n == &child.name);
-                        }
-                    }
-                }
                 let is_template_list_entry = node.node_type == "list"
                     && matches!(
                         node.parameters.get("entry"),
                         Some(OverseerValue::Template(entry_type))
                             if crate::bases::reference(entry_type).name == child.node_type
                     );
-
-                // A wrapper holding a list written into is written through, list and values both:
-                // hoisting the values below would also take the list's own records for values of
-                // this node, and leave the list out.
                 if suppress_template_children
-                    && is_template_child
-                    && crate::addressing::is_wrapper(child)
-                    && Self::wrapper_holds_a_written_list(child)
-                {
-                    let mut inside = String::new();
-                    if Self::write_overrides_inside(
+                    && Self::write_instance_child(
                         child,
-                        &mut inside,
+                        output,
                         &child_indent,
-                        indent_level + 1,
+                        indent_level,
                         fallback_indent_unit,
-                    )? {
-                        Self::drop_trailing_whitespace_line(output);
-                        trim_trailing_whitespace(output);
-                        if !output.ends_with('\n') {
-                            output.push('\n');
-                        }
-                        output.push_str(&inside);
-                    }
-                    continue;
-                }
-                // Special-case: if child is a transparent wrapper and any of its descendants were explicitly overridden,
-                // emit those descendant overrides concisely here and skip the wrapper itself.
-                if suppress_template_children && is_template_child && child.is_hierarchy_transparent
-                {
-                    fn collect_descendant_value_overrides<'a>(
-                        node: &'a OverseerNode,
-                        name_filter: &Option<Vec<String>>,
-                        out: &mut Vec<(&'a str, &'a OverseerValue)>,
-                    ) {
-                        let has_explicit = matches!(
-                            node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-                            Some(OverseerValue::Boolean(true))
-                        );
-                        let name_matches = match name_filter {
-                            Some(v) if !v.is_empty() => v.iter().any(|n| n == &node.name),
-                            _ => true,
-                        };
-                        if has_explicit && name_matches {
-                            let has_value = node.parameters.contains_key("value");
-                            let non_internal_non_value_params = node
-                                .parameters
-                                .iter()
-                                .filter(|(k, _)| {
-                                    let ks = k.as_str();
-                                    !ks.starts_with('_') && ks != "value"
-                                })
-                                .count();
-                            let only_value_override = has_value
-                                && non_internal_non_value_params == 0
-                                && node.children.is_empty();
-                            let has_template_value_marker =
-                                node.parameters.contains_key(marks::TEMPLATE_VALUE);
-                            if only_value_override && !has_template_value_marker {
-                                out.push((
-                                    node.name.as_str(),
-                                    node.parameters.get("value").unwrap(),
-                                ));
-                            }
-                        }
-                        for ch in &node.children {
-                            collect_descendant_value_overrides(ch, name_filter, out);
-                        }
-                    }
-                    let mut desc_overrides: Vec<(&str, &OverseerValue)> = Vec::new();
-                    collect_descendant_value_overrides(child, &explicit_names, &mut desc_overrides);
-                    if !desc_overrides.is_empty() {
-                        trim_trailing_whitespace(output);
-                        if !output.ends_with('\n') {
-                            output.push('\n');
-                        }
-                        for (n, v) in desc_overrides {
-                            output.push_str(&format!(
-                                "{}- {} = {}\n",
-                                child_indent,
-                                n,
-                                Self::serialize_value_with_node(child, v)
-                            ));
-                        }
-                        continue;
-                    }
-                }
-                if suppress_template_children
-                    && is_template_child
-                    && !is_template_list_entry
-                    && (!has_explicit_override || !listed_in_instance_overrides)
+                        is_template_list_entry,
+                    )?
                 {
                     continue;
-                }
-                // For template instances/clones, if a child was overridden with only a simple value, prefer the concise "- name = value" form
-                if suppress_template_children
-                    && has_explicit_override
-                    && listed_in_instance_overrides
-                {
-                    let has_value = child.parameters.contains_key("value");
-                    let non_internal_non_value_params = child
-                        .parameters
-                        .iter()
-                        .filter(|(k, _)| {
-                            let ks = k.as_str();
-                            // allow 'value' only; ignore internal keys starting with '_'
-                            if ks.starts_with('_') || ks == "value" {
-                                return false;
-                            }
-                            // also ignore params that are template-derived (paired _template_param exists)
-                            let marker = marks::template_of(ks);
-                            !child.parameters.contains_key(&marker)
-                        })
-                        .count();
-                    let only_value_override = has_value
-                        && non_internal_non_value_params == 0
-                        && Self::has_only_the_templates_body(child);
-                    // Guard: only treat as an explicit value override if the template value marker was removed.
-                    let has_template_value_marker =
-                        child.parameters.contains_key(marks::TEMPLATE_VALUE);
-                    if only_value_override && !has_template_value_marker {
-                        let val = child.parameters.get("value").unwrap();
-                        Self::drop_trailing_whitespace_line(output);
-                        trim_trailing_whitespace(output);
-                        if !output.ends_with('\n') {
-                            output.push('\n');
-                        }
-                        output.push_str(&format!(
-                            "{}- {} = {}\n",
-                            child_indent,
-                            child.name,
-                            Self::serialize_value_with_node(child, val)
-                        ));
-                        continue;
-                    }
                 }
                 let current_list_hint = if children_in_list_body {
                     if let Some(hint) = list_indent_hints.pop_front() {
@@ -1914,24 +1625,21 @@ impl FileOperations {
                 Self::serialize_node_context(
                     child,
                     output,
-                    indent_level + 1,
-                    children_in_list_body,
-                    fallback_indent_unit,
-                    current_list_hint,
-                    is_template_list_entry,
+                    At {
+                        in_list_body: children_in_list_body,
+                        list_indent_hint: current_list_hint,
+                        force_emit_template_children: is_template_list_entry,
+                        ..at.child()
+                    },
                 )?;
-                trim_trailing_whitespace(output);
+                Self::trim_trailing_blank_lines(output);
             }
 
             let close_fragment = snapshot
                 .as_ref()
                 .and_then(|snap| snap.body.child_envelope.close.as_ref())
                 .map(|slice| {
-                    if slice.text.contains("\r\n") {
-                        slice.text.replace("\r\n", "\n")
-                    } else {
-                        slice.text.clone()
-                    }
+                    slice.text.replace("\r\n", "\n")
                 })
                 .unwrap_or_else(|| format!("{}}}", indent));
             let close_needs_indent = close_fragment
@@ -1947,6 +1655,9 @@ impl FileOperations {
             }
             if !output.ends_with('\n') {
                 output.push('\n');
+            }
+            if let Some(gap) = gap_after_block {
+                Self::push_trivia(output, &gap);
             }
         }
 
@@ -2006,11 +1717,16 @@ impl FileOperations {
         }
     }
 
+    /// Whether a node came from a template: it carries a `_template_*` marker.
+    ///
+    /// Every `_template_*` marker is left by a template, on what it made - a parameter it gave
+    /// (`_template_label`), or the node itself (`_template_node`). Styles used to be copied from a
+    /// container onto everything inside it with the same marker, and a group inside a coloured
+    /// template read as wholly the template's: the meal card's twenty-three lines were written
+    /// back as `div (layout="horizontal", margin=0) {}`. Nothing is copied that way now, so the
+    /// marker means what it says again.
     fn is_template_derived(node: &OverseerNode) -> bool {
-        matches!(
-            node.parameters.get(marks::TEMPLATE_NODE),
-            Some(OverseerValue::Boolean(true))
-        ) || node.parameters.keys().any(|k| Self::marks_a_template_node(k))
+        node.parameters.keys().any(|k| marks::is_template_key(k))
     }
 
     /// Whether the walk goes through a node: an unnamed one, or one the address does not name.
@@ -2039,10 +1755,7 @@ impl FileOperations {
     /// below the copy's first level. A value set since also no longer is the template's - its
     /// marker taken off by the action that set it, or differing from it when the page set it.
     fn value_set_since(node: &OverseerNode) -> bool {
-        if !matches!(
-            node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-            Some(OverseerValue::Boolean(true))
-        ) {
+        if !Self::is_explicit_override(node) {
             return false;
         }
         let Some(value) = node.parameters.get("value") else {
@@ -2304,7 +2017,7 @@ impl FileOperations {
             }
             let mut text = String::from("\n");
             let level = indent.len() / unit.len().max(1);
-            Self::serialize_node_context(node, &mut text, level, false, unit, None, false)?;
+            Self::serialize_node_context(node, &mut text, At::level(level, unit))?;
             // The trivia around the node stays where it is in the block's text; only the node's
             // own text is replaced.
             let mut text = text.trim().to_string();
@@ -2620,11 +2333,11 @@ impl FileOperations {
                     Self::serialize_node_context(
                         child,
                         &mut text,
-                        level,
-                        true,
-                        unit,
-                        Some(&entry_indent),
-                        false,
+                        At {
+                            in_list_body: true,
+                            list_indent_hint: Some(&entry_indent),
+                            ..At::level(level, unit)
+                        },
                     )?;
                     Ok(Some(Self::at_indent(text.trim(), &entry_indent)))
                 }
@@ -2763,7 +2476,7 @@ impl FileOperations {
         let given = Self::is_template_derived(node) || Self::written_mark(node).is_some();
         if !given || node.node_type == "list" {
             let mut text = String::from("\n");
-            Self::serialize_node_context(node, &mut text, indent.len() / unit.len().max(1), false, unit, None, false)?;
+            Self::serialize_node_context(node, &mut text, At::level(indent.len() / unit.len().max(1), unit))?;
             output.push_str(indent);
             output.push_str(text.trim_start());
             if !output.ends_with('\n') {
@@ -3073,12 +2786,7 @@ impl FileOperations {
     /// entry that had not stated one.
     fn has_only_the_templates_body(node: &OverseerNode) -> bool {
         node.children.iter().all(|c| {
-            (matches!(c.parameters.get(marks::TEMPLATE_NODE), Some(OverseerValue::Boolean(true)))
-                || c.parameters.keys().any(|k| Self::marks_a_template_node(k)))
-                && !matches!(
-                    c.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-                    Some(OverseerValue::Boolean(true))
-                )
+            Self::is_template_derived(c) && !Self::is_explicit_override(c)
         })
     }
 
@@ -3086,10 +2794,7 @@ impl FileOperations {
         // See `has_only_the_templates_body`. Only for an override: a node that is no override
         // and has children is a declaration, whoever supplied them.
         if !node.children.is_empty() {
-            let overridden = matches!(
-                node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-                Some(OverseerValue::Boolean(true))
-            );
+            let overridden = Self::is_explicit_override(node);
             if !overridden || !Self::has_only_the_templates_body(node) {
                 return None;
             }
@@ -3114,10 +2819,7 @@ impl FileOperations {
             let is_template_override = matches!(
                 node.parameters.get(marks::TEMPLATE_NODE),
                 Some(OverseerValue::Boolean(true))
-            ) || matches!(
-                node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
-                Some(OverseerValue::Boolean(true))
-            ) || node.parameters.contains_key(marks::TEMPLATE_VALUE);
+            ) || Self::is_explicit_override(node) || node.parameters.contains_key(marks::TEMPLATE_VALUE);
 
             if is_template_override && !node.name.is_empty() && node.name != "-" {
                 let rendered_value = Self::serialize_value_with_node(node, value);
@@ -3375,17 +3077,7 @@ impl FileOperations {
     }
 }
 
-// Public facade used by other modules and tests
 pub use crate::marks::EDITED_HERE;
-
-pub struct OverseerFileHandler;
-
-impl OverseerFileHandler {
-    // Delegate to FileOperations' serializer
-    pub fn serialize_nodes(nodes: &[OverseerNode]) -> Result<String> {
-        FileOperations::serialize_nodes(nodes)
-    }
-}
 
 /// One piece of an instance's block, as the writer gives the block back: an element the block
 /// wrote, at its place in the block, or a node set since, after the written element before it.
@@ -3441,7 +3133,7 @@ div T {
             .insert("value".to_string(), OverseerValue::Integer(42));
         field_b.set_source_fingerprint(None);
 
-        let output = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let output = FileOperations::serialize_nodes(&nodes).expect("serialize");
         assert!(output.contains("// Header line 1"));
         assert!(output.contains("// comment before field A"));
         assert!(output.contains("// inline A"));
@@ -3487,7 +3179,7 @@ list L(entry=<T>) {
             field_b.set_source_fingerprint(None);
         }
 
-    let output = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let output = FileOperations::serialize_nodes(&nodes).expect("serialize");
         assert!(output.contains("// List as an example of correct behavior:"));
         assert!(output.contains("list L (entry=<T>)"));
         assert!(output.contains("- B = 5"));
@@ -3513,7 +3205,7 @@ list L(entry=<T>) {
         entry.name = "Entry1".to_string();
         entry.set_source_fingerprint(None);
 
-        let output = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let output = FileOperations::serialize_nodes(&nodes).expect("serialize");
         assert!(
             output.contains("// Should inherit BaseTemplate parameters through ExtendedTemplate")
         );
@@ -3545,7 +3237,7 @@ list L(entry=<T>) {
             plot.set_source_fingerprint(None);
         }
 
-        let output = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let output = FileOperations::serialize_nodes(&nodes).expect("serialize");
         assert!(output
             .contains("// P3: cumulative average over all exercises per day for each point's day"));
         assert!(output.contains("color=\"#00ff00\""));
@@ -3578,7 +3270,7 @@ list L(entry=<A>) {
         crate::resolver::resolve_document(&mut nodes);
 
         // Serialize back
-        let serialized = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let serialized = FileOperations::serialize_nodes(&nodes).expect("serialize");
 
         // Must keep concise override for field_b (no loss through unnamed wrapper)
         assert!(
@@ -3662,7 +3354,7 @@ mod tests_serialization_formatting {
 
         strip_snapshots(&mut nodes);
 
-        let serialized = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let serialized = FileOperations::serialize_nodes(&nodes).expect("serialize");
 
         assert_eq!(
             serialized,

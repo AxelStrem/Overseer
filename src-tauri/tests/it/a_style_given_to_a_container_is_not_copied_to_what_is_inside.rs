@@ -95,6 +95,6 @@ fn a_button_keeps_the_font_colour_it_states() {
 fn a_styled_container_saves_as_it_was_written() {
     let _shared = shared();
     let nodes = app_api::load_document(DOCUMENT.to_string()).expect("load");
-    let saved = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+    let saved = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("save");
     assert_eq!(app_api::canonicalize_document(&saved), DOCUMENT);
 }

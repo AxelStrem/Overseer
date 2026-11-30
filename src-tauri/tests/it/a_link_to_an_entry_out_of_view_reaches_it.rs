@@ -162,6 +162,6 @@ fn a_link_reaching_past_the_window_still_saves_back_as_it_was_written() {
     let _shared = shared();
     let text = log();
     let nodes = app_api::load_document(text.clone()).expect("load");
-    let saved = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+    let saved = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("save");
     assert_eq!(saved, text);
 }

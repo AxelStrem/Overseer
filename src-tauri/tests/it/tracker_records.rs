@@ -8,7 +8,7 @@
 use crate::common::serialised;
 use overseer::actions::ActionExecutor;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::formula_evaluator::FormulaEvaluator;
 use overseer::parser;
 use overseer::resolver;
@@ -136,7 +136,7 @@ fn document_parses_and_round_trips() {
         // other save is, in app_load_save_cycle.rs.
         let original = source_with_everything_in_view();
         let nodes = open();
-        let out = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize");
         assert_eq!(out, original, "tracker_v2.os did not round-trip byte-for-byte");
     });
 }
@@ -368,7 +368,7 @@ fn opening_acting_and_saving_leaves_the_document_intact() {
         ActionExecutor::execute_event(&mut nodes, &log, "click").expect("add a food");
         nodes = across_ipc(&nodes);
 
-        let saved = OverseerFileHandler::serialize_nodes(&nodes).expect("save");
+        let saved = FileOperations::serialize_nodes(&nodes).expect("save");
 
         // None of the mounted catalog may appear in the tracker.
         for marker in [

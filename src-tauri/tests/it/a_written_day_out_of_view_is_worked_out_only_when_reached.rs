@@ -107,7 +107,7 @@ fn a_document_with_days_kept_as_written_saves_as_it_was_read() {
     let _shared = shared();
     let text = doc();
     let nodes = app_api::load_document(text.clone()).expect("resolve");
-    let again = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let again = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(again, text, "the document moved when nothing changed");
 }
 

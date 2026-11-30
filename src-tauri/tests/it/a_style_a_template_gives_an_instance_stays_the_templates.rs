@@ -96,7 +96,7 @@ fn saved_again(root: &Path) -> String {
         overseer::resolver::resolve_document(&mut nodes);
         nodes
     });
-    overseer::OverseerFileHandler::serialize_nodes(&nodes).unwrap()
+    overseer::FileOperations::serialize_nodes(&nodes).unwrap()
 }
 
 fn protein(root: &Path) -> OverseerNode {

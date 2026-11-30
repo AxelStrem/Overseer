@@ -10,7 +10,7 @@
 //! documents does on the server.
 
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::source_registry::SourceRegistry;
 use overseer::types::*;
@@ -182,7 +182,7 @@ fn a_document_let_go_comes_back_from_disk_as_it_was() {
     );
     let text = std::fs::read_to_string(sandbox.documents.join("tasks.os")).unwrap();
     assert_eq!(
-        OverseerFileHandler::serialize_nodes(&again).unwrap(),
+        FileOperations::serialize_nodes(&again).unwrap(),
         text,
         "written out after coming back from disk, the document is not the file it came from"
     );

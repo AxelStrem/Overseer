@@ -6,7 +6,7 @@
 
 use crate::common::shared;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::server::DocumentRoot;
 use overseer::types::*;
 
@@ -122,7 +122,7 @@ fn saved_from_the_page(text: &str, path: &str, value: &str) -> String {
     changed.insert(path.to_string(), OverseerValue::String(value.to_string()));
     let nodes = app_api::resolve_selective(text.to_string(), vec![path.to_string()], Some(changed))
         .unwrap();
-    OverseerFileHandler::serialize_nodes(&nodes).unwrap()
+    FileOperations::serialize_nodes(&nodes).unwrap()
 }
 
 fn read_at(text: &str, address: &str) -> Option<OverseerValue> {
@@ -159,7 +159,7 @@ fn saved_untouched_it_is_the_same_bytes() {
     let _shared = shared();
     let text = document();
     let nodes = app_api::load_document(text.clone()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), text);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), text);
 }
 
 #[test]

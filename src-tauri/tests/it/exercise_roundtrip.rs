@@ -1,5 +1,5 @@
 use crate::common::serial;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 use overseer::types::OverseerNode;
@@ -177,7 +177,7 @@ fn exercise_inline_edit_preserves_local_diff() {
         }
     }
 
-    let regenerated = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize nodes");
+    let regenerated = FileOperations::serialize_nodes(&nodes).expect("serialize nodes");
 
     // The edit must show up as exactly one changed line, and it must be the one
     // we edited. Anything else means the serializer reflowed untouched regions.
@@ -213,7 +213,7 @@ fn exercise_round_trip_preserves_text() {
 
     strip_snapshots(&mut nodes);
 
-    let regenerated = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize nodes");
+    let regenerated = FileOperations::serialize_nodes(&nodes).expect("serialize nodes");
 
     if regenerated != original {
         let diff = diff_snapshot(&original, &regenerated);

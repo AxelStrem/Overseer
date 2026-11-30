@@ -7,7 +7,7 @@
 use crate::common::serialised;
 use overseer::actions::ActionExecutor;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::formula_evaluator::FormulaEvaluator;
 use overseer::parser;
 use overseer::resolver;
@@ -182,7 +182,7 @@ fn mounted_content_is_not_written_into_the_host_document() {
         let original = fx.host_source();
         let nodes = open(&original);
 
-        let out = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize host");
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize host");
         // A marker present only in the catalog file. The host's own text mentions
         // "pizza_slice", so that would not distinguish leaked content from source.
         assert!(

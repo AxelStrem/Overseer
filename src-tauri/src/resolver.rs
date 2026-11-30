@@ -6841,7 +6841,7 @@ mod tests {
         );
 
         // Serialize and reparse to simulate a round-trip; overrides should persist
-        let ser = crate::file_ops::OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+        let ser = crate::file_ops::FileOperations::serialize_nodes(&nodes).unwrap();
         let mut nodes2 = parse_document(&ser).unwrap().1;
         resolve_document(&mut nodes2);
         let bug_list2 = nodes2.iter().find(|n| n.name == "BugList").unwrap();
@@ -6951,7 +6951,7 @@ mod tests {
 
     #[test]
     fn test_serialize_standalone_template_instance_keeps_override_shorthand() {
-        use crate::file_ops::OverseerFileHandler;
+        use crate::file_ops::FileOperations;
         let input = r#"
         div T {
             int A = 1
@@ -6963,7 +6963,7 @@ mod tests {
         "#;
         let mut nodes = parse_document(input).unwrap().1;
         resolve_document(&mut nodes);
-        let out = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize");
         // Expect concise override retained and inherited field omitted in the instance
         assert!(out.contains("<T> I {"));
         assert!(out.contains("- A = 3"));
@@ -6979,7 +6979,7 @@ mod tests {
 
     #[test]
     fn test_explicit_equal_override_is_preserved() {
-        use crate::file_ops::OverseerFileHandler;
+        use crate::file_ops::FileOperations;
         let input = r#"
         div T {
             int A = 1
@@ -6991,7 +6991,7 @@ mod tests {
         "#;
         let mut nodes = parse_document(input).unwrap().1;
         resolve_document(&mut nodes);
-        let out = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize");
         // The explicit override of B should be preserved as a concise override
         assert!(out.contains("<T> I {"));
         assert!(
@@ -7008,7 +7008,7 @@ mod tests {
 
     #[test]
     fn test_instance_does_not_serialize_inherited_child() {
-        use crate::file_ops::OverseerFileHandler;
+        use crate::file_ops::FileOperations;
         let input = r#"
         div T {
             int A = 1
@@ -7022,7 +7022,7 @@ mod tests {
         "#;
         let mut nodes = parse_document(input).unwrap().1;
         resolve_document(&mut nodes);
-        let out = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize");
         // C should only appear in the template block, not inside the instance
         let count_int_c = out.matches("int C").count();
         assert_eq!(
@@ -7037,7 +7037,7 @@ mod tests {
 
     #[test]
     fn test_inherited_styling_not_serialized_on_children() {
-        use crate::file_ops::OverseerFileHandler;
+        use crate::file_ops::FileOperations;
         let input = r#"
         div Exercise (background-color=#ffcccc) {
             string Name = "Pushups"
@@ -7051,7 +7051,7 @@ mod tests {
         "#;
         let mut nodes = parse_document(input).unwrap().1;
         resolve_document(&mut nodes);
-        let out = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize");
         // Parent Exercise should have background-color emitted once
         assert!(out.contains("div Exercise (background-color=#ffcccc)"));
         // Children should not have background-color persisted

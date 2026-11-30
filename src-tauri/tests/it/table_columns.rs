@@ -204,7 +204,7 @@ fn a_list_that_did_not_ask_gets_nothing() {
 fn the_columns_never_reach_the_file() {
     let _shared = shared();
     let nodes = resolved(DOC);
-    let written = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes)
+    let written = overseer::file_ops::FileOperations::serialize_nodes(&nodes)
         .expect("serialize");
     assert!(
         !written.contains("_columns"),
@@ -322,7 +322,7 @@ fn a_width_in_parts_is_written_back_as_it_was_given() {
     let (_rest, mut nodes) = parser::parse_document(PARTS).expect("parse");
     // Written from the values, not from the text they were read from.
     forget_source(&mut nodes);
-    let written = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes)
+    let written = overseer::file_ops::FileOperations::serialize_nodes(&nodes)
         .expect("serialize");
     assert!(written.contains("width=2fr"), "{}", written);
     assert!(written.contains("width=1.5fr"), "{}", written);
@@ -388,7 +388,7 @@ tab t (label="T") {
 "#;
     let (_rest, mut nodes) = parser::parse_document(doc).expect("parse");
     forget_source(&mut nodes);
-    let written = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes)
+    let written = overseer::file_ops::FileOperations::serialize_nodes(&nodes)
         .expect("serialize");
     assert!(written.contains("offset-x=50%"), "{}", written);
     assert!(written.contains("offset-y=-50%"), "{}", written);

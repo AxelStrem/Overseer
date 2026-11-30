@@ -7,7 +7,7 @@
 
 use crate::common::serial;
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::*;
 
 const DOCUMENT: &str = r##"tab board (label="B", mutable=true) {
@@ -58,7 +58,7 @@ fn value_at(nodes: &[OverseerNode], address: &str) -> Option<OverseerValue> {
 fn a_mark_is_read_and_written_back_as_it_was() {
     let _serial = serial();
     let nodes = app_api::load_document(DOCUMENT.to_string()).expect("load");
-    let written = OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
+    let written = FileOperations::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(written, DOCUMENT);
 }
 

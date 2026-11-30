@@ -154,7 +154,7 @@ fn it_is_not_written_back_to_the_document() {
     // the round-trip tests would catch it, but the reason belongs here.
     let source = "tab t (label=\"T\") {\n    string a (label=\"a\") = \"\"\n}\n";
     let nodes = resolved(source);
-    let written = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes)
+    let written = overseer::file_ops::FileOperations::serialize_nodes(&nodes)
         .expect("serialize");
     assert!(
         !written.contains("_label_layout"),

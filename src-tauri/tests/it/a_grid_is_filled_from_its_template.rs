@@ -5,7 +5,7 @@
 
 use crate::common::{serial, shared};
 use overseer::app_api;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::*;
 
 const DOC: &str = r#"tab t (label="T", mutable=true) {
@@ -84,7 +84,7 @@ fn every_cell_is_made_and_named_by_its_place() {
 fn an_untouched_grid_saves_as_it_was_written() {
     let _guard = serial();
     let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), DOC);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn a_cell_set_since_is_written_into_the_block() {
     set(&mut nodes, "t/Board/C1/value", OverseerValue::Integer(5));
     set(&mut nodes, "t/Board/B2/note", OverseerValue::String("x".into()));
     set(&mut nodes, "t/Scores/B2", OverseerValue::Integer(9));
-    let saved = OverseerFileHandler::serialize_nodes(&nodes).unwrap();
+    let saved = FileOperations::serialize_nodes(&nodes).unwrap();
     let expected = DOC
         .replace(
             "        - B2 {\n            - value = 7\n        }\n",
@@ -105,7 +105,7 @@ fn a_cell_set_since_is_written_into_the_block() {
     let reread = app_api::load_document(saved.clone()).unwrap();
     assert_eq!(value_at(&reread, "t/Board/C1/value"), Some(OverseerValue::Integer(5)));
     assert_eq!(value_at(&reread, "t/Scores/B2"), Some(OverseerValue::Integer(9)));
-    assert_eq!(OverseerFileHandler::serialize_nodes(&reread).unwrap(), saved);
+    assert_eq!(FileOperations::serialize_nodes(&reread).unwrap(), saved);
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn a_cell_written_outside_the_grid_is_kept_and_said() {
     let scores = overseer::addressing::find(&nodes, "t/Scores").expect("the grid");
     let why = scores.parameters.get("_inherit_error").expect("a problem said");
     assert!(matches!(why, OverseerValue::String(s) if s.contains("C3")), "{:?}", why);
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), doc);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
 }
 
 fn press(button: &str, tag: &str) -> String {
@@ -194,7 +194,7 @@ fn an_edit_from_the_page_is_written_into_the_block() {
             "            - value = 7\n        }\n        - C2 {\n            - value = 3\n        }\n",
         )
         .replace("        - A2 = 4\n", "        - B1 = 2\n        - A2 = 4\n");
-    assert_eq!(OverseerFileHandler::serialize_nodes(&nodes).unwrap(), expected);
+    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), expected);
 }
 
 #[test]

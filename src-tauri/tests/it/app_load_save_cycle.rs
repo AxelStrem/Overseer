@@ -12,7 +12,7 @@
 use crate::common::serialised;
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::types::OverseerNode;
 
 // `SourceRegistry` and the current-document directory are process-wide.
@@ -55,7 +55,7 @@ fn load_and_save(text: &str) -> String {
     let nodes = app_api::load_document(text.to_string()).expect("load");
     let across_ipc: Vec<OverseerNode> =
         serde_json::from_str(&serde_json::to_string(&nodes).expect("to json")).expect("from json");
-    let serialized = OverseerFileHandler::serialize_nodes(&across_ipc).expect("serialize");
+    let serialized = FileOperations::serialize_nodes(&across_ipc).expect("serialize");
     app_api::canonicalize_document(&serialized)
 }
 
@@ -162,12 +162,12 @@ fn load_reevaluate_and_save(text: &str) -> String {
 
     // What `reevaluateDocumentSelective` does: serialize the live document, hand it back for
     // a selective re-resolve, and adopt the result.
-    let serialized = OverseerFileHandler::serialize_nodes(&across_ipc).expect("serialize");
+    let serialized = FileOperations::serialize_nodes(&across_ipc).expect("serialize");
     let resolved = app_api::resolve_selective(serialized, Vec::new(), None).expect("selective");
     let adopted: Vec<OverseerNode> =
         serde_json::from_str(&serde_json::to_string(&resolved).expect("to json")).expect("from json");
 
-    let saved = OverseerFileHandler::serialize_nodes(&adopted).expect("serialize");
+    let saved = FileOperations::serialize_nodes(&adopted).expect("serialize");
     app_api::canonicalize_document(&saved)
 }
 

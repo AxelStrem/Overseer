@@ -12,7 +12,7 @@
 use crate::common::{first_difference, shared, shipped_documents};
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 
 /// Every `.os` file under a directory, if the directory is there at all.
 fn documents(at: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -33,7 +33,7 @@ fn documents(at: &std::path::Path) -> Vec<std::path::PathBuf> {
 fn saved(text: &str, directory: Option<std::path::PathBuf>) -> Result<String, String> {
     let nodes = DocumentManager::with_document(directory, || app_api::load_document(text.to_string()))
         .map_err(|e| format!("could not load: {e:?}"))?;
-    OverseerFileHandler::serialize_nodes(&nodes).map_err(|e| format!("could not serialize: {e}"))
+    FileOperations::serialize_nodes(&nodes).map_err(|e| format!("could not serialize: {e}"))
 }
 
 /// Saved once, the document is what it was read from; saved again from that, still the same.

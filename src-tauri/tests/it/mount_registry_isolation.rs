@@ -13,7 +13,7 @@
 use crate::common::serialised;
 use overseer::actions::ActionExecutor;
 use overseer::docmgr::manager::DocumentManager;
-use overseer::file_ops::OverseerFileHandler;
+use overseer::file_ops::FileOperations;
 use overseer::parser;
 use overseer::resolver;
 use overseer::types::OverseerNode;
@@ -85,7 +85,7 @@ fn saving_a_host_with_a_mount_does_not_pull_in_the_mounted_document() {
     serialised(|| {
         let _fx = Fixture::new();
         let payload = open_and_cross_ipc();
-        let out = OverseerFileHandler::serialize_nodes(&payload).expect("serialize host");
+        let out = FileOperations::serialize_nodes(&payload).expect("serialize host");
 
         assert!(
             !out.contains("CATALOG COMMENT") && !out.contains("CATALOG TRAILING"),
@@ -165,7 +165,7 @@ fn re_parsing_another_document_does_not_evict_a_live_documents_snapshots() {
             serde_json::from_str(&serde_json::to_string(&nodes).expect("to json"))
                 .expect("from json");
 
-        let baseline = OverseerFileHandler::serialize_nodes(&payload).expect("serialize");
+        let baseline = FileOperations::serialize_nodes(&payload).expect("serialize");
         assert_eq!(baseline, HOST, "precondition: the host round-trips to begin with");
 
         // Far more re-parses than any eviction window: this is what preloading a mount does
@@ -174,7 +174,7 @@ fn re_parsing_another_document_does_not_evict_a_live_documents_snapshots() {
             let (_r2, _catalog) = parser::parse_document(CATALOG).expect("catalog parses");
         }
 
-        let after = OverseerFileHandler::serialize_nodes(&payload).expect("serialize");
+        let after = FileOperations::serialize_nodes(&payload).expect("serialize");
         assert_eq!(
             after, HOST,
             "the host lost its formatting after other documents were parsed"

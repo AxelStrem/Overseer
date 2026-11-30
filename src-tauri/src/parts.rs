@@ -777,7 +777,7 @@ pub fn written(nodes: &mut Vec<OverseerNode>, report: Option<&crate::actions::Ch
                 if emptied {
                     return Some(format!("list {} {{\n}}\n", name));
                 }
-                crate::file_ops::OverseerFileHandler::serialize_nodes(part).ok()
+                crate::file_ops::FileOperations::serialize_nodes(part).ok()
             };
             let (was, mut part) = match read(&file) {
                 Some((text, nodes)) => (text, nodes),
