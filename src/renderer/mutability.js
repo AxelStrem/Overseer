@@ -19,13 +19,7 @@ export class MutabilityMethods {
             if (!doc || !Array.isArray(pathArr) || pathArr.length === 0) {
                 return this._defaultTopLevelMutable ? 'true' : 'false'
             }
-            // Build ancestor chain from deepest to root
-            const ancestors = []
-            for (let i = pathArr.length; i >= 1; i--) {
-                const sub = pathArr.slice(0, i)
-                const n = this.findNodeByPath(doc, sub)
-                if (n) ancestors.push(n)
-            }
+            const ancestors = this._mutabilityChain(doc, pathArr)
             for (const anc of ancestors) {
                 const raw = readMutableParam(anc)
                 const mode = parseMode(raw)
@@ -35,6 +29,21 @@ export class MutabilityMethods {
         } catch(_) {
             return this._defaultTopLevelMutable ? 'true' : 'false'
         }
+    }
+
+    /// The nodes a path inherits `mutable` from, deepest first: the node itself, its ancestors,
+    /// and the wrappers between them. A wrapper is no step of a path, so the path's prefixes
+    /// alone would never reach it, though a `mutable` written on it holds for what it contains -
+    /// as the engine's `mutability::chain` has it.
+    _mutabilityChain(doc, pathArr) {
+        const chain = this.findNodeChainByPath(doc, pathArr)
+        if (chain) return chain.reverse()
+        // A path that finds nothing still inherits from the part of it that does.
+        for (let i = pathArr.length - 1; i >= 1; i--) {
+            const found = this.findNodeChainByPath(doc, pathArr.slice(0, i))
+            if (found) return found.reverse()
+        }
+        return []
     }
 
     // Tag value changes that came from backend actions for nodes that are mutable=guarded so they won’t persist on save.
@@ -215,13 +224,7 @@ export class MutabilityMethods {
                 // Fallback to default
                 return this._defaultTopLevelMutable ? 'true' : 'false'
             }
-            // Build ancestor chain of nodes (from deepest to root)
-            const ancestors = []
-            for (let i = pathArr.length; i >= 1; i--) {
-                const sub = pathArr.slice(0, i)
-                const n = this.findNodeByPath(doc, sub)
-                if (n) ancestors.push(n)
-            }
+            const ancestors = this._mutabilityChain(doc, pathArr)
             // First explicit non-inherited wins (closest ancestor first)
             for (const anc of ancestors) {
                 const raw = readMutableParam(anc)

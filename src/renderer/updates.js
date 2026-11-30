@@ -166,14 +166,26 @@ export class UpdateMethods {
     /// Nothing is guessed: a step the level does not have finds nothing, rather than some other
     /// node of that name further down, which is how a press once reached the wrong card.
     findNodeByPath(document, pathArray) {
+        const chain = this.findNodeChainByPath(document, pathArray)
+        return chain ? (chain.length ? chain[chain.length - 1] : { children: document }) : null
+    }
+
+    /// Every node from the top down to the one a drawn path names, the wrappers passed through
+    /// on the way included - for what is inherited down the tree, such as `mutable`, which a
+    /// wrapper can say though no path names it. Null when the path finds nothing.
+    findNodeChainByPath(document, pathArray) {
+        // The node of `baseName` numbered `index` across a level, and the wrappers that hold it.
         const matchInLevel = (nodes, baseName, index) => {
             let seen = 0
             let found = null
+            const trail = []
             const walk = (level) => {
                 for (const node of level) {
                     if (!node) continue
                     if (this.isWrapperNode(node)) {
+                        trail.push(node)
                         if (Array.isArray(node.children) && walk(node.children)) return true
+                        trail.pop()
                     } else if ((node.name || node.node_type || node.type) === baseName) {
                         if (seen === index) { found = node; return true }
                         seen += 1
@@ -182,9 +194,10 @@ export class UpdateMethods {
                 return false
             }
             walk(nodes)
-            return found
+            return found ? [...trail, found] : null
         }
 
+        const chain = []
         let current = { children: document }
 
         for (const pathSegment of pathArray) {
@@ -194,11 +207,12 @@ export class UpdateMethods {
             const [baseName, ordinal] = pathSegment.includes('#') ?
                 pathSegment.split('#') : [pathSegment, '0']
 
-            const next = matchInLevel(current.children, baseName, parseInt(ordinal, 10))
-            if (!next) return null
-            current = next
+            const step = matchInLevel(current.children, baseName, parseInt(ordinal, 10))
+            if (!step) return null
+            chain.push(...step)
+            current = step[step.length - 1]
         }
 
-        return current
+        return chain
     }
 }
