@@ -598,6 +598,25 @@ pub fn restart_from(way_back: impl FnOnce() -> Option<Vec<OverseerNode>> + 'stat
 /// running out of stack.
 pub const PRESS_DEPTH_LIMIT: usize = 512;
 
+/// The marks that say what a node was made from, which a `set (from-*)` leaves as the target's:
+/// it copies the source's values into the target, and the target is still what its own template
+/// made it. A standalone instance copied into an entry's instance kept the source's
+/// `_template_origin`, was written as an instance of its own, and reached the file as nothing.
+const WHAT_A_NODE_IS_MADE_FROM: [&str; 4] =
+    ["_template_node", "_template_origin", "_from_template", "_original_type"];
+
+/// What a write did to a node, for the marks it leaves - see `ActionExecutor::record_written`.
+#[derive(Clone, Copy, PartialEq)]
+enum Written {
+    /// A press wrote one of its values: `set`, `inc`, `toggle`, `set_in_list`, the fields of an
+    /// `append`'s block that the entry's template already has.
+    Value,
+    /// A value an entry was made with, on a field the press put there itself.
+    Made,
+    /// What the node holds changed - a list's entries, a named div's fields - not its own value.
+    Holds,
+}
+
 /// A name an `each` gives the item it is on, for the formulas and paths of its block.
 #[derive(Clone)]
 struct Bound {
@@ -2180,39 +2199,32 @@ impl ActionExecutor {
                                 ))
                             })?;
                         // Clone parameters and children into the target, preserving target name/type
+                        // and what it was made from. Which of its children were written comes
+                        // with the source, `_explicit_overrides` and all.
+                        let own: Vec<(&str, Option<OverseerValue>)> = WHAT_A_NODE_IS_MADE_FROM
+                            .iter()
+                            .map(|k| (*k, target_node.parameters.get(*k).cloned()))
+                            .collect();
                         target_node.parameters = source_node.parameters.clone();
-                        target_node.children = source_node.children.clone();
-                        // Mark explicit override for serializer when this target is a template instance child
-                        if !target_indices.is_empty() {
-                            let mut anc = target_indices.clone();
-                            let child_name = target_node.name.clone();
-                            anc.pop();
-                            while !anc.is_empty() {
-                                if let Some(parent) = Self::get_node_mut_by_indices(nodes, &anc) {
-                                    let is_instance =
-                                        matches!(
-                                            parent.parameters.get("_from_template"),
-                                            Some(OverseerValue::Boolean(true))
-                                        ) || parent.parameters.contains_key("_template_origin");
-                                    if is_instance {
-                                        let entry = parent
-                                            .parameters
-                                            .entry("_explicit_overrides".to_string())
-                                            .or_insert(OverseerValue::String(String::new()));
-                                        if let OverseerValue::String(s) = entry {
-                                            if !s.split(',').any(|n| n == child_name) {
-                                                if !s.is_empty() {
-                                                    s.push(',');
-                                                }
-                                                s.push_str(&child_name);
-                                            }
-                                        }
-                                        break;
-                                    }
+                        for (k, v) in own {
+                            match v {
+                                Some(v) => {
+                                    target_node.parameters.insert(k.to_string(), v);
                                 }
-                                anc.pop();
+                                None => {
+                                    target_node.parameters.remove(k);
+                                }
                             }
                         }
+                        target_node.children = source_node.children.clone();
+                        // The children came with the source's text; it is not where they are now.
+                        Self::forget_where_the_template_came_from(target_node);
+                        // What the source wrote, the copy has written here.
+                        Self::mark_copied_values_written(target_node);
+                        Self::record_written(target_node, "value", Written::Holds);
+                        target_node.authored_dash = true;
+                        Self::invalidate_source_fingerprints(nodes, &target_indices);
+                        Self::name_on_the_instance_above(nodes, &target_indices);
                         return Ok(());
                     } else {
                         return Err(OverseerError::ValidationError(
@@ -2530,7 +2542,7 @@ impl ActionExecutor {
                     Self::value_equals(v, &key_value)
                 })?;
                 if let Some(item) = list_node.children.get_mut(at) {
-                    Self::set_field_value_on_item(item, &field_name, new_value);
+                    Self::set_field_value_on_item(item, &field_name, new_value, Written::Value);
                 }
                 // Said, as every write of one field is: what follows the write - the graph, a
                 // list's parts - goes by what the report names.
@@ -3272,74 +3284,16 @@ impl ActionExecutor {
         }
         node.parameters.insert(key.clone(), value.clone());
         if !same {
-            // The serializer replays a node from its source snapshot while the
-            // fingerprint it was parsed with still matches, and that fingerprint says
-            // nothing about what has since been written here. Leaving it means the
-            // node is written back out as the text it was read from, discarding what
-            // this action just did: a day-navigation button that writes
-            // date_add_days(selected_date, -1) would be replayed as its authored
-            // $(today()), so every click would move one day from today and no further.
-            node.set_source_fingerprint(None);
+            // The serializer replays a node from its source snapshot while the fingerprint it
+            // was parsed with still matches. Left, a day-navigation button that writes
+            // date_add_days(selected_date, -1) would be replayed as its authored $(today()), so
+            // every click would move one day from today and no further.
+            Self::record_written(node, &key, Written::Value);
         }
-        // If overriding a parameter that had a template marker, remove the marker so it persists
-        let marker = format!("_template_{}", key);
-        if !same {
-            node.parameters.remove(&marker);
-            node.parameters.insert(
-                crate::file_ops::EDITED_HERE.to_string(),
-                OverseerValue::Boolean(true),
-            );
-        }
-        // If overriding the 'value' of a template-derived child, mark explicit override for serializer
         if key == "value" {
-            if !same {
-                node.parameters.insert(
-                    "_override_present".to_string(),
-                    OverseerValue::Boolean(true),
-                );
-                node.parameters.insert(
-                    "_explicit_child_override".to_string(),
-                    OverseerValue::Boolean(true),
-                );
-                node.parameters.remove("_template_value");
-            }
-            // Clear any stale computed value
+            // Whatever it was worked out as before is stale now, even when nothing moved.
             node.parameters.remove("_computed_value");
-            // Also record this child name on the nearest template instance ancestor's _explicit_overrides list,
-            // so serializers that consult this list will include it even when suppressing template children.
-            if !indices.is_empty() {
-                let child_name = node.name.clone();
-                // Drop child index to get parent, then walk up until a template-instance boundary if needed
-                let mut anc = indices.clone();
-                anc.pop();
-                while !anc.is_empty() {
-                    // Borrow-drop 'node' before taking another mutable borrow (scope ends here)
-                    // SAFETY: we immediately re-borrow below and never keep two &mut at the same time
-                    if let Some(parent) = Self::get_node_mut_by_indices(nodes, &anc) {
-                        let is_instance = matches!(
-                            parent.parameters.get("_from_template"),
-                            Some(OverseerValue::Boolean(true))
-                        ) || parent.parameters.contains_key("_template_origin");
-                        // Update explicit overrides list on this ancestor
-                        if is_instance {
-                            let entry = parent
-                                .parameters
-                                .entry("_explicit_overrides".to_string())
-                                .or_insert(OverseerValue::String(String::new()));
-                            if let OverseerValue::String(s) = entry {
-                                if !s.split(',').any(|n| n == child_name) {
-                                    if !s.is_empty() {
-                                        s.push(',');
-                                    }
-                                    s.push_str(&child_name);
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    anc.pop();
-                }
-            }
+            Self::name_on_the_instance_above(nodes, &indices);
         }
         Ok(())
     }
@@ -3918,47 +3872,111 @@ impl ActionExecutor {
             }
         };
         node.parameters.insert(key.clone(), new_val.clone());
-        // The serializer replays a node from its source text while the fingerprint it was
-        // parsed with still matches, and that fingerprint says nothing about what was just
-        // written here. Without this the increment lands in memory, the document is written
-        // back as exactly what it was read from, and the press reports success having changed
-        // nothing. `set`, `toggle` and `clear` have always done this; `inc` never did.
-        node.set_source_fingerprint(None);
-        Self::record_an_override(node, &key);
+        Self::record_written(node, &key, Written::Value);
+        if key == "value" {
+            Self::name_on_the_instance_above(nodes, &indices);
+        }
         let named = if key == "value" { address } else { format!("{}/{}", address, key) };
         note_write(viewers, named, new_val);
         Ok(())
     }
 
-    /// Say that this value was written here rather than inherited from a template.
+    /// Say that a node was written here rather than given by a template, so that it reaches the
+    /// file.
     ///
-    /// An entry made from a template is written out as only what distinguishes it from that
-    /// template, and the serializer decides what that is by looking for this marker. Without it
-    /// a write into such an entry lands in memory, is reported as a change, answers Ok - and is
-    /// then dropped on the way to the file. A write that reports success and does nothing.
+    /// An entry or an instance made from a template is written out as only what distinguishes it
+    /// from that template, and the writer decides what that is by these marks. Without them a
+    /// write lands in memory, is reported as a change, answers Ok - and is dropped on the way to
+    /// the file. Every action that writes says so here, so that the next one added cannot quietly
+    /// omit a mark: when each had its own copy, `inc` left `_explicit_overrides` alone, `toggle`
+    /// left no `EDITED_HERE` and `set (from-list=)` left nothing at all.
     ///
-    /// `set` and `toggle` have always left the marker. `inc` never did, so a button counting
-    /// something up worked everywhere except on a list entry, which is where such buttons
-    /// mostly are. Kept in one place now so the next action added cannot quietly omit it.
-    fn record_an_override(node: &mut OverseerNode, key: &str) {
-        node.parameters.remove(&format!("_template_{}", key));
-        node.parameters.insert(
-            crate::file_ops::EDITED_HERE.to_string(),
-            OverseerValue::Boolean(true),
-        );
-        if key != "value" {
+    /// `key` is the parameter written, `value` for the node's own value. The node's own text no
+    /// longer says what it holds, so its fingerprint goes too; its ancestors' are the caller's.
+    fn record_written(node: &mut OverseerNode, key: &str, how: Written) {
+        node.set_source_fingerprint(None);
+        if how != Written::Holds {
+            node.parameters.remove(&format!("_template_{}", key));
+        }
+        // Only a value set by a press is "edited here": that is what picks the pieces written
+        // inside an instance an entry's template holds, where the template's own overrides of
+        // the same fields carry every other mark. A value an entry is made with, and a container
+        // whose contents changed, are written by what the entry itself says.
+        if how == Written::Value {
+            node.parameters.insert(
+                crate::file_ops::EDITED_HERE.to_string(),
+                OverseerValue::Boolean(true),
+            );
+        }
+        // A parameter other than the value is written with the node's line, not as a child
+        // override of its own.
+        if key != "value" && how != Written::Holds {
             return;
         }
-        node.parameters.insert(
-            "_override_present".to_string(),
-            OverseerValue::Boolean(true),
-        );
         node.parameters.insert(
             "_explicit_child_override".to_string(),
             OverseerValue::Boolean(true),
         );
-        // A value written here is no longer one worked out from a formula.
-        node.parameters.remove("_computed_value");
+        if how != Written::Holds {
+            node.parameters.remove("_template_value");
+            // A value written here is no longer one worked out from a formula.
+            node.parameters.remove("_computed_value");
+        }
+    }
+
+    /// Mark as written here each value in a copied subtree that its source wrote itself, the
+    /// ones it carries `_explicit_child_override` for. The copy is an instance a template
+    /// gives, and of those the writer writes only what was edited here.
+    fn mark_copied_values_written(node: &mut OverseerNode) {
+        for child in node.children.iter_mut() {
+            if matches!(
+                child.parameters.get("_explicit_child_override"),
+                Some(OverseerValue::Boolean(true))
+            ) {
+                Self::record_written(child, "value", Written::Value);
+            }
+            Self::mark_copied_values_written(child);
+        }
+    }
+
+    /// Add a child's name to the names the writer writes of an instance, `_explicit_overrides`.
+    /// It takes the parameters alone so that a child of the holder can be borrowed meanwhile.
+    fn name_written(holder: &mut crate::types::Params, name: &str) {
+        let entry = holder
+            .entry("_explicit_overrides".to_string())
+            .or_insert(OverseerValue::String(String::new()));
+        if let OverseerValue::String(s) = entry {
+            if !s.split(',').any(|n| n == name) {
+                if !s.is_empty() {
+                    s.push(',');
+                }
+                s.push_str(name);
+            }
+        }
+    }
+
+    /// Name the node at `indices` on the nearest template instance above it, where the writer
+    /// reads which of an instance's children - or descendants, through the unnamed divs that lay
+    /// it out - were written.
+    fn name_on_the_instance_above(nodes: &mut Vec<OverseerNode>, indices: &[usize]) {
+        let Some(name) = Self::get_node_ref_by_indices(nodes, indices).map(|n| n.name.clone()) else {
+            return;
+        };
+        let mut above = indices.to_vec();
+        above.pop();
+        while !above.is_empty() {
+            if let Some(parent) = Self::get_node_mut_by_indices(nodes, &above) {
+                let is_instance = matches!(
+                    parent.parameters.get("_from_template"),
+                    Some(OverseerValue::Boolean(true))
+                ) || parent.parameters.contains_key("_template_origin");
+                if is_instance {
+                    Self::name_written(&mut parent.parameters, &name);
+                    return;
+                }
+            }
+            above.pop();
+        }
     }
 
     fn toggle_value(
@@ -4001,52 +4019,11 @@ impl ActionExecutor {
             }
         };
         node.parameters.insert(key.clone(), new_val.clone());
-        node.set_source_fingerprint(None);
+        Self::record_written(node, &key, Written::Value);
         let named = if key == "value" { address } else { format!("{}/{}", address, key) };
         note_write(viewers, named, new_val);
-        // Mark explicit override if this is a template-derived child and we're toggling its value
         if key == "value" {
-            node.parameters.insert(
-                "_override_present".to_string(),
-                OverseerValue::Boolean(true),
-            );
-            node.parameters.insert(
-                "_explicit_child_override".to_string(),
-                OverseerValue::Boolean(true),
-            );
-            node.parameters.remove("_template_value");
-            node.parameters.remove("_computed_value");
-            node.authored_dash = true;
-            // Record on nearest template instance ancestor
-            if !indices.is_empty() {
-                let child_name = node.name.clone();
-                let mut anc = indices.clone();
-                anc.pop();
-                while !anc.is_empty() {
-                    if let Some(parent) = Self::get_node_mut_by_indices(nodes, &anc) {
-                        let is_instance = matches!(
-                            parent.parameters.get("_from_template"),
-                            Some(OverseerValue::Boolean(true))
-                        ) || parent.parameters.contains_key("_template_origin");
-                        if is_instance {
-                            let entry = parent
-                                .parameters
-                                .entry("_explicit_overrides".to_string())
-                                .or_insert(OverseerValue::String(String::new()));
-                            if let OverseerValue::String(s) = entry {
-                                if !s.split(',').any(|n| n == child_name) {
-                                    if !s.is_empty() {
-                                        s.push(',');
-                                    }
-                                    s.push_str(&child_name);
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    anc.pop();
-                }
-            }
+            Self::name_on_the_instance_above(nodes, &indices);
         }
         Ok(())
     }
@@ -4235,40 +4212,16 @@ impl ActionExecutor {
             .find_map(|c| Self::field_of_item_mut(c, field))
     }
 
-    fn set_field_value_on_item(item: &mut OverseerNode, field: &str, value: OverseerValue) {
+    /// Write one field of an entry, and say so - `how` is `Written::Value` for a press writing
+    /// into an entry that is there, `Written::Made` for the key of one being made.
+    fn set_field_value_on_item(item: &mut OverseerNode, field: &str, value: OverseerValue, how: Written) {
         // A key field the template keeps in an unnamed row is set where it is. Added beside the
         // row instead, the entry held the field twice, and the copy that was written went last.
         if let Some(child) = Self::field_of_item_mut(item, field) {
             child.parameters.insert("value".to_string(), value);
-            // Mark explicit override so serializer will persist this child even if template-derived
-            child.set_source_fingerprint(None);
-            child.parameters.insert(
-                "_override_present".to_string(),
-                OverseerValue::Boolean(true),
-            );
-            child.parameters.insert(
-                "_explicit_child_override".to_string(),
-                OverseerValue::Boolean(true),
-            );
-            // Treat runtime-created explicit overrides as dash-authored for concise style persistence
+            Self::record_written(child, "value", how);
+            // Written as an entry writes its fields, `- name = value`.
             child.authored_dash = true;
-            // Remove template marker for value on this field if present
-            child.parameters.remove("_template_value");
-            // Clear any stale computed value on this field
-            child.parameters.remove("_computed_value");
-            // Track override at parent level for completeness
-            let entry = item
-                .parameters
-                .entry("_explicit_overrides".to_string())
-                .or_insert(OverseerValue::String(String::new()));
-            if let OverseerValue::String(s) = entry {
-                if !s.split(',').any(|n| n == field) {
-                    if !s.is_empty() {
-                        s.push(',');
-                    }
-                    s.push_str(field);
-                }
-            }
         } else {
             // Add simple string field if missing
             let mut new_field = OverseerNode {
@@ -4277,19 +4230,12 @@ impl ActionExecutor {
                 parameters: {
                     let mut m = crate::types::Params::new();
                     m.insert("value".to_string(), value);
-                    m.insert(
-                        "_override_present".to_string(),
-                        OverseerValue::Boolean(true),
-                    );
-                    m.insert(
-                        "_explicit_child_override".to_string(),
-                        OverseerValue::Boolean(true),
-                    );
                     m
                 },
                 authored_dash: true,
                 ..Default::default()
             };
+            Self::record_written(&mut new_field, "value", Written::Made);
             let (indent_unit, newline) = item
                 .source_snapshot
                 .as_ref()
@@ -4297,20 +4243,10 @@ impl ActionExecutor {
                 .unwrap_or((None, None));
             new_field.synthesize_snapshot_with_style_recursive(indent_unit, newline);
             item.children.push(new_field);
-            // Track override at parent level
-            let entry = item
-                .parameters
-                .entry("_explicit_overrides".to_string())
-                .or_insert(OverseerValue::String(String::new()));
-            if let OverseerValue::String(s) = entry {
-                if !s.split(',').any(|n| n == field) {
-                    if !s.is_empty() {
-                        s.push(',');
-                    }
-                    s.push_str(field);
-                }
-            }
         }
+        // Named on the entry, which is the instance the writer reads the names of, even when
+        // the field is in one of its unnamed rows.
+        Self::name_written(&mut item.parameters, field);
     }
 
     // Remove any computed shadow parameters so formulas recompute in the new instance context
@@ -4475,7 +4411,7 @@ impl ActionExecutor {
             let template_def = &template_def;
             let style_guide = Self::derive_list_entry_style(list_node, goes == WhereItGoes::First);
             let mut new_item = Self::clone_from_template(template_def);
-            Self::set_field_value_on_item(&mut new_item, &effective_key_field, key_value);
+            Self::set_field_value_on_item(&mut new_item, &effective_key_field, key_value, Written::Made);
             // Apply layout opposite to parent list's effective layout (to match default alternation rule)
             if let Some(OverseerValue::String(parent_eff)) =
                 list_node.parameters.get("_effective_layout")
@@ -5923,44 +5859,22 @@ impl ActionExecutor {
         }
     }
 
-    /// Mark a field (at indices) as explicitly overridden on its parent so serializer/resolver persist mutations.
+    /// Say that what a node holds was changed - a list's entries, a named div's - and name it on
+    /// its parent, so that the writer writes it as an override.
+    ///
+    /// The name goes on the direct parent rather than on the instance above, where a written
+    /// value's goes: these are the lists and named divs of an entry, which `mark_named_divs_up_to_the_entry`
+    /// marks one level at a time, each named on the node that holds it.
     fn mark_field_explicit_override(nodes: &mut Vec<OverseerNode>, indices: &[usize]) {
         if indices.is_empty() {
             return;
         }
-        // Mark child itself
-        if let Some(child) = Self::get_node_mut_by_indices(nodes, indices) {
-            child.parameters.insert(
-                "_override_present".to_string(),
-                OverseerValue::Boolean(true),
-            );
-            child.parameters.insert(
-                "_explicit_child_override".to_string(),
-                OverseerValue::Boolean(true),
-            );
-        }
-        // Mark on parent list of explicit override names
+        let Some(child) = Self::get_node_mut_by_indices(nodes, indices) else { return };
+        Self::record_written(child, "value", Written::Holds);
+        let name = child.name.clone();
         if indices.len() >= 2 {
-            let parent_path = &indices[..indices.len() - 1];
-            if let Some(parent) = Self::get_node_mut_by_indices(nodes, parent_path) {
-                // Child name
-                let child_name = if let Some(ch) = parent.children.get(indices[indices.len() - 1]) {
-                    ch.name.clone()
-                } else {
-                    String::new()
-                };
-                let entry = parent
-                    .parameters
-                    .entry("_explicit_overrides".to_string())
-                    .or_insert(OverseerValue::String(String::new()));
-                if let OverseerValue::String(s) = entry {
-                    if !s.split(',').any(|n| n == child_name) {
-                        if !s.is_empty() {
-                            s.push(',');
-                        }
-                        s.push_str(&child_name);
-                    }
-                }
+            if let Some(parent) = Self::get_node_mut_by_indices(nodes, &indices[..indices.len() - 1]) {
+                Self::name_written(&mut parent.parameters, &name);
             }
         }
         Self::mark_named_divs_up_to_the_entry(nodes, indices);
@@ -6080,67 +5994,21 @@ impl ActionExecutor {
                     applied_any = true;
                 }
                 if applied_any {
-                    // Mark explicit override and clear template marker for value, if present
-                    child.set_source_fingerprint(None);
-                    child.parameters.insert(
-                        "_override_present".to_string(),
-                        OverseerValue::Boolean(true),
-                    );
-                    child.parameters.insert(
-                        "_explicit_child_override".to_string(),
-                        OverseerValue::Boolean(true),
-                    );
-                    child.parameters.remove("_template_value");
-                    // Written here, not given by a template: inside an instance the entry's
-                    // template holds, this is the one mark the template's own overrides lack.
-                    child.parameters.insert(
-                        crate::file_ops::EDITED_HERE.to_string(),
-                        OverseerValue::Boolean(true),
-                    );
-                    // Treat explicit runtime override as dash-authored for serializer stylistic reproduction
+                    // Marked as the value it overrides, whichever of its parameters the block
+                    // wrote: the line is written whole, `- name = value`.
+                    Self::record_written(child, "value", Written::Value);
                     child.authored_dash = true;
-                    // Track at parent level
-                    let entry = target
-                        .parameters
-                        .entry("_explicit_overrides".to_string())
-                        .or_insert(OverseerValue::String(String::new()));
-                    if let OverseerValue::String(s) = entry {
-                        if !s.split(',').any(|n| n == name) {
-                            if !s.is_empty() {
-                                s.push(',');
-                            }
-                            s.push_str(&name);
-                        }
-                    }
+                    Self::name_written(&mut target.parameters, &name);
                 }
                 // Recurse into children overrides
                 if !ov.children.is_empty() {
                     Self::apply_overrides_evaluated(child, &ov.children, owner_path, snapshot)?;
                     // If any descendant was explicitly overridden, ensure the container child itself is marked
                     if Self::has_explicit_override_descendant(child) {
-                        child.set_source_fingerprint(None);
-                        child.parameters.insert(
-                            "_override_present".to_string(),
-                            OverseerValue::Boolean(true),
-                        );
-                        child.parameters.insert(
-                            "_explicit_child_override".to_string(),
-                            OverseerValue::Boolean(true),
-                        );
+                        Self::record_written(child, "value", Written::Holds);
+                        // Written as the block wrote it, `- name { ... }`.
                         child.authored_dash = true;
-                        // Track at parent level so serializers can include this container
-                        let entry = target
-                            .parameters
-                            .entry("_explicit_overrides".to_string())
-                            .or_insert(OverseerValue::String(String::new()));
-                        if let OverseerValue::String(s) = entry {
-                            if !s.split(',').any(|n| n == child.name) {
-                                if !s.is_empty() {
-                                    s.push(',');
-                                }
-                                s.push_str(&child.name);
-                            }
-                        }
+                        Self::name_written(&mut target.parameters, &child.name);
                     }
                 }
             } else {
@@ -6167,15 +6035,7 @@ impl ActionExecutor {
                                 {
                                     if src.node_type == "list" {
                                         new_child.children = src.children.clone();
-                                        // Explicit list override
-                                        new_child.parameters.insert(
-                                            "_override_present".to_string(),
-                                            OverseerValue::Boolean(true),
-                                        );
-                                        new_child.parameters.insert(
-                                            "_explicit_child_override".to_string(),
-                                            OverseerValue::Boolean(true),
-                                        );
+                                        Self::record_written(&mut new_child, "value", Written::Holds);
                                         continue; // don't set a scalar 'value' on the list
                                     }
                                 }
@@ -6185,16 +6045,7 @@ impl ActionExecutor {
                     let eval = Self::evaluate_in_context(v, owner_path, snapshot)?;
                     new_child.parameters.insert(k.clone(), eval);
                 }
-                new_child.parameters.insert(
-                    "_override_present".to_string(),
-                    OverseerValue::Boolean(true),
-                );
-                new_child.parameters.insert(
-                    "_explicit_child_override".to_string(),
-                    OverseerValue::Boolean(true),
-                );
-                new_child.parameters.remove("_template_value");
-                new_child.authored_dash = true;
+                Self::record_written(&mut new_child, "value", Written::Made);
                 // Recurse
                 if !ov.children.is_empty() {
                     Self::apply_overrides_evaluated(
@@ -6235,19 +6086,7 @@ impl ActionExecutor {
                     }
                 }
                 target.children.push(new_child);
-                // Track at parent level
-                let entry = target
-                    .parameters
-                    .entry("_explicit_overrides".to_string())
-                    .or_insert(OverseerValue::String(String::new()));
-                if let OverseerValue::String(s) = entry {
-                    if !s.split(',').any(|n| n == name) {
-                        if !s.is_empty() {
-                            s.push(',');
-                        }
-                        s.push_str(&name);
-                    }
-                }
+                Self::name_written(&mut target.parameters, &name);
             }
         }
         Ok(())
