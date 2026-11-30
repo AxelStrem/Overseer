@@ -2460,8 +2460,12 @@ impl ActionExecutor {
         let mut depth = 0usize;
         let mut slashes = Vec::new();
         let mut last_dot = None;
+        // A key escapes a bracket or a slash of its own with `\`, as an address writes it.
+        let mut escaped = false;
         for (at, c) in p.char_indices() {
             match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
                 '[' => depth += 1,
                 ']' => depth = depth.saturating_sub(1),
                 '/' if depth == 0 => slashes.push(at),
@@ -2800,13 +2804,27 @@ impl ActionExecutor {
         }
         // The entry at a position in a list, negative counting from the end. Only the entries
         // are counted: a handler, a context or a wrapper the list also holds is none of them.
-        fn at_position(node: &OverseerNode, n: i64) -> Option<usize> {
-            let entries: Vec<usize> = (0..node.children.len())
+        fn entries(node: &OverseerNode) -> Vec<usize> {
+            (0..node.children.len())
                 .filter(|i| {
                     let c = &node.children[*i];
                     c.node_type != "on" && !crate::contexts::is_context(c) && !crate::addressing::is_wrapper(c)
                 })
-                .collect();
+                .collect()
+        }
+        // A whole step written `[key]`, as the key it names, with the escapes `addressing::escape`
+        // writes taken off.
+        fn key_step(seg: &str) -> Option<String> {
+            let inside = seg.strip_prefix('[')?.strip_suffix(']')?;
+            let mut key = String::with_capacity(inside.len());
+            let mut chars = inside.chars();
+            while let Some(c) = chars.next() {
+                key.push(if c == '\\' { chars.next().unwrap_or('\\') } else { c });
+            }
+            Some(key)
+        }
+        fn at_position(node: &OverseerNode, n: i64) -> Option<usize> {
+            let entries = entries(node);
             let count = entries.len() as i64;
             let at = if n < 0 { count + n } else { n };
             (0..count).contains(&at).then(|| entries[at as usize])
@@ -2893,6 +2911,23 @@ impl ActionExecutor {
             // A path going on into an entry the window left unworked reaches it - see
             // `resolver::note_reached`.
             crate::resolver::note_reached(cur);
+            // A step `[key]` is the entry of the list reached so far whose key field holds that
+            // key, as an address names it - so a path copied from the page or the API reaches
+            // the same entry in a press.
+            if let Some(key) = key_step(seg) {
+                let at = crate::addressing::key_field(cur).and_then(|field| {
+                    entries(cur).into_iter().find(|i| {
+                        crate::addressing::key_of(&cur.children[*i], field).as_deref() == Some(key.as_str())
+                    })
+                });
+                let Some(at) = at else {
+                    crate::resolver::note_missed_under(cur);
+                    return None;
+                };
+                let mut chain = vec![at];
+                chain.append(&mut walk(&cur.children[at], &rest[1..])?);
+                return Some(chain);
+            }
             let (seg, position) = split_position(seg);
             let (base, ord) = parse_seg(seg);
             // Not past a mount: what it holds is named under it by the node its source names, which

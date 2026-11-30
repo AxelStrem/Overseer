@@ -53,7 +53,7 @@ fn key_text(value: &OverseerValue) -> Option<String> {
 }
 
 /// The name of the field a list identifies its entries by, if it declares one.
-fn key_field(node: &OverseerNode) -> Option<&str> {
+pub(crate) fn key_field(node: &OverseerNode) -> Option<&str> {
     if node.node_type != "list" {
         return None;
     }

@@ -202,6 +202,7 @@ mod added_sugar_falls_back;
 #[cfg(feature = "server")]
 mod an_account_is_made_by_an_invite_used_once;
 mod an_action_on_an_entry_reaches_the_file;
+mod an_action_path_names_an_entry_by_its_key;
 mod an_action_path_names_an_entry_by_position;
 mod an_action_says_what_it_changed;
 mod an_action_that_cannot_do_what_it_says_is_refused;

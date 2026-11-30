@@ -340,7 +340,8 @@ An entry of a list is named in one of three ways, and which one depends on who i
 
 - **By its key, `[key]`.** A list that says `key="handle"` names each entry by what its `handle`
   holds: `project/Items/[parser]/stage`. This is the address the page, the server API
-  ([API.md](API.md)) and `scripts/preview.mjs` use, and it stays the entry's whatever is added or
+  ([API.md](API.md)) and `scripts/preview.mjs` use, and an action's path takes it too,
+  `set (path="../Modules/[Oscillator]/inputs")`. It stays the entry's whatever is added or
   removed around it. A `/`, `[`, `]` or `\` inside a key is escaped with `\`.
 - **By its place, `[n]`**, in an action's path: `../Comments[0]` the first entry, `[-1]` the last,
   counting from the end when the number is negative (see "Opening a field for editing").
@@ -1931,10 +1932,10 @@ tab life (mutable=true, tick=$(running ? "250ms" : 0)) {
 
 A path is found as a formula's is (see "Path References"), from the node that carries the
 block - so a button's `../` is the node the button sits in. `path="../node.param"` names a
-parameter of the node rather than its value. An entry of a list is named by its place in a path,
-`../Comments[-1]/body`, or by a key field and value in the actions that change a list; `key-field`
-is the list's own `key` where it names none. A value is written after the action, `= value`, and
-can be a formula.
+parameter of the node rather than its value. An entry of a list is named in a path by its key,
+`../Items/[parser]/stage`, or by its place, `../Comments[-1]/body`, and by a key field and value
+in the actions that change a list; `key-field` is the list's own `key` where it names none. A
+value is written after the action, `= value`, and can be a formula.
 
 | action | what it does |
 | --- | --- |
