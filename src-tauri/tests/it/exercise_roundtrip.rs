@@ -153,10 +153,6 @@ fn exercise_inline_edit_preserves_local_diff() {
         .insert("value".to_string(), overseer::types::OverseerValue::Integer(42));
     target.set_source_fingerprint(None);
     target.parameters.insert(
-        "_override_present".to_string(),
-        overseer::types::OverseerValue::Boolean(true),
-    );
-    target.parameters.insert(
         "_explicit_child_override".to_string(),
         overseer::types::OverseerValue::Boolean(true),
     );

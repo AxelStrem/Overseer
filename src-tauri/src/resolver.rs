@@ -1,3 +1,4 @@
+use crate::marks;
 use crate::formula_evaluator::{EvaluationContext, FormulaEvaluator};
 use crate::types::{NodeSourceSnapshot, OverseerNode, OverseerValue};
 
@@ -87,27 +88,11 @@ fn names_a_node(nodes: &[OverseerNode], name: &str) -> bool {
 
 /// Public entry point to resolve all templates in a document AST.
 
-/// The parameter marking an entry the window does not draw.
-pub const OUT_OF_VIEW: &str = "_out_of_view";
-
-/// The parameter marking an entry out of view that nothing reaches, and so nothing works out. It
-/// holds the name its list is reached by - see `note_reached`.
-pub const NOT_WORKED_OUT: &str = "_not_worked_out";
-
-/// On a node nothing works out that is no entry of its own: the entry of the list `NOT_WORKED_OUT`
-/// names that a read of it brings in - the day of a calendar a list in a square is in, see
-/// `set_lists_aside`.
-pub const BROUGHT_IN_WITH: &str = "_brought_in_with";
-
-/// How many of a list's entries were left out of view.
-pub const LEFT_OUT: &str = "_left_out_of_view";
-
-/// The parameter marking a list entry the template gave, rather than one the instance wrote.
-///
-/// A list's entries inherit as a div's children do: the template's come first, and the
-/// instance's after them. The template's are the template's to change - the writer leaves them
-/// out of the instance's file, and nothing done in the instance edits, moves or removes them.
-pub const GIVEN_ENTRY: &str = "_entry_from_template";
+pub use crate::marks::OUT_OF_VIEW;
+pub use crate::marks::NOT_WORKED_OUT;
+pub use crate::marks::BROUGHT_IN_WITH;
+pub use crate::marks::LEFT_OUT_OF_VIEW as LEFT_OUT;
+pub use crate::marks::ENTRY_FROM_TEMPLATE as GIVEN_ENTRY;
 
 /// Whether an entry is one its list's template gave - see `GIVEN_ENTRY`.
 pub fn is_a_given_entry(entry: &OverseerNode) -> bool {
@@ -214,9 +199,7 @@ fn window_the_list(node: &mut OverseerNode, root: &[OverseerNode], trail: &mut V
 /// What reaches past the parts a list has read names the list as this - see `note_missed_under`.
 pub const WHOLE: &str = "*";
 
-/// On a windowed list with parts: what in the document names it so that every part is read - for
-/// the document's author, who can rewrite it as a chain its parts' summaries answer.
-pub const READ_WHOLE: &str = "_parts_read_whole";
+pub use crate::marks::PARTS_READ_WHOLE as READ_WHOLE;
 
 /// How many entries a windowed list with parts has to read for what is wanted of it: its window,
 /// or every one of them - `None` - when something reads it whole.
@@ -553,7 +536,7 @@ pub fn lands_in_what_copies_are_made_from(nodes: &[OverseerNode], changed: &crat
                         written.insert(reference.as_str());
                     }
                     OverseerValue::String(reference)
-                        if name == crate::bases::STACKED || name == "_template_origin" =>
+                        if name == crate::bases::STACKED || name == marks::TEMPLATE_ORIGIN =>
                     {
                         written.insert(reference.as_str());
                     }
@@ -620,7 +603,7 @@ pub fn lands_in_what_copies_are_made_from(nodes: &[OverseerNode], changed: &crat
         }
         let said = crate::addressing::node_at_path(nodes, &format!("{}/{}", list_at, entry))
             .and_then(|entry| field(entry, key))
-            .and_then(|field| field.parameters.get("_computed_value").or_else(|| field.parameters.get("value")))
+            .and_then(|field| field.parameters.get(marks::COMPUTED_VALUE).or_else(|| field.parameters.get("value")))
             .and_then(plain_key);
         match said {
             Some(said) => keys.contains(&said),
@@ -1438,7 +1421,7 @@ fn linked_entry<'a>(
         let wanted = key_reads_as(precision, wanted);
         let entry = found.children.iter().find(|entry| {
             crate::addressing::step_among(&entry.children, field)
-                .and_then(|f| f.parameters.get("_computed_value").or_else(|| f.parameters.get("value")))
+                .and_then(|f| f.parameters.get(marks::COMPUTED_VALUE).or_else(|| f.parameters.get("value")))
                 .and_then(plain_key)
                 .is_some_and(|held| key_reads_as(precision, &held) == wanted)
         })?;
@@ -1520,7 +1503,7 @@ pub fn resolve_structure(nodes: &mut Vec<OverseerNode>) {
 /// a float in an `int` field, as written, rather than being cut short.
 pub(crate) fn hold_numbers_as_declared(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
-        let declared = match node.parameters.get("_original_type") {
+        let declared = match node.parameters.get(marks::ORIGINAL_TYPE) {
             Some(OverseerValue::String(original)) => original.as_str(),
             _ => node.node_type.as_str(),
         };
@@ -1683,12 +1666,7 @@ fn resolve_document_once(nodes: &mut Vec<OverseerNode>) {
     initialize_and_validate_mount_nodes(nodes);
 }
 
-/// On a list with parts not read that a vocabulary names: what the vocabulary takes of the
-/// entries in those parts - each one's key, and the fields its chip is drawn from - as a JSON
-/// array of objects, `[{"key": "a", "title": "..."}]`. Read from the summaries of its parts, so
-/// a chip naming an old entry draws as it would with the list read whole, and nothing reads the
-/// parts for it - see `names_the_list`.
-pub const UNREAD_VOCABULARY: &str = "_parts_vocabulary";
+pub use crate::marks::PARTS_VOCABULARY as UNREAD_VOCABULARY;
 
 /// Give each list with parts not read that a vocabulary names its `UNREAD_VOCABULARY`, and take
 /// it from a list that no longer wants it.
@@ -1973,7 +1951,7 @@ fn refresh_sort_keys_holding(
         };
         if let Some(node) = at_mut(nodes, &list.at) {
             for (child, key) in node.children.iter_mut().zip(keys) {
-                child.parameters.insert("_ui_sort_key".to_string(), key);
+                child.parameters.insert(marks::UI_SORT_KEY.to_string(), key);
             }
         }
     }
@@ -1995,9 +1973,9 @@ unsafe fn initialize_and_validate_mount_nodes_rec(node_ptr: *mut OverseerNode) {
     let node: &mut OverseerNode = &mut *node_ptr;
     if node.node_type == "mount" {
         // Default: unloaded (do not clobber if already set by actions)
-        if !node.parameters.contains_key("_mount_status") {
+        if !node.parameters.contains_key(marks::MOUNT_STATUS) {
             node.parameters.insert(
-                "_mount_status".to_string(),
+                marks::MOUNT_STATUS.to_string(),
                 OverseerValue::String("unloaded".to_string()),
             );
         }
@@ -2005,19 +1983,19 @@ unsafe fn initialize_and_validate_mount_nodes_rec(node_ptr: *mut OverseerNode) {
         let has_source = node.parameters.contains_key("source");
         if !has_source {
             node.parameters.insert(
-                "_mount_status".to_string(),
+                marks::MOUNT_STATUS.to_string(),
                 OverseerValue::String("error".to_string()),
             );
             node.parameters.insert(
-                "_mount_error".to_string(),
+                marks::MOUNT_ERROR.to_string(),
                 OverseerValue::String("mount: missing required 'source' parameter".to_string()),
             );
         }
         // Default lazy=true if not provided; set as computed shadow so renderers can read via either path
-        if !node.parameters.contains_key("lazy") && !node.parameters.contains_key("_computed_lazy")
+        if !node.parameters.contains_key("lazy") && !node.parameters.contains_key(marks::COMPUTED_LAZY)
         {
             node.parameters
-                .insert("_computed_lazy".to_string(), OverseerValue::Boolean(true));
+                .insert(marks::COMPUTED_LAZY.to_string(), OverseerValue::Boolean(true));
         }
     }
     for idx in 0..node.children.len() {
@@ -2093,7 +2071,7 @@ unsafe fn recursively_compute_chart_series(
             // the series is being worked out, so what the kind reads is recorded against it.
             let per_entry_chart = {
                 let params = &node.parameters;
-                let kind = match params.get("_computed_kind").or_else(|| params.get("kind")) {
+                let kind = match params.get(marks::COMPUTED_KIND).or_else(|| params.get("kind")) {
                     Some(OverseerValue::String(k)) => Some(k.clone()),
                     Some(OverseerValue::Formula(f)) => {
                         let ctx = EvaluationContext::new(current_path.clone(), document_root);
@@ -2157,7 +2135,7 @@ unsafe fn recursively_compute_chart_series(
                     // for that entry - see `per_entry_figures`.
                     if per_entry_chart {
                         let figures = per_entry_figures(plot, &items, &source_path_vec, source_ref_opt, document_root);
-                        series_of.push((plot_at, "_computed_bars", figures));
+                        series_of.push((plot_at, marks::COMPUTED_BARS, figures));
                         continue;
                     }
                     let mut series: Vec<(f64, f64)> = Vec::new();
@@ -2210,7 +2188,7 @@ unsafe fn recursively_compute_chart_series(
                     }
 
                     // Stored as a JSON string, once nothing is being read.
-                    series_of.push((plot_at, "_computed_series", series_to_json(&series)));
+                    series_of.push((plot_at, marks::COMPUTED_SERIES, series_to_json(&series)));
                 }
             }
         }
@@ -2226,13 +2204,13 @@ unsafe fn recursively_compute_chart_series(
             (global_min_x, global_max_x, global_min_y, global_max_y)
         {
             node.parameters
-                .insert("_computed_x_min".to_string(), OverseerValue::Float(xmin));
+                .insert(marks::COMPUTED_X_MIN.to_string(), OverseerValue::Float(xmin));
             node.parameters
-                .insert("_computed_x_max".to_string(), OverseerValue::Float(xmax));
+                .insert(marks::COMPUTED_X_MAX.to_string(), OverseerValue::Float(xmax));
             node.parameters
-                .insert("_computed_y_min".to_string(), OverseerValue::Float(ymin));
+                .insert(marks::COMPUTED_Y_MIN.to_string(), OverseerValue::Float(ymin));
             node.parameters
-                .insert("_computed_y_max".to_string(), OverseerValue::Float(ymax));
+                .insert(marks::COMPUTED_Y_MAX.to_string(), OverseerValue::Float(ymax));
         }
     }
 
@@ -2291,7 +2269,7 @@ unsafe fn recursively_compute_chart_series(
             }
             Figure::Shared(
                 plot.parameters
-                    .get(&format!("_computed_{}", key))
+                    .get(&marks::computed_of(key))
                     .or_else(|| plot.parameters.get(key))
                     .filter(|v| !matches!(v, OverseerValue::Formula(_)))
                     .cloned(),
@@ -2468,21 +2446,19 @@ fn freeze_if_it_was_asked_for(node: &mut OverseerNode, asked_where_it_is_new: bo
     }
     let settled = node
         .parameters
-        .get("_computed_fallback")
-        .or_else(|| node.parameters.get("_computed_default"))
+        .get(marks::COMPUTED_FALLBACK)
+        .or_else(|| node.parameters.get(marks::COMPUTED_DEFAULT))
         .filter(|v| !matches!(v, OverseerValue::String(s) if s == "invalid formula error"))
         .cloned();
     let Some(settled) = settled else { return };
     node.parameters.insert("value".to_string(), settled);
     // Said the way an edit says it, or the serializer treats the value as the template's and
     // leaves it out - which is the fault `silentwrite` was.
-    node.parameters
-        .insert("_override_present".to_string(), OverseerValue::Boolean(true));
     node.parameters.insert(
-        "_explicit_child_override".to_string(),
+        marks::EXPLICIT_CHILD_OVERRIDE.to_string(),
         OverseerValue::Boolean(true),
     );
-    node.parameters.remove("_computed_value");
+    node.parameters.remove(marks::COMPUTED_VALUE);
     node.set_source_fingerprint(None);
 }
 
@@ -2515,7 +2491,7 @@ fn asks_to_freeze_here(node: &OverseerNode, document_root: &[OverseerNode], curr
 fn inside_something_just_created(document_root: &[OverseerNode], current_path: &[String]) -> bool {
     for depth in (1..current_path.len()).rev() {
         if let Some(above) = resolve_path_vec_to_node(document_root, &current_path[..depth]) {
-            if above.parameters.contains_key("_freeze_pending") {
+            if above.parameters.contains_key(marks::FREEZE_PENDING) {
                 return true;
             }
         }
@@ -2694,16 +2670,16 @@ pub(crate) fn as_a_template(
     if worked.template().is_some() {
         return template;
     }
-    if let Some(OverseerValue::String(original)) = worked.parameters.get("_original_type") {
+    if let Some(OverseerValue::String(original)) = worked.parameters.get(marks::ORIGINAL_TYPE) {
         worked.node_type = crate::types::Name::new(original);
     }
     worked.parameters.retain(|key, _| {
-        !key.starts_with("_template_")
+        !marks::is_template_key(key)
             && !matches!(
                 key.as_str(),
-                "_original_type"
-                    | "_from_template"
-                    | "_explicit_overrides"
+                marks::ORIGINAL_TYPE
+                    | marks::FROM_TEMPLATE
+                    | marks::EXPLICIT_OVERRIDES
                     | crate::bases::FROM
             )
     });
@@ -2816,7 +2792,7 @@ fn what_an_entry_writes(entry: &OverseerNode) -> Vec<OverseerNode> {
     fn written(children: &[OverseerNode]) -> Vec<OverseerNode> {
         let mut out = Vec::new();
         for child in children {
-            if !child.parameters.contains_key("_template_node") {
+            if !child.parameters.contains_key(marks::TEMPLATE_NODE) {
                 out.push(child.clone());
                 continue;
             }
@@ -2829,9 +2805,9 @@ fn what_an_entry_writes(entry: &OverseerNode) -> Vec<OverseerNode> {
             let value = match child.parameters.get("value") {
                 Some(value)
                     if matches!(
-                        child.parameters.get("_explicit_child_override"),
+                        child.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                         Some(OverseerValue::Boolean(true))
-                    ) && child.parameters.get("_template_value") != Some(value) =>
+                    ) && child.parameters.get(marks::TEMPLATE_VALUE) != Some(value) =>
                 {
                     Some(value.clone())
                 }
@@ -2843,7 +2819,7 @@ fn what_an_entry_writes(entry: &OverseerNode) -> Vec<OverseerNode> {
                 .filter(|(key, value)| {
                     key.as_str() != "value"
                         && !key.starts_with('_')
-                        && child.parameters.get(&format!("_template_{}", key)) != Some(*value)
+                        && child.parameters.get(&marks::template_of(key)) != Some(*value)
                 })
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
@@ -2956,10 +2932,9 @@ pub(crate) fn with_stacked(
     fn as_given(children: &mut [OverseerNode]) {
         for (position, child) in children.iter_mut().enumerate() {
             for mark in [
-                "_written_at",
-                "_written_up",
-                "_override_present",
-                "_explicit_child_override",
+                marks::WRITTEN_AT,
+                marks::WRITTEN_UP,
+                marks::EXPLICIT_CHILD_OVERRIDE,
             ] {
                 child.parameters.remove(mark);
             }
@@ -3149,7 +3124,7 @@ fn make_list_entries(
                 let template_node = as_a_template(template_node, &path, all_nodes, missed);
                 let columns = table_columns(&template_node);
                 node.parameters
-                    .insert("_columns".to_string(), OverseerValue::String(columns));
+                    .insert(marks::COLUMNS.to_string(), OverseerValue::String(columns));
             }
         }
     }
@@ -3295,13 +3270,11 @@ fn propagate_override_metadata(src: &OverseerNode, dst: &mut OverseerNode) {
     }
     if src.parameters.contains_key("value") {
         // Remove template value marker so serializer treats it as explicit
-        dst.parameters.remove("_template_value");
+        dst.parameters.remove(marks::TEMPLATE_VALUE);
         dst.parameters.insert(
-            "_explicit_child_override".to_string(),
+            marks::EXPLICIT_CHILD_OVERRIDE.to_string(),
             OverseerValue::Boolean(true),
         );
-        dst.parameters
-            .insert("_override_present".to_string(), OverseerValue::Boolean(true));
     }
     if let Some(idx) = src.child_original_index() {
         dst.set_child_original_index(Some(idx));
@@ -3398,21 +3371,21 @@ fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
     let mut parameters = crate::types::Params::new();
     for (key, value) in &template.parameters {
         if marked {
-            parameters.insert(format!("_template_{}", key), value.clone());
+            parameters.insert(marks::template_of(key), value.clone());
         }
         parameters.insert(key.clone(), value.clone());
     }
     for (key, value) in &written {
         parameters.insert(key.clone(), value.clone());
-        parameters.remove(&format!("_template_{}", key));
+        parameters.remove(&marks::template_of(key));
     }
     // What the template was, a div say, so it is drawn and read as one.
     parameters.insert(
-        "_original_type".to_string(),
+        marks::ORIGINAL_TYPE.to_string(),
         OverseerValue::String(template.node_type.to_string()),
     );
     if marked {
-        parameters.insert("_from_template".to_string(), OverseerValue::Boolean(true));
+        parameters.insert(marks::FROM_TEMPLATE.to_string(), OverseerValue::Boolean(true));
         made.children = template.children.clone();
     }
     made.parameters = parameters;
@@ -3438,8 +3411,7 @@ fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
 /// override it carried from the template: only what the copy's own instance writes sets them.
 fn mark_as_template_copy(node: &mut OverseerNode) {
     mark_template_child_recursive(node);
-    node.parameters.remove("_explicit_child_override");
-    node.parameters.remove("_override_present");
+    node.parameters.remove(marks::EXPLICIT_CHILD_OVERRIDE);
 }
 
 /// Makes `node` from its template when it is an instance of one, `<Colorful> Instance { ... }`:
@@ -3458,7 +3430,7 @@ fn make_instance(
     // An instance the template's own text holds, of a template already being copied above it,
     // would be copied again inside every copy, without end. One the document wrote is finite
     // however deep it goes, so only the first kind is refused.
-    let copied_from_template_text = node.parameters.contains_key("_template_node");
+    let copied_from_template_text = node.parameters.contains_key(marks::TEMPLATE_NODE);
     let found = if copied_from_template_text
         && INSTANTIATING.with(|above| above.borrow().contains(&key))
     {
@@ -3495,7 +3467,7 @@ fn make_instance(
         instantiate(node, &template_node, Made::Instance);
         // Preserve the original template path for serialization (<T> I { ... })
         node.parameters.insert(
-            "_template_origin".to_string(),
+            marks::TEMPLATE_ORIGIN.to_string(),
             OverseerValue::Template(template_path.clone()),
         );
         if !instance_children.is_empty() {
@@ -3507,7 +3479,7 @@ fn make_instance(
                 instance_children.iter().map(|o| o.name.clone()).collect();
             // Record explicit override names on the instance for serializer to consult
             node.parameters.insert(
-                "_explicit_overrides".to_string(),
+                marks::EXPLICIT_OVERRIDES.to_string(),
                 OverseerValue::String(override_names.join(",")),
             );
             // Under the instance's own key, as the walk into its children will be.
@@ -3544,8 +3516,7 @@ fn make_instance(
     instantiating
 }
 
-/// Set on a grid or an array once its cells are made, so that a later pass leaves them as they are.
-pub const GRID_MADE: &str = "_grid_made";
+pub use crate::marks::GRID_MADE;
 
 /// A grid's size, `columns` by `rows`, when both are whole numbers above 0. An array is a grid
 /// of one row, `length` long.
@@ -3653,13 +3624,13 @@ fn make_grid_cells(
     }
     node.children = cells;
     node.parameters
-        .insert("_from_template".to_string(), OverseerValue::Boolean(true));
+        .insert(marks::FROM_TEMPLATE.to_string(), OverseerValue::Boolean(true));
     node.parameters
         .insert(GRID_MADE.to_string(), OverseerValue::Boolean(true));
     if !written.is_empty() {
         let names: Vec<String> = written.iter().map(|w| w.name.clone()).collect();
         node.parameters.insert(
-            "_explicit_overrides".to_string(),
+            marks::EXPLICIT_OVERRIDES.to_string(),
             OverseerValue::String(names.join(",")),
         );
         merge_node(node, &written, all_nodes);
@@ -3689,7 +3660,7 @@ fn cell_of_entry(
                 cell.adopt_template_snapshot(&template);
                 cell.node_type = crate::types::Name::new(&template.name);
                 cell.parameters.insert(
-                    "_original_type".to_string(),
+                    marks::ORIGINAL_TYPE.to_string(),
                     OverseerValue::String(template.node_type.to_string()),
                 );
                 Ok(Some(cell))
@@ -3735,23 +3706,9 @@ fn cell_made_ready(node: &OverseerNode, cell: &OverseerNode) -> OverseerNode {
     one
 }
 
-/// On a calendar: the days in view its cells were last made for, `2026-11-01..2026-11-30`, or
-/// why it has none. Compared with the range worked out again, it says whether the calendar has
-/// to be made again - see `calendars_moved`.
-pub const CALENDAR_RANGE: &str = "_calendar_range";
-
-/// On a cell of a calendar: whether its day is in view. A day outside it is kept, never drawn,
-/// and not among `cells()`.
-pub const IN_VIEW: &str = "_in_view";
-
-/// On a cell of a calendar: that its day is drawn by a `view="year"` alone - a square coloured
-/// by its style - and nowhere in full. Only its own formulas are worked out then, the style among
-/// them, and nothing under it: a heatmap of a year of days cost a full day's formulas, charts and
-/// all, for each square. A formula reading a field of such a day works that field out where it
-/// reads it, as it does any formula nobody has worked out yet. Not on a day held or wanted, which
-/// is worked out in full - see `make_calendar_cells`. Its lists are not made at all - see
-/// `set_lists_aside`.
-pub const DRAWN_BY_STYLE: &str = "_drawn_by_style";
+pub use crate::marks::CALENDAR_RANGE;
+pub use crate::marks::IN_VIEW;
+pub use crate::marks::DRAWN_BY_STYLE;
 
 /// Whether this is a day drawn by its style alone - see `DRAWN_BY_STYLE`.
 pub fn drawn_by_style(node: &OverseerNode) -> bool {
@@ -3936,21 +3893,10 @@ fn said_range(range: &Result<(chrono::NaiveDate, chrono::NaiveDate), String>) ->
     }
 }
 
-/// On a view - a calendar with `of=`, which draws another calendar's days with its own range and
-/// layout: the address of the calendar it shows.
-pub const VIEW_OF: &str = "_view_of";
-
-/// On a view: its own address, which names it on the days it shows - see `IN_VIEW_OF`.
-pub const VIEW_AT: &str = "_view_at";
-
-/// On a cell of a calendar that has views, followed by a view's address: whether the day is in
-/// that view's range.
-pub const IN_VIEW_OF: &str = "_in_view@";
-
-/// On a cell of a calendar that has views, followed by a view's address, `@` and a parameter's
-/// name: what the view's own `entry=` gives that parameter, worked out at the cell like any of
-/// the cell's own - see `view_parameters`.
-pub const VIEW_PARAMETER: &str = "_view@";
+pub use crate::marks::VIEW_OF;
+pub use crate::marks::VIEW_AT;
+pub use crate::marks::IN_VIEW_OF;
+pub use crate::marks::VIEW_PARAMETER;
 
 /// The address `of=` names, from the view at `address`: `../Days` from the view's place, as a
 /// formula's path steps over named nodes only; `/log/Days` from the nearest ancestor holding
@@ -4076,7 +4022,7 @@ fn view_parameters(
     for _ in 0..16 {
         let next = match base.template() {
             Some(path) => crate::bases::reference(path).name,
-            None if base.parameters.contains_key("_original_type") => base.node_type.to_string(),
+            None if base.parameters.contains_key(marks::ORIGINAL_TYPE) => base.node_type.to_string(),
             None => break,
         };
         if next == days_name {
@@ -4280,7 +4226,7 @@ fn make_calendar_cells(
         // template, and a fresh open would not have made it. Kept, a calendar held across days
         // gained a cell for every day it was held, and one whose clock went back kept every day
         // after the new today.
-        let written_names: std::collections::HashSet<&str> = match node.parameters.get("_explicit_overrides") {
+        let written_names: std::collections::HashSet<&str> = match node.parameters.get(marks::EXPLICIT_OVERRIDES) {
             Some(OverseerValue::String(names)) => names.split(',').collect(),
             _ => std::collections::HashSet::new(),
         };
@@ -4333,17 +4279,17 @@ fn make_calendar_cells(
             .map(|day| named(&cell, crate::addressing::date_name(day)))
             .collect();
         node.parameters
-            .insert("_from_template".to_string(), OverseerValue::Boolean(true));
+            .insert(marks::FROM_TEMPLATE.to_string(), OverseerValue::Boolean(true));
         if !written.is_empty() {
             let names: Vec<String> = written.iter().map(|w| w.name.clone()).collect();
             node.parameters.insert(
-                "_explicit_overrides".to_string(),
+                marks::EXPLICIT_OVERRIDES.to_string(),
                 OverseerValue::String(names.join(",")),
             );
             // A day kept as written has no cell to merge into, and is kept as the block wrote it.
             merge_node(node, &written, all_nodes);
             for day in node.children.iter_mut() {
-                if !day.parameters.contains_key("_template_node") && kept_as_written(day) {
+                if !day.parameters.contains_key(marks::TEMPLATE_NODE) && kept_as_written(day) {
                     day.parameters
                         .insert(NOT_WORKED_OUT.to_string(), OverseerValue::String(address.clone()));
                 }
@@ -4365,7 +4311,7 @@ fn make_calendar_cells(
             child.parameters.retain(|key, _| {
                 !key.starts_with(IN_VIEW_OF)
                     && !key.starts_with(VIEW_PARAMETER)
-                    && !key.strip_prefix("_computed_").is_some_and(|k| k.starts_with(VIEW_PARAMETER))
+                    && !key.strip_prefix(marks::COMPUTED_PREFIX).is_some_and(|k| k.starts_with(VIEW_PARAMETER))
             });
             // Whether a year draws the day as a square, and whether anything draws it in full.
             let (mut as_square, mut in_full) = (seen && own_year, seen && !own_year);
@@ -4429,7 +4375,7 @@ fn make_calendar_cells(
 /// Whether a calendar's cell, or anything in it, was written in the block or set since it was made
 /// - what a calendar keeps of a day that has left its range - see `make_calendar_cells`.
 fn set_or_written(cell: &OverseerNode) -> bool {
-    ["_written_at", "_freeze_pending", "_explicit_overrides", "_explicit_child_override"]
+    [marks::WRITTEN_AT, marks::FREEZE_PENDING, marks::EXPLICIT_OVERRIDES, marks::EXPLICIT_CHILD_OVERRIDE]
         .iter()
         .any(|mark| cell.parameters.contains_key(*mark))
         || cell.children.iter().any(set_or_written)
@@ -4532,7 +4478,7 @@ fn infer_dash_types_from_template(instance: &mut OverseerNode, template: &Overse
                     t_child.node_type
                 );
                 child.parameters.insert(
-                    "_original_type".to_string(),
+                    marks::ORIGINAL_TYPE.to_string(),
                     OverseerValue::String(child.node_type.to_string()),
                 );
                 child.node_type = t_child.node_type.clone();
@@ -4558,7 +4504,7 @@ fn lay_out_within(nodes: &mut [OverseerNode], at: &[usize]) {
     for &index in above {
         let Some(node) = level.get_mut(index) else { return };
         if lays_out(node) {
-            if let Some(OverseerValue::String(layout)) = node.parameters.get("_effective_layout") {
+            if let Some(OverseerValue::String(layout)) = node.parameters.get(marks::EFFECTIVE_LAYOUT) {
                 parent_layout = Some(layout.clone());
             }
         }
@@ -4573,7 +4519,7 @@ fn lay_out_within(nodes: &mut [OverseerNode], at: &[usize]) {
 fn lays_out(node: &OverseerNode) -> bool {
     node.node_type == "div"
         || node.node_type == "list"
-        || matches!(node.parameters.get("_original_type"), Some(OverseerValue::String(t)) if t == "div" || t == "list")
+        || matches!(node.parameters.get(marks::ORIGINAL_TYPE), Some(OverseerValue::String(t)) if t == "div" || t == "list")
 }
 
 fn resolve_layout_parameters(nodes: &mut [OverseerNode], parent_layout: Option<&str>) {
@@ -4583,7 +4529,7 @@ fn resolve_layout_parameters(nodes: &mut [OverseerNode], parent_layout: Option<&
 
             // Store the calculated layout in parameters for the renderer to use
             node.parameters.insert(
-                "_effective_layout".to_string(),
+                marks::EFFECTIVE_LAYOUT.to_string(),
                 OverseerValue::String(effective_layout.clone()),
             );
 
@@ -4594,7 +4540,7 @@ fn resolve_layout_parameters(nodes: &mut [OverseerNode], parent_layout: Option<&
                     _ => "near".to_string(),
                 };
                 node.parameters
-                    .insert("_effective_alignment".to_string(), OverseerValue::String(a));
+                    .insert(marks::EFFECTIVE_ALIGNMENT.to_string(), OverseerValue::String(a));
             }
             debug_resolver!(
                 "[RESOLVER] Node {} effective layout: {}",
@@ -4623,11 +4569,11 @@ fn resolve_layout_parameters(nodes: &mut [OverseerNode], parent_layout: Option<&
             // food tracker - to say the default.
             if calculate_effective_layout(node, parent_layout) == "horizontal" {
                 node.parameters.insert(
-                    "_label_layout".to_string(),
+                    marks::LABEL_LAYOUT.to_string(),
                     OverseerValue::String("horizontal".to_string()),
                 );
             } else {
-                node.parameters.remove("_label_layout");
+                node.parameters.remove(marks::LABEL_LAYOUT);
             }
 
             // For non-container nodes, just pass through the parent layout to children
@@ -4761,7 +4707,7 @@ fn unnamed_types_match(wanted: &OverseerNode, candidate: &OverseerNode) -> bool 
     wanted.node_type == "-"
         || wanted.node_type == candidate.node_type
         || matches!(
-            candidate.parameters.get("_original_type"),
+            candidate.parameters.get(marks::ORIGINAL_TYPE),
             Some(OverseerValue::String(t)) if *t == wanted.node_type
         )
 }
@@ -4937,11 +4883,11 @@ pub(crate) fn merge_node(template: &mut OverseerNode, overrides: &[OverseerNode]
 /// both to give back the block as it was written, whatever the template put around it.
 fn mark_written(node: &mut OverseerNode, position: usize, up: usize) {
     node.parameters.insert(
-        "_written_at".to_string(),
+        marks::WRITTEN_AT.to_string(),
         OverseerValue::Integer(position as i64),
     );
     node.parameters
-        .insert("_written_up".to_string(), OverseerValue::Integer(up as i64));
+        .insert(marks::WRITTEN_UP.to_string(), OverseerValue::Integer(up as i64));
 }
 
 /// Marks a node as `mark_written` does, unless what was merged into it carries a mark already.
@@ -4953,11 +4899,11 @@ fn mark_written(node: &mut OverseerNode, position: usize, up: usize) {
 /// marking the node again with its place there had the writer look for `- Places` in the wrong
 /// block: the override was given back as read, and the entry appended to it was lost.
 fn mark_written_unless_marked(node: &mut OverseerNode, merged: &OverseerNode, position: usize, up: usize) {
-    match (merged.parameters.get("_written_at"), merged.parameters.get("_written_up")) {
+    match (merged.parameters.get(marks::WRITTEN_AT), merged.parameters.get(marks::WRITTEN_UP)) {
         (Some(at), Some(up)) => {
             let (at, up) = (at.clone(), up.clone());
-            node.parameters.insert("_written_at".to_string(), at);
-            node.parameters.insert("_written_up".to_string(), up);
+            node.parameters.insert(marks::WRITTEN_AT.to_string(), at);
+            node.parameters.insert(marks::WRITTEN_UP.to_string(), up);
         }
         _ => mark_written(node, position, up),
     }
@@ -4966,8 +4912,8 @@ fn mark_written_unless_marked(node: &mut OverseerNode, merged: &OverseerNode, po
 /// Whether a node was written into the block of the node it is a direct child of, and where.
 fn written_here(node: &OverseerNode) -> Option<usize> {
     match (
-        node.parameters.get("_written_at"),
-        node.parameters.get("_written_up"),
+        node.parameters.get(marks::WRITTEN_AT),
+        node.parameters.get(marks::WRITTEN_UP),
     ) {
         (Some(OverseerValue::Integer(at)), Some(OverseerValue::Integer(0))) => Some(*at as usize),
         _ => None,
@@ -5010,14 +4956,14 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
     // restyles keeps the style as the template's: an edit of the field in one entry writes the
     // value alone, not the style beside it.
     let given = |key: &str, value: &OverseerValue| {
-        override_field.parameters.get(&format!("_template_{}", key)) == Some(value)
+        override_field.parameters.get(&marks::template_of(key)) == Some(value)
     };
     for (key, value) in override_field.parameters.iter() {
         if key == "value" || key == "entry" || key.starts_with('_') {
             continue;
         }
         template_field.parameters.insert(key.clone(), value.clone());
-        let marker = format!("_template_{}", key);
+        let marker = marks::template_of(key);
         if given(key, value) {
             template_field.parameters.insert(marker, value.clone());
         } else {
@@ -5038,11 +4984,7 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
         }
         // Treat presence in source as an explicit override even if equal to template default
         template_field.parameters.insert(
-            "_override_present".to_string(),
-            OverseerValue::Boolean(true),
-        );
-        template_field.parameters.insert(
-            "_explicit_child_override".to_string(),
+            marks::EXPLICIT_CHILD_OVERRIDE.to_string(),
             OverseerValue::Boolean(true),
         );
         debug_resolver!(
@@ -5050,8 +4992,8 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
             template_field.name
         );
         // Remove template marker for value if present so serializers won't treat it as inherited
-        if template_field.parameters.contains_key("_template_value") {
-            template_field.parameters.remove("_template_value");
+        if template_field.parameters.contains_key(marks::TEMPLATE_VALUE) {
+            template_field.parameters.remove(marks::TEMPLATE_VALUE);
         }
         // Propagate authored dash provenance so serializer can retain concise form
         if override_field.authored_dash {
@@ -5092,11 +5034,9 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
         }
         // What it holds now is no template's, so the writer is told the element is the
         // instance's own, to be written as it was.
-        for marker in ["_override_present", "_explicit_child_override"] {
-            template_field
-                .parameters
-                .insert(marker.to_string(), OverseerValue::Boolean(true));
-        }
+        template_field
+            .parameters
+            .insert(marks::EXPLICIT_CHILD_OVERRIDE.to_string(), OverseerValue::Boolean(true));
     }
 
     // If this field is a list, handle entry inheritance and recursive merge
@@ -5127,11 +5067,7 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
                 .children
                 .extend(override_field.children.iter().cloned());
             template_field.parameters.insert(
-                "_override_present".to_string(),
-                OverseerValue::Boolean(true),
-            );
-            template_field.parameters.insert(
-                "_explicit_child_override".to_string(),
+                marks::EXPLICIT_CHILD_OVERRIDE.to_string(),
                 OverseerValue::Boolean(true),
             );
             debug_resolver!(
@@ -5149,11 +5085,7 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
         // entire children array. This preserves defaults for siblings that are not overridden.
         // Mark the container as having explicit child overrides
         template_field.parameters.insert(
-            "_override_present".to_string(),
-            OverseerValue::Boolean(true),
-        );
-        template_field.parameters.insert(
-            "_explicit_child_override".to_string(),
+            marks::EXPLICIT_CHILD_OVERRIDE.to_string(),
             OverseerValue::Boolean(true),
         );
         debug_resolver!(
@@ -5206,19 +5138,19 @@ fn mark_template_child_recursive(node: &mut OverseerNode) {
     }
     node.set_source_id(None);
     // What the template's own instances wrote is the template's now, not this instance's.
-    node.parameters.remove("_written_at");
-    node.parameters.remove("_written_up");
+    node.parameters.remove(marks::WRITTEN_AT);
+    node.parameters.remove(marks::WRITTEN_UP);
     node.parameters.remove(crate::file_ops::EDITED_HERE);
     // Mark a simple flag to indicate this whole node is from a template
     node.parameters
-        .insert("_template_node".to_string(), OverseerValue::Boolean(true));
+        .insert(marks::TEMPLATE_NODE.to_string(), OverseerValue::Boolean(true));
     // For all existing parameters, add a _template_ marker so serializer excludes them by default
     let keys: Vec<crate::types::Name> = node.parameters.keys().cloned().collect();
     for k in keys {
         if !k.starts_with("_") {
             // avoid internal keys
             if let Some(v) = node.parameters.get(&k).cloned() {
-                node.parameters.insert(format!("_template_{}", k), v);
+                node.parameters.insert(marks::template_of(k), v);
             }
         }
     }
@@ -5391,7 +5323,7 @@ fn profile_report_moved(pass: usize) {
         rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         let shown: Vec<String> = rows.iter().take(12).map(|(f, n)| format!("{} x{}", f, n)).collect();
         eprintln!("[PROFILE]   moved {} values: {}", moved.len(), shown.join(", "));
-        for key in moved.iter().filter(|k| !k.contains("_template_")).take(8) {
+        for key in moved.iter().filter(|k| !k.contains(marks::TEMPLATE_PREFIX)).take(8) {
             eprintln!("[PROFILE]     e.g. {}", key);
         }
     }
@@ -5498,7 +5430,7 @@ fn forget_worked_out_values_at(
             }
             let path = trail.join("/");
             if targets.contains(&path) {
-                node.parameters.retain(|key, _| !key.starts_with("_computed_"));
+                node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX));
             }
             if wrapper {
                 walk(&mut node.children, trail, level, targets, ordered);
@@ -5514,7 +5446,7 @@ fn forget_worked_out_values_at(
     for node in nodes.iter_mut() {
         let mut trail = vec![node.name.clone()];
         if targets.contains(&node.name) {
-            node.parameters.retain(|key, _| !key.starts_with("_computed_"));
+            node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX));
         }
         if ordered.begins_one(&node.name) {
             walk(&mut node.children, &mut trail, &mut crate::addressing::Level::default(), targets, &ordered);
@@ -5525,7 +5457,7 @@ fn forget_worked_out_values_at(
 /// Take away every value a resolve worked out, so the next one starts from what is written.
 fn forget_worked_out_values(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
-        node.parameters.retain(|key, _| !key.starts_with("_computed_"));
+        node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX));
         forget_worked_out_values(&mut node.children);
     }
 }
@@ -5779,7 +5711,7 @@ mod tests_inheritance_bug7 {
         // Expect parent-level parameters copied from template (and marked _from_template)
         assert_eq!(inst.node_type, "Colorful");
         assert!(matches!(
-            inst.parameters.get("_from_template"),
+            inst.parameters.get(marks::FROM_TEMPLATE),
             Some(OverseerValue::Boolean(true))
         ));
         assert!(matches!(
@@ -5874,7 +5806,7 @@ mod tests_aggregate_inherited_fields_persistence {
         assert!(
             matches!(total.parameters.get("value"), Some(OverseerValue::Formula(s)) if s.contains("map(|x| x/C).sum()"))
         );
-        let _initial_total_val = total.parameters.get("_computed_value").cloned();
+        let _initial_total_val = total.parameters.get(marks::COMPUTED_VALUE).cloned();
 
         // Simulate first selective edit: change A from 2 -> 5
         {
@@ -5902,7 +5834,7 @@ mod tests_aggregate_inherited_fields_persistence {
             ),
             "Formula should persist after first edit"
         );
-        let _after_first_val = total_after_first.parameters.get("_computed_value").cloned();
+        let _after_first_val = total_after_first.parameters.get(marks::COMPUTED_VALUE).cloned();
         // NOTE: We expect this to change after selective propagation fix; current focus is persistence, so we don't assert difference yet.
 
         // Second selective edit: change B 3 -> 4
@@ -5933,7 +5865,7 @@ mod tests_aggregate_inherited_fields_persistence {
         );
         let _after_second_val = total_after_second
             .parameters
-            .get("_computed_value")
+            .get(marks::COMPUTED_VALUE)
             .cloned();
         // Similarly, skip asserting change pending selective propagation bug resolution.
         // Ensure still formula after two edits
@@ -6017,7 +5949,7 @@ mod tests_nested_named_container_defaults_in_list_items {
         );
         // And weight should still be marked as template-derived (has _template_value)
         assert!(
-            weight.parameters.contains_key("_template_value"),
+            weight.parameters.contains_key(marks::TEMPLATE_VALUE),
             "weight should keep template marker since it wasn't overridden"
         );
     }
@@ -6073,7 +6005,7 @@ mod tests_nested_named_container_defaults_in_list_items {
         assert!(
             matches!(b.parameters.get("value"), Some(OverseerValue::Float(f)) if (*f - 2.0).abs() < 1e-6)
         );
-        assert!(b.parameters.contains_key("_template_value"));
+        assert!(b.parameters.contains_key(marks::TEMPLATE_VALUE));
     }
 
     // Deeply nested containers: overrides at inner level should preserve defaults of siblings at the same inner level
@@ -6123,12 +6055,12 @@ mod tests_nested_named_container_defaults_in_list_items {
         assert!(
             matches!(y.parameters.get("value"), Some(OverseerValue::Float(f)) if (*f - 2.0).abs() < 1e-6)
         );
-        assert!(y.parameters.contains_key("_template_value"));
+        assert!(y.parameters.contains_key(marks::TEMPLATE_VALUE));
         // Unaffected cousin at outer level should remain default
         assert!(
             matches!(z.parameters.get("value"), Some(OverseerValue::Float(f)) if (*f - 3.0).abs() < 1e-6)
         );
-        assert!(z.parameters.contains_key("_template_value"));
+        assert!(z.parameters.contains_key(marks::TEMPLATE_VALUE));
     }
 }
 
@@ -6377,7 +6309,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
             .parameters
             .iter()
             .filter_map(|(k, v)| match v {
-                OverseerValue::Formula(s) if !k.starts_with("_template_") && !s.trim_start().starts_with('|') => {
+                OverseerValue::Formula(s) if !marks::is_template_key(k) && !s.trim_start().starts_with('|') => {
                     Some((k.clone(), s.clone()))
                 }
                 _ => None,
@@ -6419,7 +6351,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                 // states no value, and computing the others is what kept this document moving.
                 // Only an unset field reads either of these - see `states_a_value`.
                 let unset = stage == 0 && !FormulaEvaluator::states_a_value(&node.parameters);
-                for (declared, shadow) in [("fallback", "_computed_fallback"), ("default", "_computed_default")] {
+                for (declared, shadow) in [("fallback", marks::COMPUTED_FALLBACK), ("default", marks::COMPUTED_DEFAULT)] {
                     let Some(source) = node.parameters.get(declared).cloned().filter(|_| unset) else {
                         continue;
                     };
@@ -6450,9 +6382,9 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                         formula_src
                     );
                     let shadow_key = if key == "value" {
-                        "_computed_value".to_string()
+                        marks::COMPUTED_VALUE.to_string()
                     } else {
-                        format!("_computed_{}", key)
+                        marks::computed_of(key)
                     };
                     // Whatever this formula reads is read on behalf of this value.
                     let _recording = crate::dependencies::WorkingOut::value(&format!(
@@ -6498,7 +6430,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                                 current_path.join("/")
                             ));
                             if let Some(said) = worked_out_link(link, &context) {
-                                computed_params.push(("_computed_link".to_string(), OverseerValue::String(said)));
+                                computed_params.push((marks::COMPUTED_LINK.to_string(), OverseerValue::String(said)));
                             }
                         }
                     }
@@ -6600,7 +6532,7 @@ fn compute_list_ui_sort_keys(nodes: &mut Vec<OverseerNode>) {
             entry = &mut entry.children[c];
         }
         // Store as internal UI-only key
-        entry.parameters.insert("_ui_sort_key".to_string(), key);
+        entry.parameters.insert(marks::UI_SORT_KEY.to_string(), key);
     }
 }
 
@@ -6695,7 +6627,7 @@ mod tests {
 
         let container = &nodes[0];
         assert_eq!(
-            container.parameters.get("_effective_layout"),
+            container.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("vertical".to_string()))
         );
 
@@ -6703,11 +6635,11 @@ mod tests {
         let child1 = &container.children[0];
         let child2 = &container.children[1];
         assert_eq!(
-            child1.parameters.get("_effective_layout"),
+            child1.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
         assert_eq!(
-            child2.parameters.get("_effective_layout"),
+            child2.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
     }
@@ -6723,7 +6655,7 @@ mod tests {
 
         let container = &nodes[0];
         assert_eq!(
-            container.parameters.get("_effective_layout"),
+            container.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
 
@@ -6731,11 +6663,11 @@ mod tests {
         let child1 = &container.children[0];
         let child2 = &container.children[1];
         assert_eq!(
-            child1.parameters.get("_effective_layout"),
+            child1.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("vertical".to_string()))
         );
         assert_eq!(
-            child2.parameters.get("_effective_layout"),
+            child2.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("vertical".to_string()))
         );
     }
@@ -6755,15 +6687,15 @@ mod tests {
         let child = &inner.children[0];
 
         assert_eq!(
-            outer.parameters.get("_effective_layout"),
+            outer.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
         assert_eq!(
-            inner.parameters.get("_effective_layout"),
+            inner.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
         assert_eq!(
-            child.parameters.get("_effective_layout"),
+            child.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("vertical".to_string()))
         );
     }
@@ -6783,15 +6715,15 @@ mod tests {
         let child = &inner.children[0];
 
         assert_eq!(
-            outer.parameters.get("_effective_layout"),
+            outer.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
         assert_eq!(
-            inner.parameters.get("_effective_layout"),
+            inner.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("vertical".to_string()))
         );
         assert_eq!(
-            child.parameters.get("_effective_layout"),
+            child.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
     }
@@ -6812,15 +6744,15 @@ mod tests {
 
         // Default should be horizontal for root, then alternate
         assert_eq!(
-            outer.parameters.get("_effective_layout"),
+            outer.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
         assert_eq!(
-            inner.parameters.get("_effective_layout"),
+            inner.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("vertical".to_string()))
         );
         assert_eq!(
-            child.parameters.get("_effective_layout"),
+            child.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
     }
@@ -7026,7 +6958,7 @@ mod tests {
             .expect("instance present");
         // Because parent layout is vertical, effective layout for children should be horizontal
         assert_eq!(
-            instance.parameters.get("_effective_layout"),
+            instance.parameters.get(marks::EFFECTIVE_LAYOUT),
             Some(&OverseerValue::String("horizontal".to_string()))
         );
     }
@@ -7054,7 +6986,7 @@ mod tests {
         for node in [inner, field, direct] {
             for param in ["font-size", "background-color"] {
                 assert!(!node.parameters.contains_key(param), "{} was handed {}", node.name, param);
-                assert!(!node.parameters.contains_key(&format!("_template_{}", param)));
+                assert!(!node.parameters.contains_key(&marks::template_of(param)));
             }
         }
         assert!(!inner.parameters.contains_key("font-color"));
@@ -7223,19 +7155,19 @@ mod tests {
             .unwrap();
         // M1: has source -> status defaults to 'unloaded'; lazy defaults true via _computed_lazy
         assert_eq!(
-            m1.parameters.get("_mount_status"),
+            m1.parameters.get(marks::MOUNT_STATUS),
             Some(&OverseerValue::String("unloaded".to_string()))
         );
         assert_eq!(
-            m1.parameters.get("_computed_lazy"),
+            m1.parameters.get(marks::COMPUTED_LAZY),
             Some(&OverseerValue::Boolean(true))
         );
         // M2: missing source -> error status and _mount_error present
         assert_eq!(
-            m2.parameters.get("_mount_status"),
+            m2.parameters.get(marks::MOUNT_STATUS),
             Some(&OverseerValue::String("error".to_string()))
         );
-        assert!(m2.parameters.get("_mount_error").is_some());
+        assert!(m2.parameters.get(marks::MOUNT_ERROR).is_some());
     }
 
     #[test]
@@ -7283,24 +7215,24 @@ mod tests {
             .unwrap();
         // Bounds should exist
         assert!(matches!(
-            chart.parameters.get("_computed_x_min"),
+            chart.parameters.get(marks::COMPUTED_X_MIN),
             Some(OverseerValue::Float(1.0))
         ));
         assert!(matches!(
-            chart.parameters.get("_computed_x_max"),
+            chart.parameters.get(marks::COMPUTED_X_MAX),
             Some(OverseerValue::Float(2.0))
         ));
         assert!(matches!(
-            chart.parameters.get("_computed_y_min"),
+            chart.parameters.get(marks::COMPUTED_Y_MIN),
             Some(OverseerValue::Float(2.0))
         ));
         assert!(matches!(
-            chart.parameters.get("_computed_y_max"),
+            chart.parameters.get(marks::COMPUTED_Y_MAX),
             Some(OverseerValue::Float(3.0))
         ));
         // Plot series should be computed
         let plot = chart.children.iter().find(|c| c.name == "P1").unwrap();
-        let series = plot.parameters.get("_computed_series").cloned().unwrap();
+        let series = plot.parameters.get(marks::COMPUTED_SERIES).cloned().unwrap();
         match series {
             OverseerValue::String(s) => {
                 assert!(s.contains("[1,2]"));
@@ -7332,11 +7264,11 @@ mod tests {
             .find(|c| c.node_type == "chart")
             .unwrap();
         // Bounds must be computed and increasing in x
-        let xmin = match chart.parameters.get("_computed_x_min") {
+        let xmin = match chart.parameters.get(marks::COMPUTED_X_MIN) {
             Some(crate::types::OverseerValue::Float(f)) => *f,
             _ => -1.0,
         };
-        let xmax = match chart.parameters.get("_computed_x_max") {
+        let xmax = match chart.parameters.get(marks::COMPUTED_X_MAX) {
             Some(crate::types::OverseerValue::Float(f)) => *f,
             _ => -1.0,
         };
@@ -7347,7 +7279,7 @@ mod tests {
             .iter()
             .find(|c| c.node_type == "plot")
             .unwrap();
-        let ser = plot.parameters.get("_computed_series");
+        let ser = plot.parameters.get(marks::COMPUTED_SERIES);
         assert!(matches!(ser, Some(crate::types::OverseerValue::String(_))));
     }
 
@@ -7375,17 +7307,17 @@ mod tests {
             .find(|c| c.node_type == "chart")
             .unwrap();
         // Bounds must be computed
-        assert!(chart.parameters.get("_computed_x_min").is_some());
-        assert!(chart.parameters.get("_computed_x_max").is_some());
-        assert!(chart.parameters.get("_computed_y_min").is_some());
-        assert!(chart.parameters.get("_computed_y_max").is_some());
+        assert!(chart.parameters.get(marks::COMPUTED_X_MIN).is_some());
+        assert!(chart.parameters.get(marks::COMPUTED_X_MAX).is_some());
+        assert!(chart.parameters.get(marks::COMPUTED_Y_MIN).is_some());
+        assert!(chart.parameters.get(marks::COMPUTED_Y_MAX).is_some());
         // Plot should have _computed_series with two points (reps 18 and 22)
         let plot = chart
             .children
             .iter()
             .find(|c| c.node_type == "plot")
             .unwrap();
-        if let Some(OverseerValue::String(s)) = plot.parameters.get("_computed_series") {
+        if let Some(OverseerValue::String(s)) = plot.parameters.get(marks::COMPUTED_SERIES) {
             // Count occurrences of opening bracket '[' minus 1 for the array start, or parse
             let series: Vec<(f64, f64)> = serde_json::from_str(s).expect("valid series json");
             assert_eq!(series.len(), 2);
@@ -7405,7 +7337,7 @@ mod tests {
             node.children.iter().find_map(plot_in)
         }
         let plot = nodes.iter().find_map(plot_in).expect("a plot");
-        match plot.parameters.get("_computed_series") {
+        match plot.parameters.get(marks::COMPUTED_SERIES) {
             Some(OverseerValue::String(s)) => serde_json::from_str(s).expect("valid series json"),
             other => panic!("expected _computed_series string, got {:?}", other),
         }
@@ -7578,7 +7510,7 @@ div Root {
             other => panic!("expected raw Formula in action payload, got {:?}", other),
         }
         assert!(
-            ov.parameters.get("_computed_value").is_none(),
+            ov.parameters.get(marks::COMPUTED_VALUE).is_none(),
             "no computed shadow should be created under on-blocks"
         );
     }

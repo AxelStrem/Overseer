@@ -10,6 +10,7 @@
 //! A person may also choose a chip colour, a library icon, drawn before the name, and a shape,
 //! which wins over the shape of the field the chip is drawn in.
 
+use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
@@ -207,7 +208,7 @@ fn collect(nodes: &[OverseerNode], out: &mut Vec<Person>) {
                         .and_then(|child| {
                             child
                                 .parameters
-                                .get("_computed_value")
+                                .get(marks::COMPUTED_VALUE)
                                 .or_else(|| child.parameters.get("value"))
                                 .cloned()
                         })

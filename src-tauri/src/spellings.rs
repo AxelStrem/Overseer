@@ -11,8 +11,7 @@
 
 use crate::types::{OverseerNode, OverseerValue};
 
-/// Where the page and the preview find what `report` found on a node.
-pub const PROBLEM: &str = "_spelling_problem";
+pub use crate::marks::SPELLING_PROBLEM as PROBLEM;
 
 /// What an old spelling is.
 enum Old {

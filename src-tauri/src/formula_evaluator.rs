@@ -1,3 +1,4 @@
+use crate::marks;
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use chrono::{DateTime, Local, Utc};
 use nom::{
@@ -541,7 +542,7 @@ impl FormulaEvaluator {
     fn value_for_unset<'p>(
         params: &'p crate::types::Params,
     ) -> Option<&'p OverseerValue> {
-        if let Some(fb) = params.get("_computed_fallback") {
+        if let Some(fb) = params.get(marks::COMPUTED_FALLBACK) {
             if Self::answered(fb) {
                 return Some(fb);
             }
@@ -551,7 +552,7 @@ impl FormulaEvaluator {
                 return Some(fb_raw);
             }
         }
-        if let Some(default) = params.get("_computed_default") {
+        if let Some(default) = params.get(marks::COMPUTED_DEFAULT) {
             if Self::answered(default) {
                 return Some(default);
             }
@@ -604,7 +605,7 @@ impl FormulaEvaluator {
                     return Some(raw);
                 }
             }
-            if let Some(comp) = params.get("_computed_value") {
+            if let Some(comp) = params.get(marks::COMPUTED_VALUE) {
                 return Some(comp);
             }
             // Do NOT return the raw Formula here; let callers evaluate it when needed - and they
@@ -615,7 +616,7 @@ impl FormulaEvaluator {
             }
             return None;
         } else {
-            let shadow = format!("_computed_{}", key);
+            let shadow = marks::computed_of(key);
             if let Some(v) = params.get(&shadow) {
                 return Some(v);
             }
@@ -640,7 +641,7 @@ impl FormulaEvaluator {
         // for all of them - see `dependencies`.
         crate::dependencies::note_read(path);
         // 1) Computed shadow takes precedence
-        if let Some(comp) = node.parameters.get("_computed_value") {
+        if let Some(comp) = node.parameters.get(marks::COMPUTED_VALUE) {
             return Ok(comp.clone());
         }
         // 2) Raw value handling
@@ -675,7 +676,7 @@ impl FormulaEvaluator {
                     // until a pass had stored the fallback, and as the fallback afterwards. What
                     // read it was put right a pass later, and so was what read that.
                     for (declared, shadow) in
-                        [("fallback", "_computed_fallback"), ("default", "_computed_default")]
+                        [("fallback", marks::COMPUTED_FALLBACK), ("default", marks::COMPUTED_DEFAULT)]
                     {
                         let offered = match node.parameters.get(shadow) {
                             Some(stored) => Some(stored.clone()),
@@ -706,7 +707,7 @@ impl FormulaEvaluator {
             }
         }
         // 3) No explicit value: if we have computed fallback, use it
-        if let Some(fb) = node.parameters.get("_computed_fallback") {
+        if let Some(fb) = node.parameters.get(marks::COMPUTED_FALLBACK) {
             return Ok(fb.clone());
         }
         Ok(OverseerValue::Null)
@@ -783,8 +784,8 @@ impl FormulaEvaluator {
     /// Whether reading this node's value means working something out that has not been yet.
     fn unworked(params: &crate::types::Params) -> bool {
         match params.get("value") {
-            Some(OverseerValue::Formula(_)) => !params.contains_key("_computed_value"),
-            Some(OverseerValue::Null) => [("fallback", "_computed_fallback"), ("default", "_computed_default")]
+            Some(OverseerValue::Formula(_)) => !params.contains_key(marks::COMPUTED_VALUE),
+            Some(OverseerValue::Null) => [("fallback", marks::COMPUTED_FALLBACK), ("default", marks::COMPUTED_DEFAULT)]
                 .iter()
                 .any(|(declared, shadow)| {
                     matches!(params.get(*declared), Some(OverseerValue::Formula(_)))
@@ -3844,7 +3845,7 @@ impl FormulaEvaluator {
                     return Some(v.clone());
                 }
                 // If value is Null and a fallback exists, try literal fallback here (formulas evaluated elsewhere)
-                if let Some(fb) = child.parameters.get("_computed_fallback") {
+                if let Some(fb) = child.parameters.get(marks::COMPUTED_FALLBACK) {
                     return Some(fb.clone());
                 }
             }
@@ -7234,7 +7235,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "total")
             .unwrap();
-        let computed = total.parameters.get("_computed_value").cloned().unwrap();
+        let computed = total.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::Integer(35));
     }
 
@@ -7270,7 +7271,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "description")
             .unwrap();
-        let computed = desc.parameters.get("_computed_value").cloned().unwrap();
+        let computed = desc.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::String("Squats".to_string()));
     }
 
@@ -7305,7 +7306,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "desc")
             .unwrap();
-        let computed = desc.parameters.get("_computed_value").cloned().unwrap();
+        let computed = desc.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::String("Squats".to_string()));
     }
 
@@ -7349,7 +7350,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "total_calories")
             .unwrap();
-        let computed = total.parameters.get("_computed_value").cloned().unwrap();
+        let computed = total.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::Integer(300));
     }
 
@@ -7385,7 +7386,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "desc")
             .unwrap();
-        let computed = desc.parameters.get("_computed_value").cloned().unwrap();
+        let computed = desc.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::String("Two".to_string()));
     }
 
@@ -7422,7 +7423,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "description")
             .unwrap();
-        let computed = desc.parameters.get("_computed_value").cloned().unwrap();
+        let computed = desc.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::String("B".to_string()));
     }
 
@@ -7446,7 +7447,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "ok_count")
             .unwrap();
-        let computed = ok_count.parameters.get("_computed_value").cloned().unwrap();
+        let computed = ok_count.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::Integer(2));
     }
 
@@ -7469,7 +7470,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "total")
             .unwrap();
-        let computed = total.parameters.get("_computed_value").cloned().unwrap();
+        let computed = total.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::Integer(10));
     }
 
@@ -7493,7 +7494,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "cnt")
             .unwrap();
-        let computed = cnt.parameters.get("_computed_value").cloned().unwrap();
+        let computed = cnt.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::Integer(3));
     }
 
@@ -7548,7 +7549,7 @@ mod tests {
             .unwrap();
         let v1 = first_total
             .parameters
-            .get("_computed_value")
+            .get(marks::COMPUTED_VALUE)
             .cloned()
             .unwrap();
         assert_eq!(v1, OverseerValue::Integer(450));
@@ -7560,7 +7561,7 @@ mod tests {
             .unwrap();
         let v2 = second_total
             .parameters
-            .get("_computed_value")
+            .get(marks::COMPUTED_VALUE)
             .cloned()
             .unwrap();
         assert_eq!(v2, OverseerValue::Integer(0));
@@ -7633,11 +7634,11 @@ mod tests {
             .find(|c| c.name == "total_tasks")
             .unwrap();
         assert_eq!(
-            a_complete.parameters.get("_computed_value"),
+            a_complete.parameters.get(marks::COMPUTED_VALUE),
             Some(&OverseerValue::Integer(1))
         );
         assert_eq!(
-            a_total.parameters.get("_computed_value"),
+            a_total.parameters.get(marks::COMPUTED_VALUE),
             Some(&OverseerValue::Integer(2))
         );
 
@@ -7661,11 +7662,11 @@ mod tests {
             .find(|c| c.name == "total_tasks")
             .unwrap();
         assert_eq!(
-            b_complete.parameters.get("_computed_value"),
+            b_complete.parameters.get(marks::COMPUTED_VALUE),
             Some(&OverseerValue::Integer(2))
         );
         assert_eq!(
-            b_total.parameters.get("_computed_value"),
+            b_total.parameters.get(marks::COMPUTED_VALUE),
             Some(&OverseerValue::Integer(3))
         );
     }
@@ -7691,7 +7692,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "done")
             .unwrap();
-        let computed = done.parameters.get("_computed_value").cloned().unwrap();
+        let computed = done.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(computed, OverseerValue::Integer(2));
     }
 
@@ -7730,7 +7731,7 @@ mod tests {
             .unwrap();
         let computed = last_done
             .parameters
-            .get("_computed_value")
+            .get(marks::COMPUTED_VALUE)
             .cloned()
             .unwrap();
         assert_eq!(
@@ -7762,11 +7763,11 @@ mod tests {
             .unwrap();
         // Both should resolve to Null due to cycle
         assert_eq!(
-            a.parameters.get("_computed_value").cloned(),
+            a.parameters.get(marks::COMPUTED_VALUE).cloned(),
             Some(OverseerValue::Null)
         );
         assert_eq!(
-            b.parameters.get("_computed_value").cloned(),
+            b.parameters.get(marks::COMPUTED_VALUE).cloned(),
             Some(OverseerValue::Null)
         );
     }
@@ -7790,8 +7791,8 @@ mod tests {
         // Effective value should use fallback
         let eff = name
             .parameters
-            .get("_computed_value")
-            .or_else(|| name.parameters.get("_computed_fallback"))
+            .get(marks::COMPUTED_VALUE)
+            .or_else(|| name.parameters.get(marks::COMPUTED_FALLBACK))
             .cloned();
         assert_eq!(eff, Some(OverseerValue::String("Untitled".to_string())));
         // And the dependent should see the same string
@@ -7801,7 +7802,7 @@ mod tests {
             .find(|c| c.name == "shown")
             .unwrap();
         assert_eq!(
-            shown.parameters.get("_computed_value").cloned(),
+            shown.parameters.get(marks::COMPUTED_VALUE).cloned(),
             Some(OverseerValue::String("Untitled".to_string()))
         );
     }
@@ -7823,7 +7824,7 @@ mod tests {
             .find(|c| c.name == "b")
             .unwrap();
         assert_eq!(
-            b.parameters.get("_computed_value").cloned(),
+            b.parameters.get(marks::COMPUTED_VALUE).cloned(),
             Some(OverseerValue::String("x".to_string()))
         );
     }
@@ -7846,8 +7847,8 @@ mod tests {
             .unwrap();
         let eff = b
             .parameters
-            .get("_computed_value")
-            .or_else(|| b.parameters.get("_computed_fallback"))
+            .get(marks::COMPUTED_VALUE)
+            .or_else(|| b.parameters.get(marks::COMPUTED_FALLBACK))
             .cloned();
         match eff {
             Some(OverseerValue::String(s)) => assert_eq!(s, "x"),
@@ -7873,8 +7874,8 @@ mod tests {
             .unwrap();
         let eff = b
             .parameters
-            .get("_computed_value")
-            .or_else(|| b.parameters.get("_computed_fallback"))
+            .get(marks::COMPUTED_VALUE)
+            .or_else(|| b.parameters.get(marks::COMPUTED_FALLBACK))
             .cloned();
         match eff {
             Some(OverseerValue::Integer(i)) => assert_eq!(i, 42),
@@ -7900,8 +7901,8 @@ mod tests {
             .unwrap();
         let eff = b
             .parameters
-            .get("_computed_value")
-            .or_else(|| b.parameters.get("_computed_fallback"))
+            .get(marks::COMPUTED_VALUE)
+            .or_else(|| b.parameters.get(marks::COMPUTED_FALLBACK))
             .cloned();
         match eff {
             Some(OverseerValue::String(s)) => assert_eq!(s, "fallback"),
@@ -7927,8 +7928,8 @@ mod tests {
             .unwrap();
         let eff = b
             .parameters
-            .get("_computed_value")
-            .or_else(|| b.parameters.get("_computed_fallback"))
+            .get(marks::COMPUTED_VALUE)
+            .or_else(|| b.parameters.get(marks::COMPUTED_FALLBACK))
             .cloned();
         match eff {
             Some(OverseerValue::String(s)) => assert_eq!(s, "hello"),
@@ -7954,7 +7955,7 @@ mod tests {
             .into_iter()
             .find(|c| c.name == "a1")
             .unwrap();
-        let v = a1.parameters.get("_computed_value").cloned().unwrap();
+        let v = a1.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(v, OverseerValue::Integer(20));
     }
 
@@ -7982,8 +7983,8 @@ mod tests {
         // Effective value should come from fallback: item(1) * per_item/cal(100) = 100
         let eff = calories
             .parameters
-            .get("_computed_value")
-            .or_else(|| calories.parameters.get("_computed_fallback"))
+            .get(marks::COMPUTED_VALUE)
+            .or_else(|| calories.parameters.get(marks::COMPUTED_FALLBACK))
             .cloned()
             .unwrap();
         match eff {
@@ -8008,7 +8009,7 @@ mod tests {
             .iter()
             .find(|n| n.name == "a1")
             .expect("a1 not found at root");
-        let v = a1.parameters.get("_computed_value").cloned().unwrap();
+        let v = a1.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap();
         assert_eq!(v, OverseerValue::Integer(20));
     }
 
@@ -8040,15 +8041,15 @@ mod tests {
             .find(|c| c.name == "d2")
             .unwrap();
         assert_eq!(
-            d1.parameters.get("_computed_value"),
+            d1.parameters.get(marks::COMPUTED_VALUE),
             Some(&OverseerValue::Date("2024-08-12".to_string()))
         );
-        match t1.parameters.get("_computed_value").cloned().unwrap() {
+        match t1.parameters.get(marks::COMPUTED_VALUE).cloned().unwrap() {
             OverseerValue::Timestamp(s) => assert!(s.starts_with("2024-08-11T")),
             other => panic!("unexpected: {:?}", other),
         }
         assert_eq!(
-            d2.parameters.get("_computed_value"),
+            d2.parameters.get(marks::COMPUTED_VALUE),
             Some(&OverseerValue::Date("2024-07-31".to_string()))
         );
     }

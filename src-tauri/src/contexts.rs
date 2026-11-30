@@ -36,14 +36,14 @@
 //! environment's `mode` from what is inside it, where a context the document declares itself would
 //! be refused, since a document that never asked for a theme cannot be told its names are taken.
 
+use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
 use std::rc::Rc;
 
 /// The type a declaration is written with.
 pub const CONTEXT: &str = "context";
 
-/// The parameter marking a worked-out copy, which the writer leaves out of the file.
-pub const CONTEXT_COPY: &str = "_context_copy";
+pub use crate::marks::CONTEXT_COPY;
 
 /// The marks a chip in text can be written with, `<#key>`, `<@key>` and the rest: each reads the
 /// lists of a vocabulary that names them with that mark in front of their paths, and a path with
@@ -62,7 +62,7 @@ pub const VOCABULARY: &str = "vocabulary";
 pub fn vocabulary_texts(node: &OverseerNode) -> Vec<&str> {
     fn text<'a>(node: &'a OverseerNode, key: &str) -> Option<&'a str> {
         let said = if key == "value" {
-            node.parameters.get("_computed_value").or_else(|| node.parameters.get("value"))
+            node.parameters.get(marks::COMPUTED_VALUE).or_else(|| node.parameters.get("value"))
         } else {
             node.parameters.get(key)
         };

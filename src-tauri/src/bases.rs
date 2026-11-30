@@ -15,19 +15,9 @@ use crate::types::{OverseerNode, OverseerValue};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// The parameter an instance or a list is given when the template it names could not be had -
-/// its file missing or unparsable, the node not in it, or an instance that holds itself.
-pub const ERROR: &str = "_inherit_error";
-
-/// The parameter an instance of another file's template is given: that file's full path. The
-/// resolver lets go of the reference once the copy is made, and a document held worked out has to
-/// know which files it was made from - see `held`.
-pub const FROM: &str = "_inherit_from";
-
-/// The parameter a list entry keeps what was stacked on its list's template in, as written:
-/// `- <Catalog/[apple]> { }` keeps `Catalog/[apple]`. An instance keeps its whole reference,
-/// `<Card, Fancy>`, where it always kept the one.
-pub const STACKED: &str = "_stacked";
+pub use crate::marks::INHERIT_ERROR as ERROR;
+pub use crate::marks::INHERIT_FROM as FROM;
+pub use crate::marks::STACKED;
 
 /// What the disk said, for one piece of work - see `pin_the_disk`.
 #[derive(Default)]

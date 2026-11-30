@@ -18,6 +18,7 @@
 //! Sorting does not come into it. `sort-by` computes a `_ui_sort_key` per entry and the
 //! renderer orders by that; the tree keeps the order the document was written in.
 
+use crate::marks;
 use crate::types::*;
 
 /// Characters that would otherwise be read as address structure.
@@ -155,7 +156,7 @@ pub fn key_of(node: &OverseerNode, field: &str) -> Option<String> {
     // entry; the raw value may still be the formula that produced it.
     child
         .parameters
-        .get("_computed_value")
+        .get(marks::COMPUTED_VALUE)
         .or_else(|| child.parameters.get("value"))
         .and_then(key_text)
 }

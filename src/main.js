@@ -279,7 +279,7 @@ export class OverseerApp {
     // for that was most of what the first press after opening cost the page. Nor `tick=`, which
     // the clock reads as it beats: starting the Game of Life drew the whole game again.
     drawnDifferently(before, after) {
-        const unseen = new Set(['_explicit_overrides', '_explicit_child_override', '_override_present', '_uid',
+        const unseen = new Set(['_explicit_overrides', '_explicit_child_override', '_uid',
             'tick', '_computed_tick'])
         const was = before || {}
         const now = after || {}

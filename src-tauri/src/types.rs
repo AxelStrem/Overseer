@@ -1,3 +1,4 @@
+use crate::marks;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -515,14 +516,13 @@ impl Serialize for Params {
 /// `_template_type` is the exception among the template's notes: the page reads it to tell what
 /// a node was declared as.
 fn only_for_writing_back(key: &str) -> bool {
-    (key.starts_with("_template_") && key != "_template_type")
+    (marks::is_template_key(key) && key != marks::TEMPLATE_TYPE)
         || matches!(
             key,
-            "_explicit_child_override"
-                | "_override_present"
-                | "_explicit_overrides"
-                | "_written_at"
-                | "_written_up"
+            marks::EXPLICIT_CHILD_OVERRIDE
+                | marks::EXPLICIT_OVERRIDES
+                | marks::WRITTEN_AT
+                | marks::WRITTEN_UP
         )
 }
 
@@ -533,7 +533,7 @@ fn only_for_writing_back(key: &str) -> bool {
 /// The page draws three: how many parts were left unread, how many entries they hold, and the
 /// chips of the entries in them.
 fn only_for_the_parts(key: &str) -> bool {
-    key.starts_with("_parts_")
+    key.starts_with(marks::PARTS_PREFIX)
         && key != crate::parts::UNREAD_COUNT
         && key != crate::parts::UNREAD_ENTRIES
         && key != crate::resolver::UNREAD_VOCABULARY
@@ -1039,6 +1039,16 @@ impl NodeSourceSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_is_sent_the_template_type_and_none_of_the_other_template_marks() {
+        assert!(!only_for_writing_back(marks::TEMPLATE_TYPE));
+        for key in [marks::TEMPLATE_NODE, marks::TEMPLATE_VALUE, marks::TEMPLATE_ORIGIN] {
+            assert!(only_for_writing_back(key), "{key}");
+        }
+        assert!(only_for_writing_back(&marks::template_of("label")));
+        assert!(!only_for_writing_back(marks::ORIGINAL_TYPE));
+    }
 
     // A worked-out document is mostly nodes, so a field added to every node is paid on all of
     // them: one that few set belongs in `NodeExtras`.

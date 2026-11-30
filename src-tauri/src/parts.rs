@@ -14,45 +14,25 @@
 //! writes them, against the document's template, so what an entry leaves out is still its
 //! template's. Nothing works a part out on its own; it is only ever read into its document.
 
+use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// On an entry: the key of the part it was read from, or is to be written to. Never written.
-pub const PART: &str = "_part";
-
-/// On a list with parts: the folder its parts are kept in. Says the parts have been read in, so
-/// a tree worked out again does not read them twice.
-pub const FOLDER: &str = "_parts_folder";
-
-/// On a list with parts: every part read, as lines of `file`, a tab, and how it stood then - see
-/// `actions::mount_stamp`. What a document held worked out is only as current as.
-pub const READ: &str = "_parts_read";
-
-/// On a list with parts: why one of them could not be had, or an entry has no part to go to.
-pub const PROBLEM: &str = "_parts_problem";
-
-/// On a list with parts: the parts not read, oldest first, one key a line - see `bring_in`.
-pub const UNREAD: &str = "_parts_unread";
-
-/// On a list with parts: how many parts it has not read, for the page's note under the list.
-pub const UNREAD_COUNT: &str = "_parts_left_unread";
-
-/// On a list with parts not read: how many entries those parts hold, for the page's note under
-/// the list. Counted from each part's summary, kept as the part stands - see `partsums::summary` -
-/// so a part is read for it once and not again until it changes. Not said when a part cannot be
-/// read.
-pub const UNREAD_ENTRIES: &str = "_parts_entries_unread";
+pub use crate::marks::PART;
+pub use crate::marks::PARTS_FOLDER as FOLDER;
+pub use crate::marks::PARTS_READ as READ;
+pub use crate::marks::PARTS_PROBLEM as PROBLEM;
+pub use crate::marks::PARTS_UNREAD as UNREAD;
+pub use crate::marks::PARTS_LEFT_UNREAD as UNREAD_COUNT;
+pub use crate::marks::PARTS_ENTRIES_UNREAD as UNREAD_ENTRIES;
 
 /// The name a part's count of entries is kept under among its summaries: no chain's, which is a
 /// template's key, a bar and the chain.
 const ENTRY_COUNT: &str = "entries in the part";
 
-/// On a list with parts not read: its address, as what reaches past it names it.
-pub const ADDRESS: &str = "_parts_address";
-
-/// On a list with parts not read: the lines of `READ` for those parts, oldest first.
-pub const UNREAD_STAMPS: &str = "_parts_unread_stamps";
+pub use crate::marks::PARTS_ADDRESS as ADDRESS;
+pub use crate::marks::PARTS_UNREAD_STAMPS as UNREAD_STAMPS;
 
 /// The folder a document's list keeps its parts in: beside the document, under its name.
 pub fn folder_for(document: &Path, list: &str) -> Option<PathBuf> {
@@ -906,7 +886,7 @@ fn entries_reached(list: &OverseerNode, address: &str, report: Option<&crate::ac
         .iter()
         .map(|entry| {
             let field = entry.children.iter().find(|c| Some(c.name.as_str()) == key_field)?;
-            let value = field.parameters.get("_computed_value").or_else(|| field.parameters.get("value"))?;
+            let value = field.parameters.get(marks::COMPUTED_VALUE).or_else(|| field.parameters.get("value"))?;
             Some(format!("[{}]", plain(value)))
         })
         .collect();
@@ -1057,7 +1037,7 @@ pub fn leave_out(nodes: &mut Vec<OverseerNode>) {
         if node.node_type == "list" && key_of(node).is_some() && node.children.iter().any(lives_in_a_part) {
             node.children.retain(|entry| !lives_in_a_part(entry));
             if node.children.is_empty() {
-                for mark in ["_override_present", "_explicit_child_override", crate::file_ops::EDITED_HERE] {
+                for mark in [marks::EXPLICIT_CHILD_OVERRIDE, crate::file_ops::EDITED_HERE] {
                     node.parameters.remove(mark);
                 }
             }

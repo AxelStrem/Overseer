@@ -22,8 +22,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// On a list with parts not read: the key its entries' template is kept under - see `keep_template`.
-pub const TEMPLATE: &str = "_parts_template";
+pub use crate::marks::PARTS_TEMPLATE as TEMPLATE;
 
 /// The templates the entries of lists with unread parts are made from, by a hash of the template.
 ///

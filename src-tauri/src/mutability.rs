@@ -22,6 +22,7 @@
 //! every field repeating it. Unstated all the way to the root means fixed: a document that says
 //! nothing about being edited is a document to read.
 
+use crate::marks;
 use crate::addressing::{effective_children, effective_roots, segments_for};
 use crate::types::{OverseerNode, OverseerValue};
 
@@ -53,7 +54,7 @@ fn stated(node: &OverseerNode) -> Option<Mutability> {
     }
     let held = node
         .parameters
-        .get("_computed_mutable")
+        .get(marks::COMPUTED_MUTABLE)
         .or_else(|| node.parameters.get("mutable"))?;
     match held {
         OverseerValue::Boolean(true) => Some(Mutability::Editable),

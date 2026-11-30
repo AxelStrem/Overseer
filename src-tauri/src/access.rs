@@ -14,6 +14,7 @@
 //! rather than only where a request arrives. Whoever serves the request says who is asking with
 //! [`within`]; outside that, as in the desktop app, everything may be read and changed.
 
+use crate::marks;
 use std::cell::{Cell, RefCell};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -455,7 +456,7 @@ fn collect(nodes: &[crate::types::OverseerNode], out: &mut Sharing) {
                         .and_then(|child| {
                             child
                                 .parameters
-                                .get("_computed_value")
+                                .get(marks::COMPUTED_VALUE)
                                 .or_else(|| child.parameters.get("value"))
                                 .cloned()
                         })

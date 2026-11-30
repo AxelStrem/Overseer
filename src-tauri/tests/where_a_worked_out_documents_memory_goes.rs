@@ -140,9 +140,7 @@ fn family(key: &str) -> &'static str {
         "_original_type" => "_original_type",
         "_label_layout" | "_effective_layout" => "layout worked out (_label_layout, _effective_layout)",
         "_written_at" | "_written_up" => "where it is written (_written_at, _written_up)",
-        "_explicit_child_override" | "_override_present" | "_explicit_overrides" => {
-            "overrides marked (_explicit_..., _override_present)"
-        }
+        "_explicit_child_override" | "_explicit_overrides" => "overrides marked (_explicit_...)",
         k if k.starts_with("_template_") => "_template_<param> (the template's value)",
         k if k.starts_with("_computed_") => "_computed_<param> (a formula's result)",
         k if k.starts_with("_parts_") => "_parts_ (a list's parts)",

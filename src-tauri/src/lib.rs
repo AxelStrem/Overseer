@@ -19,6 +19,7 @@ pub mod formula_evaluator;
 pub mod heap;
 pub mod interned;
 pub mod lookup;
+pub mod marks;
 pub mod memory_report;
 pub mod menu;
 pub mod mutability;

@@ -157,8 +157,7 @@ fn current_parser_context() -> Option<ParserInputContext> {
     PARSER_CONTEXT_STACK.with(|stack| stack.borrow().last().copied())
 }
 
-/// Where the parser keeps why it passed over text it could not read - see `unread_at`.
-pub const PARSE_ERROR: &str = "_parse_error";
+pub use crate::marks::PARSE_ERROR;
 
 /// What to say about text the parser could not read and passed over, starting at `ptr`.
 ///

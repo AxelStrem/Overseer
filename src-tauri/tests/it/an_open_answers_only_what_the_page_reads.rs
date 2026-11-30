@@ -61,7 +61,6 @@ fn bookkeeping_in(value: &Value, at: &str, found: &mut Vec<String>) {
                     for key in params.keys() {
                         let for_the_serializer = (key.starts_with("_template_") && key != "_template_type")
                             || key == "_explicit_child_override"
-                            || key == "_override_present"
                             || key == "_explicit_overrides";
                         if for_the_serializer {
                             found.push(format!("{} on {}", key, at));

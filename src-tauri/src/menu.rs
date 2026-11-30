@@ -14,6 +14,7 @@
 //! Written through the same instructions as every other change, so adding or removing a document
 //! is a step that Undo takes back like any other.
 
+use crate::marks;
 use crate::app_api;
 use crate::types::*;
 use std::collections::HashMap;
@@ -100,7 +101,7 @@ fn entries(nodes: &[OverseerNode]) -> Vec<(String, Place)> {
                     .children
                     .iter()
                     .find(|c| c.name == name)
-                    .map(|c| text_of(c.parameters.get("_computed_value").or(c.parameters.get("value"))))
+                    .map(|c| text_of(c.parameters.get(marks::COMPUTED_VALUE).or(c.parameters.get("value"))))
                     .unwrap_or_default()
             };
             (entry.name.clone(), Place { path: field("path"), name: field("name"), folder: field("folder"), label: String::new() })
@@ -249,7 +250,7 @@ fn worked_out_label(file: &Path) -> Option<String> {
     })
     .ok()?;
     let first = nodes.first()?;
-    let label = first.parameters.get("_computed_label").or_else(|| first.parameters.get("label"));
+    let label = first.parameters.get(marks::COMPUTED_LABEL).or_else(|| first.parameters.get("label"));
     match label {
         Some(OverseerValue::Formula(_)) | Some(OverseerValue::Null) | None => None,
         // What the resolver leaves in place of a formula it could not work out, or one that

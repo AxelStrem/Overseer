@@ -6,6 +6,7 @@
 //! sat in the gap between assumption and behaviour for some time, reproducible by hand and
 //! by nothing else. What the app runs and what the tests run is now the same code.
 
+use crate::marks;
 use crate::actions::ActionExecutor;
 use crate::file_ops::OverseerFileHandler;
 use crate::parser::parse_document;
@@ -170,11 +171,9 @@ fn write_edited_value(node: &mut OverseerNode, value: OverseerValue) {
     // is how the rest of the codebase marks a node as no longer matching its source.
     node.set_source_fingerprint(None);
     node.parameters.insert(
-        "_explicit_child_override".to_string(),
+        marks::EXPLICIT_CHILD_OVERRIDE.to_string(),
         OverseerValue::Boolean(true),
     );
-    node.parameters
-        .insert("_override_present".to_string(), OverseerValue::Boolean(true));
     node.parameters
         .insert(crate::file_ops::EDITED_HERE.to_string(), OverseerValue::Boolean(true));
 }
@@ -598,7 +597,7 @@ fn carry_over_computed_at(
         if crate::addressing::is_wrapper(fresh) {
             // Its own worked-out values too - a `hidden` on a row - which no edit names.
             for (key, value) in &previous.parameters {
-                if key.starts_with("_computed_") {
+                if key.starts_with(marks::COMPUTED_PREFIX) {
                     fresh.parameters.insert(key.clone(), value.clone());
                 }
             }
@@ -613,7 +612,7 @@ fn carry_over_computed_at(
         // and everything reading it would agree, convincingly and wrongly.
         if !edited.contains(&trail.join("/")) {
             for (key, value) in &previous.parameters {
-                if key.starts_with("_computed_") {
+                if key.starts_with(marks::COMPUTED_PREFIX) {
                     fresh.parameters.insert(key.clone(), value.clone());
                 }
             }

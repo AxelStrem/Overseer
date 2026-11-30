@@ -1,3 +1,4 @@
+use crate::marks;
 use std::collections::VecDeque;
 use tokio::fs;
 
@@ -117,7 +118,7 @@ impl FileOperations {
     /// back as `div (layout="horizontal", margin=0) {}`. Nothing is copied that way now, so the
     /// marker means what it says again.
     fn marks_a_template_node(key: &str) -> bool {
-        key.starts_with("_template_")
+        marks::is_template_key(key)
     }
 
     /// A list its template gave, named by an instance with a dash: `- Items (base=none)`. It
@@ -127,7 +128,7 @@ impl FileOperations {
         node.node_type == "list"
             && node.authored_dash
             && matches!(
-                node.parameters.get("_template_node"),
+                node.parameters.get(marks::TEMPLATE_NODE),
                 Some(OverseerValue::Boolean(true))
             )
     }
@@ -294,7 +295,7 @@ impl FileOperations {
     /// and writing that into an entry would freeze a computed number into the document.
     fn value_written_into(node: &OverseerNode) -> Option<&OverseerValue> {
         if !matches!(
-            node.parameters.get("_explicit_child_override"),
+            node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
             Some(OverseerValue::Boolean(true))
         ) {
             return None;
@@ -306,7 +307,7 @@ impl FileOperations {
             let key = k.as_str();
             !key.starts_with('_')
                 && key != "value"
-                && !node.parameters.contains_key(&format!("_template_{}", key))
+                && !node.parameters.contains_key(&marks::template_of(key))
         });
         if says_more || !node.children.is_empty() {
             return None;
@@ -385,7 +386,7 @@ impl FileOperations {
     fn is_a_written_list(node: &OverseerNode) -> bool {
         node.node_type == "list"
             && matches!(
-                node.parameters.get("_explicit_child_override"),
+                node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                 Some(OverseerValue::Boolean(true))
             )
     }
@@ -439,7 +440,7 @@ impl FileOperations {
     }
 
     fn should_skip_trailing_trivia(node: &OverseerNode) -> bool {
-        let from_template = node.parameters.get("_from_template");
+        let from_template = node.parameters.get(marks::FROM_TEMPLATE);
         matches!(from_template, Some(OverseerValue::Boolean(true)))
     }
 
@@ -940,7 +941,7 @@ impl FileOperations {
                 // Determine if this is a simple primitive list item (only when not template-derived)
                 let is_template_instance = node.template().is_some()
                     || matches!(
-                        node.parameters.get("_from_template"),
+                        node.parameters.get(marks::FROM_TEMPLATE),
                         Some(OverseerValue::Boolean(true))
                     );
                 if let Some(value) = node.parameters.get("value") {
@@ -976,11 +977,11 @@ impl FileOperations {
                 // Suppress template-derived children for instances and emit concise overrides
                 let suppress_template_children = node.template().is_some()
                     || matches!(
-                        node.parameters.get("_from_template"),
+                        node.parameters.get(marks::FROM_TEMPLATE),
                         Some(OverseerValue::Boolean(true))
                     )
                     || matches!(
-                        node.parameters.get("_template_node"),
+                        node.parameters.get(marks::TEMPLATE_NODE),
                         Some(OverseerValue::Boolean(true))
                     )
                     || node
@@ -994,14 +995,14 @@ impl FileOperations {
                         .and_then(|snap| snap.indent_unit.clone())
                         .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level + 1));
                     let is_template_child_flag = matches!(
-                        child.parameters.get("_template_node"),
+                        child.parameters.get(marks::TEMPLATE_NODE),
                         Some(OverseerValue::Boolean(true))
                     );
                     let has_template_param_markers =
                         child.parameters.keys().any(|k| Self::marks_a_template_node(k));
                     let is_template_child = is_template_child_flag || has_template_param_markers;
                     let has_explicit_override = matches!(
-                        child.parameters.get("_explicit_child_override"),
+                        child.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                         Some(OverseerValue::Boolean(true))
                     );
                     // Not gated on the instance's `_explicit_overrides` list: an edit made since
@@ -1038,7 +1039,7 @@ impl FileOperations {
                                             return false;
                                         }
                                         // Ignore template-derived params (have a corresponding _template_ marker)
-                                        let marker = format!("_template_{}", ks);
+                                        let marker = marks::template_of(ks);
                                         !node.parameters.contains_key(&marker)
                                     })
                                     .count();
@@ -1049,12 +1050,12 @@ impl FileOperations {
                                         || FileOperations::has_only_the_templates_body(node));
                                 if only_value_override {
                                     let explicit = matches!(
-                                        node.parameters.get("_explicit_child_override"),
+                                        node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                                         Some(OverseerValue::Boolean(true))
                                     );
                                     let val = node.parameters.get("value").unwrap();
                                     let differs_from_template =
-                                        match node.parameters.get("_template_value") {
+                                        match node.parameters.get(marks::TEMPLATE_VALUE) {
                                             Some(tv) => tv != val,
                                             None => false,
                                         };
@@ -1183,7 +1184,7 @@ impl FileOperations {
                                 if ks.starts_with('_') || ks == "value" {
                                     return false;
                                 }
-                                let marker = format!("_template_{}", ks);
+                                let marker = marks::template_of(ks);
                                 !child.parameters.contains_key(&marker)
                             })
                             .count();
@@ -1193,7 +1194,7 @@ impl FileOperations {
                         if only_value_override {
                             let val = child.parameters.get("value").unwrap();
                             let differs_from_template =
-                                match child.parameters.get("_template_value") {
+                                match child.parameters.get(marks::TEMPLATE_VALUE) {
                                     Some(tv) => tv != val,
                                     None => false,
                                 };
@@ -1309,7 +1310,7 @@ impl FileOperations {
                 if let Some(template_path) = node.template() {
                     output.push_str(&format!("<{}>", template_path));
                 } else if let Some(OverseerValue::Template(tpl)) =
-                    node.parameters.get("_template_origin")
+                    node.parameters.get(marks::TEMPLATE_ORIGIN)
                 {
                     output.push_str(&format!("<{}>", tpl));
                 } else if Self::is_a_list_override(node) {
@@ -1319,7 +1320,7 @@ impl FileOperations {
                     output.push('+');
                     let inferred = node.node_type == "-"
                         || matches!(
-                            node.parameters.get("_original_type"),
+                            node.parameters.get(marks::ORIGINAL_TYPE),
                             Some(OverseerValue::String(t)) if t == "-"
                         );
                     if !inferred {
@@ -1328,7 +1329,7 @@ impl FileOperations {
                 } else {
                     // Check if this node had its type resolved and restore original
                     if let Some(OverseerValue::String(original_type)) =
-                        node.parameters.get("_original_type")
+                        node.parameters.get(marks::ORIGINAL_TYPE)
                     {
                         if original_type == "-" {
                             output.push('-');
@@ -1698,11 +1699,11 @@ impl FileOperations {
             // Suppress template-derived children for any node that originated from a template (standalone instances or list entries)
             let suppress_template_children = node.template().is_some()
                 || matches!(
-                    node.parameters.get("_from_template"),
+                    node.parameters.get(marks::FROM_TEMPLATE),
                     Some(OverseerValue::Boolean(true))
                 )
                 || matches!(
-                    node.parameters.get("_template_node"),
+                    node.parameters.get(marks::TEMPLATE_NODE),
                     Some(OverseerValue::Boolean(true))
                 )
                 || node
@@ -1711,7 +1712,7 @@ impl FileOperations {
                     .any(|k| Self::marks_a_template_node(k));
             // Pre-parse explicit override names list on the instance (if present)
             let explicit_names: Option<Vec<String>> = if let Some(OverseerValue::String(list)) =
-                node.parameters.get("_explicit_overrides")
+                node.parameters.get(marks::EXPLICIT_OVERRIDES)
             {
                 let v: Vec<String> = list
                     .split(',')
@@ -1740,7 +1741,7 @@ impl FileOperations {
                     .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level + 1));
                 // Skip template-derived children unless they were explicitly overridden
                 let is_template_child_flag = matches!(
-                    child.parameters.get("_template_node"),
+                    child.parameters.get(marks::TEMPLATE_NODE),
                     Some(OverseerValue::Boolean(true))
                 );
                 let has_template_param_markers =
@@ -1748,7 +1749,7 @@ impl FileOperations {
                 let is_template_child = is_template_child_flag || has_template_param_markers;
                 // Only treat as includeable if it was explicitly overridden by the source, not just equal/diff logic
                 let has_explicit_override = matches!(
-                    child.parameters.get("_explicit_child_override"),
+                    child.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                     Some(OverseerValue::Boolean(true))
                 );
                 // Additional safety: in a template instance, only consider overrides that were explicitly named in the instance source
@@ -1802,7 +1803,7 @@ impl FileOperations {
                         out: &mut Vec<(&'a str, &'a OverseerValue)>,
                     ) {
                         let has_explicit = matches!(
-                            node.parameters.get("_explicit_child_override"),
+                            node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                             Some(OverseerValue::Boolean(true))
                         );
                         let name_matches = match name_filter {
@@ -1823,7 +1824,7 @@ impl FileOperations {
                                 && non_internal_non_value_params == 0
                                 && node.children.is_empty();
                             let has_template_value_marker =
-                                node.parameters.contains_key("_template_value");
+                                node.parameters.contains_key(marks::TEMPLATE_VALUE);
                             if only_value_override && !has_template_value_marker {
                                 out.push((
                                     node.name.as_str(),
@@ -1876,7 +1877,7 @@ impl FileOperations {
                                 return false;
                             }
                             // also ignore params that are template-derived (paired _template_param exists)
-                            let marker = format!("_template_{}", ks);
+                            let marker = marks::template_of(ks);
                             !child.parameters.contains_key(&marker)
                         })
                         .count();
@@ -1885,7 +1886,7 @@ impl FileOperations {
                         && Self::has_only_the_templates_body(child);
                     // Guard: only treat as an explicit value override if the template value marker was removed.
                     let has_template_value_marker =
-                        child.parameters.contains_key("_template_value");
+                        child.parameters.contains_key(marks::TEMPLATE_VALUE);
                     if only_value_override && !has_template_value_marker {
                         let val = child.parameters.get("value").unwrap();
                         Self::drop_trailing_whitespace_line(output);
@@ -1982,7 +1983,7 @@ impl FileOperations {
     /// was written: it was parsed from this document and has a block of its own to splice into.
     fn is_a_written_instance(node: &OverseerNode) -> bool {
         matches!(
-            node.parameters.get("_from_template"),
+            node.parameters.get(marks::FROM_TEMPLATE),
             Some(OverseerValue::Boolean(true))
         ) && Self::snapshot_for(node).is_some_and(|snap| {
             matches!(snap.origin, SnapshotOrigin::Parsed)
@@ -1995,8 +1996,8 @@ impl FileOperations {
     /// node it landed - what the resolver's walk recorded when it merged the block.
     fn written_mark(node: &OverseerNode) -> Option<(usize, usize)> {
         match (
-            node.parameters.get("_written_at"),
-            node.parameters.get("_written_up"),
+            node.parameters.get(marks::WRITTEN_AT),
+            node.parameters.get(marks::WRITTEN_UP),
         ) {
             (Some(OverseerValue::Integer(at)), Some(OverseerValue::Integer(up))) => {
                 Some((*at as usize, *up as usize))
@@ -2007,7 +2008,7 @@ impl FileOperations {
 
     fn is_template_derived(node: &OverseerNode) -> bool {
         matches!(
-            node.parameters.get("_template_node"),
+            node.parameters.get(marks::TEMPLATE_NODE),
             Some(OverseerValue::Boolean(true))
         ) || node.parameters.keys().any(|k| Self::marks_a_template_node(k))
     }
@@ -2039,7 +2040,7 @@ impl FileOperations {
     /// marker taken off by the action that set it, or differing from it when the page set it.
     fn value_set_since(node: &OverseerNode) -> bool {
         if !matches!(
-            node.parameters.get("_explicit_child_override"),
+            node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
             Some(OverseerValue::Boolean(true))
         ) {
             return false;
@@ -2047,7 +2048,7 @@ impl FileOperations {
         let Some(value) = node.parameters.get("value") else {
             return false;
         };
-        match node.parameters.get("_template_value") {
+        match node.parameters.get(marks::TEMPLATE_VALUE) {
             Some(given) => given != value,
             None => true,
         }
@@ -2100,7 +2101,7 @@ impl FileOperations {
                 && given
                 && (crate::addressing::is_wrapper(child)
                     || !matches!(
-                        child.parameters.get("_from_template"),
+                        child.parameters.get(marks::FROM_TEMPLATE),
                         Some(OverseerValue::Boolean(true))
                     ))
             {
@@ -2150,7 +2151,7 @@ impl FileOperations {
     /// each, saying something the entry never said.
     fn is_a_nested_instance(node: &OverseerNode) -> bool {
         matches!(
-            node.parameters.get("_from_template"),
+            node.parameters.get(marks::FROM_TEMPLATE),
             Some(OverseerValue::Boolean(true))
         )
     }
@@ -2284,7 +2285,7 @@ impl FileOperations {
             && (!Self::is_template_derived(node)
                 || node.node_type == "list"
                 || matches!(
-                    node.parameters.get("_from_template"),
+                    node.parameters.get(marks::FROM_TEMPLATE),
                     Some(OverseerValue::Boolean(true))
                 ));
         if own_kind {
@@ -2501,10 +2502,10 @@ impl FileOperations {
     /// of an entry - rather than a node standing for itself or an entry of a list.
     fn is_an_override_block(node: &OverseerNode) -> bool {
         matches!(
-            node.parameters.get("_template_node"),
+            node.parameters.get(marks::TEMPLATE_NODE),
             Some(OverseerValue::Boolean(true))
         ) && !matches!(
-            node.parameters.get("_from_template"),
+            node.parameters.get(marks::FROM_TEMPLATE),
             Some(OverseerValue::Boolean(true))
         ) && node.node_type != "list"
     }
@@ -2549,7 +2550,7 @@ impl FileOperations {
         }
         // The value, when it was written here and is no longer what was written.
         if let (Some(slice), Some(value)) = (snap.body.value.as_ref(), node.parameters.get("value")) {
-            if !node.parameters.contains_key("_template_value") {
+            if !node.parameters.contains_key(marks::TEMPLATE_VALUE) {
                 let text = Self::serialize_value_with_node(node, value);
                 if text != slice.text {
                     let (Some(s), Some(e)) = (rel(slice.span.0), rel(slice.span.1)) else {
@@ -3038,7 +3039,7 @@ impl FileOperations {
                 continue;
             }
 
-            let template_marker = format!("_template_{}", key_str);
+            let template_marker = marks::template_of(key_str);
             if node.parameters.contains_key(&template_marker) {
                 continue;
             }
@@ -3072,10 +3073,10 @@ impl FileOperations {
     /// entry that had not stated one.
     fn has_only_the_templates_body(node: &OverseerNode) -> bool {
         node.children.iter().all(|c| {
-            (matches!(c.parameters.get("_template_node"), Some(OverseerValue::Boolean(true)))
+            (matches!(c.parameters.get(marks::TEMPLATE_NODE), Some(OverseerValue::Boolean(true)))
                 || c.parameters.keys().any(|k| Self::marks_a_template_node(k)))
                 && !matches!(
-                    c.parameters.get("_explicit_child_override"),
+                    c.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                     Some(OverseerValue::Boolean(true))
                 )
         })
@@ -3086,7 +3087,7 @@ impl FileOperations {
         // and has children is a declaration, whoever supplied them.
         if !node.children.is_empty() {
             let overridden = matches!(
-                node.parameters.get("_explicit_child_override"),
+                node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                 Some(OverseerValue::Boolean(true))
             );
             if !overridden || !Self::has_only_the_templates_body(node) {
@@ -3111,12 +3112,12 @@ impl FileOperations {
 
         if let Some(value) = node.parameters.get("value") {
             let is_template_override = matches!(
-                node.parameters.get("_template_node"),
+                node.parameters.get(marks::TEMPLATE_NODE),
                 Some(OverseerValue::Boolean(true))
             ) || matches!(
-                node.parameters.get("_explicit_child_override"),
+                node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                 Some(OverseerValue::Boolean(true))
-            ) || node.parameters.contains_key("_template_value");
+            ) || node.parameters.contains_key(marks::TEMPLATE_VALUE);
 
             if is_template_override && !node.name.is_empty() && node.name != "-" {
                 let rendered_value = Self::serialize_value_with_node(node, value);
@@ -3127,13 +3128,13 @@ impl FileOperations {
         let mut out = String::new();
         if let Some(template_path) = node.template() {
             out.push_str(&format!("<{}>", template_path));
-        } else if let Some(OverseerValue::Template(tpl)) = node.parameters.get("_template_origin")
+        } else if let Some(OverseerValue::Template(tpl)) = node.parameters.get(marks::TEMPLATE_ORIGIN)
         {
             out.push_str(&format!("<{}>", tpl));
         } else if Self::is_a_list_override(node) {
             out.push('-');
         } else if let Some(OverseerValue::String(original_type)) =
-            node.parameters.get("_original_type")
+            node.parameters.get(marks::ORIGINAL_TYPE)
         {
             if original_type == "-" {
                 out.push('-');
@@ -3375,11 +3376,7 @@ impl FileOperations {
 }
 
 // Public facade used by other modules and tests
-/// Set on a node by whatever writes to it - the page's edit and an action's - and never by the
-/// template's text: a template's own overrides carry every other mark an edit carries, and
-/// copying a template takes it off. It is what says an edit inside an instance a template holds
-/// is the entry's own.
-pub const EDITED_HERE: &str = "_edited_here";
+pub use crate::marks::EDITED_HERE;
 
 pub struct OverseerFileHandler;
 

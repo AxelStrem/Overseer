@@ -1,3 +1,4 @@
+use crate::marks;
 use crate::formula_evaluator::{BoundValue, EvaluationContext, FormulaEvaluator};
 use crate::resolver;
 use crate::types::{
@@ -42,18 +43,10 @@ impl Drop for MountResolveSuspended {
     }
 }
 
-/// The file a mount was read from, on the mount - see `mounts_held`.
-pub const MOUNT_FILE: &str = "_mount_file";
-/// How that file stood when it was read - see `mount_stamp`.
-pub const MOUNT_STAMP: &str = "_mount_stamp";
-
-/// The files a mounted file's own mounts were read from, and how each stood then, on the mount
-/// that brought it in - see `mounts_held`. Each as `file`, a unit separator, `stamp`, and a
-/// record separator between them, characters no path or stamp holds.
-pub const MOUNT_WITHIN: &str = "_mount_within";
-/// Where the node a mount brought in is in its own file, its steps joined by `/` - see
-/// `formula_evaluator`'s `Frame`.
-pub const MOUNT_PATH: &str = "_mount_path";
+pub use crate::marks::MOUNT_FILE;
+pub use crate::marks::MOUNT_STAMP;
+pub use crate::marks::MOUNT_WITHIN;
+pub use crate::marks::MOUNT_PATH;
 
 /// Each mounted file as it was last parsed and resolved: how it stood then, how the files its own
 /// mounts read stood, and the document - see `ActionExecutor::load_mounted_document`.
@@ -267,7 +260,7 @@ pub fn mounts_written(nodes: &Vec<OverseerNode>, report: Option<&Changed>) -> Ve
             }
         }
         let Some(OverseerValue::String(file)) = mount.parameters.get(MOUNT_FILE) else { continue };
-        let source = match mount.parameters.get("_computed_source").or_else(|| mount.parameters.get("source")) {
+        let source = match mount.parameters.get(marks::COMPUTED_SOURCE).or_else(|| mount.parameters.get("source")) {
             Some(OverseerValue::String(s)) => s.clone(),
             _ => continue,
         };
@@ -292,7 +285,7 @@ pub fn mounts_written(nodes: &Vec<OverseerNode>, report: Option<&Changed>) -> Ve
         if text == untouched {
             continue;
         }
-        let writable = match mount.parameters.get("_computed_mutable").or_else(|| mount.parameters.get("mutable")) {
+        let writable = match mount.parameters.get(marks::COMPUTED_MUTABLE).or_else(|| mount.parameters.get("mutable")) {
             Some(OverseerValue::Boolean(said)) => *said,
             Some(OverseerValue::String(said)) => said.trim().eq_ignore_ascii_case("true"),
             _ => false,
@@ -603,7 +596,7 @@ pub const PRESS_DEPTH_LIMIT: usize = 512;
 /// made it. A standalone instance copied into an entry's instance kept the source's
 /// `_template_origin`, was written as an instance of its own, and reached the file as nothing.
 const WHAT_A_NODE_IS_MADE_FROM: [&str; 4] =
-    ["_template_node", "_template_origin", "_from_template", "_original_type"];
+    [marks::TEMPLATE_NODE, marks::TEMPLATE_ORIGIN, marks::FROM_TEMPLATE, marks::ORIGINAL_TYPE];
 
 /// What a write did to a node, for the marks it leaves - see `ActionExecutor::record_written`.
 #[derive(Clone, Copy, PartialEq)]
@@ -974,9 +967,6 @@ pub struct TypedText {
     held: std::collections::HashMap<String, (Option<OverseerValue>, Option<OverseerValue>)>,
 }
 
-/// The marker a held textbox carries, saying which of the page's paths it is.
-const TYPED_FROM: &str = "_typed_from";
-
 pub fn hold_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, OverseerValue)]) -> TypedText {
     EMPTIED.with(|e| e.borrow_mut().clear());
     put_typed_text(nodes, typed)
@@ -1004,11 +994,11 @@ pub fn put_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, Over
         let key = serde_json::to_string(path).unwrap_or_default();
         held.insert(
             key.clone(),
-            (node.parameters.get("value").cloned(), node.parameters.get("_computed_value").cloned()),
+            (node.parameters.get("value").cloned(), node.parameters.get(marks::COMPUTED_VALUE).cloned()),
         );
         node.parameters.insert("value".to_string(), OverseerValue::String(text));
-        node.parameters.remove("_computed_value");
-        node.parameters.insert(TYPED_FROM.to_string(), OverseerValue::String(key));
+        node.parameters.remove(marks::COMPUTED_VALUE);
+        node.parameters.insert(marks::TYPED_FROM.to_string(), OverseerValue::String(key));
     }
     TypedText { held }
 }
@@ -1021,15 +1011,15 @@ pub fn let_go_of_typed_text(nodes: &mut Vec<OverseerNode>, typed: TypedText) {
     }
     fn walk(nodes: &mut [OverseerNode], held: &std::collections::HashMap<String, (Option<OverseerValue>, Option<OverseerValue>)>) {
         for node in nodes.iter_mut() {
-            if let Some(OverseerValue::String(key)) = node.parameters.remove(TYPED_FROM) {
+            if let Some(OverseerValue::String(key)) = node.parameters.remove(marks::TYPED_FROM) {
                 if let Some((value, computed)) = held.get(&key) {
                     match value {
                         Some(v) => node.parameters.insert("value".to_string(), v.clone()),
                         None => node.parameters.remove("value"),
                     };
                     match computed {
-                        Some(v) => node.parameters.insert("_computed_value".to_string(), v.clone()),
-                        None => node.parameters.remove("_computed_value"),
+                        Some(v) => node.parameters.insert(marks::COMPUTED_VALUE.to_string(), v.clone()),
+                        None => node.parameters.remove(marks::COMPUTED_VALUE),
                     };
                 }
             }
@@ -2487,11 +2477,11 @@ impl ActionExecutor {
         key: &str,
     ) -> Option<&'a OverseerValue> {
         if key == "value" {
-            if let Some(v) = params.get("_computed_value") {
+            if let Some(v) = params.get(marks::COMPUTED_VALUE) {
                 return Some(v);
             }
         } else {
-            let shadow = format!("_computed_{}", key);
+            let shadow = marks::computed_of(key);
             if let Some(v) = params.get(&shadow) {
                 return Some(v);
             }
@@ -2652,7 +2642,7 @@ impl ActionExecutor {
         // A day the block wrote is named among the calendar's overrides when it is read; any
         // other is a cell the template gave, which this write is the first to reach.
         let written = matches!(
-            calendar.parameters.get("_explicit_overrides"),
+            calendar.parameters.get(marks::EXPLICIT_OVERRIDES),
             Some(OverseerValue::String(names)) if names.split(',').any(|n| n == day)
         );
         if !written {
@@ -3112,7 +3102,7 @@ impl ActionExecutor {
         }
         if key == "value" {
             // Whatever it was worked out as before is stale now, even when nothing moved.
-            node.parameters.remove("_computed_value");
+            node.parameters.remove(marks::COMPUTED_VALUE);
             Self::name_on_the_instance_above(nodes, &indices);
         }
         Ok(())
@@ -3140,10 +3130,10 @@ impl ActionExecutor {
                 _ => None,
             };
             let p = &node.parameters;
-            if truthy(p.get("preload").or_else(|| p.get("_computed_preload"))) == Some(true) {
+            if truthy(p.get("preload").or_else(|| p.get(marks::COMPUTED_PRELOAD))) == Some(true) {
                 return true;
             }
-            truthy(p.get("lazy").or_else(|| p.get("_computed_lazy"))) == Some(false)
+            truthy(p.get("lazy").or_else(|| p.get(marks::COMPUTED_LAZY))) == Some(false)
         }
 
         fn collect(nodes: &[OverseerNode], trail: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
@@ -3158,7 +3148,7 @@ impl ActionExecutor {
                 trail.push(n.name.clone());
                 if n.node_type == "mount" && wants_preload(n) {
                     let already_loaded = matches!(
-                        n.parameters.get("_mount_status"),
+                        n.parameters.get(marks::MOUNT_STATUS),
                         Some(OverseerValue::String(s)) if s == "loaded"
                     ) && !n.children.is_empty();
                     if !already_loaded {
@@ -3190,7 +3180,7 @@ impl ActionExecutor {
     ) -> Result<(), OverseerError> {
         // Call the same logic as execute_load_mount with implicit target = owner
         let action_stub = OverseerNode {
-            name: "_implicit".to_string(),
+            name: marks::IMPLICIT.to_string(),
             node_type: crate::types::Name::new("load_mount"),
             ..Default::default()
         };
@@ -3202,7 +3192,7 @@ impl ActionExecutor {
         owner_indices: &[usize],
     ) -> Result<(), OverseerError> {
         let action_stub = OverseerNode {
-            name: "_implicit".to_string(),
+            name: marks::IMPLICIT.to_string(),
             node_type: crate::types::Name::new("unload_mount"),
             ..Default::default()
         };
@@ -3483,7 +3473,7 @@ impl ActionExecutor {
         let source_val = mount_ro
             .parameters
             .get("source")
-            .or_else(|| mount_ro.parameters.get("_computed_source"))
+            .or_else(|| mount_ro.parameters.get(marks::COMPUTED_SOURCE))
             .ok_or_else(|| {
                 OverseerError::ValidationError("mount missing 'source' parameter".to_string())
             })?;
@@ -3579,29 +3569,29 @@ impl ActionExecutor {
         if let Some(err) = load_error {
             mount_node.children.clear();
             mount_node.parameters.insert(
-                "_mount_status".to_string(),
+                marks::MOUNT_STATUS.to_string(),
                 OverseerValue::String("error".to_string()),
             );
             mount_node
                 .parameters
-                .insert("_mount_error".to_string(), OverseerValue::String(err));
+                .insert(marks::MOUNT_ERROR.to_string(), OverseerValue::String(err));
             Ok(())
         } else if let Some(embed) = target_node_opt {
             mount_node.children = vec![embed];
             mount_node.parameters.insert(
-                "_mount_status".to_string(),
+                marks::MOUNT_STATUS.to_string(),
                 OverseerValue::String("loaded".to_string()),
             );
-            mount_node.parameters.remove("_mount_error");
+            mount_node.parameters.remove(marks::MOUNT_ERROR);
             Ok(())
         } else {
             mount_node.children.clear();
             mount_node.parameters.insert(
-                "_mount_status".to_string(),
+                marks::MOUNT_STATUS.to_string(),
                 OverseerValue::String("error".to_string()),
             );
             mount_node.parameters.insert(
-                "_mount_error".to_string(),
+                marks::MOUNT_ERROR.to_string(),
                 OverseerValue::String("mount source resolved to empty document".to_string()),
             );
             Ok(())
@@ -3634,10 +3624,10 @@ impl ActionExecutor {
         }
         mount_node.children.clear();
         mount_node.parameters.insert(
-            "_mount_status".to_string(),
+            marks::MOUNT_STATUS.to_string(),
             OverseerValue::String("unloaded".to_string()),
         );
-        mount_node.parameters.remove("_mount_error");
+        mount_node.parameters.remove(marks::MOUNT_ERROR);
         // Nothing of the file is held any more, so nothing depends on it.
         mount_node.parameters.remove(MOUNT_FILE);
         mount_node.parameters.remove(MOUNT_STAMP);
@@ -3702,7 +3692,7 @@ impl ActionExecutor {
     fn record_written(node: &mut OverseerNode, key: &str, how: Written) {
         node.set_source_fingerprint(None);
         if how != Written::Holds {
-            node.parameters.remove(&format!("_template_{}", key));
+            node.parameters.remove(&marks::template_of(key));
         }
         // Only a value set by a press is "edited here": that is what picks the pieces written
         // inside an instance an entry's template holds, where the template's own overrides of
@@ -3720,13 +3710,13 @@ impl ActionExecutor {
             return;
         }
         node.parameters.insert(
-            "_explicit_child_override".to_string(),
+            marks::EXPLICIT_CHILD_OVERRIDE.to_string(),
             OverseerValue::Boolean(true),
         );
         if how != Written::Holds {
-            node.parameters.remove("_template_value");
+            node.parameters.remove(marks::TEMPLATE_VALUE);
             // A value written here is no longer one worked out from a formula.
-            node.parameters.remove("_computed_value");
+            node.parameters.remove(marks::COMPUTED_VALUE);
         }
     }
 
@@ -3736,7 +3726,7 @@ impl ActionExecutor {
     fn mark_copied_values_written(node: &mut OverseerNode) {
         for child in node.children.iter_mut() {
             if matches!(
-                child.parameters.get("_explicit_child_override"),
+                child.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                 Some(OverseerValue::Boolean(true))
             ) {
                 Self::record_written(child, "value", Written::Value);
@@ -3749,7 +3739,7 @@ impl ActionExecutor {
     /// It takes the parameters alone so that a child of the holder can be borrowed meanwhile.
     fn name_written(holder: &mut crate::types::Params, name: &str) {
         let entry = holder
-            .entry("_explicit_overrides".to_string())
+            .entry(marks::EXPLICIT_OVERRIDES.to_string())
             .or_insert(OverseerValue::String(String::new()));
         if let OverseerValue::String(s) = entry {
             if !s.split(',').any(|n| n == name) {
@@ -3773,9 +3763,9 @@ impl ActionExecutor {
         while !above.is_empty() {
             if let Some(parent) = Self::get_node_mut_by_indices(nodes, &above) {
                 let is_instance = matches!(
-                    parent.parameters.get("_from_template"),
+                    parent.parameters.get(marks::FROM_TEMPLATE),
                     Some(OverseerValue::Boolean(true))
-                ) || parent.parameters.contains_key("_template_origin");
+                ) || parent.parameters.contains_key(marks::TEMPLATE_ORIGIN);
                 if is_instance {
                     Self::name_written(&mut parent.parameters, &name);
                     return;
@@ -3848,7 +3838,7 @@ impl ActionExecutor {
         // Same fault `inc` had: without clearing the fingerprint the serializer writes the node
         // back as the text it was read from, so clearing a field changes nothing on disk.
         node.set_source_fingerprint(None);
-        node.parameters.remove(&format!("_template_{}", key));
+        node.parameters.remove(&marks::template_of(&key));
         // A cleared value has nothing to carry, so the viewer is given null to hold instead.
         let named = if key == "value" { address } else { format!("{}/{}", address, key) };
         note_write(viewers, named, OverseerValue::Null);
@@ -3881,13 +3871,13 @@ impl ActionExecutor {
         let mut params = template.parameters.clone();
         // Preserve original container type if present on the template (e.g., an instance carries _original_type="div").
         // Fallback to template.node_type when no explicit original type is recorded.
-        let orig_ty = match template.parameters.get("_original_type") {
+        let orig_ty = match template.parameters.get(marks::ORIGINAL_TYPE) {
             Some(OverseerValue::String(s)) => s.clone(),
             _ => template.node_type.to_string(),
         };
-        params.insert("_original_type".to_string(), OverseerValue::String(orig_ty));
+        params.insert(marks::ORIGINAL_TYPE.to_string(), OverseerValue::String(orig_ty));
         // Mark that this node originates from a template so serializer can suppress inherited children
-        params.insert("_from_template".to_string(), OverseerValue::Boolean(true));
+        params.insert(marks::FROM_TEMPLATE.to_string(), OverseerValue::Boolean(true));
         // Add per-parameter template markers (skip internal keys)
         let keys: Vec<crate::types::Name> = params
             .keys()
@@ -3896,7 +3886,7 @@ impl ActionExecutor {
             .collect();
         for k in keys {
             if let Some(v) = params.get(&k).cloned() {
-                params.insert(format!("_template_{}", k), v);
+                params.insert(marks::template_of(k), v);
             }
         }
 
@@ -3949,11 +3939,11 @@ impl ActionExecutor {
         }
         node.set_source_id(None);
         // What the template's own instances wrote is the template's now, not this clone's.
-        node.parameters.remove("_written_at");
-        node.parameters.remove("_written_up");
+        node.parameters.remove(marks::WRITTEN_AT);
+        node.parameters.remove(marks::WRITTEN_UP);
         node.parameters.remove(crate::file_ops::EDITED_HERE);
         node.parameters
-            .insert("_template_node".to_string(), OverseerValue::Boolean(true));
+            .insert(marks::TEMPLATE_NODE.to_string(), OverseerValue::Boolean(true));
         let keys: Vec<crate::types::Name> = node
             .parameters
             .keys()
@@ -3962,7 +3952,7 @@ impl ActionExecutor {
             .collect();
         for k in keys {
             if let Some(v) = node.parameters.get(&k).cloned() {
-                node.parameters.insert(format!("_template_{}", k), v);
+                node.parameters.insert(marks::template_of(k), v);
             }
         }
         // A list's entries are given, as the resolver marks them - see `resolver::GIVEN_ENTRY`.
@@ -4032,14 +4022,14 @@ impl ActionExecutor {
         let keys: Vec<crate::types::Name> = node
             .parameters
             .keys()
-            .filter(|k| k.starts_with("_computed_"))
+            .filter(|k| k.starts_with(marks::COMPUTED_PREFIX))
             .cloned()
             .collect();
         for k in keys {
             node.parameters.remove(&k);
         }
         // Special-case top-level computed value
-        node.parameters.remove("_computed_value");
+        node.parameters.remove(marks::COMPUTED_VALUE);
         for ch in node.children.iter_mut() {
             Self::clear_computed_recursive(ch);
         }
@@ -4172,12 +4162,12 @@ impl ActionExecutor {
             Self::set_field_value_on_item(&mut new_item, &effective_key_field, key_value, Written::Made);
             // Apply layout opposite to parent list's effective layout (to match default alternation rule)
             if let Some(OverseerValue::String(parent_eff)) =
-                list_node.parameters.get("_effective_layout")
+                list_node.parameters.get(marks::EFFECTIVE_LAYOUT)
             {
                 let opp = Self::opposite_layout(parent_eff);
                 new_item
                     .parameters
-                    .insert("_effective_layout".to_string(), OverseerValue::String(opp));
+                    .insert(marks::EFFECTIVE_LAYOUT.to_string(), OverseerValue::String(opp));
             }
             // Assign a unique instance name mirroring resolver reload semantics (e.g., T__1, T__2)
             // This prevents duplicate sibling names that break name-based path resolution during formula evaluation.
@@ -4320,7 +4310,7 @@ impl ActionExecutor {
         }
         fn key_of<'a>(entry: &'a OverseerNode, field: &str) -> Option<&'a OverseerValue> {
             if let Some(found) = entry.children.iter().find(|c| c.name == field) {
-                return found.parameters.get("_computed_value").or_else(|| found.parameters.get("value"));
+                return found.parameters.get(marks::COMPUTED_VALUE).or_else(|| found.parameters.get("value"));
             }
             entry
                 .children
@@ -4966,7 +4956,7 @@ impl ActionExecutor {
     fn entry_stays(entry: &OverseerNode) -> bool {
         let said = entry
             .parameters
-            .get("_computed_movable")
+            .get(marks::COMPUTED_MOVABLE)
             .or_else(|| entry.parameters.get("movable"));
         match said {
             Some(OverseerValue::Boolean(b)) => !*b,
@@ -5081,7 +5071,7 @@ impl ActionExecutor {
         let said = |path: &str| said_by_the_block.contains(&path.split('/').next().unwrap_or(""));
         let mut values = std::collections::HashMap::new();
         for (path, field) in offered {
-            if let Some(OverseerValue::String(key)) = field.parameters.get(TYPED_FROM) {
+            if let Some(OverseerValue::String(key)) = field.parameters.get(marks::TYPED_FROM) {
                 note_emptied(key);
             }
             if said(&path) {
@@ -5093,7 +5083,7 @@ impl ActionExecutor {
             }
             let value = field
                 .parameters
-                .get("_computed_value")
+                .get(marks::COMPUTED_VALUE)
                 .or_else(|| field.parameters.get("value"));
             if let Some(v) = value.and_then(|v| converted(v, &into.node_type)) {
                 values.insert(path, v);
@@ -5321,12 +5311,12 @@ impl ActionExecutor {
                     }
                     // New item should adopt opposite of parent list effective layout
                     if let Some(OverseerValue::String(parent_eff)) =
-                        list_node.parameters.get("_effective_layout")
+                        list_node.parameters.get(marks::EFFECTIVE_LAYOUT)
                     {
                         let opp = Self::opposite_layout(parent_eff);
                         new_item
                             .parameters
-                            .insert("_effective_layout".to_string(), OverseerValue::String(opp));
+                            .insert(marks::EFFECTIVE_LAYOUT.to_string(), OverseerValue::String(opp));
                     }
                     new_item.name = format!("{}__{}", template_def.name, ordinal);
                     // Apply evaluated overrides from action block, after whatever a copy supplies
@@ -5511,7 +5501,7 @@ impl ActionExecutor {
     /// a value is not frozen again.
     fn mark_the_entry_as_new(node: &mut OverseerNode) {
         node.parameters
-            .insert("_freeze_pending".to_string(), OverseerValue::Boolean(true));
+            .insert(marks::FREEZE_PENDING.to_string(), OverseerValue::Boolean(true));
     }
 
     fn apply_list_entry_style(node: &mut OverseerNode, style: &ListEntryStyleGuide) {
@@ -5593,7 +5583,7 @@ impl ActionExecutor {
                 node.node_type == "div"
                     && !node.name.is_empty()
                     && !crate::addressing::is_wrapper(node)
-                    && !matches!(node.parameters.get("_explicit_child_override"), Some(OverseerValue::Boolean(true)))
+                    && !matches!(node.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE), Some(OverseerValue::Boolean(true)))
             });
             if unmarked_named_div {
                 Self::mark_field_explicit_override(nodes, at);
@@ -5789,7 +5779,7 @@ impl ActionExecutor {
     fn has_explicit_override_descendant(node: &OverseerNode) -> bool {
         for ch in &node.children {
             if matches!(
-                ch.parameters.get("_explicit_child_override"),
+                ch.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
                 Some(OverseerValue::Boolean(true))
             ) {
                 return true;
@@ -6076,7 +6066,7 @@ mod tests {
         let m = root.children.iter().find(|c| c.name == "M").unwrap();
         assert_eq!(m.node_type, "mount");
         assert_eq!(
-            m.parameters.get("_mount_status"),
+            m.parameters.get(marks::MOUNT_STATUS),
             Some(&OverseerValue::String("loaded".to_string()))
         );
         assert_eq!(m.children.len(), 1);
@@ -6118,7 +6108,7 @@ div Ext {
         let root = nodes.iter().find(|n| n.name == "Root").unwrap();
         let m = root.children.iter().find(|c| c.name == "M").unwrap();
         assert_eq!(
-            m.parameters.get("_mount_status"),
+            m.parameters.get(marks::MOUNT_STATUS),
             Some(&OverseerValue::String("loaded".to_string()))
         );
         assert_eq!(m.children.len(), 1);
@@ -6139,7 +6129,7 @@ div Ext {
         let root2 = nodes.iter().find(|n| n.name == "Root").unwrap();
         let m2 = root2.children.iter().find(|c| c.name == "M").unwrap();
         assert_eq!(
-            m2.parameters.get("_mount_status"),
+            m2.parameters.get(marks::MOUNT_STATUS),
             Some(&OverseerValue::String("unloaded".to_string()))
         );
         assert!(m2.children.is_empty());
@@ -6166,10 +6156,10 @@ div Ext {
         let root = nodes.iter().find(|n| n.name == "Root").unwrap();
         let m = root.children.iter().find(|c| c.name == "M").unwrap();
         assert_eq!(
-            m.parameters.get("_mount_status"),
+            m.parameters.get(marks::MOUNT_STATUS),
             Some(&OverseerValue::String("error".to_string()))
         );
-        let err = m.parameters.get("_mount_error");
+        let err = m.parameters.get(marks::MOUNT_ERROR);
         assert!(
             matches!(err, Some(OverseerValue::String(s)) if s.contains("Failed to read mount file"))
         );
@@ -6191,10 +6181,10 @@ div Ext {
         let root = nodes.iter().find(|n| n.name == "Root").unwrap();
         let m = root.children.iter().find(|c| c.name == "M").unwrap();
         assert_eq!(
-            m.parameters.get("_mount_status"),
+            m.parameters.get(marks::MOUNT_STATUS),
             Some(&OverseerValue::String("error".to_string()))
         );
-        let err = m.parameters.get("_mount_error");
+        let err = m.parameters.get(marks::MOUNT_ERROR);
         assert!(
             matches!(err, Some(OverseerValue::String(s)) if s.contains("path not found: A/NOPE"))
         );
@@ -6270,7 +6260,7 @@ div Ext {
             Some(&OverseerValue::Boolean(true))
         );
         assert_eq!(
-            flag.parameters.get("_explicit_child_override"),
+            flag.parameters.get(marks::EXPLICIT_CHILD_OVERRIDE),
             Some(&OverseerValue::Boolean(true))
         );
         // Round-trip through serialization + parse + resolve and ensure value stays true
@@ -6758,12 +6748,12 @@ mod tests_clone_from_template {
             ..Default::default()
         };
         t.parameters.insert(
-            "_original_type".to_string(),
+            marks::ORIGINAL_TYPE.to_string(),
             OverseerValue::String("div".to_string()),
         );
         let cloned = ActionExecutor::clone_from_template(&t);
         assert_eq!(
-            cloned.parameters.get("_original_type"),
+            cloned.parameters.get(marks::ORIGINAL_TYPE),
             Some(&OverseerValue::String("div".to_string()))
         );
         // node_type should remain the component name for consistency with instances

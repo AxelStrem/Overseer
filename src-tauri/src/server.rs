@@ -5,6 +5,7 @@
 //! document, and whether the caller is allowed to ask for it; what a document is remains
 //! [`crate::app_api`]'s business, shared with the desktop app so the two cannot drift.
 
+use crate::marks;
 use crate::actions::ActionExecutor;
 use crate::app_api;
 use crate::page_commands;
@@ -1259,7 +1260,7 @@ fn reject_duplicate_key(
             if child.name == name {
                 return child
                     .parameters
-                    .get("_computed_value")
+                    .get(marks::COMPUTED_VALUE)
                     .or_else(|| child.parameters.get("value"))
                     .cloned();
             }
@@ -1330,7 +1331,7 @@ fn check_expected(
             if child.name == name {
                 return child
                     .parameters
-                    .get("_computed_value")
+                    .get(marks::COMPUTED_VALUE)
                     .or_else(|| child.parameters.get("value"))
                     .cloned();
             }

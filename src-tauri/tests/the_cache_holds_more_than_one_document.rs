@@ -104,12 +104,13 @@ fn the_least_recently_asked_for_is_the_one_that_goes() {
     // A budget small enough to hold some but not all. `first` is deliberately consulted after
     // `second` is stored, so the stalest entry is `second` rather than the oldest one.
     //
-    // Sized so two fit in the megabyte and three do not - about 410 KB each since `slimtree`,
-    // which made the thirty rows this used to take small enough to fit three.
+    // Sized so two fit in the megabyte and three do not - about 400 KB each. Each time the
+    // worked-out tree slims (`slimtree`, then dropping the unread `_override_present` mark), the
+    // rows grow so that three still do not fit.
     with_budget(1, || {
-        let first = document("first", 60);
-        let second = document("second", 60);
-        let third = document("third", 60);
+        let first = document("first", 70);
+        let second = document("second", 70);
+        let third = document("third", 70);
 
         app_api::load_document_with_dependencies(first.clone()).expect("first");
         app_api::load_document_with_dependencies(second.clone()).expect("second");
@@ -129,7 +130,7 @@ fn the_least_recently_asked_for_is_the_one_that_goes() {
         );
         assert!(
             document_cache::graph_for(&second).is_none(),
-            "the stalest document survived while a fresher one was evicted"
+            "the stalest document survived while a fresher one was evicted: {bytes} bytes for {held} documents"
         );
     });
 }

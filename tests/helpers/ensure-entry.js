@@ -161,7 +161,6 @@ export function answerEnsureEntry(appOrGetter, cmd, args,
     at.parameters = Object.assign({}, at.parameters, {
       value,
       _explicit_child_override: { Boolean: true },
-      _override_present: { Boolean: true },
     })
   }
 

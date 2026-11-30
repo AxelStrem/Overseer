@@ -14,11 +14,11 @@
 //! the way the entries of parts not read already are, together with the containers on the way
 //! to it so the page finds it where it stands.
 
+use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
 use std::collections::HashSet;
 
-/// Marks a tab sent without what it holds.
-pub const STUB: &str = "_stub";
+pub use crate::marks::STUB;
 
 /// Send as stubs the tabs of every tab system that `whole` does not name, keeping in each system
 /// the tabs it names, or the first not hidden when it names none there - the one the page shows
@@ -76,7 +76,7 @@ fn level(
 
 pub fn is_tab(node: &OverseerNode) -> bool {
     node.node_type == "tab"
-        || matches!(node.parameters.get("_original_type"), Some(OverseerValue::String(t)) if t.eq_ignore_ascii_case("tab"))
+        || matches!(node.parameters.get(marks::ORIGINAL_TYPE), Some(OverseerValue::String(t)) if t.eq_ignore_ascii_case("tab"))
 }
 
 pub fn is_stub(node: &OverseerNode) -> bool {
@@ -85,7 +85,7 @@ pub fn is_stub(node: &OverseerNode) -> bool {
 
 /// Hidden as the page reads it: the worked-out value when there is one, else the written one.
 fn is_hidden(node: &OverseerNode) -> bool {
-    let said = node.parameters.get("_computed_hidden").or_else(|| node.parameters.get("hidden"));
+    let said = node.parameters.get(marks::COMPUTED_HIDDEN).or_else(|| node.parameters.get("hidden"));
     match said {
         Some(OverseerValue::Boolean(b)) => *b,
         Some(OverseerValue::String(s)) => s.eq_ignore_ascii_case("true"),
@@ -175,7 +175,7 @@ fn field_text(entry: &OverseerNode, name: &str) -> Option<String> {
         })
     }
     let field = seek(entry, name)?;
-    let value = field.parameters.get("_computed_value").or_else(|| field.parameters.get("value"))?;
+    let value = field.parameters.get(marks::COMPUTED_VALUE).or_else(|| field.parameters.get("value"))?;
     match value {
         OverseerValue::Null | OverseerValue::Formula(_) => None,
         value => Some(crate::formula_evaluator::FormulaEvaluator::value_to_string(value)).filter(|s| !s.is_empty()),
