@@ -1259,6 +1259,204 @@ fn run_for_the_viewer_at(
     Ok(update)
 }
 
+/// Where the time a change takes goes, with OVERSEER_PROFILE=1: each mark prints how long since
+/// the last, under the door's own label.
+pub(crate) struct Phases {
+    label: &'static str,
+    since: std::time::Instant,
+}
+
+impl Phases {
+    pub(crate) fn new(label: &'static str) -> Self {
+        Phases { label, since: std::time::Instant::now() }
+    }
+
+    pub(crate) fn mark(&mut self, what: &str) {
+        if resolver::profile_enabled() {
+            eprintln!("[PHASE] {} {} {:.1} ms", self.label, what, self.since.elapsed().as_secs_f64() * 1000.0);
+        }
+        self.since = std::time::Instant::now();
+    }
+}
+
+/// What a change to a document starts from, on either door: the file as it stands, what this
+/// viewer holds of their own, and the document as they last saw it - with the clock, the lists
+/// they read further down, and the file itself held until the change is done.
+///
+/// The doors differ in what they do with it - the page's instructions describe an answer against
+/// what the page shows, `/v1` writes go the long way when what they touch is out of view - but
+/// not in where they start, and a decision made here is made for both.
+pub(crate) struct Opened {
+    pub as_it_stood: String,
+    /// What this viewer has moved of the fields the document marks theirs.
+    pub looking_at: std::collections::HashMap<String, OverseerValue>,
+    pub held_for_the_viewer: Vec<String>,
+    /// The text the document as this viewer last saw it is held under, when it still describes
+    /// the file and what they hold - see `viewstate::worked_out`.
+    pub viewers_text: Option<String>,
+    /// Kept for as long as the caller keeps this: the lock, the lists read further, the clock.
+    pub holding: Holding,
+}
+
+/// What an `Opened` holds while the change runs. Dropped in this order: the lock first.
+pub(crate) struct Holding {
+    _held: Option<crate::writelock::Held>,
+    _more: crate::resolver::ReadingMore,
+    _clock: crate::formula_evaluator::ClockPin,
+}
+
+impl Opened {
+    /// `document` is the name the viewer's state is kept under; `writing` takes the lock, which a
+    /// look does not, waiting on nobody.
+    pub(crate) fn open(path: &std::path::Path, document: &str, session: &str, writing: bool) -> Result<Opened> {
+        // One reading of the clock for all of it - see `FormulaEvaluator::pin_the_clock`.
+        let clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
+        // As far down its lists as this viewer asked to read, or the change would answer with
+        // them narrowed back to the document's window.
+        let more = crate::viewstate::reading_more(session, document);
+        // A change holds the document from this reading to its write: another write starting from
+        // this same text would be written over by this one, or write over it - see `writelock`.
+        let held = writing.then(|| crate::writelock::lock(path));
+        // What this change takes out of the cache is what it works on - see `document_cache::Taken`.
+        crate::document_cache::taking_afresh();
+        let as_it_stood = std::fs::read_to_string(path)
+            .map_err(|e| OverseerError::IoError(format!("could not read the document: {}", e)))?;
+        // Worked out as this viewer sees it, or a second press on a day button would start from
+        // what the file says again and never get past the first step back.
+        let looking_at = crate::viewstate::overlay(session, document);
+        let held_for_the_viewer: Vec<String> = looking_at.keys().cloned().collect();
+        // Where the document as this viewer last saw it is held. It is theirs, so it is taken
+        // whether this writes or not, and put back under whatever the answer is. A press that
+        // did not look here worked the whole document out again on every press after the first
+        // on a board of guarded cells.
+        let viewers_text = (!looking_at.is_empty())
+            .then(|| crate::viewstate::worked_out_as(session, document, &version_of(&as_it_stood)))
+            .flatten();
+        Ok(Opened {
+            as_it_stood,
+            looking_at,
+            held_for_the_viewer,
+            viewers_text,
+            holding: Holding { _held: held, _more: more, _clock: clock },
+        })
+    }
+}
+
+/// What landed inside a mount, which is another file's and is written there - or refused, before
+/// anything is written anywhere. Nothing, for a change that writes nothing.
+pub(crate) fn mounts_to_write(
+    nodes: &Vec<OverseerNode>,
+    report: Option<&crate::actions::Changed>,
+    writing: bool,
+) -> std::result::Result<Vec<crate::actions::MountWrite>, String> {
+    if !writing {
+        return Ok(Vec::new());
+    }
+    let through_mounts = crate::actions::mounts_written(nodes, report);
+    refuse_writing_through(&through_mounts)?;
+    Ok(through_mounts)
+}
+
+/// What belongs in a part goes there, worked out from what the write left - see `parts` - added
+/// to what is written through mounts, or refused. Whether there was any.
+pub(crate) fn parts_to_write(
+    nodes: &mut Vec<OverseerNode>,
+    report: Option<&crate::actions::Changed>,
+    path: &std::path::Path,
+    writing: bool,
+    through_mounts: &mut Vec<crate::actions::MountWrite>,
+) -> std::result::Result<bool, String> {
+    if !writing {
+        return Ok(false);
+    }
+    let through_parts = crate::parts::written(nodes, report);
+    refuse_writing_parts(path, &through_parts)?;
+    let any = !through_parts.is_empty();
+    through_mounts.extend(through_parts);
+    Ok(any)
+}
+
+/// Who and what a settled change is written for - see `write_settled`.
+pub(crate) struct WriteFor<'a> {
+    pub path: &'a std::path::Path,
+    /// The document as whoever asked named it, for what a refusal says.
+    pub named: &'a str,
+    /// The viewer's state is kept under this name, and this session.
+    pub viewer: &'a str,
+    pub session: &'a str,
+    pub as_it_stood: &'a str,
+    pub held_for_the_viewer: &'a [String],
+    pub writing: bool,
+}
+
+/// What `write_settled` wrote.
+pub(crate) struct Written {
+    /// Whether the document's own file was written.
+    pub wrote: bool,
+    /// The text the file was written with, the viewer's values taken back out.
+    pub text: String,
+    /// Whether the document worked out holds anything of this viewer's, and so describes their
+    /// text rather than the file's.
+    pub theirs: bool,
+}
+
+/// Write a settled change, the same way on both doors: the viewer's values set aside, who may
+/// write asked, the size checked, what went through mounts and parts written, the file written,
+/// one step to take back.
+///
+/// The viewer's values are taken back out of the text and kept against their session instead:
+/// the action wrote them because the answer has to show the day that was asked for, and it is the
+/// file that must not have them. A press that moved nothing else leaves the file alone - no write,
+/// no undo point, nothing for the backup to commit.
+///
+/// Who may write is asked once it is known the file will change, and before anything is written
+/// anywhere, mounts included, so a refused press leaves nothing behind. A press that only moves
+/// what the viewer is looking at is for anyone who may read the document.
+pub(crate) fn write_settled(
+    to: &WriteFor,
+    serialized: &str,
+    report: Option<&crate::actions::Changed>,
+    through_mounts: Vec<crate::actions::MountWrite>,
+    nodes: &mut [OverseerNode],
+) -> std::result::Result<Written, NotWritten> {
+    let settled = settle_the_viewers_values(
+        serialized.to_string(),
+        to.as_it_stood,
+        to.held_for_the_viewer,
+        report,
+    );
+    let wrote = to.writing && settled.worth_writing && settled.text != to.as_it_stood;
+    let allowed = !wrote || crate::access::may(to.path, crate::access::Need::Edit);
+    if !allowed {
+        return Err(NotWritten::ReadOnly);
+    }
+    refuse_outgrowing(to.named, to.path, wrote.then_some(settled.text.as_str()), &through_mounts)
+        .map_err(NotWritten::Refused)?;
+    let theirs = !to.held_for_the_viewer.is_empty() || !settled.viewers.is_empty();
+    for (address, value) in settled.viewers {
+        crate::viewstate::set(to.session, to.viewer, &address, value);
+    }
+    let along = write_through_mounts(to.path, through_mounts).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => NotWritten::ReadOnly,
+        kind => NotWritten::Failed(std::io::Error::new(
+            kind,
+            format!("could not write what '{}' mounts: {}", to.named, e),
+        )),
+    })?;
+    crate::parts::restamp(nodes, &along);
+    if wrote {
+        write_keeping_a_step_back(to.path, to.named, &settled.text, allowed).map_err(|not| match not {
+            NotWritten::Failed(e) => NotWritten::Failed(std::io::Error::new(
+                e.kind(),
+                format!("could not replace '{}': {}", to.named, e),
+            )),
+            other => other,
+        })?;
+    }
+    one_step_with(to.path, wrote, to.as_it_stood, &along);
+    Ok(Written { wrote, text: settled.text, theirs })
+}
+
 fn change_or_look(
     path: &str,
     document: &str,
@@ -1266,36 +1464,9 @@ fn change_or_look(
     writing: bool,
     work: impl FnOnce(&mut Vec<OverseerNode>) -> Result<()>,
 ) -> Result<ResolvedUpdate> {
-    // One reading of the clock for all of it - see `FormulaEvaluator::pin_the_clock`.
-    let _clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
-    // As far down its lists as this viewer asked to read, or the change would answer with them
-    // narrowed back to the document's window.
-    let _more = crate::viewstate::reading_more(session, document);
-    // Where the time goes, with OVERSEER_PROFILE=1.
-    let mut since = std::time::Instant::now();
-    let mut phase = |what: &str| {
-        if resolver::profile_enabled() {
-            eprintln!("[PHASE] change {} {:.1} ms", what, since.elapsed().as_secs_f64() * 1000.0);
-        }
-        since = std::time::Instant::now();
-    };
-    // A change holds the document from this reading to its write - see `writelock`. A look writes
-    // nothing, and waits on nobody.
-    let _held = writing.then(|| crate::writelock::lock(std::path::Path::new(path)));
-    // What this change takes out of the cache is what it works on - see `document_cache::Taken`.
-    crate::document_cache::taking_afresh();
-    let as_it_stood = std::fs::read_to_string(path)
-        .map_err(|e| OverseerError::IoError(format!("could not read the document: {}", e)))?;
-    // Worked out as this viewer sees it, or a second press on a day button would start from what
-    // the file says again and never get past the first step back.
-    let looking_at = crate::viewstate::overlay(session, document);
-    let held_for_the_viewer: Vec<String> = looking_at.keys().cloned().collect();
-    // Where the document as this viewer last saw it is held, if it still describes this text and
-    // what they hold - see `viewstate::worked_out`. It is theirs, so it is taken whether this
-    // writes or not, and put back under whatever the answer is.
-    let viewers_text = (!looking_at.is_empty())
-        .then(|| crate::viewstate::worked_out_as(session, document, &version_of(&as_it_stood)))
-        .flatten();
+    let mut phase = Phases::new("change");
+    let Opened { as_it_stood, looking_at, held_for_the_viewer, viewers_text, holding: _holding } =
+        Opened::open(std::path::Path::new(path), document, session, writing)?;
     // The text the cache holds the document worked on under, and its graph with it.
     let held_as: &str = viewers_text.as_deref().unwrap_or(&as_it_stood);
     // The document as it was last worked out, for exactly this text - taken, not copied. Parsing
@@ -1391,7 +1562,7 @@ fn change_or_look(
     // Worked out for the viewer the long way: nothing is held under the text it was worked out
     // for, so there is no graph to follow and nothing to move onto the answer's text.
     let held_as: &str = if from_the_cache { held_as } else { &as_it_stood };
-    phase("load");
+    phase.mark("load");
 
     crate::actions::start_reporting_and_settling();
     // Worked out plainly - from the cache or opened just now, which caches it - or taken from where
@@ -1414,7 +1585,7 @@ fn change_or_look(
     }
     worked?;
     let report = crate::actions::take_report();
-    phase("work");
+    phase.mark("work");
 
     // What was written changes what derives from it, and the caller is about to be shown it -
     // but working the whole document out again to find out costs as much as opening it did. The
@@ -1473,58 +1644,49 @@ fn change_or_look(
         }
         return Ok(answer);
     }
-    // What landed inside a mount is another file's, and is written there - or refused, before
-    // anything is written anywhere.
-    let mut through_mounts = if writing {
-        crate::actions::mounts_written(&nodes, report.as_ref())
-    } else {
-        Vec::new()
-    };
-    refuse_writing_through(&through_mounts).map_err(OverseerError::ValidationError)?;
+    let mut through_mounts =
+        mounts_to_write(&nodes, report.as_ref(), writing).map_err(OverseerError::ValidationError)?;
     let mut wrote_through = !through_mounts.is_empty();
     // A template changed along with a mount or a part: read again once those are written.
     let owed_a_reading = writing && owes_a_reading_once_written(&nodes, report.as_ref());
     let mut worked_out_whole = settle_after_change(&mut nodes, held_as, report.as_ref());
-    // What belongs in a part goes there, worked out from what the write left - see `parts`.
-    if writing {
-        let through_parts = crate::parts::written(&mut nodes, report.as_ref());
-        refuse_writing_parts(std::path::Path::new(path), &through_parts).map_err(OverseerError::ValidationError)?;
-        wrote_through |= !through_parts.is_empty();
-        through_mounts.extend(through_parts);
-    }
-    phase("settle");
+    wrote_through |= parts_to_write(&mut nodes, report.as_ref(), std::path::Path::new(path), writing, &mut through_mounts)
+        .map_err(OverseerError::ValidationError)?;
+    phase.mark("settle");
 
     let serialized = OverseerFileHandler::serialize_nodes(&nodes)
         .map_err(|e| OverseerError::SerializationError(format!("could not serialize: {}", e)))?;
-    phase("serialize");
+    phase.mark("serialize");
 
-    let settled = settle_the_viewers_values(
-        serialized.clone(),
-        &as_it_stood,
-        &held_for_the_viewer,
+    let written = write_settled(
+        &WriteFor {
+            path: std::path::Path::new(path),
+            named: document,
+            viewer: document,
+            session,
+            as_it_stood: &as_it_stood,
+            held_for_the_viewer: &held_for_the_viewer,
+            writing,
+        },
+        &serialized,
         report.as_ref(),
-    );
-    // Asked before the viewer's values are kept, so a refused write leaves nothing behind.
-    let wrote = writing && settled.worth_writing && settled.text != as_it_stood;
-    refuse_outgrowing(document, path, wrote.then_some(settled.text.as_str()), &through_mounts)
-        .map_err(OverseerError::Refused)?;
-    for (address, value) in settled.viewers {
-        crate::viewstate::set(session, document, &address, value);
-    }
-    let along = write_through_mounts(std::path::Path::new(path), through_mounts)
-        .map_err(|e| OverseerError::IoError(format!("could not write what it mounts: {}", e)))?;
-    crate::parts::restamp(&mut nodes, &along);
-    if wrote {
-        write_file_keeping_a_step_back(path, &settled.text)
-            .map_err(|e| OverseerError::IoError(format!("could not write the document: {}", e)))?;
-    }
-    one_step_with(std::path::Path::new(path), wrote, &as_it_stood, &along);
-    phase("write");
+        through_mounts,
+        &mut nodes,
+    )
+    .map_err(|not| match not {
+        NotWritten::ReadOnly => {
+            OverseerError::IoError(format!("could not write the document: {}", crate::access::READ_ONLY))
+        }
+        NotWritten::Refused(why) => OverseerError::Refused(why),
+        NotWritten::Failed(e) => OverseerError::IoError(e.to_string()),
+    })?;
+    let wrote = written.wrote;
+    phase.mark("write");
     if owed_a_reading {
         if let Some(whole) = read_again_once_written(&mut nodes, &serialized) {
             worked_out_whole = Some(whole);
         }
-        phase("read again");
+        phase.mark("read again");
     }
 
     // The caller is shown what it asked for, viewer's values and all. Only the file goes
@@ -1583,18 +1745,18 @@ fn change_or_look(
     }
     // The answer holds this viewer's values, and the cache now holds it under its text: the next
     // press, tick or open starts from there - see `viewstate::worked_out`.
-    let file_now = if wrote { &settled.text } else { &as_it_stood };
+    let file_now = if wrote { &written.text } else { &as_it_stood };
     timed("viewer's tree named", || {
         crate::viewstate::worked_out(session, document, &version_of(file_now), &update.text)
     });
-    phase("answer");
+    phase.mark("answer");
     update.wrote = wrote;
     update.start_editing = to_edit;
     update.folds = to_fold;
     update.narrowings = to_narrow;
     update.calls = to_call;
-    if wrote && settled.text != update.text {
-        update.file_text = Some(settled.text);
+    if wrote && written.text != update.text {
+        update.file_text = Some(written.text);
     }
     Ok(update)
 }

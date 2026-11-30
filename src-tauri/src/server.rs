@@ -1855,38 +1855,16 @@ impl DocumentRoot {
         let path = self.resolve(name)?;
         // What is kept for the viewer is kept under one spelling - see `full_name`.
         let viewer = self.full_name(name);
-        // Until the write is done: another write starting from this same text would be written
-        // over by this one, or write over it - see `writelock`.
-        let _held = crate::writelock::lock(&path);
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", name, e)))?;
-        let text_before = text.clone();
         let dir = Some(path.clone());
-        let looking_at = crate::viewstate::overlay(session, &viewer);
-        let held_for_the_viewer: Vec<String> = looking_at.keys().cloned().collect();
-        let _more = crate::viewstate::reading_more(session, &viewer);
-        // Where the document as this viewer last saw it is held, if it still describes this text
-        // and what they hold - see `viewstate::worked_out`. The page's presses found it there
-        // since `guardedspeed`; this one did not, and every press after the first on a board of
-        // guarded cells worked the whole document out again.
-        let viewers_text = (!looking_at.is_empty())
-            .then(|| crate::viewstate::worked_out_as(session, &viewer, &app_api::version_of(&text)))
-            .flatten();
+        let app_api::Opened { as_it_stood: text, looking_at, held_for_the_viewer, viewers_text, holding: _holding } =
+            app_api::Opened::open(&path, &viewer, session, true).map_err(|e| match e {
+                OverseerError::IoError(why) => RequestError::Failed(format!("'{}': {}", name, why)),
+                other => RequestError::Failed(other.to_string()),
+            })?;
         // The text the cache holds the document worked on under, and its graph with it.
         let held_as = viewers_text.clone().unwrap_or_else(|| text.clone());
-
-        // One reading of the clock for the work and what it reaches - see
-        // `FormulaEvaluator::pin_the_clock`.
-        let _clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
         crate::actions::start_reporting_and_settling();
-        // Where the time goes, with OVERSEER_PROFILE=1.
-        let mut since = std::time::Instant::now();
-        fn phase(what: &str, since: &mut std::time::Instant) {
-            if crate::resolver::profile_enabled() {
-                eprintln!("[PHASE] {} {:.1} ms", what, since.elapsed().as_secs_f64() * 1000.0);
-            }
-            *since = std::time::Instant::now();
-        }
+        let mut phase = app_api::Phases::new("edit");
         let (outcome, mut nodes, serialized, report, mut settled_quickly, through_mounts, before, owed_a_reading) = self.within(dir.clone(), || {
             // The quick way, taken whenever it can be: the document as it was last worked out for
             // this very text, when what the write is about is in view there. A write then works
@@ -1952,7 +1930,7 @@ impl DocumentRoot {
                 }
                 .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {:?}", name, e)))?,
             };
-            phase("edit load", &mut since);
+            phase.mark("load");
             let outcome = match work(&mut nodes) {
                 Ok(outcome) => outcome,
                 Err(refused) => {
@@ -1967,11 +1945,9 @@ impl DocumentRoot {
                 }
             };
             let report = crate::actions::take_report();
-            phase("edit work", &mut since);
-            // What landed inside a mount is another file's, and is written there - or refused,
-            // before anything is written anywhere.
-            let mut through_mounts = crate::actions::mounts_written(&nodes, report.as_ref());
-            app_api::refuse_writing_through(&through_mounts).map_err(RequestError::ReadOnly)?;
+            phase.mark("work");
+            let mut through_mounts =
+                app_api::mounts_to_write(&nodes, report.as_ref(), true).map_err(RequestError::ReadOnly)?;
             // A template changed along with a mount or a part: read again once those are written
             // - see `app_api::read_again_once_written`.
             let owed_a_reading = app_api::owes_a_reading_once_written(&nodes, report.as_ref());
@@ -1987,70 +1963,48 @@ impl DocumentRoot {
                 }
                 None
             };
-            phase("edit settle", &mut since);
-            // What belongs in a part goes there, worked out from what the write left - see `parts`.
-            let through_parts = crate::parts::written(&mut nodes, report.as_ref());
-            app_api::refuse_writing_parts(&path, &through_parts).map_err(RequestError::ReadOnly)?;
-            through_mounts.extend(through_parts);
-            phase("edit parts", &mut since);
+            phase.mark("settle");
+            app_api::parts_to_write(&mut nodes, report.as_ref(), &path, true, &mut through_mounts)
+                .map_err(RequestError::ReadOnly)?;
+            phase.mark("parts");
             let serialized = crate::file_ops::OverseerFileHandler::serialize_nodes(&nodes)
                 .map_err(|e| RequestError::Failed(format!("could not serialize: {}", e)))?;
-            phase("edit serialize", &mut since);
+            phase.mark("serialize");
             Ok::<_, RequestError>((outcome, nodes, serialized, report, settled_quickly, through_mounts, before, owed_a_reading))
         })?;
 
-        // Whatever the work said belongs to the viewer is kept against this session, and taken
-        // back out of what is about to be written.
-        //
-        // Out rather than never in: the action writes it, because the document being handed
-        // back has to show the day that was asked for. It is the *file* that must not have it.
-        // Removing the override is what `save_document_from_text` already does for a page's
-        // save - the authored formula stands again - so the same call does it here.
-        // The same rules the desktop's own writes follow: what the viewer moved is taken back
-        // out of the text, kept against their session instead, and a press that moved nothing
-        // else leaves the file alone - no write, no undo point, nothing for the backup to commit.
-        let settled = crate::app_api::settle_the_viewers_values(
-            serialized.clone(),
-            &text_before,
-            &held_for_the_viewer,
+        let written = app_api::write_settled(
+            &app_api::WriteFor {
+                path: &path,
+                named: name,
+                viewer: &viewer,
+                session,
+                as_it_stood: &text,
+                held_for_the_viewer: &held_for_the_viewer,
+                writing: true,
+            },
+            &serialized,
             report.as_ref(),
-        );
-        // A press that only moves what the viewer is looking at is for anyone who may read the
-        // document; one that changes the file, only for whoever may change it. Asked before the
-        // viewer's values are kept, so a refused press leaves nothing behind.
-        let wrote = settled.worth_writing && settled.text != text_before;
-        if wrote && !crate::access::may(&path, crate::access::Need::Edit) {
-            return Err(RequestError::ReadOnly(crate::access::READ_ONLY.into()));
-        }
-        app_api::refuse_outgrowing(name, &path, wrote.then_some(settled.text.as_str()), &through_mounts)
-            .map_err(RequestError::Refused)?;
-        // Whether the document worked out holds anything of this viewer's, and so describes their
-        // text rather than the file's.
-        let theirs = !held_for_the_viewer.is_empty() || !settled.viewers.is_empty();
-        for (address, value) in settled.viewers {
-            crate::viewstate::set(session, &viewer, &address, value);
-        }
-        phase("edit viewers", &mut since);
-        let along = app_api::write_through_mounts(&path, through_mounts).map_err(|e| match e.kind() {
-            std::io::ErrorKind::PermissionDenied => RequestError::ReadOnly(crate::access::READ_ONLY.into()),
-            _ => RequestError::Failed(format!("could not write what '{}' mounts: {}", name, e)),
+            through_mounts,
+            &mut nodes,
+        )
+        .map_err(|not| match not {
+            app_api::NotWritten::ReadOnly => RequestError::ReadOnly(crate::access::READ_ONLY.into()),
+            app_api::NotWritten::Refused(why) => RequestError::Refused(why),
+            app_api::NotWritten::Failed(e) => RequestError::Failed(e.to_string()),
         })?;
-        crate::parts::restamp(&mut nodes, &along);
-        if wrote {
-            self.write_document(&path, name, &settled.text)?;
-        }
-        app_api::one_step_with(&path, wrote, &text_before, &along);
+        let wrote = written.wrote;
         if wrote && (before.is_some() || crate::watch::listened(&path)) {
-            self.within(dir.clone(), || app_api::keep_for_catching_up(&text_before, before));
+            self.within(dir.clone(), || app_api::keep_for_catching_up(&text, before));
         }
-        phase("edit write", &mut since);
+        phase.mark("write");
         if owed_a_reading {
             let read = self.within(dir.clone(), || app_api::read_again_once_written(&mut nodes, &serialized));
             // Held afterwards only where it was held before: the long way keeps nothing.
             if let (Some(whole), true) = (read, settled_quickly.is_some()) {
                 settled_quickly = Some(Some(whole));
             }
-            phase("edit read again", &mut since);
+            phase.mark("read again");
         }
         // Kept for the text the file now holds, so the next write - the bot's, or the page
         // reopening what the bot just changed - starts from it rather than from nothing. Only when
@@ -2058,26 +2012,26 @@ impl DocumentRoot {
         // out before writing, and then the tree describes something the file does not say.
         let answered = answer(&nodes);
         if let Some(whole) = settled_quickly {
-            if theirs {
+            if written.theirs {
                 // Held under the file's text with the viewer's values in it, where only they look
                 // - see `viewstate::worked_out`. It used to be held under the file's own text when
                 // the press wrote nothing, and a flag the bot set on a guarded board was then on
                 // the board of everyone who opened it.
-                let file_now = if wrote { settled.text.as_str() } else { text_before.as_str() };
+                let file_now = if wrote { written.text.as_str() } else { text.as_str() };
                 self.within(dir, || {
                     crate::app_api::keep_worked_out(&held_as, &serialized, nodes, whole)
                 });
                 crate::viewstate::worked_out(session, &viewer, &app_api::version_of(file_now), &serialized);
-            } else if settled.text == serialized {
-                let now = if wrote { settled.text.as_str() } else { text_before.as_str() };
+            } else if written.text == serialized {
+                let now = if wrote { written.text.as_str() } else { text.as_str() };
                 // In the document's own folder, which is half of what it is kept under - see
                 // `document_cache::Entry::base`.
                 self.within(dir, || {
-                    crate::app_api::keep_worked_out(&text_before, now, nodes, whole)
+                    crate::app_api::keep_worked_out(&text, now, nodes, whole)
                 });
             }
         }
-        phase("edit keep", &mut since);
+        phase.mark("keep");
         Ok((outcome, answered))
     }
 
@@ -2115,10 +2069,10 @@ impl DocumentRoot {
 
     /// Write a document, keeping what it said so the write can be taken back.
     ///
-    /// Both ways of writing come through here - the addressed edits the bot makes and the saves
-    /// a page sends - so there is one place that knows a document is about to change, and one
-    /// place that records the step. Written beside the file and renamed over it, so a reader
-    /// never sees half a document.
+    /// For a whole text handed over - a page's save, a source put in place. An addressed edit
+    /// writes through `app_api::write_settled`, and both end in `app_api::write_keeping_a_step_back`,
+    /// the one place that records the step. Written beside the file and renamed over it, so a
+    /// reader never sees half a document.
     fn write_document(
         &self,
         path: &std::path::Path,
