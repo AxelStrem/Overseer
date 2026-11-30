@@ -968,7 +968,7 @@ pub fn hold_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, Ove
 pub fn put_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, OverseerValue)]) -> TypedText {
     let mut held = std::collections::HashMap::new();
     for (path, value) in typed {
-        let Some((_, indices)) = ActionExecutor::get_node_mut_by_path(nodes, path) else { continue };
+        let Some(indices) = ActionExecutor::owner_indices_by_path(nodes, path) else { continue };
         let Some(node) = ActionExecutor::get_node_mut_by_indices(nodes, &indices) else { continue };
         // What is typed into a secret box is never put on the document, even for one press: a
         // page sends it only to the operation a `call` names it for.
@@ -1403,8 +1403,8 @@ impl ActionExecutor {
             node_path,
             event_name
         );
-        // 1) Locate owning node mutably by path
-        let (owner_ptr, owner_indices) = match Self::get_node_mut_by_path(nodes, node_path) {
+        // 1) Locate the owning node by path
+        let owner_indices = match Self::owner_indices_by_path(nodes, node_path) {
             Some(res) => res,
             None => {
                 #[cfg(feature = "debug-resolver")]
@@ -1416,8 +1416,9 @@ impl ActionExecutor {
             }
         };
 
-        // SAFETY: we use raw pointer to allow nested borrows during traversal of action children
-        let owner: &mut OverseerNode = unsafe { &mut *owner_ptr };
+        let owner = Self::node_by_indices(nodes, &owner_indices).ok_or_else(|| {
+            OverseerError::ValidationError(format!("Owner node not found at path {:?}", node_path))
+        })?;
         // Build an internal, disambiguated path for evaluation contexts. Read from the document
         // itself: a copy of the whole of it, made only to read a path, was a fifth of what a press
         // on tasks.os cost once it no longer worked the document out again.
@@ -1442,12 +1443,16 @@ impl ActionExecutor {
         );
         // Default mount behavior: if a mount receives 'load'/'unload' and has no explicit on-block,
         // perform the corresponding action implicitly.
+        // The handlers for this event, copied out of the owner because their actions write the
+        // document the owner is in.
+        let handlers: Vec<OverseerNode> = owner
+            .children
+            .iter()
+            .filter(|c| c.node_type == "on" && c.name == event_name)
+            .cloned()
+            .collect();
         if owner.node_type == "mount" && (event_name == "load" || event_name == "unload") {
-            let has_on = owner
-                .children
-                .iter()
-                .any(|c| c.node_type == "on" && c.name == event_name);
-            if !has_on {
+            if handlers.is_empty() {
                 // Loading or unloading changes what the document holds, whether or not anything
                 // written says so - and its shape.
                 note_structural();
@@ -1456,7 +1461,6 @@ impl ActionExecutor {
                         // Perform load
                         Self::perform_load_mount_on_owner(
                             nodes,
-                            owner_ptr,
                             &owner_indices,
                             &owner_eval_path,
                         )?;
@@ -1466,7 +1470,7 @@ impl ActionExecutor {
                         return Ok(());
                     }
                     "unload" => {
-                        Self::perform_unload_mount_on_owner(nodes, owner_ptr, &owner_indices)?;
+                        Self::perform_unload_mount_on_owner(nodes, &owner_indices)?;
                         resolver::resolve_document(nodes);
                         return Ok(());
                     }
@@ -1476,46 +1480,44 @@ impl ActionExecutor {
         }
         // Whether anything has been written since the last resolve.
         let mut pending_changes = false;
-        for child in owner.children.clone() {
-            if child.node_type == "on" && child.name == event_name {
-                // Execute each action child in order
-                let in_order = child.children;
-                let last = in_order.len().saturating_sub(1);
-                for (at, action) in in_order.into_iter().enumerate() {
-                    #[cfg(feature = "debug-resolver")]
-                    eprintln!(
-                        "[ACTIONS] Action node: type='{}' name='{}' params={:?}",
-                        action.node_type, action.name, action.parameters
-                    );
-                    Self::execute_action(nodes, &owner_indices, &owner_eval_path, &action)?;
-                    // Re-resolve between actions only when the tree's shape may have moved,
-                    // and only when there is a later action to traverse it.
-                    //
-                    // A full resolve is expensive - templates, formulas, chart series, sort
-                    // keys, over every node - and running one after each action meant a
-                    // six-action button paid for seven of them. Actions that only write a
-                    // value cannot add or remove nodes, so template instantiation cannot
-                    // change and the final resolve below already recomputes everything that
-                    // depends on the values written. Structural actions genuinely do change
-                    // the tree that later actions traverse, so those resolve in place.
-                    //
-                    // Between actions, though - not after the last one. The Add buttons on a
-                    // day hold a single `append` each, so resolving in place settled a tree
-                    // nothing was going to read before the caller settled it again: two full
-                    // resolves of the document for one press, and on the food tracker that was
-                    // 800 ms of the 1,600 a logged meal cost. A structural action at the end
-                    // leaves the change pending like any other, and the resolve below or the
-                    // caller answers for it.
-                    //
-                    // And in place means what the change reaches, where the graph can follow it:
-                    // `done` on a task appends to the history and then removes the task, and the
-                    // resolve between the two was a third of the press.
-                    if Self::action_changes_structure(&action.node_type) && at < last {
-                        Self::settle_for_what_comes_next(nodes);
-                        pending_changes = false;
-                    } else {
-                        pending_changes = true;
-                    }
+        for child in handlers {
+            // Execute each action child in order
+            let in_order = child.children;
+            let last = in_order.len().saturating_sub(1);
+            for (at, action) in in_order.into_iter().enumerate() {
+                #[cfg(feature = "debug-resolver")]
+                eprintln!(
+                    "[ACTIONS] Action node: type='{}' name='{}' params={:?}",
+                    action.node_type, action.name, action.parameters
+                );
+                Self::execute_action(nodes, &owner_indices, &owner_eval_path, &action)?;
+                // Re-resolve between actions only when the tree's shape may have moved,
+                // and only when there is a later action to traverse it.
+                //
+                // A full resolve is expensive - templates, formulas, chart series, sort
+                // keys, over every node - and running one after each action meant a
+                // six-action button paid for seven of them. Actions that only write a
+                // value cannot add or remove nodes, so template instantiation cannot
+                // change and the final resolve below already recomputes everything that
+                // depends on the values written. Structural actions genuinely do change
+                // the tree that later actions traverse, so those resolve in place.
+                //
+                // Between actions, though - not after the last one. The Add buttons on a
+                // day hold a single `append` each, so resolving in place settled a tree
+                // nothing was going to read before the caller settled it again: two full
+                // resolves of the document for one press, and on the food tracker that was
+                // 800 ms of the 1,600 a logged meal cost. A structural action at the end
+                // leaves the change pending like any other, and the resolve below or the
+                // caller answers for it.
+                //
+                // And in place means what the change reaches, where the graph can follow it:
+                // `done` on a task appends to the history and then removes the task, and the
+                // resolve between the two was a third of the press.
+                if Self::action_changes_structure(&action.node_type) && at < last {
+                    Self::settle_for_what_comes_next(nodes);
+                    pending_changes = false;
+                } else {
+                    pending_changes = true;
                 }
             }
         }
@@ -2101,18 +2103,13 @@ impl ActionExecutor {
                                 )))
                             }
                         };
-                        // Read via a temporary mutable clone of snapshot to get an owned node
-                        let list_node = {
-                            let mut snap2 = snapshot.clone();
-                            Self::get_node_mut_by_indices(&mut snap2, &list_indices)
-                                .map(|n| n.clone())
+                        let list_node = Self::get_node_ref_by_indices(&snapshot, &list_indices)
                                 .ok_or_else(|| {
                                     OverseerError::ValidationError(format!(
                                         "List not found: {}",
                                         list_path_str
                                     ))
-                                })?
-                        };
+                                })?;
                         if list_node.node_type != "list" {
                             return Err(OverseerError::ValidationError(
                                 "set(from-list): target is not a list".to_string(),
@@ -2122,7 +2119,7 @@ impl ActionExecutor {
                         let mut found: Option<OverseerNode> = None;
                         'search: for it in &list_node.children {
                             if let Some(v) = Self::get_field_value(it, &key_field) {
-                                if Self::value_equals_with_key_precision(&list_node, v, &key_value)
+                                if Self::value_equals_with_key_precision(list_node, v, &key_value)
                                 {
                                     found = Some(it.clone());
                                     break 'search;
@@ -2158,17 +2155,14 @@ impl ActionExecutor {
                                 )))
                             }
                         };
-                        let src_node = {
-                            let mut snap2 = snapshot.clone();
-                            Self::get_node_mut_by_indices(&mut snap2, &src_indices)
-                                .map(|n| n.clone())
+                        let src_node = Self::get_node_ref_by_indices(&snapshot, &src_indices)
+                                .cloned()
                                 .ok_or_else(|| {
                                     OverseerError::ValidationError(format!(
                                         "Source not found: {}",
                                         from_path
                                     ))
-                                })?
-                        };
+                                })?;
                         Some(src_node)
                     } else {
                         None
@@ -2381,14 +2375,8 @@ impl ActionExecutor {
                 };
                 let ts = (base + Duration::seconds(offset_secs)).to_rfc3339();
                 let val = OverseerValue::Timestamp(ts);
-                // If target specifies a parameter explicitly (../node.param), set that parameter; else set 'value'
-                let (_segments, explicit_param, _anchored) = Self::split_path_and_param(&target);
-                if explicit_param.is_some() {
-                    Self::set_value(nodes, owner_indices, owner_path, &target, val)
-                } else {
-                    // force write to value by ensuring no explicit param
-                    Self::set_value(nodes, owner_indices, owner_path, &target, val)
-                }
+                // A trailing `.param` on the path sets that parameter, as `set_value` reads it.
+                Self::set_value(nodes, owner_indices, owner_path, &target, val)
             }
             // Increment 3: list identity and mutations (MVP subset)
             "ensure_in_list" => {
@@ -3192,55 +3180,22 @@ impl ActionExecutor {
         nodes: &'a mut Vec<OverseerNode>,
         indices: &[usize],
     ) -> Option<&'a mut OverseerNode> {
-        if indices.is_empty() {
-            return None;
-        }
-        let mut cur_ptr: *mut OverseerNode = &mut nodes[indices[0]] as *mut _;
-        for (i, idx) in indices.iter().enumerate() {
-            if i == 0 {
-                continue;
-            }
-            unsafe {
-                let cur_ref = &mut *cur_ptr;
-                if *idx >= cur_ref.children.len() {
-                    return None;
-                }
-                cur_ptr = &mut cur_ref.children[*idx] as *mut _;
-            }
-        }
-        unsafe { Some(&mut *cur_ptr) }
+        let (first, rest) = indices.split_first()?;
+        rest.iter().try_fold(nodes.get_mut(*first)?, |node, index| node.children.get_mut(*index))
     }
 
     fn get_node_ref_by_indices<'a>(
         nodes: &'a Vec<OverseerNode>,
         indices: &[usize],
     ) -> Option<&'a OverseerNode> {
-        if indices.is_empty() {
-            return None;
-        }
-        let mut cur: &OverseerNode = &nodes[indices[0]];
-        for (i, idx) in indices.iter().enumerate() {
-            if i == 0 {
-                continue;
-            }
-            if *idx >= cur.children.len() {
-                return None;
-            }
-            cur = &cur.children[*idx];
-        }
-        Some(cur)
+        Self::node_by_indices(nodes, indices)
     }
 
-    /// Return raw pointer to node and its indices path for reuse.
-    fn get_node_mut_by_path(
-        nodes: &mut Vec<OverseerNode>,
-        path: &[String],
-    ) -> Option<(*mut OverseerNode, Vec<usize>)> {
+    /// The indices of the node a press or typed text names by its path of names.
+    fn owner_indices_by_path(nodes: &Vec<OverseerNode>, path: &[String]) -> Option<Vec<usize>> {
         if path.is_empty() {
             return None;
         }
-        let mut cur: *mut OverseerNode;
-        // Reuse transparent-aware name path resolution to compute indices, then fetch pointer
         let indices = match Self::find_indices_by_name_path(nodes, path) {
             Some(ix) => ix,
             None => {
@@ -3267,18 +3222,7 @@ impl ActionExecutor {
                 }
             }
         };
-        // Walk indices to yield a mutable pointer
-        cur = &mut nodes[indices[0]] as *mut _;
-        for idx in indices.iter().skip(1) {
-            unsafe {
-                let cur_ref = &mut *cur;
-                if *idx >= cur_ref.children.len() {
-                    return None;
-                }
-                cur = &mut cur_ref.children[*idx] as *mut _;
-            }
-        }
-        Some((cur, indices))
+        Some(indices)
     }
 
     fn set_value(
@@ -3467,7 +3411,6 @@ impl ActionExecutor {
 
     fn perform_load_mount_on_owner(
         nodes: &mut Vec<OverseerNode>,
-        _owner_ptr: *mut OverseerNode,
         owner_indices: &[usize],
         owner_path: &[String],
     ) -> Result<(), OverseerError> {
@@ -3482,7 +3425,6 @@ impl ActionExecutor {
 
     fn perform_unload_mount_on_owner(
         nodes: &mut Vec<OverseerNode>,
-        _owner_ptr: *mut OverseerNode,
         owner_indices: &[usize],
     ) -> Result<(), OverseerError> {
         let action_stub = OverseerNode {
@@ -3570,7 +3512,7 @@ impl ActionExecutor {
         collect(nodes, files, &mut Vec::new(), &mut mounts);
         let _restore_when_done = MountResolveSuspended(RESOLVE_AFTER_MOUNT.with(|flag| flag.replace(false)));
         for indices in mounts {
-            let _ = Self::perform_load_mount_on_owner(nodes, std::ptr::null_mut(), &indices, &[]);
+            let _ = Self::perform_load_mount_on_owner(nodes, &indices, &[]);
         }
     }
 
@@ -3609,7 +3551,7 @@ impl ActionExecutor {
                 at = &node.children;
             }
             if found.is_some_and(|node| node.node_type == "mount" && node.children.is_empty()) {
-                let _ = Self::perform_load_mount_on_owner(nodes, std::ptr::null_mut(), indices, &[]);
+                let _ = Self::perform_load_mount_on_owner(nodes, indices, &[]);
             }
         }
     }
@@ -6069,7 +6011,7 @@ impl ActionExecutor {
         for ov in overrides {
             let name = ov.name.clone();
             // Find or create corresponding child in target
-            let mut idx_opt = target.children.iter().position(|c| c.name == name);
+            let idx_opt = target.children.iter().position(|c| c.name == name);
 
             // Not beside the group, then: a template is free to keep a field inside one for
             // layout, and an override names the field rather than the arrangement. Creating a
@@ -6090,7 +6032,6 @@ impl ActionExecutor {
                     continue;
                 }
             }
-            let _ = &mut idx_opt;
             if let Some(idx) = idx_opt {
                 // Merge parameters (evaluate any Formula)
                 let child = target.children.get_mut(idx).unwrap();
@@ -6383,14 +6324,13 @@ impl ActionExecutor {
         note_structural();
         let (from_segments, _p1, from_anchored) = Self::split_path_and_param(from_path);
         let (to_segments, _p2, to_anchored) = Self::split_path_and_param(to_path);
-        let snapshot = nodes.clone();
         let from_indices =
-            Self::resolve_target_indices(&snapshot, owner_path, from_anchored, &from_segments)
+            Self::resolve_target_indices(nodes, owner_path, from_anchored, &from_segments)
                 .ok_or_else(|| {
                     OverseerError::ValidationError(format!("From list not found: {}", from_path))
                 })?;
         let to_indices =
-            Self::resolve_target_indices(&snapshot, owner_path, to_anchored, &to_segments)
+            Self::resolve_target_indices(nodes, owner_path, to_anchored, &to_segments)
                 .ok_or_else(|| {
                     OverseerError::ValidationError(format!("To list not found: {}", to_path))
                 })?;
@@ -6422,7 +6362,10 @@ impl ActionExecutor {
             {
                 refuse_a_given_entry(&list_node.children[pos], "be moved")?;
                 let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
-                Self::keep_if_pressed(&snapshot, owner_path, &entry);
+                Self::keep_if_pressed(nodes, owner_path, &entry);
+                let list_node = Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| {
+                    OverseerError::ValidationError(format!("List not found: {}", from_path))
+                })?;
                 let item = list_node.children.remove(pos);
                 let idx = Self::place_of(at_index, list_node.children.len());
                 // Never above what the template gave, which stands first.
@@ -6463,7 +6406,10 @@ impl ActionExecutor {
                 })?;
                 refuse_a_given_entry(&from_node.children[pos], "be moved")?;
                 let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
-                Self::keep_if_pressed(&snapshot, owner_path, &entry);
+                Self::keep_if_pressed(nodes, owner_path, &entry);
+                let from_node = Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| {
+                    OverseerError::ValidationError(format!("From list not found: {}", from_path))
+                })?;
                 Some(from_node.children.remove(pos))
             };
             if let Some(item) = item_opt {

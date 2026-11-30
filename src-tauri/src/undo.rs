@@ -143,11 +143,6 @@ pub fn depth(root: &Path, document: &str) -> usize {
     snapshots(root, document).len()
 }
 
-/// Forget a document's history, which is what happens when it is deleted or renamed.
-pub fn forget(root: &Path, document: &str) {
-    let _ = std::fs::remove_dir_all(store(root, document));
-}
-
 /// Keep the store out of the backup's way.
 ///
 /// The backup stages `*.os`, `*.md` and the journal, so nothing here is ever committed - but it
