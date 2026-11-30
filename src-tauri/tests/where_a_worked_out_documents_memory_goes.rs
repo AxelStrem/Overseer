@@ -446,16 +446,12 @@ fn report_graph(graph: &Graph, measured: usize) {
         }
     }
     println!(
-        "graph: {} values, {} edges; path strings in `reads` {} ({} distinct, {} interned); `read_by` holds the same again",
+        "graph: {} values, {} edges; {} of path text kept once ({} distinct paths), where one string an edge in each direction would be {} - {} held in all",
         reads.len(),
         edges,
-        mb(paths.all.bytes),
+        mb(paths.interned()),
         paths.distinct.len(),
-        mb(paths.interned())
-    );
-    println!(
-        "  both directions as u32 ids over one interned table would be about {} (against {} measured)",
-        mb(paths.interned() + edges * 2 * 4 * 2 + reads.len() * 64),
+        mb(paths.all.bytes * 2),
         mb(measured)
     );
     let mut longest: Vec<_> = paths.distinct.keys().map(|s| s.len()).collect();

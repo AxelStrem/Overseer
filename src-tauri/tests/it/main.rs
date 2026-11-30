@@ -83,6 +83,7 @@ mod a_form_fills_an_entry_of_a_template_made_from_another;
 mod a_formula_joins_strings_with_plus;
 mod a_formula_over_nothing_gives_nothing;
 mod a_formula_reading_a_cells_formula_through_at_sees_the_change;
+mod a_graph_answers_by_name_whatever_it_holds;
 mod a_graphs_size_is_kept_with_it;
 mod a_grid_cell_knows_its_place;
 mod a_grid_is_filled_from_its_template;

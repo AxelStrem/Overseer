@@ -53,6 +53,9 @@ notify = "6.0"
 # Hashing for source fingerprinting
 twox-hash = "1.6"
 
+# A dependency graph's paths, each held once and found by its text - see `dependencies::Paths`.
+hashbrown = { version = "0.16", default-features = false }
+
 # A document's own raster images travel to the page as text
 base64 = "0.22"
 

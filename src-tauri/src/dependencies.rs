@@ -36,9 +36,9 @@
 //! enclosing frame. Recording cost four times the resolve it was watching.
 //!
 //! A path is now hashed straight from its segments - no string built - and carried as a number.
-//! Its text is kept once, the first time that path is seen, and the graph handed out at the end is
-//! made of names again: the saving belongs on the hot path, and everything that reads a graph
-//! would rather have names than numbers.
+//! Its text is kept once, the first time that path is seen. The graph handed out at the end keeps
+//! each path's text once too, and numbers of its own for the edges - see `Paths` - but it is
+//! asked and answers in names: everything that reads a graph would rather have names than numbers.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -114,18 +114,10 @@ pub fn take_recording() -> Graph {
     let names = NAMES.with(|n| std::mem::take(&mut *n.borrow_mut()));
 
     // Back to names once, here, rather than millions of times while recording.
-    let mut reads: HashMap<String, HashSet<String>> = HashMap::with_capacity(recorded.len());
-    for (target, sources) in recorded {
-        let Some(target_name) = names.get(&target) else {
-            continue;
-        };
-        let named: HashSet<String> = sources
-            .into_iter()
-            .filter_map(|s| names.get(&s).cloned())
-            .collect();
-        reads.insert(target_name.clone(), named);
-    }
-    Graph::from_reads(reads)
+    Graph::from_named(recorded.iter().filter_map(|(target, sources)| {
+        let target = names.get(target)?;
+        Some((target.as_str(), sources.iter().filter_map(|s| names.get(s).map(String::as_str)).collect()))
+    }))
 }
 
 pub fn is_recording() -> bool {
@@ -354,61 +346,183 @@ pub fn entry_step<'a>(path: &'a str, list: &str) -> Option<(&'a str, &'a str)> {
     Some((&below[..end], &below[end..]))
 }
 
+/// A graph's paths, each held once and known by its place in the table.
+///
+/// The same path is read by many values and reads many itself, and a graph used to keep its text
+/// once for every edge in each direction: on a generated tracker of a few hundred items that was
+/// 30 MB of graph for 5 MB of distinct paths. The text is held here once, all of it in one
+/// string, and everything else holds the path's number.
+///
+/// A path is never taken out: an entry followed out leaves its text behind, with nothing reading
+/// it and nothing it reads, and the next graph worked out from the text starts without it.
+#[derive(Debug, Default, Clone)]
+struct Paths {
+    text: String,
+    /// Where each path's text is in `text`: its start and its length.
+    spans: Vec<(u32, u32)>,
+    /// Every path's number, found by its text.
+    ids: hashbrown::HashTable<u32>,
+}
+
+fn hash_text(text: &str) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = twox_hash::XxHash64::with_seed(0);
+    hasher.write(text.as_bytes());
+    hasher.finish()
+}
+
+fn text_of<'a>(text: &'a str, spans: &[(u32, u32)], id: u32) -> &'a str {
+    let (start, len) = spans[id as usize];
+    &text[start as usize..(start + len) as usize]
+}
+
+impl Paths {
+    fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    fn get(&self, id: u32) -> &str {
+        text_of(&self.text, &self.spans, id)
+    }
+
+    fn find(&self, path: &str) -> Option<u32> {
+        self.ids
+            .find(hash_text(path), |&id| text_of(&self.text, &self.spans, id) == path)
+            .copied()
+    }
+
+    fn intern(&mut self, path: &str) -> u32 {
+        let Paths { text, spans, ids } = self;
+        let hash = hash_text(path);
+        if let Some(&id) = ids.find(hash, |&id| text_of(text, spans, id) == path) {
+            return id;
+        }
+        let id = spans.len() as u32;
+        spans.push((text.len() as u32, path.len() as u32));
+        text.push_str(path);
+        ids.insert_unique(hash, id, |&other| hash_text(text_of(text, spans, other)));
+        id
+    }
+
+    fn bytes(&self) -> usize {
+        // A table of `n` buckets holds a number per bucket, a control byte per bucket and one
+        // group's width more; it holds up to seven eighths of its buckets before it grows.
+        let capacity = self.ids.capacity();
+        let buckets = if capacity == 0 { 0 } else { (capacity * 8 / 7).next_power_of_two() };
+        self.text.capacity()
+            + self.spans.capacity() * std::mem::size_of::<(u32, u32)>()
+            + if buckets == 0 { 0 } else { buckets * (std::mem::size_of::<u32>() + 1) + 16 }
+    }
+}
+
+/// Add these to a sorted list of numbers, keeping it sorted and each number in it once.
+fn union_into(list: &mut Vec<u32>, mut more: Vec<u32>) {
+    if more.is_empty() {
+        return;
+    }
+    more.sort_unstable();
+    more.dedup();
+    if list.is_empty() {
+        *list = more;
+        return;
+    }
+    if list.last() < more.first() {
+        list.extend(more);
+        return;
+    }
+    list.extend(more);
+    list.sort_unstable();
+    list.dedup();
+}
+
 /// What was read by what, and the other way round.
 #[derive(Debug, Default, Clone)]
 pub struct Graph {
-    /// value -> everything it read
-    reads: HashMap<String, HashSet<String>>,
-    /// path -> every value that read it
-    read_by: HashMap<String, HashSet<String>>,
+    paths: Paths,
+    /// Whether each path is a value that was recorded - one that read nothing included.
+    is_value: Vec<bool>,
+    values: usize,
+    /// For each path that is a value, everything it read, sorted.
+    reads: Vec<Vec<u32>>,
+    /// For each path, every value that read it, sorted.
+    read_by: Vec<Vec<u32>>,
     /// Every list something read below each of its entries, `list/*/...` - see `cascade`.
     every_entry_of: HashSet<String>,
-    /// What `measured` gave when the graph was made, and what each graph merged into it added
-    /// since - see `footprint`.
+    /// What `measured` gave the last time the graph changed - see `footprint`.
     bytes: usize,
 }
 
 impl Graph {
-    fn from_reads(reads: HashMap<String, HashSet<String>>) -> Self {
-        let mut graph = Graph {
-            reads,
-            read_by: HashMap::new(),
-            every_entry_of: HashSet::new(),
-            bytes: 0,
-        };
-        graph.index();
-        graph.bytes = graph.measured();
+    fn intern(&mut self, path: &str) -> u32 {
+        let id = self.paths.intern(path);
+        if id as usize == self.reads.len() {
+            self.is_value.push(false);
+            self.reads.push(Vec::new());
+            self.read_by.push(Vec::new());
+        }
+        id
+    }
+
+    fn mark_value(&mut self, id: u32) {
+        if !self.is_value[id as usize] {
+            self.is_value[id as usize] = true;
+            self.values += 1;
+        }
+    }
+
+    /// Made from what each value read, given by name.
+    fn from_named<'a>(reads: impl IntoIterator<Item = (&'a str, Vec<&'a str>)>) -> Self {
+        let mut graph = Graph::default();
+        for (value, sources) in reads {
+            let target = graph.intern(value);
+            graph.mark_value(target);
+            let mut read: Vec<u32> = sources.into_iter().map(|s| graph.intern(s)).collect();
+            read.sort_unstable();
+            read.dedup();
+            graph.reads[target as usize] = read;
+        }
+        graph.finish();
         graph
+    }
+
+    /// Settle what is worked out from `reads`: the other direction, the lists read below every
+    /// entry, and the size.
+    fn finish(&mut self) {
+        // Values in the order of their numbers, so every list comes out sorted.
+        for target in 0..self.reads.len() {
+            for at in 0..self.reads[target].len() {
+                let source = self.reads[target][at];
+                self.read_by[source as usize].push(target as u32);
+            }
+        }
+        self.find_reads_of_every_entry();
+        self.bytes = self.measured();
     }
 
     /// The graph as it is stored: what each value read, and nothing else, since the other
     /// direction is cheaper to work out again than to store and read back.
     pub fn into_reads(self) -> HashMap<String, HashSet<String>> {
-        self.reads
+        (0..self.reads.len() as u32)
+            .filter(|&id| self.is_value[id as usize])
+            .map(|id| {
+                let read = self.reads[id as usize].iter().map(|&s| self.paths.get(s).to_string()).collect();
+                (self.paths.get(id).to_string(), read)
+            })
+            .collect()
     }
 
     /// A graph stored with `into_reads`, as it was.
     pub fn from_stored(reads: HashMap<String, HashSet<String>>) -> Self {
-        Self::from_reads(reads)
-    }
-
-    fn index(&mut self) {
-        let mut read_by: HashMap<String, HashSet<String>> = HashMap::new();
-        for (target, sources) in &self.reads {
-            for source in sources {
-                read_by
-                    .entry(source.clone())
-                    .or_default()
-                    .insert(target.clone());
-            }
-        }
-        self.read_by = read_by;
-        self.find_reads_of_every_entry();
+        Self::from_named(
+            reads
+                .iter()
+                .map(|(value, sources)| (value.as_str(), sources.iter().map(String::as_str).collect())),
+        )
     }
 
     /// The list a read of `list/*/...` is below, if it is one.
     fn every_entry_read_of(path: &str) -> Option<&str> {
-        // Asked of every key of a graph, and almost none holds one.
+        // Asked of every path of a graph, and almost none holds one.
         path.find("/*")?;
         let node = Self::node_of(path);
         let at = node.find("/*")?;
@@ -417,90 +531,77 @@ impl Graph {
     }
 
     fn find_reads_of_every_entry(&mut self) {
-        self.every_entry_of = self
-            .read_by
-            .keys()
-            .filter_map(|path| Self::every_entry_read_of(path))
+        self.every_entry_of = (0..self.read_by.len() as u32)
+            .filter(|&id| !self.read_by[id as usize].is_empty())
+            .filter_map(|id| Self::every_entry_read_of(self.paths.get(id)))
             .map(str::to_string)
             .collect();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.reads.is_empty()
+        self.values == 0
     }
 
     /// How many values were recorded.
     pub fn len(&self) -> usize {
-        self.reads.len()
+        self.values
     }
 
     /// Every value that was recorded, for looking around a graph rather than asking it about a
     /// path you already knew.
-    pub fn values(&self) -> Vec<&String> {
-        self.reads.keys().collect()
+    pub fn values(&self) -> Vec<&str> {
+        (0..self.reads.len() as u32)
+            .filter(|&id| self.is_value[id as usize])
+            .map(|id| self.paths.get(id))
+            .collect()
     }
 
     /// What this value was worked out from.
     pub fn reads(&self, value: &str) -> Vec<String> {
-        self.reads
-            .get(value)
-            .map(|s| s.iter().cloned().collect())
+        self.paths
+            .find(value)
+            .map(|id| self.reads[id as usize].iter().map(|&s| self.paths.get(s).to_string()).collect())
             .unwrap_or_default()
     }
 
-    /// Whether anything in this document was worked out from what time it is.
+    /// The values that read this path.
+    fn readers(&self, path: &str) -> &[u32] {
+        match self.paths.find(path) {
+            Some(id) => &self.read_by[id as usize],
+            None => &[],
+        }
+    }
+
+    /// Roughly what this graph occupies.
     ///
-    /// A document that never asks cannot go stale while its text is unchanged - every answer in it
-    /// is a function of the text alone - so it can be handed back as it was rather than worked out
-    /// again. A list of tasks asks on every row, because a priority climbs by the day and a
-    /// deadline passes; a shopping list never does.
-    /// Roughly what this graph occupies, erring high.
+    /// Worth knowing because it is not a rounding error beside the document it describes: a cache
+    /// that counted only the tree would keep more than it meant to.
     ///
-    /// Worth knowing because it is not a rounding error beside the document it describes: on the
-    /// food tracker the resolved tree is about 84 MB and this is another 66, so a cache that
-    /// counted only the tree would keep half again as much as it meant to. Every path appears
-    /// twice, once in each direction, which is where most of it goes.
-    ///
-    /// Same bias as `document_cache::footprint`, for the same reason - see the note there.
-    ///
-    /// Kept rather than counted: the cache measures an entry on every put, and a press puts the
-    /// graph back after following it - counting it each time was most of what a press that
-    /// changed only values spent after its actions. Counted when the graph is made, and grown by
-    /// what each graph merged into it counted, which errs high where both name the same paths.
-    /// Following entries out or to new names leaves it as it was: a little high once they are
-    /// gone, a digit short at most for one renamed `__9` to `__10`, which the margin covers.
+    /// Kept rather than counted on every put: the cache measures an entry on every put, and a
+    /// press puts the graph back after following it. Counted again whenever the graph changes -
+    /// made, merged into, or its entries followed - which costs a pass over its paths' numbers
+    /// and none over their text.
     pub fn footprint(&self) -> usize {
         self.bytes
     }
 
-    /// What `footprint` estimates, counted path by path now.
+    /// What `footprint` keeps, counted now: what each part of the graph holds allocated.
     pub fn measured(&self) -> usize {
-        fn table(entries: usize, per_entry: usize) -> usize {
-            if entries == 0 {
-                return 0;
-            }
-            (entries * 8 / 7 + 1).next_power_of_two() * (per_entry + 1)
-        }
-        let outer = std::mem::size_of::<(String, HashSet<String>)>();
-        let inner = std::mem::size_of::<String>();
-        let mut total = 0;
-        for side in [&self.reads, &self.read_by] {
-            total += table(side.len(), outer);
-            for (path, others) in side {
-                total += path.capacity() + table(others.len(), inner);
-                for other in others {
-                    total += other.capacity();
-                }
-            }
-        }
-        // Measured against a counting allocator in `slimtree`: 9.3 MB walked for the food
-        // tracker's graph and 9.4 allocated for a copy of it. The margin is a quarter, as the
-        // tree's is, rather than the three quarters both carried before either was measured.
-        total * 5 / 4
+        let lists = |side: &Vec<Vec<u32>>| -> usize {
+            side.capacity() * std::mem::size_of::<Vec<u32>>()
+                + side.iter().map(|l| l.capacity() * std::mem::size_of::<u32>()).sum::<usize>()
+        };
+        let every_entry = if self.every_entry_of.is_empty() {
+            0
+        } else {
+            (self.every_entry_of.capacity() * 8 / 7).next_power_of_two() * (std::mem::size_of::<String>() + 1)
+                + self.every_entry_of.iter().map(String::capacity).sum::<usize>()
+        };
+        self.paths.bytes() + self.is_value.capacity() + lists(&self.reads) + lists(&self.read_by) + every_entry
     }
 
     pub fn reads_the_clock(&self) -> bool {
-        self.read_by.contains_key(crate::formula_evaluator::CLOCK)
+        !self.readers(crate::formula_evaluator::CLOCK).is_empty()
     }
 
     /// Which of these names something read under, from outside every one of them: the contexts
@@ -519,13 +620,16 @@ impl Graph {
                 names.iter().position(|name| name == step)
             })
         };
+        // Asked once a path rather than once an edge.
+        let mut seen: Vec<Option<Option<usize>>> = vec![None; self.paths.len()];
+        let mut under_id = |id: u32| *seen[id as usize].get_or_insert_with(|| under(self.paths.get(id)));
         let mut found = vec![false; names.len()];
-        for (value, sources) in &self.reads {
-            if under(value).is_some() {
+        for value in 0..self.reads.len() as u32 {
+            if !self.is_value[value as usize] || under_id(value).is_some() {
                 continue;
             }
-            for source in sources {
-                if let Some(at) = under(source) {
+            for &source in &self.reads[value as usize] {
+                if let Some(at) = under_id(source) {
                     found[at] = true;
                 }
             }
@@ -586,26 +690,41 @@ impl Graph {
     /// and two presses in, the cascade stopped reaching it. A source it no longer reads costs a
     /// value worked out that did not need to be, which is time and never a wrong answer.
     pub fn merge(&mut self, newer: Graph) {
-        self.bytes += newer.bytes;
-        for (value, sources) in newer.reads {
-            for source in &sources {
-                if let Some(list) = Self::every_entry_read_of(source) {
+        // The newer graph's numbers, as this one numbers the same paths.
+        let ids: Vec<u32> = (0..newer.paths.len() as u32).map(|id| self.intern(newer.paths.get(id))).collect();
+        let mut readers: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (value, read) in newer.reads.into_iter().enumerate() {
+            if !newer.is_value[value] {
+                continue;
+            }
+            let target = ids[value];
+            self.mark_value(target);
+            let read: Vec<u32> = read.into_iter().map(|s| ids[s as usize]).collect();
+            for &source in &read {
+                readers.entry(source).or_default().push(target);
+            }
+            union_into(&mut self.reads[target as usize], read);
+        }
+        for (source, values) in readers {
+            if let Some(list) = Self::every_entry_read_of(self.paths.get(source)) {
+                if !self.every_entry_of.contains(list) {
                     self.every_entry_of.insert(list.to_string());
                 }
-                self.read_by.entry(source.clone()).or_default().insert(value.clone());
             }
-            self.reads.entry(value).or_default().extend(sources);
+            union_into(&mut self.read_by[source as usize], values);
         }
+        self.bytes = self.measured();
     }
 
     /// Every path under this one that something read - the fields of an entry, say, which the
     /// cascade from the entry itself does not reach, since it walks up from a change and never
     /// down. For an entry taken out: whatever read one of its fields read something now gone.
     pub fn read_under(&self, at: &str) -> Vec<String> {
-        self.read_by
-            .keys()
+        (0..self.read_by.len() as u32)
+            .filter(|&id| !self.read_by[id as usize].is_empty())
+            .map(|id| self.paths.get(id))
             .filter(|path| entry_step(path, at).is_some())
-            .cloned()
+            .map(str::to_string)
             .collect()
     }
 
@@ -628,43 +747,72 @@ impl Graph {
         if gone.is_empty() && renamed.is_empty() {
             return;
         }
-        // What becomes of one path: `None` when it went, the new path when it moved.
-        let moved = |path: &str| -> Option<Option<String>> {
-            let (step, rest) = entry_step(path, list)?;
+        // What becomes of each path that moves: `None` when it went, the new path when it moved.
+        // Only paths something read or that read something: the rest are text left behind.
+        let mut moves: Vec<(u32, Option<String>)> = Vec::new();
+        for id in 0..self.paths.len() as u32 {
+            let i = id as usize;
+            if !self.is_value[i] && self.reads[i].is_empty() && self.read_by[i].is_empty() {
+                continue;
+            }
+            let Some((step, rest)) = entry_step(self.paths.get(id), list) else {
+                continue;
+            };
             if gone.contains(step) {
-                return Some(None);
+                moves.push((id, None));
+            } else if let Some(to) = renamed.get(step) {
+                moves.push((id, Some(format!("{}/{}{}", list, to, rest))));
             }
-            let to = renamed.get(step)?;
-            Some(Some(format!("{}/{}{}", list, to, rest)))
-        };
-        for side in [&mut self.reads, &mut self.read_by] {
-            // The keys first, then whatever each set holds.
-            let keys: Vec<String> = side.keys().filter(|k| moved(k).is_some()).cloned().collect();
-            let mut carried: Vec<(String, HashSet<String>)> = Vec::with_capacity(keys.len());
-            for key in keys {
-                let others = side.remove(&key).unwrap_or_default();
-                if let Some(Some(to)) = moved(&key) {
-                    carried.push((to, others));
+        }
+        if moves.is_empty() {
+            return;
+        }
+        let moves: Vec<(u32, Option<u32>)> =
+            moves.into_iter().map(|(id, to)| (id, to.map(|to| self.intern(&to)))).collect();
+        let mut fate: Vec<Option<Option<u32>>> = vec![None; self.paths.len()];
+        for &(id, to) in &moves {
+            fate[id as usize] = Some(to);
+        }
+        // Every moving path's own lists taken first, then put where it went, so that one can take
+        // a name another gives up in the same change.
+        let taken: Vec<(Option<u32>, bool, Vec<u32>, Vec<u32>)> = moves
+            .iter()
+            .map(|&(id, to)| {
+                let i = id as usize;
+                let was_value = std::mem::replace(&mut self.is_value[i], false);
+                if was_value {
+                    self.values -= 1;
                 }
+                (to, was_value, std::mem::take(&mut self.reads[i]), std::mem::take(&mut self.read_by[i]))
+            })
+            .collect();
+        for (to, was_value, read, read_by) in taken {
+            let Some(to) = to else { continue };
+            if was_value {
+                self.mark_value(to);
             }
-            for (key, others) in carried {
-                side.entry(key).or_default().extend(others);
-            }
-            for others in side.values_mut() {
-                if !others.iter().any(|o| moved(o).is_some()) {
+            union_into(&mut self.reads[to as usize], read);
+            union_into(&mut self.read_by[to as usize], read_by);
+        }
+        // Then every mention of a moving path, wherever it is.
+        for side in [&mut self.reads, &mut self.read_by] {
+            for others in side.iter_mut() {
+                if !others.iter().any(|&o| fate[o as usize].is_some()) {
                     continue;
                 }
-                *others = others
-                    .drain()
-                    .filter_map(|o| match moved(&o) {
+                let carried: Vec<u32> = others
+                    .drain(..)
+                    .filter_map(|o| match fate[o as usize] {
                         None => Some(o),
                         Some(to) => to,
                     })
                     .collect();
+                union_into(others, carried);
             }
         }
         // A list inside an entry moves with it, `meals/Meal__4/parts/*/kcal` included.
         self.find_reads_of_every_entry();
+        self.bytes = self.measured();
     }
 
     /// Everything that has to be worked out again when these paths change, nearest first.
@@ -675,20 +823,12 @@ impl Graph {
     /// and one that read which entries a list holds, `list#_entries`, when the list itself is
     /// what changed. The changed paths themselves are not included - the caller already has those.
     pub fn cascade(&self, changed: &[String]) -> Vec<String> {
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut order: Vec<String> = Vec::new();
-        let mut queue: VecDeque<String> = changed.iter().cloned().collect();
-        // Every path whose readers have been taken, so that each is taken once.
-        //
-        // What read a path is its own readers and everything that read a container of it - the
-        // second half is what makes an aggregate work: `intake.map(...).sum()` records a read of
-        // the list, and what changed is one meal inside it. But a container is shared by all it
-        // holds, and it was walked again for every one of them the cascade reached. The exercise
-        // log's history reads the whole list of exercises on every row, so the clock ticking one
-        // exercise's colour took those few hundred readers again for each of the hundreds of
-        // values it reached, and that was most of a reopen. Once a container has been taken, so
-        // has everything above it, and the walk up stops there.
-        let mut taken: HashSet<String> = HashSet::new();
+        let mut seen = vec![false; self.paths.len()];
+        let mut order: Vec<u32> = Vec::new();
+        let mut queue: VecDeque<&str> = changed.iter().map(String::as_str).collect();
+        let mut taken: HashSet<&str> = HashSet::new();
+        // The same for what read which entries a list holds, by the list's step.
+        let mut taken_entries: HashSet<&str> = HashSet::new();
 
         while let Some(path) = queue.pop_front() {
             // The path, the node it belongs to, then that node's containers. A formula's key
@@ -702,8 +842,8 @@ impl Graph {
             // on the spot, which handed what that read up to the reader, so `share` was recorded
             // as reading the list `total` adds up as well as `total`. A read that finds the value
             // already stored records `total` alone, and the chain stopped at it.
-            let node = Self::node_of(&path);
-            let mut steps: Vec<&str> = vec![path.as_str()];
+            let node = Self::node_of(path);
+            let mut steps: Vec<&str> = vec![path];
             if node != path {
                 steps.push(node);
             }
@@ -713,13 +853,11 @@ impl Graph {
                 steps.push(walk);
             }
             let mut reach = |key: &str| {
-                let Some(readers) = self.read_by.get(key) else {
-                    return;
-                };
-                for dependent in readers {
-                    if seen.insert(dependent.clone()) {
-                        order.push(dependent.clone());
-                        queue.push_back(dependent.clone());
+                for &dependent in self.readers(key) {
+                    if !seen[dependent as usize] {
+                        seen[dependent as usize] = true;
+                        order.push(dependent);
+                        queue.push_back(self.paths.get(dependent));
                     }
                 }
             };
@@ -729,13 +867,12 @@ impl Graph {
             // flag. Taken apart from the walk below, which can have passed the list on its way
             // up from an earlier change.
             for step in &steps[..if node != path { 2 } else { 1 }] {
-                let entries = format!("{}{}", step, ENTRIES);
-                if taken.insert(entries.clone()) {
-                    reach(&entries);
+                if taken_entries.insert(step) {
+                    reach(&format!("{}{}", step, ENTRIES));
                 }
             }
             for (at, step) in steps.iter().enumerate() {
-                if !taken.insert(step.to_string()) {
+                if !taken.insert(step) {
                     break;
                 }
                 reach(step);
@@ -750,6 +887,6 @@ impl Graph {
                 }
             }
         }
-        order
+        order.into_iter().map(|id| self.paths.get(id).to_string()).collect()
     }
 }

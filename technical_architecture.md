@@ -101,7 +101,7 @@ theme it is based on changes, as for the files its mounts and bases read.
 | `formula_evaluator.rs` | `$(...)`: arithmetic, comparisons, and the `filter`/`map`/`sum` chains |
 | `actions.rs` | what a button does: append, remove, set |
 | `addressing.rs` | stable addresses, so a thing read can be written afterwards |
-| `dependencies.rs` | what each computed value was worked out from |
+| `dependencies.rs` | what each computed value was worked out from: each path held once per graph, its edges both ways as numbers over those paths |
 | `document_cache.rs` | what has already been worked out, kept while it is worth keeping |
 | `document_disk.rs` | what the cache lets go of, kept on disk until it is asked for again |
 | `delta.rs` | what changed between two resolves, so the UI redraws two nodes not the document |

@@ -158,7 +158,7 @@ fn the_food_tracker_records_what_its_days_are_made_of() {
     //
     // Any day rather than the first, which is no longer one of them: `History` keeps three days in
     // view and the first is the oldest. Naming it was the hard-coding this comment warns against.
-    let day_totals: Vec<&String> = graph
+    let day_totals: Vec<&str> = graph
         .values()
         .into_iter()
         .filter(|v| v.contains("DayRecord__") && v.contains("totals/") && v.contains("calories"))
