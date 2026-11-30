@@ -244,7 +244,8 @@ fn icons_read_in(nodes: &[OverseerNode], in_vocabulary: bool) -> IconsRead {
     for node in nodes {
         for (key, value) in node.parameters.iter() {
             let named = match value {
-                OverseerValue::String(text) | OverseerValue::Formula(text) => text.contains("host/icons"),
+                OverseerValue::String(text) => text.contains("host/icons"),
+                OverseerValue::Formula(text) => text.contains("host/icons"),
                 _ => false,
             };
             if !named {

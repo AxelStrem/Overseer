@@ -71,7 +71,8 @@ pub fn key_of(list: &OverseerNode) -> Option<&str> {
         return None;
     }
     match list.parameters.get("parts") {
-        Some(OverseerValue::Formula(s)) | Some(OverseerValue::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
+        Some(OverseerValue::Formula(s)) if !s.trim().is_empty() => Some(&**s),
+        Some(OverseerValue::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
         _ => None,
     }
 }

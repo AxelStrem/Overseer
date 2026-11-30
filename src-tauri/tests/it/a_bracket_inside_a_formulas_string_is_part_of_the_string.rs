@@ -36,15 +36,15 @@ fn a_formula_holding_a_bracket_in_a_string_reads_whole() {
     let (_rest, nodes) = overseer::parser::parse_document(DOCUMENT).expect("parse");
     assert_eq!(
         find(&nodes, "closing").expect("closing").parameters.get("value").cloned(),
-        Some(OverseerValue::Formula("\"a)\" + \"b\"".to_string()))
+        Some(OverseerValue::Formula("\"a)\" + \"b\"".into()))
     );
     assert_eq!(
         find(&nodes, "opening").expect("opening").parameters.get("value").cloned(),
-        Some(OverseerValue::Formula("\"(\" + \"c\"".to_string()))
+        Some(OverseerValue::Formula("\"(\" + \"c\"".into()))
     );
     assert_eq!(
         find(&nodes, "both").expect("both").parameters.get("value").cloned(),
-        Some(OverseerValue::Formula("(\"x(\" + \")y\")".to_string()))
+        Some(OverseerValue::Formula("(\"x(\" + \")y\")".into()))
     );
 }
 

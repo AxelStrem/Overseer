@@ -1018,7 +1018,7 @@ fn parse_template_value(input: &str) -> IResult<&str, OverseerValue> {
 }
 
 /// Parse node parameters like (param=value, param2=value2) returning (map, order)
-fn parse_parameters(input: &str) -> IResult<&str, (crate::types::Params, Vec<String>)> {
+fn parse_parameters(input: &str) -> IResult<&str, (crate::types::Params, Vec<crate::types::Name>)> {
     map(
         delimited(
             char('('),
@@ -1028,7 +1028,7 @@ fn parse_parameters(input: &str) -> IResult<&str, (crate::types::Params, Vec<Str
             ),
             preceded(multispace0, char(')')),
         ),
-        |params: Vec<(String, OverseerValue)>| {
+        |params: Vec<(crate::types::Name, OverseerValue)>| {
             let mut map = crate::types::Params::with_capacity(params.len());
             let mut order = Vec::new();
             for (k, v) in params {
@@ -1041,7 +1041,7 @@ fn parse_parameters(input: &str) -> IResult<&str, (crate::types::Params, Vec<Str
 }
 
 /// Parse a single parameter (key=value)
-fn parse_parameter(input: &str) -> IResult<&str, (String, OverseerValue)> {
+fn parse_parameter(input: &str) -> IResult<&str, (crate::types::Name, OverseerValue)> {
     map(
         pair(
             parse_identifier,
@@ -1050,7 +1050,7 @@ fn parse_parameter(input: &str) -> IResult<&str, (String, OverseerValue)> {
                 preceded(multispace0, parse_value),
             ),
         ),
-        |(key, value)| (key.to_string(), value),
+        |(key, value)| (crate::types::Name::new(key), value),
     )(input)
 }
 
@@ -1305,7 +1305,7 @@ fn parse_formula_value(input: &str) -> IResult<&str, OverseerValue> {
     if let Some(end) = crate::formula_evaluator::formula_end(after_open) {
         let content = &after_open[..end];
         let remaining = &after_open[end + 1..];
-        return Ok((remaining, OverseerValue::Formula(content.to_string())));
+        return Ok((remaining, OverseerValue::Formula(content.into())));
     }
 
     // If we reach here, no matching ')'
@@ -1416,7 +1416,7 @@ fn parse_hex_color(input: &str) -> IResult<&str, OverseerValue> {
     use nom::character::complete::hex_digit1;
     map(preceded(char('#'), recognize(hex_digit1)), |hex: &str| {
         if hex.len() == 3 || hex.len() == 6 {
-            OverseerValue::Color(Color::Hex(format!("#{}", hex)))
+            OverseerValue::Color(Box::new(Color::Hex(format!("#{}", hex))))
         } else {
             // Invalid hex color, treat as string
             OverseerValue::String(format!("#{}", hex))
@@ -1443,7 +1443,7 @@ fn parse_rgb_color(input: &str) -> IResult<&str, OverseerValue> {
             )),
             preceded(multispace0, char(')')),
         ),
-        |(r, g, b)| OverseerValue::Color(Color::Rgb(r, g, b)),
+        |(r, g, b)| OverseerValue::Color(Box::new(Color::Rgb(r, g, b))),
     )(input)
 }
 
@@ -1488,7 +1488,7 @@ fn parse_named_color(input: &str) -> IResult<&str, OverseerValue> {
             // Final colors
             alt((tag("aqua"), tag("fuchsia"), tag("transparent"))),
         ))),
-        |color: &str| OverseerValue::Color(Color::Named(color.to_string())),
+        |color: &str| OverseerValue::Color(Box::new(Color::Named(color.to_string()))),
     )(input)
 }
 
@@ -1558,11 +1558,11 @@ fn parse_border_style_value(input: &str) -> IResult<&str, OverseerValue> {
     alt((
         // Parse "none"
         map(whole_word(tag("none")), |_| {
-            OverseerValue::BorderStyle(BorderStyle::None)
+            OverseerValue::BorderStyle(Box::new(BorderStyle::None))
         }),
         // Parse "default"
         map(whole_word(tag("default")), |_| {
-            OverseerValue::BorderStyle(BorderStyle::Default)
+            OverseerValue::BorderStyle(Box::new(BorderStyle::Default))
         }),
         // "solid 1px red": a style, a thickness and a colour.
         map_opt(
@@ -1573,11 +1573,11 @@ fn parse_border_style_value(input: &str) -> IResult<&str, OverseerValue> {
             )),
             |(style, thickness, color)| match (thickness, color) {
                 (OverseerValue::CssSize(size), OverseerValue::Color(color)) => {
-                    Some(OverseerValue::BorderStyle(match style {
-                        "solid" => BorderStyle::Solid(size, color),
-                        "dashed" => BorderStyle::Dashed(size, color),
-                        _ => BorderStyle::Dotted(size, color),
-                    }))
+                    Some(OverseerValue::BorderStyle(Box::new(match style {
+                        "solid" => BorderStyle::Solid(size, *color),
+                        "dashed" => BorderStyle::Dashed(size, *color),
+                        _ => BorderStyle::Dotted(size, *color),
+                    })))
                 }
                 _ => None,
             },
@@ -1941,20 +1941,20 @@ mod tests {
         let result = parse_value("#FF0000");
         assert_eq!(
             result,
-            Ok(("", OverseerValue::Color(Color::Hex("#FF0000".to_string()))))
+            Ok(("", OverseerValue::Color(Box::new(Color::Hex("#FF0000".to_string())))))
         );
 
         let result = parse_value("#abc");
         assert_eq!(
             result,
-            Ok(("", OverseerValue::Color(Color::Hex("#abc".to_string()))))
+            Ok(("", OverseerValue::Color(Box::new(Color::Hex("#abc".to_string())))))
         );
 
         // Test named colors
         let result = parse_value("red");
         assert_eq!(
             result,
-            Ok(("", OverseerValue::Color(Color::Named("red".to_string()))))
+            Ok(("", OverseerValue::Color(Box::new(Color::Named("red".to_string())))))
         );
 
         let result = parse_value("transparent");
@@ -1962,7 +1962,7 @@ mod tests {
             result,
             Ok((
                 "",
-                OverseerValue::Color(Color::Named("transparent".to_string()))
+                OverseerValue::Color(Box::new(Color::Named("transparent".to_string())))
             ))
         );
 
@@ -1970,13 +1970,13 @@ mod tests {
         let result = parse_value("rgb(0.2, 0.8, 0.5)");
         assert_eq!(
             result,
-            Ok(("", OverseerValue::Color(Color::Rgb(0.2, 0.8, 0.5))))
+            Ok(("", OverseerValue::Color(Box::new(Color::Rgb(0.2, 0.8, 0.5)))))
         );
 
         let result = parse_value("rgb(1.0, 0.0, 0.5)");
         assert_eq!(
             result,
-            Ok(("", OverseerValue::Color(Color::Rgb(1.0, 0.0, 0.5))))
+            Ok(("", OverseerValue::Color(Box::new(Color::Rgb(1.0, 0.0, 0.5)))))
         );
     }
 
@@ -2060,11 +2060,11 @@ mod tests {
         assert_eq!(parse_value("true, x"), Ok((", x", OverseerValue::Boolean(true))));
         assert_eq!(
             parse_value("red "),
-            Ok((" ", OverseerValue::Color(Color::Named("red".to_string()))))
+            Ok((" ", OverseerValue::Color(Box::new(Color::Named("red".to_string())))))
         );
         assert_eq!(
             parse_value("none\n"),
-            Ok(("\n", OverseerValue::BorderStyle(BorderStyle::None)))
+            Ok(("\n", OverseerValue::BorderStyle(Box::new(BorderStyle::None))))
         );
     }
 
@@ -2099,11 +2099,11 @@ mod tests {
         assert_eq!(node.name, "Container");
         assert_eq!(
             node.parameters.get("background-color"),
-            Some(&OverseerValue::Color(Color::Hex("#FF0000".to_string())))
+            Some(&OverseerValue::Color(Box::new(Color::Hex("#FF0000".to_string()))))
         );
         assert_eq!(
             node.parameters.get("font-color"),
-            Some(&OverseerValue::Color(Color::Named("blue".to_string())))
+            Some(&OverseerValue::Color(Box::new(Color::Named("blue".to_string()))))
         );
         assert_eq!(
             node.parameters.get("font-size"),

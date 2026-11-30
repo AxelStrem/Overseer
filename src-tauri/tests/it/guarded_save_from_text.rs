@@ -43,7 +43,7 @@ fn a_navigated_guarded_field_is_written_as_authored() {
         navigated,
         vec![GuardedRevert {
             path: "tracker/Selected/selected_date".to_string(),
-            value: Some(OverseerValue::Formula("today()".to_string())),
+            value: Some(OverseerValue::Formula("today()".into())),
         }],
     )
     .expect("save");

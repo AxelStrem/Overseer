@@ -14,7 +14,7 @@
 //! ```
 
 use overseer::dependencies::Graph;
-use overseer::types::{OverseerNode, OverseerValue};
+use overseer::types::{Name, OverseerNode, OverseerValue};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -113,7 +113,6 @@ struct Breakdown {
     strings: Repeats,
     dates: Tally,
     order_entries: Tally,
-    order_keys: Tally,
     by_key: HashMap<String, Tally>,
     /// Parameters the engine writes for itself, `_computed_value` and its kind.
     computed: Tally,
@@ -154,7 +153,8 @@ fn family(key: &str) -> &'static str {
 fn value_bytes(value: &OverseerValue) -> usize {
     use OverseerValue::*;
     match value {
-        String(s) | Date(s) | Timestamp(s) | Formula(s) | Template(s) => s.capacity(),
+        String(s) | Date(s) | Timestamp(s) | Template(s) => s.capacity(),
+        Formula(s) => formula_bytes(s),
         _ => 0,
     }
 }
@@ -162,25 +162,34 @@ fn value_bytes(value: &OverseerValue) -> usize {
 fn value_len(value: &OverseerValue) -> usize {
     use OverseerValue::*;
     match value {
-        String(s) | Date(s) | Timestamp(s) | Formula(s) | Template(s) => s.len(),
+        String(s) | Date(s) | Timestamp(s) | Template(s) => s.len(),
+        Formula(s) => formula_bytes(s),
         _ => 0,
+    }
+}
+
+/// A formula's text is shared by the copies a template makes of it: counted on a node only when
+/// the node holds it alone.
+fn formula_bytes(text: &std::sync::Arc<str>) -> usize {
+    if std::sync::Arc::strong_count(text) == 1 {
+        text.len()
+    } else {
+        0
     }
 }
 
 /// The bytes a node owns itself, leaving its children and its shared snapshot out.
 fn own_bytes(node: &OverseerNode) -> usize {
-    let entry = std::mem::size_of::<(String, OverseerValue)>();
+    let entry = std::mem::size_of::<(Name, OverseerValue)>();
     let mut total = std::mem::size_of::<OverseerNode>()
         + node.name.capacity()
         + node.node_type.capacity()
         + node.extras_bytes()
         + node.parameters.len() * entry
-        + node.param_order.capacity() * std::mem::size_of::<String>();
-    for (k, v) in &node.parameters {
-        total += k.capacity() + value_bytes(v);
-    }
-    for k in &node.param_order {
-        total += k.capacity();
+        + node.param_order.capacity() * std::mem::size_of::<Name>();
+    // A parameter's name is held once for the whole process, not by the node.
+    for v in node.parameters.values() {
+        total += value_bytes(v);
     }
     total
 }
@@ -208,14 +217,14 @@ fn walk_subtree(node: &OverseerNode, b: &mut Breakdown) -> (u64, usize) {
 }
 
 fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
-    let entry = std::mem::size_of::<(String, OverseerValue)>();
+    let entry = std::mem::size_of::<(Name, OverseerValue)>();
     b.children_slack += (capacity - nodes.len()) * std::mem::size_of::<OverseerNode>();
     for node in nodes {
         b.nodes += 1;
         b.params_slack += (node.parameters.capacity() - node.parameters.len()) * entry;
         b.string_slack += node.name.capacity() - node.name.len() + node.node_type.capacity() - node.node_type.len();
-        for (k, v) in &node.parameters {
-            b.string_slack += k.capacity() - k.len() + value_bytes(v) - value_len(v);
+        for v in node.parameters.values() {
+            b.string_slack += value_bytes(v) - value_len(v);
         }
         b.structs += std::mem::size_of::<OverseerNode>();
         b.names.add(node.name.capacity());
@@ -228,21 +237,21 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
         }
         for (k, v) in &node.parameters {
             b.param_entries.add(entry);
-            b.param_keys.add(k, k.capacity());
+            b.param_keys.add(k, 0);
             let vb = value_bytes(v);
             match v {
-                OverseerValue::Formula(s) => b.formulas.add(s, s.capacity()),
+                OverseerValue::Formula(s) => b.formulas.add(s, formula_bytes(s)),
                 OverseerValue::String(s) | OverseerValue::Template(s) => b.strings.add(s, s.capacity()),
                 OverseerValue::Date(s) | OverseerValue::Timestamp(s) => b.dates.add(s.capacity()),
                 _ => {}
             }
-            b.by_key.entry(k.clone()).or_default().add(entry + k.capacity() + vb);
+            b.by_key.entry(k.to_string()).or_default().add(entry + vb);
             if k.starts_with('_') {
-                b.computed.add(entry + k.capacity() + vb);
-                b.families.entry(family(k)).or_default().add(entry + k.capacity() + vb);
+                b.computed.add(entry + vb);
+                b.families.entry(family(k)).or_default().add(entry + vb);
                 if let Some(own) = k.strip_prefix("_template_") {
                     if node.parameters.get(own) == Some(v) {
-                        b.template_copies_same.add(entry + k.capacity() + vb);
+                        b.template_copies_same.add(entry + vb);
                     }
                 }
             }
@@ -266,10 +275,7 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
                 *b.fields_set.entry(field).or_default() += 1;
             }
         }
-        b.order_entries.add(node.param_order.capacity() * std::mem::size_of::<String>());
-        for k in &node.param_order {
-            b.order_keys.add(k.capacity());
-        }
+        b.order_entries.add(node.param_order.capacity() * std::mem::size_of::<Name>());
         if let Some(snap) = &node.source_snapshot {
             b.nodes_with_snapshot += 1;
             if b.snapshots_distinct.insert(std::sync::Arc::as_ptr(snap) as usize) {
@@ -318,12 +324,11 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
     row("template paths", b.templates, t);
     row("raw literals", b.other_strings, t);
     row("parameter entries (key+value slot)", b.param_entries, t);
-    row("parameter keys", b.param_keys.all, t);
+    row("parameter keys (held once)", b.param_keys.all, t);
     row("formula text", b.formulas.all, t);
     row("string values", b.strings.all, t);
     row("dates, timestamps", b.dates, t);
     row("param_order slots", b.order_entries, t);
-    row("param_order keys", b.order_keys, t);
     row("snapshots (structs, trivia)", Tally { count: b.snapshots_distinct.len(), bytes: b.snapshot_strings }, t);
     row("source texts the snapshots view", Tally { count: b.texts.len(), bytes: b.text_bytes }, t);
     row("  of which engine params `_...`", b.computed, t);
@@ -524,7 +529,7 @@ fn measure(path: &str) {
         println!(
             "sizes: node {} B, parameter slot {} B (value {} B), snapshot {} B",
             std::mem::size_of::<OverseerNode>(),
-            std::mem::size_of::<(String, OverseerValue)>(),
+            std::mem::size_of::<(Name, OverseerValue)>(),
             std::mem::size_of::<OverseerValue>(),
             std::mem::size_of::<overseer::types::NodeSourceSnapshot>()
         );

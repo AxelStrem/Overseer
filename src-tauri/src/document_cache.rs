@@ -87,7 +87,10 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
     fn of_value(value: &crate::types::OverseerValue) -> usize {
         use crate::types::OverseerValue::*;
         match value {
-            String(s) | Date(s) | Timestamp(s) | Formula(s) | Template(s) => s.capacity(),
+            String(s) | Date(s) | Timestamp(s) | Template(s) => s.capacity(),
+            // A formula's text is shared by every copy a template makes of it: one held alone is
+            // the node's, and one held by many is a few bytes of the document, not of each node.
+            Formula(s) if std::sync::Arc::strong_count(s) == 1 => s.len(),
             _ => 0,
         }
     }
@@ -118,7 +121,7 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
         texts: &mut std::collections::HashSet<usize>,
     ) -> usize {
         // A list of parameters, not a table - see `types::Params`.
-        let entry = std::mem::size_of::<(std::string::String, crate::types::OverseerValue)>();
+        let entry = std::mem::size_of::<(crate::types::Name, crate::types::OverseerValue)>();
         // The slice says how many nodes there are, not how much room the Vec has; the slack a Vec
         // carries is part of what the factor at the end stands in for.
         let mut total = nodes.len() * std::mem::size_of::<OverseerNode>();
@@ -127,14 +130,12 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
             total += node.extras_bytes();
             total += node.parameters.len() * entry;
             total += snapshot(node, seen, texts);
-            for (key, value) in &node.parameters {
-                total += key.capacity() + of_value(value);
+            // A parameter's name is held once for the whole process (`interned::Name`), so a
+            // node pays only for the slot that points at it.
+            for value in node.parameters.values() {
+                total += of_value(value);
             }
-            // Every parameter name a second time: the map keys them, and this keeps their order.
-            total += node.param_order.len() * std::mem::size_of::<std::string::String>();
-            for key in &node.param_order {
-                total += key.capacity();
-            }
+            total += node.param_order.len() * std::mem::size_of::<crate::types::Name>();
             total += walk(&node.children, seen, texts);
         }
         total

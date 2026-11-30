@@ -306,7 +306,7 @@ pub fn mounts_written(nodes: &Vec<OverseerNode>, report: Option<&Changed>) -> Ve
 /// same of every child. What resolving puts beside them - every parameter that starts with `_` -
 /// is not written, and is worked out differently in a host than in the file on its own.
 fn same_as_written(a: &OverseerNode, b: &OverseerNode) -> bool {
-    fn written(n: &OverseerNode) -> impl Iterator<Item = (&String, &OverseerValue)> {
+    fn written(n: &OverseerNode) -> impl Iterator<Item = (&crate::types::Name, &OverseerValue)> {
         n.parameters.iter().filter(|(k, _)| !k.starts_with('_'))
     }
     a.name == b.name
@@ -2412,7 +2412,8 @@ impl ActionExecutor {
     fn run_sort(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
         let list_path = Self::require_string(&action.parameters, "list")?;
         let by_expr = match action.parameters.get("by") {
-            Some(OverseerValue::Formula(s)) | Some(OverseerValue::String(s)) => s.trim(),
+            Some(OverseerValue::Formula(s)) => s.trim(),
+            Some(OverseerValue::String(s)) => s.trim(),
             _ => return Err(OverseerError::ValidationError("sort.by must be a formula string".to_string())),
         };
         // Allow passing with $(...) wrapper; strip it if present
@@ -3888,7 +3889,7 @@ impl ActionExecutor {
         // Mark that this node originates from a template so serializer can suppress inherited children
         params.insert("_from_template".to_string(), OverseerValue::Boolean(true));
         // Add per-parameter template markers (skip internal keys)
-        let keys: Vec<String> = params
+        let keys: Vec<crate::types::Name> = params
             .keys()
             .filter(|k| !k.starts_with('_'))
             .cloned()
@@ -3953,7 +3954,7 @@ impl ActionExecutor {
         node.parameters.remove(crate::file_ops::EDITED_HERE);
         node.parameters
             .insert("_template_node".to_string(), OverseerValue::Boolean(true));
-        let keys: Vec<String> = node
+        let keys: Vec<crate::types::Name> = node
             .parameters
             .keys()
             .filter(|k| !k.starts_with('_'))
@@ -4028,7 +4029,7 @@ impl ActionExecutor {
 
     // Remove any computed shadow parameters so formulas recompute in the new instance context
     fn clear_computed_recursive(node: &mut OverseerNode) {
-        let keys: Vec<String> = node
+        let keys: Vec<crate::types::Name> = node
             .parameters
             .keys()
             .filter(|k| k.starts_with("_computed_"))
@@ -6043,7 +6044,7 @@ impl ActionExecutor {
             OverseerValue::Color(c) => c.to_string(),
             OverseerValue::CssSize(s) => s.to_string(),
             OverseerValue::BorderStyle(s) => s.to_string(),
-            OverseerValue::Formula(s) => s.clone(),
+            OverseerValue::Formula(s) => s.to_string(),
             OverseerValue::Template(s) => s.clone(),
         }
     }

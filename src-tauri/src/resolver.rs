@@ -731,7 +731,8 @@ fn narrow(
     // value nothing has worked out yet cannot be answered here, and such an entry keeps its place
     // in the file rather than being guessed at.
     let sort_source = match crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
-        Some(OverseerValue::Formula(s)) | Some(OverseerValue::String(s)) => s.clone(),
+        Some(OverseerValue::Formula(s)) => s.to_string(),
+        Some(OverseerValue::String(s)) => s.clone(),
         _ => String::new(),
     };
     let mut order: Vec<(usize, Option<OverseerValue>)> = Vec::with_capacity(entries.len());
@@ -1915,7 +1916,8 @@ fn refresh_sort_keys_holding(
             path.push(level.segment(&node.name));
             named.push(node.name.clone());
             let sort_by = match crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
-                Some(OverseerValue::Formula(s)) | Some(OverseerValue::String(s)) => s.as_str(),
+                Some(OverseerValue::Formula(s)) => &**s,
+                Some(OverseerValue::String(s)) => s.as_str(),
                 _ => "",
             };
             if node.node_type == "list" && !sort_by.is_empty() {
@@ -2157,7 +2159,7 @@ unsafe fn recursively_compute_chart_series(
                     // Fetch x/y expressions
                     let x_src = if let Some(val) = plot.parameters.get("x") {
                         match val {
-                            OverseerValue::Formula(s) => Some(s.as_str()),
+                            OverseerValue::Formula(s) => Some(&**s),
                             OverseerValue::String(s) => Some(s.as_str()),
                             _ => None,
                         }
@@ -2165,7 +2167,7 @@ unsafe fn recursively_compute_chart_series(
                         None
                     };
                     let y_src = match plot.parameters.get("y") {
-                        Some(OverseerValue::Formula(s)) => Some(s.as_str()),
+                        Some(OverseerValue::Formula(s)) => Some(&**s),
                         Some(OverseerValue::String(s)) => Some(s.as_str()),
                         _ => None,
                     };
@@ -2740,7 +2742,7 @@ fn step_out(stepped: bool) {
 /// What one reference stacked on a template gives: the parameters and the elements the node it
 /// names writes, and the file it was read from, if another.
 struct Stacked {
-    parameters: Vec<(String, OverseerValue)>,
+    parameters: Vec<(crate::types::Name, OverseerValue)>,
     children: Vec<OverseerNode>,
     file: Option<String>,
 }
@@ -2829,7 +2831,7 @@ fn what_an_entry_writes(entry: &OverseerNode) -> Vec<OverseerNode> {
                 }
                 _ => None,
             };
-            let parameters: Vec<(String, OverseerValue)> = child
+            let parameters: Vec<(crate::types::Name, OverseerValue)> = child
                 .parameters
                 .iter()
                 .filter(|(key, value)| {
@@ -2882,7 +2884,7 @@ fn what_is_stacked(
     let reference = through_a_mount(all_nodes, reference)?;
     let parsed = crate::bases::reference(&reference);
     let file = parsed.file.as_deref().map(crate::bases::path_of);
-    let own = |parameters: &crate::types::Params, with_value: bool| -> Vec<(String, OverseerValue)> {
+    let own = |parameters: &crate::types::Params, with_value: bool| -> Vec<(crate::types::Name, OverseerValue)> {
         parameters
             .iter()
             .filter(|(key, _)| !key.starts_with('_') && (with_value || key.as_str() != "value"))
@@ -4343,7 +4345,7 @@ fn view_parameters(
     view: &OverseerNode,
     target: &OverseerNode,
     root: &[OverseerNode],
-) -> Result<Vec<(String, OverseerValue)>, String> {
+) -> Result<Vec<(crate::types::Name, OverseerValue)>, String> {
     let Some(entry) = view.parameters.get("entry") else { return Ok(Vec::new()) };
     let not_made_from = || {
         format!(
@@ -4397,7 +4399,7 @@ fn view_parameters(
             added.join(", ")
         ));
     }
-    let mut given: Vec<(String, OverseerValue)> = own
+    let mut given: Vec<(crate::types::Name, OverseerValue)> = own
         .parameters
         .iter()
         .filter(|(key, value)| {
@@ -4524,7 +4526,7 @@ fn make_calendar_cells(
         Ok(Some(cell)) => cell_made_ready(node, &cell),
     };
     // Each view's days, with what its own `entry=` gives them - see `make_calendar_view`.
-    type View = (String, Option<(chrono::NaiveDate, chrono::NaiveDate)>, Vec<(String, OverseerValue)>, bool);
+    type View = (String, Option<(chrono::NaiveDate, chrono::NaiveDate)>, Vec<(crate::types::Name, OverseerValue)>, bool);
     let views: Vec<View> = views_of(&address, all_nodes)
         .into_iter()
         .map(|(at, view)| {
@@ -5276,7 +5278,7 @@ fn writes_a_block(node: &OverseerNode) -> bool {
 /// that name, which is the word written all the same.
 pub(crate) fn starts_over(node: &OverseerNode) -> bool {
     match node.parameters.get("base") {
-        Some(OverseerValue::BorderStyle(crate::types::BorderStyle::None)) => true,
+        Some(OverseerValue::BorderStyle(style)) if **style == crate::types::BorderStyle::None => true,
         Some(OverseerValue::String(word)) => word.trim() == "none",
         _ => false,
     }
@@ -5504,7 +5506,7 @@ fn mark_template_child_recursive(node: &mut OverseerNode) {
     node.parameters
         .insert("_template_node".to_string(), OverseerValue::Boolean(true));
     // For all existing parameters, add a _template_ marker so serializer excludes them by default
-    let keys: Vec<String> = node.parameters.keys().cloned().collect();
+    let keys: Vec<crate::types::Name> = node.parameters.keys().cloned().collect();
     for k in keys {
         if !k.starts_with("_") {
             // avoid internal keys
@@ -6664,7 +6666,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
         // 3,700 of each on the food tracker - stored as `_computed__template_*` for no one.
         // Nor a lambda - a list's `parts` or `sort-by` - which is applied to each entry where it
         // is used, and worked out alone is only an error stored on the list.
-        let formula_pairs: Vec<(String, String)> = (*node_ptr)
+        let formula_pairs: Vec<(crate::types::Name, std::sync::Arc<str>)> = (*node_ptr)
             .parameters
             .iter()
             .filter_map(|(k, v)| match v {
@@ -6684,11 +6686,11 @@ unsafe fn recursively_evaluate_node_formulas_selective(
         // so that the second time a `hidden` reading its own field found the new value rather
         // than the last one. Twice the cost of every pass for the few formulas that read their
         // own node - on tasks.os, half of what marking a task done spent on formulas.
-        let (value_pair, other_pairs): (Vec<(String, String)>, Vec<(String, String)>) =
+        let (value_pair, other_pairs): (Vec<(crate::types::Name, std::sync::Arc<str>)>, Vec<(crate::types::Name, std::sync::Arc<str>)>) =
             formula_pairs.into_iter().partition(|(k, _)| k == "value");
         let mut freeze = false;
         for stage in 0..3 {
-            let pairs: &[(String, String)] = match stage {
+            let pairs: &[(crate::types::Name, std::sync::Arc<str>)] = match stage {
                 1 => &value_pair,
                 2 => &other_pairs,
                 _ => &[],
@@ -6726,7 +6728,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                     // and cuts the circle somewhere different from where the next pass will cut it.
                     let worked_out = match source {
                         OverseerValue::Formula(f) => FormulaEvaluator::work_out_once(current_path, declared, || {
-                            FormulaEvaluator::evaluate_formula(f.as_str(), &context)
+                            FormulaEvaluator::evaluate_formula(&f, &context)
                         })
                         .unwrap_or_else(|| OverseerValue::String("invalid formula error".to_string())),
                         other => other,
@@ -6755,14 +6757,14 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                     // A value is in progress while it is worked out, as a fallback is above.
                     let evaluated = if key == "value" {
                         FormulaEvaluator::work_out_once(current_path, "value", || {
-                            FormulaEvaluator::evaluate_formula(formula_src.as_str(), &context)
+                            FormulaEvaluator::evaluate_formula(&**formula_src, &context)
                         })
                         .ok_or_else(|| crate::types::OverseerError::FormulaError("already being worked out".to_string()))
                     } else {
-                        FormulaEvaluator::evaluate_formula(formula_src.as_str(), &context)
+                        FormulaEvaluator::evaluate_formula(&**formula_src, &context)
                     };
                     if let Some(started) = formula_started {
-                        profile_record_formula(formula_src.as_str(), started.elapsed());
+                        profile_record_formula(&**formula_src, started.elapsed());
                     }
                     match evaluated {
                         Ok(result) => {
@@ -6917,7 +6919,7 @@ fn collect_sort_keys(
     if node.node_type == "list" {
         if let Some(sort_expr_val) = crate::spellings::param(&node.parameters, "sort-by", &["sort_by"]) {
             let sort_src = match sort_expr_val {
-                OverseerValue::Formula(s) => s.as_str(),
+                OverseerValue::Formula(s) => &**s,
                 OverseerValue::String(s) => s.as_str(),
                 _ => "",
             };
@@ -7340,7 +7342,7 @@ mod tests {
 
         assert_eq!(
             container.parameters.get("font-color"),
-            Some(&OverseerValue::Color(Color::Named("blue".to_string())))
+            Some(&OverseerValue::Color(Box::new(Color::Named("blue".to_string()))))
         );
         for node in [inner, field, direct] {
             for param in ["font-size", "background-color"] {
@@ -7352,7 +7354,7 @@ mod tests {
         assert!(!field.parameters.contains_key("font-color"));
         assert_eq!(
             direct.parameters.get("font-color"),
-            Some(&OverseerValue::Color(Color::Named("green".to_string())))
+            Some(&OverseerValue::Color(Box::new(Color::Named("green".to_string()))))
         );
     }
 
@@ -7485,7 +7487,7 @@ mod tests {
         let comp = d.parameters.get("_computed_background-color").unwrap();
         // Since test_date is at least 1 day before now, expect the first color branch
         match comp {
-            OverseerValue::Color(Color::Hex(hex)) => assert_eq!(hex, "#4b0a0aff"),
+            OverseerValue::Color(color) => assert_eq!(**color, Color::Hex("#4b0a0aff".to_string())),
             OverseerValue::String(s) => assert_eq!(s, "#4b0a0aff"),
             _ => panic!("unexpected computed color: {:?}", comp),
         }

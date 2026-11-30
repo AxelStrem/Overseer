@@ -3558,7 +3558,7 @@ impl FormulaEvaluator {
             OverseerValue::Color(c) => c.to_string(),
             OverseerValue::CssSize(s) => s.to_string(),
             OverseerValue::BorderStyle(s) => s.to_string(),
-            OverseerValue::Formula(s) => s.clone(),
+            OverseerValue::Formula(s) => s.to_string(),
             OverseerValue::Template(s) => s.clone(),
         }
     }

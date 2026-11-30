@@ -2809,7 +2809,7 @@ impl FileOperations {
     }
 
     /// The parameters a header's text says, by name, as the parser reads them.
-    fn params_said(text: &str) -> Vec<(String, OverseerValue)> {
+    fn params_said(text: &str) -> Vec<(crate::types::Name, OverseerValue)> {
         let probe = format!("div probe {} {{\n}}\n", text);
         let Ok((_, nodes)) = crate::parser::parse_document(&probe) else {
             return Vec::new();
@@ -2817,7 +2817,7 @@ impl FileOperations {
         let Some(node) = nodes.first() else {
             return Vec::new();
         };
-        let mut said: Vec<(String, OverseerValue)> = node
+        let mut said: Vec<(crate::types::Name, OverseerValue)> = node
             .parameters
             .iter()
             .filter(|(k, _)| !k.starts_with('_'))
@@ -2827,8 +2827,8 @@ impl FileOperations {
         said
     }
 
-    fn params_now(node: &OverseerNode) -> Vec<(String, OverseerValue)> {
-        let mut now: Vec<(String, OverseerValue)> = Self::collect_serializable_params(node)
+    fn params_now(node: &OverseerNode) -> Vec<(crate::types::Name, OverseerValue)> {
+        let mut now: Vec<(crate::types::Name, OverseerValue)> = Self::collect_serializable_params(node)
             .into_iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
@@ -3030,8 +3030,8 @@ impl FileOperations {
         })
     }
 
-    fn collect_serializable_params(node: &OverseerNode) -> Vec<(&String, &OverseerValue)> {
-        let mut params: Vec<(&String, &OverseerValue)> = Vec::new();
+    fn collect_serializable_params(node: &OverseerNode) -> Vec<(&crate::types::Name, &OverseerValue)> {
+        let mut params: Vec<(&crate::types::Name, &OverseerValue)> = Vec::new();
         for (key, value) in &node.parameters {
             let key_str = key.as_str();
             if key_str == "value" || key_str.starts_with('_') {
@@ -3051,7 +3051,7 @@ impl FileOperations {
         // `(lazy=false, source=...)`. The parser records the authored order for exactly this
         // reason; anything it did not record keeps the alphabetical fallback.
         params.sort_by(|a, b| {
-            let rank = |key: &String| {
+            let rank = |key: &crate::types::Name| {
                 node.param_order
                     .iter()
                     .position(|k| k == key)

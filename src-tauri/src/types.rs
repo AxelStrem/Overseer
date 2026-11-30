@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+pub use crate::interned::Name;
 use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, OverseerError>;
@@ -30,7 +32,7 @@ pub struct OverseerNode {
     // Number of blank (empty) lines that preceded this node in the source
     pub leading_blank_lines: u8,
     // Parameter insertion order as authored (list of keys) - used to preserve ordering fidelity
-    pub param_order: Vec<String>,
+    pub param_order: Vec<Name>,
     // A fingerprint of the source the node was read from. A fingerprint of 0 is held as none: the
     // node is then taken for changed and written out from its value, which is always correct.
     pub(crate) source_fingerprint: Option<std::num::NonZeroU64>,
@@ -269,7 +271,7 @@ struct NodeIn {
     #[serde(default)]
     is_hierarchy_transparent: bool,
     #[serde(default)]
-    param_order: Vec<String>,
+    param_order: Vec<Name>,
     #[serde(default)]
     raw_value_literal: Option<String>,
     #[serde(default)]
@@ -321,8 +323,11 @@ impl<'de> Deserialize<'de> for OverseerNode {
 /// not change. Equal regardless of order, as the table was: a change to a node is found by
 /// comparing its parameters, and the same ones in another order are not a change. Written and
 /// read as a map, so the page sees the object it always has.
+///
+/// A name is a `Name`, held once for the whole process: a document has a few hundred distinct
+/// parameter names over hundreds of thousands of parameters. Lookups still take `&str`.
 #[derive(Clone, Default)]
-pub struct Params(Vec<(String, OverseerValue)>);
+pub struct Params(Vec<(Name, OverseerValue)>);
 
 impl Params {
     pub fn new() -> Self {
@@ -354,7 +359,8 @@ impl Params {
     }
 
     /// Set a parameter, handing back what it held before.
-    pub fn insert(&mut self, key: String, value: OverseerValue) -> Option<OverseerValue> {
+    pub fn insert(&mut self, key: impl Into<Name>, value: OverseerValue) -> Option<OverseerValue> {
+        let key = key.into();
         match self.position(&key) {
             Some(at) => Some(std::mem::replace(&mut self.0[at].1, value)),
             None => {
@@ -380,15 +386,15 @@ impl Params {
         self.0.clear();
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &OverseerValue)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&Name, &OverseerValue)> {
         self.0.iter().map(|(k, v)| (k, v))
     }
 
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut OverseerValue)> {
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&Name, &mut OverseerValue)> {
         self.0.iter_mut().map(|(k, v)| (&*k, v))
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &String> {
+    pub fn keys(&self) -> impl Iterator<Item = &Name> {
         self.0.iter().map(|(k, _)| k)
     }
 
@@ -400,20 +406,20 @@ impl Params {
         self.0.iter_mut().map(|(_, v)| v)
     }
 
-    pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut OverseerValue) -> bool) {
+    pub fn retain(&mut self, mut keep: impl FnMut(&Name, &mut OverseerValue) -> bool) {
         self.0.retain_mut(|(k, v)| keep(k, v));
     }
 
     /// The parameter of this name, to fill in if it is not there - `.entry(k).or_insert(v)`.
-    pub fn entry(&mut self, key: String) -> ParamEntry<'_> {
-        ParamEntry { params: self, key }
+    pub fn entry(&mut self, key: impl Into<Name>) -> ParamEntry<'_> {
+        ParamEntry { params: self, key: key.into() }
     }
 }
 
 /// See `Params::entry`.
 pub struct ParamEntry<'a> {
     params: &'a mut Params,
-    key: String,
+    key: Name,
 }
 
 impl<'a> ParamEntry<'a> {
@@ -451,10 +457,10 @@ impl std::fmt::Debug for Params {
 }
 
 impl<'a> IntoIterator for &'a Params {
-    type Item = (&'a String, &'a OverseerValue);
+    type Item = (&'a Name, &'a OverseerValue);
     type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (String, OverseerValue)>,
-        fn(&'a (String, OverseerValue)) -> (&'a String, &'a OverseerValue),
+        std::slice::Iter<'a, (Name, OverseerValue)>,
+        fn(&'a (Name, OverseerValue)) -> (&'a Name, &'a OverseerValue),
     >;
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter().map(|(k, v)| (k, v))
@@ -462,23 +468,23 @@ impl<'a> IntoIterator for &'a Params {
 }
 
 impl IntoIterator for Params {
-    type Item = (String, OverseerValue);
-    type IntoIter = std::vec::IntoIter<(String, OverseerValue)>;
+    type Item = (Name, OverseerValue);
+    type IntoIter = std::vec::IntoIter<(Name, OverseerValue)>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
 }
 
-impl FromIterator<(String, OverseerValue)> for Params {
-    fn from_iter<I: IntoIterator<Item = (String, OverseerValue)>>(entries: I) -> Self {
+impl<K: Into<Name>> FromIterator<(K, OverseerValue)> for Params {
+    fn from_iter<I: IntoIterator<Item = (K, OverseerValue)>>(entries: I) -> Self {
         let mut params = Params::new();
         params.extend(entries);
         params
     }
 }
 
-impl Extend<(String, OverseerValue)> for Params {
-    fn extend<I: IntoIterator<Item = (String, OverseerValue)>>(&mut self, entries: I) {
+impl<K: Into<Name>> Extend<(K, OverseerValue)> for Params {
+    fn extend<I: IntoIterator<Item = (K, OverseerValue)>>(&mut self, entries: I) {
         for (k, v) in entries {
             self.insert(k, v);
         }
@@ -542,7 +548,7 @@ impl<'de> Deserialize<'de> for Params {
             }
             fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> std::result::Result<Params, A::Error> {
                 let mut params = Params::with_capacity(map.size_hint().unwrap_or(0));
-                while let Some((k, v)) = map.next_entry::<String, OverseerValue>()? {
+                while let Some((k, v)) = map.next_entry::<Name, OverseerValue>()? {
                     params.insert(k, v);
                 }
                 Ok(params)
@@ -1148,12 +1154,16 @@ pub enum OverseerValue {
     Boolean(bool),
     Date(String),             // We'll use string representation for now
     Timestamp(String),        // RFC3339 timestamp string (UTC recommended)
-    Formula(String),          // Formula expressions like $(...)
+    Formula(std::sync::Arc<str>), // Formula expressions like $(...), shared by a template's copies
     Template(String),         // For <...> syntax in parameters, e.g. entry=<../Template>
-    Color(Color),             // Colors in various formats
-    CssSize(CssSize),         // CSS size units (px, em, %, etc.)
-    BorderStyle(BorderStyle), // Border styling options
+    // The two below are boxed: rare, and inline they made every value - and so every parameter
+    // of every node - 48 bytes instead of 32.
+    Color(Box<Color>),             // Colors in various formats
+    CssSize(CssSize),              // CSS size units (px, em, %, etc.)
+    BorderStyle(Box<BorderStyle>), // Border styling options
 }
+
+const _: () = assert!(std::mem::size_of::<OverseerValue>() == 32);
 
 /// JSON has no infinity and no NaN: serde would send them as `null`, and the page would show an
 /// empty field. They go as the words a document writes them with, `"inf"`, `"-inf"`, `"nan"`.

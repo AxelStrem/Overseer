@@ -65,7 +65,7 @@ fn every_colour_is_text_that_reads_back_as_the_same_colour() {
     for (text, color) in colors() {
         assert_eq!(color.to_string(), text);
         let source = format!("div d (background-color={text}) {{\n}}\n");
-        assert_eq!(first_param(&source, "background-color"), OverseerValue::Color(color), "{text}");
+        assert_eq!(first_param(&source, "background-color"), OverseerValue::Color(Box::new(color)), "{text}");
         assert_eq!(written(&source), source, "{text}");
     }
 }
@@ -86,7 +86,7 @@ fn every_border_is_text_that_reads_back_as_the_same_border() {
     for (text, border) in borders {
         assert_eq!(border.to_string(), text);
         let source = format!("div d (border={text}) {{\n}}\n");
-        assert_eq!(first_param(&source, "border"), OverseerValue::BorderStyle(border), "{text}");
+        assert_eq!(first_param(&source, "border"), OverseerValue::BorderStyle(Box::new(border)), "{text}");
         assert_eq!(written(&source), source, "{text}");
     }
 }

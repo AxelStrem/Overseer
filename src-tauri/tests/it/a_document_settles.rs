@@ -34,7 +34,7 @@ fn computed(nodes: &[OverseerNode]) -> Vec<String> {
     fn walk(nodes: &[OverseerNode], trail: &mut Vec<String>, out: &mut Vec<String>) {
         for n in nodes {
             trail.push(n.name.clone());
-            let mut keys: Vec<&String> = n.parameters.keys().collect();
+            let mut keys: Vec<&overseer::types::Name> = n.parameters.keys().collect();
             keys.sort();
             for k in keys {
                 if !k.starts_with("_computed_") {
