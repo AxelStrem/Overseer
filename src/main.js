@@ -842,198 +842,6 @@ tab Main {
     }
 
     /**
-     * Detect if there are cascade changes by comparing old and new documents
-     */
-    detectCascadeChanges(oldDocument, newDocument, userChangedFields) {
-        return profiled('  detectCascadeChanges', () => this._detectCascadeChanges(oldDocument, newDocument, userChangedFields))
-    }
-    _detectCascadeChanges(oldDocument, newDocument, userChangedFields) {
-        // Simple comparison: check if any fields other than user-changed fields have different values
-        const allChangedFields = this.findChangedFieldsBetweenDocuments(oldDocument, newDocument)
-        const cascadeFields = allChangedFields.filter(field => !userChangedFields.includes(field))
-        return cascadeFields.length > 0
-    }
-
-    // Heuristic: if any remaining Formula in document references one of the changed field base names, we may need a full recompute
-    formulasReferenceChangedNames(doc, changedFieldPaths) {
-        return profiled('  formulasReferenceChangedNames', () => this._formulasReferenceChangedNames(doc, changedFieldPaths))
-    }
-    _formulasReferenceChangedNames(doc, changedFieldPaths) {
-        try {
-            const names = new Set(
-                (changedFieldPaths || []).map(p => {
-                    const seg = (p || '').split('/').pop()
-                    return seg || ''
-                }).filter(Boolean)
-            )
-            if (names.size === 0) return false
-            const nameRegexes = Array.from(names).map(n => new RegExp(`(^|[^A-Za-z0-9_])${n}([^A-Za-z0-9_]|$)`))
-            let found = false
-            const visit = (n) => {
-                if (!n || typeof n !== 'object') return
-                const p = n.parameters || {}
-                const val = p.value
-                const comp = p._computed_value
-                const checkVal = (vv) => {
-                    if (vv && typeof vv === 'object' && vv.Formula) {
-                        const s = String(vv.Formula)
-                        for (const rx of nameRegexes) { if (rx.test(s)) { found = true; return } }
-                    }
-                }
-                checkVal(val)
-                checkVal(comp)
-                if (Array.isArray(n.children)) for (const c of n.children) { if (found) break; visit(c) }
-            }
-            if (Array.isArray(doc)) { for (const r of doc) { if (found) break; visit(r) } }
-            else visit(doc)
-            return found
-        } catch(_) { return false }
-    }
-
-    /**
-     * Scan resolved doc for aggregate formula fields (sum / map-sum patterns) that reference any of the base names
-     * in changedFieldPaths. Return their paths so we can eagerly include them in changedFieldPaths for selective DOM update.
-     */
-    findAggregateDependents(doc, changedFieldPaths) {
-        try {
-            const changedNames = new Set(
-                (changedFieldPaths||[]).map(p => (p||'').split('/').pop()).filter(Boolean)
-            )
-            if (changedNames.size === 0) return []
-            const aggPaths = new Set()
-            const aggRegex = /(\.sum\s*\(|\.sum\s*$|sum\s*\(|\.reduce\s*\(|\.count\s*\(|\.map\(|\bmap\b.*\.sum\s*\()/i
-            // Precompute changed path segments for structural detection (e.g., edits inside list 'L')
-            const changedPathSegments = (changedFieldPaths||[]).map(p => p.split('/'))
-            const visit = (node, pathArr) => {
-                if (!node || typeof node !== 'object') return
-                const p = node.parameters || {}
-                const addIfAgg = (vv) => {
-                    if (!vv || typeof vv !== 'object' || !vv.Formula) return
-                    const s = String(vv.Formula)
-                    if (!aggRegex.test(s)) return
-                    let direct = false
-                    for (const nm of changedNames) {
-                        const rx = new RegExp(`(^|[^A-Za-z0-9_])${nm}([^A-Za-z0-9_]|$)`) // word-boundary-ish
-                        if (rx.test(s)) { direct = true; break }
-                    }
-                    if (direct) { aggPaths.add(pathArr.join('/')); return }
-                    // Structural heuristic: if formula references a list token (e.g., 'L.map') and any changed path is inside that list
-                    // then treat aggregate as dependent.
-                    const listRefMatch = s.match(/\b([A-Za-z0-9_]+)\s*\.map\b|\b([A-Za-z0-9_]+)\s*\.sum\b/)
-                    if (listRefMatch) {
-                        const listName = listRefMatch[1] || listRefMatch[2]
-                        if (listName) {
-                            for (const segs of changedPathSegments) {
-                                // if path contains listName as a segment (not just last) assume edit inside list
-                                if (segs.includes(listName)) { aggPaths.add(pathArr.join('/')); break }
-                            }
-                        }
-                    }
-                }
-                addIfAgg(p.value)
-                addIfAgg(p._computed_value)
-                if (Array.isArray(node.children)) {
-                    for (const ch of node.children) {
-                        const childPath = pathArr.concat([ch.name])
-                        visit(ch, childPath)
-                    }
-                }
-            }
-            if (Array.isArray(doc)) {
-                for (const r of doc) visit(r, [r.name])
-            } else if (doc) {
-                visit(doc, [doc.name])
-            }
-            // Remove any that are already directly edited
-            return Array.from(aggPaths).filter(p => !changedFieldPaths.includes(p))
-        } catch(_) { return [] }
-    }
-
-    /**
-     * Find all fields that have different values between two documents
-     */
-    findChangedFieldsBetweenDocuments(doc1, doc2) {
-        return profiled('  findChangedFieldsBetweenDocuments', () => this._findChangedFieldsBetweenDocuments(doc1, doc2))
-    }
-    _findChangedFieldsBetweenDocuments(doc1, doc2) {
-        const changedFields = []
-        
-        // Handle array documents (list of top-level nodes)
-        if (Array.isArray(doc1) && Array.isArray(doc2)) {
-            // Compare each top-level node
-            for (let i = 0; i < Math.max(doc1.length, doc2.length); i++) {
-                const node1 = doc1[i]
-                const node2 = doc2[i]
-                if (node1 && node2) {
-                    this.compareDocumentFields(node1, node2, '', changedFields)
-                }
-            }
-        } else {
-            // Handle single document object
-            this.compareDocumentFields(doc1, doc2, '', changedFields)
-        }
-        
-        return changedFields
-    }
-
-    /**
-     * Recursively compare document fields and collect paths of changed fields
-     */
-    compareDocumentFields(node1, node2, currentPath, changedFields) {
-        if (!node1 || !node2) return
-        // Establish the full path for this node (root-aware). currentPath, when present, should already
-        // represent the full path to this node. If empty, seed with this node's name.
-        const basePath = currentPath || node1.name || ''
-
-        // Compare all parameter values, not just computed ones
-        if (node1.parameters && node2.parameters) {
-            for (const [key, value1] of Object.entries(node1.parameters)) {
-                const value2 = node2.parameters[key]
-                if (!this.valuesEqual(value1, value2)) {
-                    if (key === 'value') {
-                        changedFields.push(basePath)
-                        if (DEBUG_MODE) console.log(`🔍 Field value changed: ${basePath} from`, value1, 'to', value2)
-                    } else if (key.startsWith('_computed_')) {
-                        const paramName = key.replace('_computed_', '')
-                        if (paramName === 'value') {
-                            changedFields.push(basePath)
-                        } else {
-                            changedFields.push(`${basePath}/${paramName}`)
-                        }
-                        if (DEBUG_MODE) console.log(`🔍 Field computed value changed: ${basePath}/${paramName} from`, value1, 'to', value2)
-                    } else if (key === '_computed_value') {
-                        // Edge case: some nodes (notably aggregates) retain their original Formula in parameters.value
-                        // and only surface numeric updates through _computed_value. If the underlying value is a Formula
-                        // and _computed_value changed while raw 'value' object remained identical, we still want to treat
-                        // this as a change for selective DOM updates.
-                        try {
-                            const rawVal1 = node1.parameters.value
-                            const rawVal2 = node2.parameters.value
-                            const isFormula = (v) => v && typeof v === 'object' && v.Formula
-                            if (isFormula(rawVal1) && isFormula(rawVal2) && this.valuesEqual(rawVal1, rawVal2)) {
-                                changedFields.push(basePath)
-                                if (DEBUG_MODE) console.log('🔍 Aggregate computed change (formula value unchanged):', basePath)
-                            }
-                        } catch(_) {}
-                    }
-                }
-            }
-        }
-
-        // Recursively check children (maintaining full path prefix)
-        if (node1.children && node2.children) {
-            for (let i = 0; i < Math.max(node1.children.length, node2.children.length); i++) {
-                const child1 = node1.children[i]
-                const child2 = node2.children[i]
-                if (child1 && child2) {
-                    const childPath = basePath ? `${basePath}/${child1.name}` : child1.name
-                    this.compareDocumentFields(child1, child2, childPath, changedFields)
-                }
-            }
-        }
-    }
-
-    /**
      * Compare two values for equality
      */
     valuesEqual(val1, val2) {
@@ -1103,25 +911,6 @@ tab Main {
                     for (let i=0;i<len;i++) restoreFormulas(oldN.children[i], newN.children[i])
                 }
             }
-            // Explicit fast-path for main/total (aggregate) before full traversal
-            try {
-                if (Array.isArray(this.currentDocument) && Array.isArray(resolved)) {
-                    const findNode = (roots, name) => { for (const r of roots) if (r && r.name === name) return r; return null }
-                    const oldMain = findNode(this.currentDocument, 'main')
-                    const newMain = findNode(resolved, 'main')
-                    if (oldMain && newMain) {
-                        const oldTotal = (oldMain.children||[]).find(c=>c.name==='total')
-                        const newTotal = (newMain.children||[]).find(c=>c.name==='total')
-                        if (oldTotal && newTotal) {
-                            const ov = oldTotal.parameters && oldTotal.parameters.value
-                            const nv = newTotal.parameters && newTotal.parameters.value
-                            const nc = newTotal.parameters && newTotal.parameters._computed_value
-                            const missingOrNull = (!nv) || isNullObj(nv)
-                            if (isFormula(ov) && missingOrNull && nc) newTotal.parameters.value = ov
-                        }
-                    }
-                }
-            } catch(_) {}
             if (Array.isArray(this.currentDocument) && Array.isArray(resolved)) {
                 const len = Math.min(this.currentDocument.length, resolved.length)
                 for (let i=0;i<len;i++) restoreFormulas(this.currentDocument[i], resolved[i])
@@ -1163,29 +952,6 @@ tab Main {
         const reevaluationTicket = this._reevaluationTicket
 
         try {
-            if (DEBUG_MODE) console.log('🔄 Selective update triggered for fields:', changedFieldPaths)
-            // TEMP DIAG: capture original paths array clone for comparison after augmentation
-            const __origChangedPathsDiag = Array.isArray(changedFieldPaths) ? changedFieldPaths.slice() : []
-            // TEMP DIAGNOSTIC: Detailed logging for unnamed wrapper + label propagation bug
-            if (DEBUG_MODE && Array.isArray(changedFieldPaths) && changedFieldPaths.length === 1) {
-                try {
-                    const editPath = changedFieldPaths[0]
-                    const node = this.getNodeByPath(this.currentDocument, editPath)
-                    const segs = editPath.split('/');
-                    const ancestors = []
-                    for (let i=1;i<segs.length;i++) {
-                        const p = segs.slice(0,i).join('/')
-                        const n = this.getNodeByPath(this.currentDocument, p)
-                        if (n) ancestors.push({ path:p, name:n.name, transparent: !!n.is_hierarchy_transparent, type: n.node_type||n.type })
-                    }
-                    if (DEBUG_MODE) console.log('[DIAG] Edit path', editPath, 'ancestors:', ancestors)
-                    if (DEBUG_MODE && node) console.log('[DIAG] Node params before selective:', JSON.stringify(node.parameters||{}))
-                } catch(_) {}
-            }
-            if (fieldChanges.length > 0) {
-                if (DEBUG_MODE) console.log('📝 Field changes:', fieldChanges)
-            }
-
             // SAFEGUARD: Ensure any parameter-scoped paths (e.g. ".../label", ".../foo") also include the owning
             // node base path so that dependency cascades keyed on the node's value parameter are not skipped.
             // This became necessary after discovering that editing a node's label (with an unnamed transparent
@@ -1209,16 +975,10 @@ tab Main {
                     // Avoid adding if base already in set
                     if (!augmented.has(base)) {
                         augmented.add(base)
-                        if (DEBUG_MODE) console.log('🔧 Added base path for parameter change:', { original: p, base })
                     }
                 }
-                if (augmented.size !== changedFieldPaths.length) {
-                    changedFieldPaths = Array.from(augmented)
-                    if (DEBUG_MODE) console.log('[DIAG] changedFieldPaths augmented base-paths:', { before: __origChangedPathsDiag, after: changedFieldPaths })
-                } else {
-                    if (DEBUG_MODE) console.log('[DIAG] No base-path augmentation applied:', changedFieldPaths)
-                }
-            } catch (e) { if (DEBUG_MODE) console.warn('⚠️ Failed to augment changedFieldPaths base paths', e) }
+                if (augmented.size !== changedFieldPaths.length) changedFieldPaths = Array.from(augmented)
+            } catch (_) { /* the paths go as they came */ }
 
             // Eagerly apply user edits directly to the in-memory document so any backend (or test stub)
             // operating on the serialized form sees the fresh values even if later preservation logic
@@ -1256,14 +1016,8 @@ tab Main {
                 }
             } catch(_) {}
 
-            // Store the old document state before backend processing
             const profileStart = (typeof performance !== 'undefined' ? performance.now() : Date.now())
             let profileAt = profileStart
-            // The pre-answer state, for working out which parts of the page to refresh. Only
-            // the whole-document path needs it, and cloning the document measured ~250 ms on
-            // a large one, so it is taken there rather than on every edit. Nothing has moved
-            // in between: a newer edit would have superseded this request and returned above.
-            let oldDocument = null
 
             // The document's text, for the ways that send it - never the document itself.
             //
@@ -1368,7 +1122,6 @@ tab Main {
                 this.tookTheText(update)
                 profileAt = profileMark(`resolve (${update.changes.length} changes)`, profileAt)
                 if (this._isSupersededReevaluation(reevaluationTicket)) {
-                    if (DEBUG_MODE) console.log('⏭️ Dropping superseded selective update', reevaluationTicket)
                     return { domOnly: false, success: false, superseded: true }
                 }
                 const touched = this.applyDocumentChanges(this.currentDocument, update.changes)
@@ -1383,438 +1136,27 @@ tab Main {
                 return { domOnly: false, success: true }
             }
 
-            // No baseline: the whole document is the answer, as before.
-            oldDocument = JSON.parse(JSON.stringify(this.currentDocument))
-            profileAt = profileMark('clone document', profileAt)
-            let resolved = null
+            // No baseline: the whole document is the answer. It is taken whole and drawn again -
+            // see `drawWhole`.
             const answer = (update && Array.isArray(update.nodes))
-                ? { nodes: update.nodes, text: update.text }
+                ? update
                 : await this.ask('parse_overseer_content_selective_with_text', { content: await contentNow(), changedFields: changedFieldPaths, changedFieldValues: changedValuesMap })
-            resolved = answer.nodes
-            this.tookTheText(answer)
             profileAt = profileMark('resolve (backend round trip)', profileAt)
+            // Checked before anything is taken from it: an empty answer must leave the text the
+            // page works from as it was, for the fallback below.
+            if (!answer || !Array.isArray(answer.nodes)) throw new Error('the answer held no document')
             // Another edit was made while this was in flight, and a newer request already
             // carries it. This answer describes the document as it was before that edit, so
             // adopting it would silently undo it.
             if (this._isSupersededReevaluation(reevaluationTicket)) {
-                if (DEBUG_MODE) console.log('⏭️ Dropping superseded selective update', reevaluationTicket)
                 return { domOnly: false, success: false, superseded: true }
             }
-            // Proactively augment changedFieldPaths with aggregate dependents whose formulas reference any of the changed base fields.
-            // This helps ensure totals like $(L.map(|x| x/C).sum()) update immediately in the selective branch rather than relying
-            // solely on later cascade diff detection (which in some nested transparent wrapper cases may miss a direct repaint).
-            try {
-                const addedAggs = this.findAggregateDependents(resolved, changedFieldPaths)
-                if (addedAggs.length > 0) {
-                    const before = changedFieldPaths.slice()
-                    changedFieldPaths = Array.from(new Set([...changedFieldPaths, ...addedAggs]))
-                    if (DEBUG_MODE) console.log('➕ Added aggregate dependents to changedFieldPaths:', { before, addedAggs, after: changedFieldPaths })
-                    // Inject synthetic fieldChanges entries so selective DOM update path treats them like direct edits
-                    try {
-                        for (const ap of addedAggs) {
-                            if (!fieldChanges.some(fc => fc.path === ap)) {
-                                let aggNode = this.getNodeByPath(resolved, ap)
-                                if (!aggNode && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                                    try { aggNode = this.renderer.resolveNodeByPathLoose(resolved, ap) } catch(_) { aggNode = null }
-                                }
-                                let newDisplay = ''
-                                if (aggNode) {
-                                    try { newDisplay = this.renderer.getNodeValue(aggNode) } catch(_) {}
-                                    // Fallback: extract integer/string primitives
-                                    if (newDisplay == null) {
-                                        const p = aggNode.parameters || {}
-                                        const cv = p._computed_value || p.value
-                                        if (cv && typeof cv === 'object') {
-                                            if ('Integer' in cv) newDisplay = cv.Integer
-                                            else if ('Float' in cv) newDisplay = cv.Float
-                                            else if ('String' in cv) newDisplay = cv.String
-                                        }
-                                    }
-                                }
-                                // Mark as synthetic aggregate-driven change so we never overwrite the formula itself
-                                fieldChanges.push({ path: ap, oldValue: '', newValue: String(newDisplay), _aggregateSynthetic: true })
-                            }
-                        }
-                    } catch(_) { /* non-fatal */ }
-                }
-            } catch(_) { /* non-fatal */ }
-
-            // Helper: merge recent user edits into a resolved document (TTL ~2s)
-            const mergeRecentUserEdits = (doc) => {
-                try {
-                    const now = Date.now()
-                    const ttlMs = 2000
-                    if (!this._pendingUserEdits || this._pendingUserEdits.size === 0) return
-                    for (const [p, rec] of this._pendingUserEdits.entries()) {
-                        if (!rec) continue
-                        if ((now - (rec.ts||0)) > ttlMs) { this._pendingUserEdits.delete(p); continue }
-                        let n = this.getNodeByPath(doc, p)
-                        if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                            try { n = this.renderer.resolveNodeByPathLoose(doc, p) } catch(_) { n = null }
-                        }
-                        if (n) {
-                            const ov = this.coerceToOverseerValue(n, rec.value)
-                            if (!n.parameters) n.parameters = {}
-                            n.parameters.value = ov
-                        }
-                    }
-                } catch(_) { /* best-effort */ }
-            }
-            
-            // Instead of full re-render, do selective DOM updates if we have specific changed fields
-            if (changedFieldPaths.length > 0) {
-                if (DEBUG_MODE) console.log('🎯 Attempting selective DOM update for specific fields')
-                
-                // Before DOM updates, merge the user edits into the resolved doc so renderer sees new values
-                try {
-                    if (Array.isArray(fieldChanges) && fieldChanges.length > 0) {
-                        for (const ch of fieldChanges) {
-                            if (!ch || !ch.path) continue
-                            let n = this.getNodeByPath(resolved, ch.path)
-                            if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                                try { n = this.renderer.resolveNodeByPathLoose(resolved, ch.path) } catch(_) { n = null }
-                            }
-                            if (n) {
-                                const ov = this.coerceToOverseerValue(n, ch.newValue)
-                                if (!n.parameters) n.parameters = {}
-                                const existingVal = n.parameters.value
-                                const isFormula = (v) => v && typeof v === 'object' && v.Formula
-                                const isPrimitiveUpdate = ov && typeof ov === 'object' && (('Integer' in ov) || ('Float' in ov) || ('String' in ov) || ('Boolean' in ov))
-                                if ((ch._aggregateSynthetic || (isFormula(existingVal) && isPrimitiveUpdate && !ch._allowFormulaOverwrite))) {
-                                    n.parameters._computed_value = ov
-                                } else {
-                                    n.parameters.value = ov
-                                }
-                            }
-                        }
-                    }
-                } catch(_) { /* best-effort pre-merge for DOM update */ }
-
-                // Try selective rendering for the changed fields using field change info
-                let selectiveUpdateSuccessful = false
-                try {
-                    selectiveUpdateSuccessful = this.renderer.updateSelectiveFields(oldDocument, resolved, changedFieldPaths, fieldChanges)
-                } catch (e) {
-                    console.warn('Selective DOM update failed:', e)
-                }
-                
-                    if (selectiveUpdateSuccessful) {
-                    // If any aggregate nodes are explicitly in changedFieldPaths, force full re-render for correctness.
-                    try {
-                        const aggRegex = /(\.sum\s*\(|\.sum\s*$|sum\s*\(|\.reduce\s*\(|\.count\s*\(|\.map\(|map\b.*\.sum\s*\()/i
-                        let hasAgg = false
-                        for (const pth of changedFieldPaths) {
-                            if (hasAgg) break
-                            let n = this.getNodeByPath(resolved, pth)
-                            if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                                try { n = this.renderer.resolveNodeByPathLoose(resolved, pth) } catch(_) { n = null }
-                            }
-                            if (!n) continue
-                            const val = n.parameters?.value
-                            const comp = n.parameters?._computed_value
-                            const check = (vv) => vv && typeof vv === 'object' && vv.Formula && aggRegex.test(String(vv.Formula))
-                            if (check(val) || check(comp)) { hasAgg = true; break }
-                        }
-                        if (hasAgg) {
-                            if (DEBUG_MODE) console.log('♻️  Forcing full re-render due to aggregate field(s) in changedFieldPaths')
-                            this._applyResolvedDocumentWithFormulaPreservation(resolved)
-                            try { this.renderer.renderDocument(this.currentDocument) } catch(e) { console.error('Render error (agg force):', e); this.showError('Render error', e) }
-                            return { domOnly: false, success: true }
-                        }
-                    } catch(_) { /* non-fatal */ }
-                    // Always refresh DOM for all fields whose values changed between old and new docs.
-                    // This covers cases where callers pass dependents in changedFieldPaths (so cascade detection would skip them).
-                    try {
-                        const allChangedFields = this.findChangedFieldsBetweenDocuments(oldDocument, resolved)
-                        if (Array.isArray(allChangedFields) && allChangedFields.length > 0) {
-                            this.renderer.updateDocumentForCascadeFields(oldDocument, resolved, [], allChangedFields)
-                            // If there are computed/formula-driven cascade updates (e.g. aggregate totals) not explicitly in the
-                            // original changedFieldPaths, the existing targeted DOM patch logic may still miss them when the raw
-                            // 'value' parameter (a Formula object) is unchanged and only _computed_value updated. To guarantee
-                            // correctness for aggregates like total = $(L.map(|x| x/C).sum()), do a one-time full re-render
-                            // when we detect additional changed fields outside the user edits.
-                            const extraCascade = allChangedFields.filter(f => !changedFieldPaths.includes(f))
-                            if (extraCascade.length > 0) {
-                                if (DEBUG_MODE) console.log('♻️  Performing full document re-render due to cascade fields:', extraCascade)
-                                this._applyResolvedDocumentWithFormulaPreservation(resolved)
-                                try { this.renderer.renderDocument(this.currentDocument) } catch (e) { console.error('Render error (aggregate cascade re-render):', e); this.showError('Render error', e) }
-                                return { domOnly: false, success: true }
-                            }
-                        }
-                    } catch (e) {
-                        if (DEBUG_MODE) console.warn('Best-effort dependent field refresh failed:', e)
-                    }
-                    // The backend has processed cascade dependencies, so we need to update DOM for 
-                    // both the user-changed fields AND any cascade fields that were updated
-                    
-                    // Detect potential cascade changes and formula references
-                    const hasCascadeChanges = this.detectCascadeChanges(this.currentDocument, resolved, changedFieldPaths)
-                    const hasFormulaRefs = this.formulasReferenceChangedNames(resolved, changedFieldPaths)
-
-                    // A selective resolve now recomputes every dependent value, so what is
-                    // in hand is already what a full resolve would produce. This used to
-                    // serialize the document and resolve it a second time, costing a second
-                    // backend pass and two more transfers of the entire document per edit -
-                    // the bulk of the delay on a large document. The only thing that second
-                    // pass did differently was discard the edit that prompted it, which is
-                    // why it had to be followed by merging the edit back in.
-                    if (!hasFormulaRefs && hasCascadeChanges) {
-                        if (DEBUG_MODE) console.log('🔄 Cascade changes detected, updating DOM for affected fields')
-                        // Get the actual cascade fields that were detected
-                        const allChangedFields = this.findChangedFieldsBetweenDocuments(this.currentDocument, resolved)
-                        const cascadeFields = allChangedFields.filter(field => !changedFieldPaths.includes(field))
-
-                        // Re-run selective DOM update to include cascade fields
-                        try {
-                            this.renderer.updateDocumentForCascadeFields(this.currentDocument, resolved, changedFieldPaths, cascadeFields)
-                        } catch (e) {
-                            console.warn('Failed to update cascade fields in DOM:', e)
-                        }
-                    } else {
-                        if (DEBUG_MODE) console.log('🔁 Dependent formulas refreshed by the selective resolve; re-rendering')
-                        try { mergeRecentUserEdits(resolved) } catch(_) {}
-                        this._applyResolvedDocumentWithFormulaPreservation(resolved)
-                        try { this.renderer.renderDocument(this.currentDocument) } catch (e) { console.error('Render error (dependent refresh):', e); this.showError('Render error', e) }
-                        profileMark('render', profileAt)
-                        profileMark('TOTAL', profileStart)
-                        return { domOnly: false, success: true }
-                    }
-
-                    // Merge user-changed field values into the resolved document to avoid losing edits
-                    try {
-                        if (Array.isArray(fieldChanges) && fieldChanges.length > 0) {
-                            for (const ch of fieldChanges) {
-                                let n = this.getNodeByPath(resolved, ch.path)
-                                if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                                    try { n = this.renderer.resolveNodeByPathLoose(resolved, ch.path) } catch(_) { n = null }
-                                }
-                                if (n) {
-                                    const ov = this.coerceToOverseerValue(n, ch.newValue)
-                                    if (!n.parameters) n.parameters = {}
-                                    const existingVal = n.parameters.value
-                                    const isFormula = (v) => v && typeof v === 'object' && v.Formula
-                                    const isPrimitiveUpdate = ov && typeof ov === 'object' && (('Integer' in ov) || ('Float' in ov) || ('String' in ov) || ('Boolean' in ov))
-                                    if ((ch._aggregateSynthetic || (isFormula(existingVal) && isPrimitiveUpdate && !ch._allowFormulaOverwrite))) {
-                                        n.parameters._computed_value = ov
-                                    } else {
-                                        n.parameters.value = ov
-                                    }
-                                }
-                            }
-                        }
-                        // Also merge any other very recent user edits (guard against immediate follow-up refresh)
-                        mergeRecentUserEdits(resolved)
-                    } catch (_) { /* best-effort merge */ }
-                    // Update the current document with the merged resolved result
-                    // SAFETY: Preserve any existing Formula objects if selective resolution returned a Null value
-                    // while providing a _computed_value (observed in test where aggregate total lost its Formula).
-                    try {
-                        const restoreFormulas = (oldN, newN) => {
-                            if (!oldN || !newN) return
-                            try {
-                                const ov = oldN.parameters && oldN.parameters.value
-                                const nv = newN.parameters && newN.parameters.value
-                                const nc = newN.parameters && newN.parameters._computed_value
-                                const isFormula = (v) => v && typeof v === 'object' && v.Formula
-                                const isNullObj = (v) => v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v,'Null')
-                                const missingOrNull = (!nv) || isNullObj(nv)
-                                if (isFormula(ov) && missingOrNull && nc) {
-                                    // Restore original formula; keep computed result separate
-                                    newN.parameters.value = ov
-                                }
-                            } catch(_) {}
-                            if (Array.isArray(oldN.children) && Array.isArray(newN.children)) {
-                                const len = Math.min(oldN.children.length, newN.children.length)
-                                for (let i=0;i<len;i++) restoreFormulas(oldN.children[i], newN.children[i])
-                            }
-                        }
-                        // Explicit fast-path: restore formula for main/total if lost
-                        try {
-                            const findNode = (roots, name) => {
-                                for (const r of roots) if (r.name === name) return r; return null
-                            }
-                            if (Array.isArray(this.currentDocument) && Array.isArray(resolved)) {
-                                const oldMain = findNode(this.currentDocument, 'main')
-                                const newMain = findNode(resolved, 'main')
-                                if (oldMain && newMain) {
-                                    const oldTotal = (oldMain.children||[]).find(c=>c.name==='total')
-                                    const newTotal = (newMain.children||[]).find(c=>c.name==='total')
-                                    const isFormula = (v) => v && typeof v === 'object' && v.Formula
-                                    const isNullObj = (v) => v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v,'Null')
-                                    if (oldTotal && newTotal) {
-                                        const ov = oldTotal.parameters && oldTotal.parameters.value
-                                        const nv = newTotal.parameters && newTotal.parameters.value
-                                        const nc = newTotal.parameters && newTotal.parameters._computed_value
-                                        if (isFormula(ov) && ( (!nv) || isNullObj(nv) ) && nc) {
-                                            newTotal.parameters.value = ov
-                                        }
-                                    }
-                                }
-                            }
-                        } catch(_) { /* non-fatal explicit total restore */ }
-                        if (Array.isArray(this.currentDocument) && Array.isArray(resolved)) {
-                            const len = Math.min(this.currentDocument.length, resolved.length)
-                            for (let i=0;i<len;i++) restoreFormulas(this.currentDocument[i], resolved[i])
-                        }
-                    } catch(_) { /* non-fatal formula restore */ }
-                    this._applyResolvedDocumentWithFormulaPreservation(resolved)
-                    
-                    if (DEBUG_MODE) console.log('✅ Selective update completed successfully')
-                    // Post-selective safety net: Some aggregate nodes may have only _computed_value updated while their
-                    // raw Formula in parameters.value stays the same (e.g., total = $(L.map(|x| x/C).sum())). In rare
-                    // nested transparent wrapper cases the earlier diff logic could still miss repainting if path
-                    // resolution failed or element not found. Perform a lightweight scan: compare old vs resolved for
-                    // any node whose parameters.value is a Formula and whose _computed_value differs. If its path is
-                    // NOT in changedFieldPaths, inject an immediate DOM refresh of that single element (or fallback
-                    // to full re-render if refresh fails).
-                    try {
-                        const aggCandidates = []
-                        const walk = (a, b, pathArr=[]) => {
-                            if (!a || !b) return
-                            try {
-                                const av = a.parameters && a.parameters.value
-                                const bv = b.parameters && b.parameters.value
-                                const ac = a.parameters && a.parameters._computed_value
-                                const bc = b.parameters && b.parameters._computed_value
-                                const isFormula = (v) => v && typeof v === 'object' && v.Formula
-                                const valEq = this.valuesEqual(av, bv)
-                                const compEq = this.valuesEqual(ac, bc)
-                                if (isFormula(av) && isFormula(bv) && valEq && !compEq) {
-                                    const p = pathArr.join('/')
-                                    if (p && !changedFieldPaths.includes(p)) aggCandidates.push(p)
-                                }
-                            } catch(_) {}
-                            const ach = Array.isArray(a.children) ? a.children : []
-                            const bch = Array.isArray(b.children) ? b.children : []
-                            for (let i=0;i<Math.min(ach.length, bch.length);i++) {
-                                const an = ach[i]; const bn = bch[i]
-                                if (!an || !bn) continue
-                                walk(an, bn, pathArr.concat([an.name]))
-                            }
-                        }
-                        // Support root array
-                        const rootsA = Array.isArray(oldDocument) ? oldDocument : [oldDocument]
-                        const rootsB = Array.isArray(resolved) ? resolved : [resolved]
-                        for (let i=0;i<Math.min(rootsA.length, rootsB.length); i++) {
-                            const ra = rootsA[i]; const rb = rootsB[i]
-                            if (!ra || !rb) continue
-                            walk(ra, rb, [ra.name])
-                        }
-                        if (aggCandidates.length > 0) {
-                            if (DEBUG_MODE) console.log('🛠  Post-scan repainting aggregate candidates:', aggCandidates)
-                            for (const p of aggCandidates) {
-                                try {
-                                    // Attempt single-field DOM refresh by treating as cascade update
-                                    this.renderer.updateDocumentForCascadeFields(oldDocument, resolved, [], [p])
-                                } catch(_) {}
-                            }
-                            // After targeted repaint, verify DOM reflects new computed values; if any still stale, force full re-render.
-                            try {
-                                let stale = false
-                                for (const p of aggCandidates) {
-                                    if (stale) break
-                                    const pathArr = p.split('/')
-                                    const el = this.renderer.scopedOne(`[data-path='${JSON.stringify(pathArr)}']`)
-                                    if (!el) continue
-                                    const node = this.getNodeByPath(resolved, p)
-                                    const valObj = node?.parameters?._computed_value || node?.parameters?.value
-                                    let expected = ''
-                                    if (valObj && typeof valObj === 'object') {
-                                        if ('Integer' in valObj) expected = String(valObj.Integer)
-                                        else if ('Float' in valObj) expected = String(valObj.Float)
-                                        else if ('String' in valObj) expected = String(valObj.String)
-                                    }
-                                    const displayHolder = el.querySelector('.field-value, .text-content') || el
-                                    const got = (displayHolder.textContent||'').trim()
-                                    if (expected && got !== expected) {
-                                        stale = true
-                                    }
-                                }
-                                if (stale) {
-                                    if (DEBUG_MODE) console.log('♻️  Forcing full re-render due to stale aggregate display after targeted repaint.')
-                                    this._applyResolvedDocumentWithFormulaPreservation(resolved)
-                                    try { this.renderer.renderDocument(this.currentDocument) } catch(e) { console.error('Render error (agg stale fallback):', e); this.showError('Render error', e) }
-                                    return { domOnly: false, success: true }
-                                }
-                            } catch(_) { /* non-fatal */ }
-                        }
-                    } catch(_) { /* non-fatal */ }
-                    return { domOnly: false, success: true }
-                } else {
-                    if (DEBUG_MODE) console.log('🔄 Falling back to full re-render')
-                    // For fallback full re-render path, also preserve user edits by merging them first
-                    try {
-                        if (Array.isArray(fieldChanges) && fieldChanges.length > 0) {
-                            for (const ch of fieldChanges) {
-                                let n = this.getNodeByPath(resolved, ch.path)
-                                if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                                    try { n = this.renderer.resolveNodeByPathLoose(resolved, ch.path) } catch(_) { n = null }
-                                }
-                                if (n) {
-                                    const ov = this.coerceToOverseerValue(n, ch.newValue)
-                                    if (!n.parameters) n.parameters = {}
-                                    const existingVal = n.parameters.value
-                                    const isFormula = (v) => v && typeof v === 'object' && v.Formula
-                                    const isPrimitiveUpdate = ov && typeof ov === 'object' && (('Integer' in ov) || ('Float' in ov) || ('String' in ov) || ('Boolean' in ov))
-                                    if ((ch._aggregateSynthetic || (isFormula(existingVal) && isPrimitiveUpdate && !ch._allowFormulaOverwrite))) {
-                                        n.parameters._computed_value = ov
-                                    } else {
-                                        n.parameters.value = ov
-                                    }
-                                }
-                            }
-                        }
-                        mergeRecentUserEdits(resolved)
-                    } catch(_) {}
-                    this._applyResolvedDocumentWithFormulaPreservation(resolved)
-                    try { this.renderer.renderDocument(this.currentDocument) } catch (e) { console.error('Render error (fallback re-render):', e); this.showError('Render error', e) }
-                    // A second full resolve used to follow, re-rendering the document
-                    // again when formulas referenced a changed field. The selective resolve
-                    // already recomputes those dependents, so this only repeated the work.
-                    return { domOnly: false, success: true }
-                }
-            } else {
-                // No specific fields; prefer an in-place DOM update of cascade fields to preserve element identity
-                try {
-                    if (Array.isArray(fieldChanges) && fieldChanges.length > 0) {
-                        for (const ch of fieldChanges) {
-                            let n = this.getNodeByPath(resolved, ch.path)
-                            if (!n && this.renderer && typeof this.renderer.resolveNodeByPathLoose === 'function') {
-                                try { n = this.renderer.resolveNodeByPathLoose(resolved, ch.path) } catch(_) { n = null }
-                            }
-                            if (n) {
-                                const ov = this.coerceToOverseerValue(n, ch.newValue)
-                                if (!n.parameters) n.parameters = {}
-                                    const existingVal = n.parameters.value
-                                    const isFormula = (v) => v && typeof v === 'object' && v.Formula
-                                    const isPrimitiveUpdate = ov && typeof ov === 'object' && (('Integer' in ov) || ('Float' in ov) || ('String' in ov) || ('Boolean' in ov))
-                                    if ((ch._aggregateSynthetic || (isFormula(existingVal) && isPrimitiveUpdate && !ch._allowFormulaOverwrite))) {
-                                        n.parameters._computed_value = ov
-                                    } else {
-                                        n.parameters.value = ov
-                                    }
-                            }
-                        }
-                    }
-                    mergeRecentUserEdits(resolved)
-                } catch(_) {}
-                // Compute all changed fields and update DOM for them (cascade refresh)
-                try {
-                    const allChangedFields = this.findChangedFieldsBetweenDocuments(this.currentDocument, resolved)
-                    if (Array.isArray(allChangedFields) && allChangedFields.length > 0) {
-                        this.renderer.updateDocumentForCascadeFields(this.currentDocument, resolved, [], allChangedFields)
-                    }
-                } catch (e) {
-                    console.warn('Cascade-only update failed; falling back to full re-render:', e)
-                    try { this.renderer.renderDocument(resolved) } catch (e2) { console.error('Render error (cascade fallback):', e2); this.showError('Render error', e2) }
-                }
-                // Adopt the resolved document after DOM refresh
-                this._applyResolvedDocumentWithFormulaPreservation(resolved)
-                return { domOnly: false, success: true }
-            }
+            this.drawWhole(answer)
+            profileMark('render', profileAt)
+            return { domOnly: false, success: true }
         } catch (error) {
             // If selective update fails, fall back to full reevaluation
-            console.warn('❌ Selective reevaluation failed, falling back to full update:', error)
+            console.warn('Selective reevaluation failed, falling back to a full one:', error)
             // Fallback: do full resolution without selective DOM updates
             try {
                 // From the text, which is what the file holds when nothing else is in hand: the
@@ -1826,14 +1168,13 @@ tab Main {
                 this._currentText = content
                 this._textVersion = null
                 if (this._isSupersededReevaluation(reevaluationTicket)) {
-                    if (DEBUG_MODE) console.log('⏭️ Dropping superseded full update', reevaluationTicket)
                     return { domOnly: false, success: false, superseded: true }
                 }
                 this._applyResolvedDocumentWithFormulaPreservation(resolved)
                 try { this.renderer.renderDocument(this.currentDocument) } catch (e) { console.error('Render error (fallback full update):', e); this.showError('Render error', e) }
                 return { domOnly: false, success: true }
             } catch (fallbackError) {
-                console.error('❌ Fallback update also failed:', fallbackError)
+                console.error('Fallback update also failed:', fallbackError)
                 return { domOnly: false, success: false }
             }
         }
@@ -2173,8 +1514,15 @@ tab Main {
 
     /// Take an answer that is the whole document, and draw it again left scrolled where it was.
     showWhole(update) {
-        this.tookTheText(update)
         this.tookTheFile(update)
+        this.drawWhole(update)
+    }
+
+    /// Take a whole document and draw it again, as `showWhole` does, leaving what the file is
+    /// known to hold alone: an edit's answer says so through `alreadyWritten`, and only when it
+    /// was written - the answer to a refused one holds a value the file does not.
+    drawWhole(update) {
+        this.tookTheText(update)
         const display = this.renderer && this.renderer.contentDisplay
         const scrolled = { page: window.scrollY, display: display ? display.scrollTop : 0 }
         this._applyResolvedDocumentWithFormulaPreservation(update.nodes)

@@ -104,10 +104,13 @@ describe('a field drawn as its shown text', () => {
 
   it('is drawn again from the new node when the value changes', () => {
     const app = render(counted('perf', 0))
-    const element = document.querySelector(`[data-path='${JSON.stringify(['t', 'perf'])}']`)
-    app.renderer.updateSingleElement(element, counted('perf', 3), ['t', 'perf'])
+    const redraw = (n) => {
+      app.currentDocument[0].children[0] = counted('perf', n)
+      app.renderer.rerenderSubtree(app.currentDocument, ['t', 'perf'])
+    }
+    redraw(3)
     expect(valueOf('perf').textContent).toBe('3')
-    app.renderer.updateSingleElement(element, counted('perf', 0), ['t', 'perf'])
+    redraw(0)
     expect(valueOf('perf').textContent).toBe('')
   })
 })

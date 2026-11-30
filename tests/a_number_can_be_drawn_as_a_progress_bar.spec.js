@@ -97,9 +97,9 @@ describe('a number drawn as a progress bar', () => {
     expect(field.querySelector('.field-value').classList.contains('progress-figure')).toBe(true)
     expect(field.dataset.hoverText).toBe('40% done')
 
-    const changed = number('percent', 'int', 70, { 'hover-text': { String: '70% done' } })
-    app.renderer.updateNumericElement(field, changed)
+    app.currentDocument[0].children[0] = number('percent', 'int', 70, { 'hover-text': { String: '70% done' } })
+    app.renderer.rerenderSubtree(app.currentDocument, ['t', 'percent'])
     expect(fillOf('percent').style.width).toBe('70%')
-    expect(field.dataset.hoverText).toBe('70% done')
+    expect(fieldAt('percent').dataset.hoverText).toBe('70% done')
   })
 })

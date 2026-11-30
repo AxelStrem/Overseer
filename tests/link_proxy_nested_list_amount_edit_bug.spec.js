@@ -31,6 +31,24 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 import { OverseerApp } from '../src/main.js'
 
 function deepClone(o){ return JSON.parse(JSON.stringify(o)) }
+
+// The node at a path of names, through unnamed wrappers.
+function nodeAt(doc, path){
+  let nodes = doc, node = null
+  for (const step of path) {
+    const look = (list) => {
+      for (const n of list) {
+        if (n.is_hierarchy_transparent) { const f = look(n.children || []); if (f) return f }
+        else if (n.name === step) return n
+      }
+      return null
+    }
+    node = look(nodes)
+    if (!node) return null
+    nodes = node.children || []
+  }
+  return node
+}
 function findByExactPath(pathArray){
   const all = Array.from(document.querySelectorAll('[data-path]'))
   for (const el of all) {
@@ -109,7 +127,15 @@ describe('Expected: edit of amount under unnamed wrapper in linked list item upd
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
       if (cmd === 'parse_overseer_content') return Promise.resolve(deepClone(currentDoc))
-      if (cmd === 'parse_overseer_content_selective_with_text') return Promise.resolve(deepClone(currentDoc))
+      // The values sent with the text are worked into it, as the backend does, and the text
+      // it answers with - the one the page works from next - carries them.
+      if (cmd === 'parse_overseer_content_selective_with_text') {
+        for (const [path, value] of Object.entries(args.changedFieldValues || {})) {
+          const node = nodeAt(currentDoc, path.split('/'))
+          if (node) node.parameters.value = value
+        }
+        return Promise.resolve(deepClone(currentDoc))
+      }
       if (cmd === 'execute_overseer_event') return Promise.resolve(deepClone(args.nodes))
       if (cmd === 'serialize_overseer_nodes') { lastSerialized = deepClone(args.nodes); return Promise.resolve('DOC') }
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
@@ -130,6 +156,8 @@ describe('Expected: edit of amount under unnamed wrapper in linked list item upd
     const selectedNode = app.renderer.findNodeByPath(app.currentDocument, selectedPath)
     expect(selectedNode).toBeTruthy()
     selectedNode.parameters.value = { String:'2025.09.09' }
+    // And in the fake's document, which is what the file says and what any answer is made from.
+    currentDoc[0].children[0].children[1].parameters.value = { String:'2025.09.09' }
     app.renderer.renderDocument(app.currentDocument)
 
     // Find the link container and then the Amount field under it
@@ -164,7 +192,10 @@ describe('Expected: edit of amount under unnamed wrapper in linked list item upd
     await new Promise(r => setTimeout(r, 500))
 
   // Expected: displayed value updated to 3
-  const afterText = (holder.textContent||'').trim()
+  // Looked up again: the whole document was drawn afresh.
+  const amountNow = Array.from(findByExactPath(['weight_minimal','Selected','SelectedWeightRecord']).querySelectorAll('[data-path]'))
+    .find(el => { try { return JSON.parse(el.dataset.path||'[]').slice(-1)[0] === 'amount' } catch(_) { return false } })
+  const afterText = ((amountNow.querySelector('.field-value, .text-content') || amountNow).textContent||'').trim()
   expect(afterText).toBe('3')
 
     // Save and verify persisted document contains the updated amount

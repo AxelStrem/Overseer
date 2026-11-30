@@ -6,7 +6,6 @@ import { OverseerApp } from '../src/main.js'
 // Monkey patch renderer methods to avoid needing full DOM render containers
 class NoopRenderer {
   renderDocument(){ /* no-op */ }
-  updateSelectiveFields(){ /* no-op */ }
 }
 
 // Provide minimal DOM scaffolding expected by OverseerApp methods (screens + file-path + save button)
