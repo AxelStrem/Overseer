@@ -62,6 +62,15 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
             }
         }
     }
+
+    button log_away (label="log away") {
+        on click {
+            append (list="../Days/2026-10-29/intake") {
+                - name = "pear"
+                - calories = 60
+            }
+        }
+    }
 }
 "#;
 
@@ -179,6 +188,26 @@ fn a_day_a_press_makes_freezes_its_fields() {
     let nodes = overseer::app_api::load_document(text.clone()).expect("resolve");
     let again = overseer::file_ops::OverseerFileHandler::serialize_nodes(&nodes).expect("serialize");
     assert_eq!(again, text, "the document moved when nothing changed");
+}
+
+#[test]
+fn a_press_makes_a_day_out_of_view_nobody_wrote_in_its_place() {
+    let _guard = serial();
+    let root = a_root("press-away");
+    let service = DocumentRoot::new(&root).expect("open the root");
+    let nodes = service.open("t.os").expect("open");
+    let path = overseer::addressing::name_path(&nodes, "t/log_away").expect("the button");
+    service
+        .command(Some("t.os"), "run_overseer_event", &json!({ "node_path": path, "event_name": "click" }))
+        .expect("the press was refused");
+    let text = on_disk(&root);
+    let october = text.find("- 2026-10-20").expect("the written day");
+    let new = text.find("- 2026-10-29").unwrap_or_else(|| panic!("the day was not written:\n{}", text));
+    assert!(october < new, "the day is out of date order:\n{}", text);
+    assert!(text.contains("- target = 1800"), "the day did not freeze its target:\n{}", text);
+    assert!(text.contains("- name = \"pear\""), "the meal was not written:\n{}", text);
+    let eaten = service.read_at("t.os", "t/Days/2026-10-29/eaten").expect("the day");
+    assert_eq!(reads(&eaten.node), Some(OverseerValue::Integer(60)));
 }
 
 #[test]

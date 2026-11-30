@@ -4182,7 +4182,7 @@ fn make_calendar_cells(
         }
     }
     // And a day an interaction is about - the server reading or writing a day nobody wrote, out
-    // of view - made as an action's `add_calendar_day` would, so that it can be reached at all.
+    // of view - made as an action's `calendar_day_cell` would, so that it can be reached at all.
     // It is kept and not drawn: the range below says it is out of view.
     let asked_for = days_wanted_of(&address);
     wanted.extend(asked_for.iter().copied());
@@ -4375,16 +4375,28 @@ fn wakes_a_day(node: &OverseerNode, address: &str) -> bool {
     })
 }
 
-/// Gives a calendar the cell of a day it has none for - one out of view nobody wrote, which an
-/// action names to set - in its place among the days. Returns whether it made one.
-pub fn add_calendar_day(calendar: &mut OverseerNode, day: &str, root: &[OverseerNode]) -> bool {
-    let Some(date) = crate::addressing::date_of(day) else { return false };
+/// The cell of a day a calendar has none for - one out of view nobody wrote, which an action
+/// names to set - made from the calendar's entry, for `add_calendar_day` to put in. Made while the
+/// document is only read, so that the caller need not copy it to hold the calendar mutably while
+/// the entry's template is looked up elsewhere in it.
+pub fn calendar_day_cell(calendar: &OverseerNode, day: &str, root: &[OverseerNode]) -> Option<OverseerNode> {
+    crate::addressing::date_of(day)?;
     if calendar.children.iter().any(|c| c.name == day) {
-        return false;
+        return None;
     }
-    let Ok(Some(cell)) = cell_of_entry(calendar, root, &mut Vec::new()) else { return false };
+    let Ok(Some(cell)) = cell_of_entry(calendar, root, &mut Vec::new()) else { return None };
     let mut one = one_cell(calendar, &cell, day.to_string());
     one.parameters.insert(IN_VIEW.to_string(), OverseerValue::Boolean(false));
+    Some(one)
+}
+
+/// Puts a day's cell made by `calendar_day_cell` in its place among the calendar's days. Returns
+/// whether it did.
+pub fn add_calendar_day(calendar: &mut OverseerNode, one: OverseerNode) -> bool {
+    let Some(date) = crate::addressing::date_of(&one.name) else { return false };
+    if calendar.children.iter().any(|c| c.name == one.name) {
+        return false;
+    }
     let at = calendar
         .children
         .iter()

@@ -278,7 +278,7 @@ pub fn mounts_written(nodes: &Vec<OverseerNode>, report: Option<&Changed>) -> Ve
         }
         let Ok(theirs) = ActionExecutor::load_mounted_document(file) else { continue };
         let Ok(untouched) = crate::file_ops::OverseerFileHandler::serialize_nodes(&theirs) else { continue };
-        let mut changed = theirs;
+        let mut changed = std::sync::Arc::unwrap_or_clone(theirs);
         let Some(place) = node_at_names(&mut changed, &inside) else { continue };
         *place = embed.clone();
         let Ok(text) = crate::file_ops::OverseerFileHandler::serialize_nodes(&changed) else { continue };
@@ -2601,10 +2601,12 @@ impl ActionExecutor {
             }
             let held = Self::node_by_indices(nodes, &indices).is_some_and(|n| n.children.iter().any(|c| c.name == day));
             if !held {
-                let snapshot = nodes.clone();
-                let Some(calendar) = Self::get_node_mut_by_indices(nodes, &indices) else { continue };
-                if crate::resolver::add_calendar_day(calendar, &day, &snapshot) {
-                    note_structural();
+                let cell = Self::node_by_indices(nodes, &indices)
+                    .and_then(|calendar| crate::resolver::calendar_day_cell(calendar, &day, nodes));
+                if let (Some(cell), Some(calendar)) = (cell, Self::get_node_mut_by_indices(nodes, &indices)) {
+                    if crate::resolver::add_calendar_day(calendar, cell) {
+                        note_structural();
+                    }
                 }
             }
             Self::make_day_new(nodes, &indices, &day);
@@ -3335,7 +3337,7 @@ impl ActionExecutor {
     /// each keystroke - work that produces an identical answer every time. The file's
     /// modification time and length decide whether the cached copy still applies; anything
     /// that changed the file changes at least one of them.
-    pub(crate) fn load_mounted_document(path: &str) -> std::result::Result<Vec<OverseerNode>, String> {
+    pub(crate) fn load_mounted_document(path: &str) -> std::result::Result<std::sync::Arc<Vec<OverseerNode>>, String> {
         let cache = &MOUNTED;
 
         // Asked before what is held is handed out: one person having read a file is no reason
@@ -3380,7 +3382,7 @@ impl ActionExecutor {
                         }
                         wanted.retain(|(list, _)| found.get(list).copied().unwrap_or(false));
                         if wanted.iter().all(|entry| held.held.contains(entry)) {
-                            return Ok(held.nodes.as_ref().clone());
+                            return Ok(held.nodes.clone());
                         }
                         held_before = held.held.clone();
                     }
@@ -3428,13 +3430,16 @@ impl ActionExecutor {
         // Not kept when a mount inside it was refused for a circle: read from elsewhere, the same
         // file may well open whole.
         let circle_met = CIRCLE_MET.with(|met| met.replace(outer_circle || met.get()));
+        // Held once, by the cache and by whoever asked: those who only look share it, and the one
+        // that writes into it copies it for itself.
+        let ext_nodes = std::sync::Arc::new(ext_nodes);
         if let (Some(stamp), false) = (stamp, circle_met) {
             if let Ok(mut cache) = cache.lock() {
                 let reading = READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 let bytes = crate::document_cache::footprint(&ext_nodes);
                 cache.insert(
                     key,
-                    Mounted { stamp, within, held: held_now, reading, nodes: std::sync::Arc::new(ext_nodes.clone()) },
+                    Mounted { stamp, within, held: held_now, reading, nodes: ext_nodes.clone() },
                     bytes,
                     crate::bounded::limit(),
                 );
@@ -3513,7 +3518,9 @@ impl ActionExecutor {
         let mut load_error: Option<String> = None;
         // The file read, and how it stood when it was - see `mount_stamp`.
         let mut read_from: Option<(String, String)> = None;
-        let loaded_roots: Vec<OverseerNode> = if let Some(fp) = file_path_opt {
+        // The file's document as the mount cache holds it, shared rather than copied; a mount of
+        // the document itself reads it where it is. Only the node mounted is copied out of either.
+        let read_file: Option<std::sync::Arc<Vec<OverseerNode>>> = if let Some(fp) = file_path_opt {
             // A mount's source is written relative to the document that declares it, not to
             // wherever the process happens to be running from.
             let fp = crate::docmgr::manager::DocumentManager::resolve_from_document(&fp)
@@ -3524,17 +3531,21 @@ impl ActionExecutor {
             let file = std::fs::canonicalize(&fp).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| fp.clone());
             read_from = Some((file.clone(), mount_stamp(&file)));
             match Self::load_mounted_document(&fp) {
-                Ok(ext_nodes) => ext_nodes,
+                Ok(ext_nodes) => Some(ext_nodes),
                 Err(message) => {
                     load_error = Some(message);
-                    Vec::new()
+                    Some(std::sync::Arc::new(Vec::new()))
                 }
             }
         } else {
-            nodes.clone()
+            None
+        };
+        let loaded_roots: &[OverseerNode] = match &read_file {
+            Some(file_nodes) => file_nodes,
+            None => nodes,
         };
         // Found as a write back into the file finds it - see `node_at_names`.
-        let target_node_opt = node_at_names_ref(&loaded_roots, &internal_path).cloned();
+        let target_node_opt = node_at_names_ref(loaded_roots, &internal_path).cloned();
         if target_node_opt.is_none() && load_error.is_none() && !loaded_roots.is_empty() {
             load_error = Some(format!("mount internal path not found: {}", internal_path.join("/")));
         }
@@ -5917,17 +5928,10 @@ impl ActionExecutor {
         // it, so nothing the graph knows survives it.
         note_structural();
         let indices = Self::list_at(nodes, owner_path, list_path, "sort")?;
-        let snapshot = nodes.clone();
-        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
-
-        // Prepare evaluation context base for by_expr; we'll bind 'x' to each item
-        // For current_node in base context, use the list node snapshot for relative paths
-        let list_snapshot = &snapshot[indices[0]]; // root of path's first segment
-                                                   // Re-traverse to get the exact list snapshot node reference for context
-        let mut cur: &OverseerNode = list_snapshot;
-        for idx in &indices[1..] {
-            cur = &cur.children[*idx];
-        }
+        // The keys are worked out against the document as it stands, borrowed, before the list is
+        // taken to be reordered - not against a copy of the whole document.
+        let snapshot: &Vec<OverseerNode> = nodes;
+        let cur: &OverseerNode = Self::node_by_indices(snapshot, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
 
         // Every key is worked out before the children are taken, so a refused sort leaves the
         // list as it was. A key that fails is refused rather than sorted as empty: a field left
@@ -5939,17 +5943,17 @@ impl ActionExecutor {
         let by = FormulaEvaluator::parse_lambda(by_expr).map_err(|e| {
             OverseerError::ValidationError(format!("sort.by could not be read: {}", e))
         })?;
-        let keys: Vec<OverseerValue> = FormulaEvaluator::reading(&snapshot, || {
+        let keys: Vec<OverseerValue> = FormulaEvaluator::reading(snapshot, || {
             let mut keys = Vec::with_capacity(cur.children.len());
             for (i, child) in cur.children.iter().enumerate() {
                 let mut base_ctx = EvaluationContext {
                     current_node: cur,
                     parent_node: None,
-                    document_root: &snapshot,
+                    document_root: snapshot,
                     node_path: owner_path.to_vec(),
                     var_bindings: std::collections::HashMap::new(),
                 };
-                Self::add_bindings(&mut base_ctx, &snapshot);
+                Self::add_bindings(&mut base_ctx, snapshot);
                 let ctx = base_ctx.with_var("x", BoundValue::Node(child, None));
                 let key = FormulaEvaluator::evaluate_parsed_lambda_on_item(&by, &ctx, child).map_err(|e| {
                     OverseerError::ValidationError(format!(
@@ -5962,6 +5966,7 @@ impl ActionExecutor {
             Ok::<_, OverseerError>(keys)
         })?;
 
+        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
         // What the template gave stays first, in its own order: only the instance's are sorted.
         let given = crate::resolver::given_entries(list_node);
         let mut taken = std::mem::take(&mut list_node.children);
