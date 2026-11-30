@@ -3191,7 +3191,7 @@ impl ActionExecutor {
         // Call the same logic as execute_load_mount with implicit target = owner
         let action_stub = OverseerNode {
             name: "_implicit".to_string(),
-            node_type: "load_mount".to_string(),
+            node_type: crate::types::Name::new("load_mount"),
             ..Default::default()
         };
         Self::execute_load_mount(nodes, owner_indices, owner_path, &action_stub)
@@ -3203,7 +3203,7 @@ impl ActionExecutor {
     ) -> Result<(), OverseerError> {
         let action_stub = OverseerNode {
             name: "_implicit".to_string(),
-            node_type: "unload_mount".to_string(),
+            node_type: crate::types::Name::new("unload_mount"),
             ..Default::default()
         };
         // owner_path not needed
@@ -3883,7 +3883,7 @@ impl ActionExecutor {
         // Fallback to template.node_type when no explicit original type is recorded.
         let orig_ty = match template.parameters.get("_original_type") {
             Some(OverseerValue::String(s)) => s.clone(),
-            _ => template.node_type.clone(),
+            _ => template.node_type.to_string(),
         };
         params.insert("_original_type".to_string(), OverseerValue::String(orig_ty));
         // Mark that this node originates from a template so serializer can suppress inherited children
@@ -3914,7 +3914,7 @@ impl ActionExecutor {
         // by name, but also record _original_type for layout/rendering. This mirrors resolver behavior for instances.
         let mut node = OverseerNode {
             name: template.name.clone(),
-            node_type: template.name.clone(),
+            node_type: crate::types::Name::new(&template.name),
             parameters: params,
             children,
             is_hierarchy_transparent: template.is_hierarchy_transparent,
@@ -4004,7 +4004,7 @@ impl ActionExecutor {
             // Add simple string field if missing
             let mut new_field = OverseerNode {
                 name: field.to_string(),
-                node_type: "string".to_string(),
+                node_type: crate::types::Name::new("string"),
                 parameters: {
                     let mut m = crate::types::Params::new();
                     m.insert("value".to_string(), value);
@@ -4749,7 +4749,7 @@ impl ActionExecutor {
         // `resolver::name_entries_as_parsed`.
         let target = Self::get_node_mut_by_indices(nodes, &to)
             .ok_or_else(|| OverseerError::ValidationError(format!("{} is not a list", to_list_path)))?;
-        let stem = template.unwrap_or_else(|| item.node_type.clone());
+        let stem = template.unwrap_or_else(|| item.node_type.to_string());
         let mut ordinal = target.children.len() + 1;
         while target.children.iter().any(|c| c.name == format!("{}__{}", stem, ordinal)) {
             ordinal += 1;
@@ -5360,7 +5360,7 @@ impl ActionExecutor {
                     })?;
                     let mut item = OverseerNode {
                         name: format!("{}__{}", type_name, ordinal),
-                        node_type: type_name.clone(),
+                        node_type: crate::types::Name::new(&type_name),
                         parameters: Default::default(),
                         ..Default::default()
                     };
@@ -5752,12 +5752,12 @@ impl ActionExecutor {
                 if new_child.node_type.is_empty() {
                     if let Some(val) = new_child.parameters.get("value") {
                         new_child.node_type = match val {
-                            OverseerValue::Integer(_) => "int".to_string(),
-                            OverseerValue::Float(_) => "float".to_string(),
-                            OverseerValue::Boolean(_) => "bool".to_string(),
-                            OverseerValue::String(_) => "string".to_string(),
-                            OverseerValue::Date(_) => "date".to_string(),
-                            OverseerValue::Timestamp(_) => "timestamp".to_string(),
+                            OverseerValue::Integer(_) => crate::types::Name::new("int"),
+                            OverseerValue::Float(_) => crate::types::Name::new("float"),
+                            OverseerValue::Boolean(_) => crate::types::Name::new("bool"),
+                            OverseerValue::String(_) => crate::types::Name::new("string"),
+                            OverseerValue::Date(_) => crate::types::Name::new("date"),
+                            OverseerValue::Timestamp(_) => crate::types::Name::new("timestamp"),
                             _ => new_child.node_type.clone(),
                         };
                     }
@@ -6753,7 +6753,7 @@ mod tests_clone_from_template {
         // Create a pseudo instance-like template with node_type "ComponentName" but _original_type "div"
         let mut t = OverseerNode {
             name: "ComponentName".to_string(),
-            node_type: "ComponentName".to_string(),
+            node_type: crate::types::Name::new("ComponentName"),
             parameters: Default::default(),
             ..Default::default()
         };

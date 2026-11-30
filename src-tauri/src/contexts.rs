@@ -594,7 +594,7 @@ fn override_with(
         None => declaration.clone(),
     };
     worked_out.name = declaration.name.clone();
-    worked_out.node_type = CONTEXT.to_string();
+    worked_out.node_type = crate::types::Name::new(CONTEXT);
     worked_out.set_template(None);
     worked_out.is_hierarchy_transparent = false;
     worked_out.parameters.remove("base");

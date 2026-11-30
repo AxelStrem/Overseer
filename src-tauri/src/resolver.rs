@@ -2689,7 +2689,7 @@ pub(crate) fn as_a_template(
         return template;
     }
     if let Some(OverseerValue::String(original)) = worked.parameters.get("_original_type") {
-        worked.node_type = original.clone();
+        worked.node_type = crate::types::Name::new(original);
     }
     worked.parameters.retain(|key, _| {
         !key.starts_with("_template_")
@@ -3185,7 +3185,7 @@ fn resolve_node_templates(
                                                 n
                                             }
                                         },
-                                        node_type: template_node.name.clone(),
+                                        node_type: crate::types::Name::new(&template_node.name),
                                         parameters: {
                                             // Start with template parameters as base, but mark them as template-derived
                                             let mut merged_params = crate::types::Params::new();
@@ -3210,7 +3210,7 @@ fn resolve_node_templates(
                                             merged_params.insert(
                                                 "_original_type".to_string(),
                                                 OverseerValue::String(
-                                                    template_node.node_type.clone(),
+                                                    template_node.node_type.to_string(),
                                                 ),
                                             );
                                             // Mark this node as coming from a template so serializer can suppress inherited children
@@ -3385,7 +3385,7 @@ fn resolve_node_templates(
                                                 n
                                             }
                                         },
-                                        node_type: template_node.name.clone(),
+                                        node_type: crate::types::Name::new(&template_node.name),
                                         parameters: {
                                             // Start with template parameters as base
                                             let mut merged_params =
@@ -3393,7 +3393,7 @@ fn resolve_node_templates(
                                             merged_params.insert(
                                                 "_original_type".to_string(),
                                                 OverseerValue::String(
-                                                    template_node.node_type.clone(),
+                                                    template_node.node_type.to_string(),
                                                 ),
                                             );
                                             merged_params.insert("value".to_string(), val.clone());
@@ -3431,7 +3431,7 @@ fn resolve_node_templates(
                                                     n
                                                 }
                                             },
-                                            node_type: template_node.name.clone(),
+                                            node_type: crate::types::Name::new(&template_node.name),
                                             parameters: {
                                                 let mut merged_params = crate::types::Params::new();
                                                 for (key, value) in &template_node.parameters {
@@ -3445,7 +3445,7 @@ fn resolve_node_templates(
                                                 merged_params.insert(
                                                     "_original_type".to_string(),
                                                     OverseerValue::String(
-                                                        template_node.node_type.clone(),
+                                                        template_node.node_type.to_string(),
                                                     ),
                                                 );
                                                 merged_params.insert(
@@ -3569,7 +3569,7 @@ fn resolve_node_templates(
                             // showed while the parser dropped these values, because an entry with
                             // no value was kept as it was.
                             let mut resolved_item = list_item.clone();
-                            resolved_item.node_type = type_name.clone();
+                            resolved_item.node_type = crate::types::Name::new(type_name);
                             resolved_item.parameters.insert("value".to_string(), val.clone());
                             // Named the way `append` names the ones it adds, rather than every
                             // entry answering to `-`: an address has to tell them apart.
@@ -3683,7 +3683,7 @@ fn resolve_node_templates(
 
             // Start with a clone of the template's declared component name as type (e.g., "Task"),
             // mirroring list templating where we use the template's name as the instantiated type.
-            node.node_type = template_node.name.clone();
+            node.node_type = crate::types::Name::new(&template_node.name);
             let mut merged_params = crate::types::Params::new();
 
             // Mark template parameters and copy them as defaults
@@ -3703,7 +3703,7 @@ fn resolve_node_templates(
             // Annotate with original type of template (e.g., div) so renderer can treat it as container
             merged_params.insert(
                 "_original_type".to_string(),
-                OverseerValue::String(template_node.node_type.clone()),
+                OverseerValue::String(template_node.node_type.to_string()),
             );
             // Mark this node as coming from a template so serializer can suppress inherited children
             merged_params.insert("_from_template".to_string(), OverseerValue::Boolean(true));
@@ -3974,10 +3974,10 @@ fn cell_of_entry(
                 let template = as_a_template(found, &path, all_nodes, missed);
                 let mut cell = template.clone();
                 cell.adopt_template_snapshot(&template);
-                cell.node_type = template.name.clone();
+                cell.node_type = crate::types::Name::new(&template.name);
                 cell.parameters.insert(
                     "_original_type".to_string(),
-                    OverseerValue::String(template.node_type.clone()),
+                    OverseerValue::String(template.node_type.to_string()),
                 );
                 Ok(Some(cell))
             }
@@ -4369,7 +4369,7 @@ fn view_parameters(
     for _ in 0..16 {
         let next = match base.template() {
             Some(path) => crate::bases::reference(path).name,
-            None if base.parameters.contains_key("_original_type") => base.node_type.clone(),
+            None if base.parameters.contains_key("_original_type") => base.node_type.to_string(),
             None => break,
         };
         if next == days_name {
@@ -4826,7 +4826,7 @@ fn infer_dash_types_from_template(instance: &mut OverseerNode, template: &Overse
                 );
                 child.parameters.insert(
                     "_original_type".to_string(),
-                    OverseerValue::String(child.node_type.clone()),
+                    OverseerValue::String(child.node_type.to_string()),
                 );
                 child.node_type = t_child.node_type.clone();
             }

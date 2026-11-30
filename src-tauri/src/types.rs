@@ -12,13 +12,14 @@ pub type Result<T> = std::result::Result<T, OverseerError>;
 /// them - so what every node carries is paid many times over, and copied on every clone of the
 /// tree. Fields that few nodes set are kept out of the struct, the rare strings behind one box,
 /// `extras`; the index, the fingerprint and the source id are numbers, with a niche for none.
-/// That took a node from 240 bytes to 168.
+/// That took a node from 240 bytes to 168, and its type, held once for the process as a `Name`
+/// rather than as a string of its own, to 160.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OverseerNode {
     pub name: String,
     pub parameters: Params,
     pub children: Vec<OverseerNode>,
-    pub node_type: String, // The original type (tab, div, etc.)
+    pub node_type: Name, // The original type (tab, div, etc.), one of a handful of names
     // Original child order index relative to its siblings as parsed (used for stable round-trip
     // ordering), stored as one more than the index so that `None` costs no extra word.
     pub(crate) child_original_index: Option<std::num::NonZeroU32>,
@@ -262,7 +263,7 @@ impl Serialize for OverseerNode {
 #[serde(rename = "OverseerNode")]
 struct NodeIn {
     name: String,
-    node_type: String,
+    node_type: Name,
     #[serde(default)]
     template: Option<String>,
     parameters: Params,
@@ -633,8 +634,8 @@ impl<T: Serialize> Serialize for ForThePage<T> {
 impl OverseerNode {
     pub fn new(name: String) -> Self {
         Self {
-            name: name.clone(),
-            node_type: name.clone(),
+            node_type: Name::new(&name),
+            name,
             parameters: Params::new(),
             children: Vec::new(),
             is_hierarchy_transparent: false,
@@ -680,7 +681,7 @@ impl OverseerNode {
 
         Self {
             name: final_name,
-            node_type,
+            node_type: Name::new(&node_type),
             parameters: Params::new(),
             children: Vec::new(),
             is_hierarchy_transparent: is_transparent,

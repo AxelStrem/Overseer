@@ -103,7 +103,7 @@ fn people(nodes: &[OverseerNode]) -> (String, Vec<String>) {
             _ => None,
         })
         .collect();
-    (at.node_type.clone(), tags)
+    (at.node_type.to_string(), tags)
 }
 
 fn mounted() -> (String, Vec<String>) {

@@ -183,11 +183,10 @@ fn own_bytes(node: &OverseerNode) -> usize {
     let entry = std::mem::size_of::<(Name, OverseerValue)>();
     let mut total = std::mem::size_of::<OverseerNode>()
         + node.name.capacity()
-        + node.node_type.capacity()
         + node.extras_bytes()
         + node.parameters.len() * entry
         + node.param_order.capacity() * std::mem::size_of::<Name>();
-    // A parameter's name is held once for the whole process, not by the node.
+    // A parameter's name and the node's type are held once for the whole process, not by the node.
     for v in node.parameters.values() {
         total += value_bytes(v);
     }
@@ -222,13 +221,13 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
     for node in nodes {
         b.nodes += 1;
         b.params_slack += (node.parameters.capacity() - node.parameters.len()) * entry;
-        b.string_slack += node.name.capacity() - node.name.len() + node.node_type.capacity() - node.node_type.len();
+        b.string_slack += node.name.capacity() - node.name.len();
         for v in node.parameters.values() {
             b.string_slack += value_bytes(v) - value_len(v);
         }
         b.structs += std::mem::size_of::<OverseerNode>();
         b.names.add(node.name.capacity());
-        b.types.add(node.node_type.capacity());
+        b.types.add(0);
         if let Some(t) = node.template() {
             b.templates.add(t.len());
         }
@@ -320,7 +319,7 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
     row("parameters Vec slack", Tally { count: 0, bytes: b.params_slack }, t);
     row("names, types, keys, values slack", Tally { count: 0, bytes: b.string_slack }, t);
     row("names", b.names, t);
-    row("node types", b.types, t);
+    row("node types (held once)", b.types, t);
     row("template paths", b.templates, t);
     row("raw literals", b.other_strings, t);
     row("parameter entries (key+value slot)", b.param_entries, t);

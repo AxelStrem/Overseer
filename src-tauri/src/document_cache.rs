@@ -126,7 +126,8 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
         // carries is part of what the factor at the end stands in for.
         let mut total = nodes.len() * std::mem::size_of::<OverseerNode>();
         for node in nodes {
-            total += node.name.capacity() + node.node_type.capacity();
+            // A node's type, like a parameter's name, is held once for the whole process.
+            total += node.name.capacity();
             total += node.extras_bytes();
             total += node.parameters.len() * entry;
             total += snapshot(node, seen, texts);

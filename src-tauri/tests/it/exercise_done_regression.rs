@@ -10,7 +10,7 @@ fn effective_name(node: &OverseerNode) -> String {
     if !node.name.is_empty() {
         node.name.clone()
     } else {
-        node.node_type.clone()
+        node.node_type.to_string()
     }
 }
 
