@@ -211,8 +211,8 @@ Then tell the person:
   it is theirs to decide;
 - that a loop's account reaches the tracker only once it's shared with that account, in their
   `sharing.os`. It needs two entries:
-  - `projects/<name>.os`, `can = "edit"`;
-  - `projects/<name>.project.os`, with `read` or `edit`.
+  - `projects/<name>.os`, with `edit` and `read_source` ticked;
+  - `projects/<name>.project.os`, with `read_source` ticked.
 
   Without the definition the tracker draws, but the loop finds no repositories. Add any trackers
   the project files into (`tracker.py file ... --into <other>`). The `overseer-new-server` skill

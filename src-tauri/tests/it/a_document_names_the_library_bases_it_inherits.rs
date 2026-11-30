@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 
 const TOKEN: &str = "the-service-token-of-this-test";
 
-const SHARING: &str = "div (hidden=true) {\r\n    div Share {\r\n        string document = \"\"\r\n        string with = \"\"\r\n        string can = \"read\"\r\n    }\r\n}\r\n\r\nlist Shares (entry=<Share>) {\r\n    - {\r\n        - document = \"projects/tracker.os\"\r\n        - with = \"bob\"\r\n    }\r\n    - {\r\n        - document = \"deck.os\"\r\n        - with = \"bob\"\r\n    }\r\n    - {\r\n        - document = \"card.os\"\r\n        - with = \"bob\"\r\n    }\r\n}\r\n";
+const SHARING: &str = "div (hidden=true) {\r\n    div Share {\r\n        string document = \"\"\r\n        string with = \"\"\r\n        bool read_source = false\r\n    }\r\n}\r\n\r\nlist Shares (entry=<Share>) {\r\n    - {\r\n        - document = \"projects/tracker.os\"\r\n        - with = \"bob\"\r\n        - read_source = true\r\n    }\r\n    - {\r\n        - document = \"deck.os\"\r\n        - with = \"bob\"\r\n        - read_source = true\r\n    }\r\n    - {\r\n        - document = \"card.os\"\r\n        - with = \"bob\"\r\n        - read_source = true\r\n    }\r\n}\r\n";
 
 const TRACKER: &str = "<projects/project_template.os/project> project {\r\n    - name = \"A tracker\"\r\n}\r\n";
 // A base beside the document, itself made from the library's template.

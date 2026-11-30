@@ -132,10 +132,16 @@ the person's, and they see only what is shared with them.
 3. **Make its key** while signed in as it, under "Keys", saved as e.g. `~/.overseer/agents.key`.
    This is the key AgentLoop's worker takes.
 4. **Share with it**, in the person's `sharing.os`, for each project:
-   - the tracker, `projects/<name>.os`, with `edit`;
-   - its definition, `projects/<name>.project.os`, with `read`;
+   - the tracker, `projects/<name>.os`, with `edit` and `read_source` ticked: the loop reads the
+     tracker's text through `GET /v1/source` and writes it through the value routes;
+   - its definition, `projects/<name>.project.os`, with `read_source`;
    - any tracker it files into, which includes another project's tracker when an item is filed
-     there with `tracker.py file --into <project>` (named `<project>:<handle>`).
+     there with `tracker.py file --into <project>` (named `<project>:<handle>`), the same as its
+     own tracker.
+
+   It needs no `edit_source`: it never writes a tracker's whole text. An entry written before
+   the ticks, `can = "edit"`, is `edit` alone, and the loop is refused the text (`403`) until
+   `read_source` is ticked beside it.
 
    A group is easier once there are several agent accounts:
    `- { - name = "agents"  - members = "<user>-agents" }`, with the shares made `with = "agents"`.
@@ -221,7 +227,8 @@ Each item says how to check it and how to fix it.
      definition, and also every other project's tracker its items are filed into. Find those in
      the trackers' conversations, or ask the person which projects hand work to each other.
    - Symptom: a missing definition still draws the tracker, but a loop finds no repositories. A
-     missing tracker gives `404`.
+     missing tracker gives `404`; one shared without `read_source` gives `403` on
+     `GET /v1/source`.
    - Fix: entries in the owner's `sharing.os`; `GET /account/sharing` shows what each entry
      covers.
 9. **Agent accounts are bots.**

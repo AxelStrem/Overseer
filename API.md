@@ -55,7 +55,10 @@ The token stays what it was: whoever holds it may do anything.
 - **`GET /account/sharing`** answers what each entry of the person's own `sharing.os` comes to
   now: `{"shares": [{"document", "with", "can", "documents", "people"}]}`, each entry as written
   with the documents it covers, by full name, and the accounts it is with, its groups' members
-  spelt out (and `everyone`, where it says so). The sharing document's "What it comes to" shows it.
+  spelt out (and `everyone`, where it says so). `can` says what it allows in words: `read` when it
+  ticks nothing, else what it adds - `edit`, `read source`, `edit, read source`, or `edit source`
+  for one that may write the text, which includes the rest. The sharing document's "What it
+  comes to" shows it.
 - **Acting for someone**: a request with the token may add `X-Overseer-As: <username>` to be
   that person - the bot does, for whoever is talking to it. From anyone else the header is
   ignored, and naming no account is `403`.
@@ -100,8 +103,24 @@ full name, whichever was asked.
 
 What a person lets others reach is their `sharing.os`, an ordinary document beside their others:
 a list whose entries each say a `document` in their folder, who it is `with` - a username, or
-`everyone` for anyone at all, signed in or not - and what they `can` do, `read` or `edit`.
-`sharing.os` itself is never shared, whatever it says.
+`everyone` for anyone at all, signed in or not - and what more they may do than read it in the
+page, each a tick of its own:
+
+- `edit` - change it in the page, and through the routes that write values (`/v1/node`,
+  `/v1/append`, `/v1/event` and the rest);
+- `read_source` - read its text as it is written, `GET /v1/source`: its formulas, hidden fields
+  and the names of its templates, which the page does not show;
+- `edit_source` - write its whole text, `PUT /v1/source`. A whole text can say anything, so this
+  includes the other two.
+
+An entry that ticks none of them still lets whoever it is with read the document in the page. An
+entry written before there were ticks, `can = "edit"`, means `edit`. `sharing.os` itself is never
+shared, whatever it says.
+
+The text accesses guard the API's text routes only. The page itself is handed a document's text
+to draw it, and saves what is changed in it as a whole text, under `read` and `edit`: someone who
+may read a document in the page can see its text there with a browser's tools. `read_source` is
+for keeping programs that read documents as text to the documents meant for them.
 
 One entry can cover more than one of each. `document` may name several documents, separated by
 commas, or a folder, ending in `/`: `projects/` covers every document under it, in folders within
@@ -117,7 +136,9 @@ div (hidden=true) {
     div Share {
         string document = ""
         string with = ""
-        string can = "read"
+        bool edit = false
+        bool read_source = false
+        bool edit_source = false
     }
     div Group {
         string name = ""
@@ -129,7 +150,7 @@ list Shares (entry=<Share>) {
     - {
         - document = "shopping.os"
         - with = "alice"
-        - can = "edit"
+        - edit = true
     }
     - {
         - document = "recipes/"
@@ -138,11 +159,13 @@ list Shares (entry=<Share>) {
     - {
         - document = "projects/game.os, projects/notes.os"
         - with = "team"
-        - can = "edit"
+        - edit = true
+        - read_source = true
     }
     - {
         - document = "projects/game.project.os"
         - with = "team"
+        - read_source = true
     }
 }
 
@@ -154,11 +177,12 @@ list Groups (entry=<Group>, key="name") {
 }
 ```
 
-Every entry is asked, and any one that allows is enough: where entries overlap, the widest `can`
-wins. So a `read` share of a document beside an `edit` share of its folder gives `edit` on the
-document; documents of one folder that are to be shared differently are named in entries of their
-own, as `team` above edits the trackers and only reads the definition. A folder share reaches
-what a share of each of its documents would - their parts, and their folders of files.
+Every entry is asked, and any one that allows is enough: where entries overlap, what any of them
+ticks is allowed. So a share of a document that ticks nothing, beside a share of its folder with
+`edit`, gives `edit` on the document; documents of one folder that are to be shared differently
+are named in entries of their own, as `team` above edits the trackers and only reads the
+definition, and reads the text of both. A folder share reaches what a share of each of its
+documents would - their parts, and their folders of files.
 
 This is asked of every file a request reaches: the document named, what it mounts and the files
 its templates come from. A mount of something its reader may not read loads as a missing file
@@ -173,7 +197,8 @@ them through it, though by their own names they are only ever the owner's to cha
 Nobody signed in reaches only what is shared with everyone; anything else, there or not, is `401
 {"error":"sign in"}`. Someone signed in is told `404 {"error":"no document '<name>'"}` of anything
 missing or not shared with them, so what is there cannot be told from what is not. A write to a
-document shared only to be read is `403`.
+document shared only to be read is `403`, as is reading or writing the text of a document it may
+read but whose text is not shared with it.
 
 The page asks the same with its `access` command, which answers who is asking (`person`,
 `stranger`, or `anyone` for the token), the person's account, and whether the open document is
@@ -296,20 +321,21 @@ curl -H "$A" -G $B/v1/source --data-urlencode document=$D
 
 The document's text as it is written - its own layout, comments and line endings, with what it
 leaves to its templates left out - for a program that reads documents with a parser of its own.
-`version` is the one `watch` reports. It reaches what any read reaches; a document's mounts and
-bases are not read with it. To change a few values, use the writes below, which keep the text's
+`version` is the one `watch` reports. It needs `read_source` on a document someone else shared:
+one that is shared only to be read in the page is `403`. A document's mounts and bases are not
+read with it. To change a few values, use the writes below, which keep the text's
 layout; to make a document, or write one whole, `PUT` it.
 
 `parts` names the files a document's lists keep their entries in, `{}` when it has none: for each
 such list, its parts in the order of their keys, under the names `/v1/source` reads them by -
 `{"History": ["ap31/projects/agentloop.parts/History/2026-W44.os", ...]}`. Their entries are in
 none of the document's text. Each is read as a document of its own, with its own version, and
-whoever may read the document may read its parts.
+whoever may read the document's text may read its parts.
 
 `bases` names the documents its text leaves to, `[]` when it has none: the files its templates
 come from, and those these come from in turn, in the order they are first named. One under the
-root is named as any document is. One found in a library - the templates that ship with Overseer,
-or a folder `libraries.txt` names - is named `library:` and then its path in that library, and
+root is named as any document is, when its text may be read too. One found in a library - the
+templates that ship with Overseer, or a folder `libraries.txt` names - is named `library:` and then its path in that library, and
 `/v1/source` reads it by that name, as text, with its version and `ETag`:
 
 ```bash
@@ -344,8 +370,9 @@ curl -H "$A" -X PUT --data-binary @tracker.os --url-query document=projects/pars
 
 The body is the document's whole text, UTF-8, and it is written byte for byte. A document that is
 not there is made, with the folders on the way; it is `201`, and the answer's `ETag` is the new
-version. Whoever may change a document of that name may make it: a person in their own folder,
-or in a folder of someone else's that `sharing.os` lets them edit.
+version. Whoever may write the text of a document of that name may make it: a person in their own
+folder, or in a folder of someone else's that `sharing.os` shares with `edit_source`. Replacing a
+document needs `edit_source` on it; `edit` alone is `403`.
 
 It never replaces a document unless told what it is replacing:
 

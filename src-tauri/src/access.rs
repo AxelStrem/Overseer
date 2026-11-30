@@ -4,9 +4,11 @@
 //! reach is written in their own `sharing.os`, an ordinary document: a list whose entries say a
 //! `document` (named within their folder; several, separated by commas; or a folder, ending in
 //! `/`, for everything under it), who it is `with` (usernames, groups the same document defines,
-//! or `everyone` for anyone at all, signed in or not) and what they `can` do with it (`read`, or
-//! `edit`, which includes reading). Every entry is asked, and any one that allows is enough, so
-//! where entries overlap the widest wins. `sharing.os` itself is never shared, whatever it says,
+//! or `everyone` for anyone at all, signed in or not) and what more than reading in the page they
+//! may do with it: `edit` it in the page, `read_source` - read its text - and `edit_source`, write
+//! its text, which includes the other two. An entry that ticks none still lets them read it in the
+//! page. Every entry is asked, and any one that allows is enough, so where entries overlap the
+//! widest wins. `sharing.os` itself is never shared, whatever it says,
 //! so only its owner reads or changes it.
 //!
 //! The question is asked of every file a request reaches - the document named, what it mounts and
@@ -28,6 +30,12 @@ pub const EVERYONE: &str = "everyone";
 /// What a write to a document shared only to be read is refused with.
 pub const READ_ONLY: &str = "this document is shared with you to read, not to change";
 
+/// What reading the text of a document shared only to be seen in the page is refused with.
+pub const NO_SOURCE: &str = "this document's text is not shared with you";
+
+/// What writing the text of a document shared without it is refused with.
+pub const NO_EDIT_SOURCE: &str = "this document is not shared with you to write its text";
+
 /// Who a request comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asker {
@@ -45,8 +53,21 @@ pub enum Asker {
 /// What is wanted of a file.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Need {
+    /// Read it in the page, or through the routes that read its values.
     Read,
+    /// Change it in the page, or through the routes that write its values.
     Edit,
+    /// Read its text as it is written - `GET /v1/source`.
+    ReadSource,
+    /// Write its whole text - `PUT /v1/source`.
+    EditSource,
+}
+
+impl Need {
+    /// Whether it changes the file.
+    pub fn writes(self) -> bool {
+        matches!(self, Need::Edit | Need::EditSource)
+    }
 }
 
 struct Asking {
@@ -115,18 +136,18 @@ pub fn may(file: &Path, need: Need) -> bool {
             // The templates that ship with Overseer are read by every document a server works
             // out, and a page may open the drawer's base itself - see `drawer` - but nothing a
             // request does changes them for everyone.
-            return need == Need::Read || !crate::drawer::in_shipped_library(&file);
+            return !need.writes() || !crate::drawer::in_shipped_library(&file);
         };
         // The directory of people is the server's to write, from its accounts, and nobody's
         // through a document - the token's included, or a name could be changed past the profile.
-        if need == Need::Edit && within_root == Path::new(crate::people::FILE) {
+        if need.writes() && within_root == Path::new(crate::people::FILE) {
             return false;
         }
         if asking.asker == Asker::Anyone {
             return true;
         }
         if asking.asker == Asker::Visitor {
-            return need == Need::Read;
+            return !need.writes();
         }
         allows(&asking.root, &asking.asker, within_root, need)
     });
@@ -182,7 +203,7 @@ pub fn allows(root: &Path, asker: &Asker, relative: &Path, need: Need) -> bool {
     // A file at the root itself - the server's own settings, its journal - is no one's. The
     // directory of people and the settings a stranger is drawn in are read by everyone.
     if inside.is_empty() {
-        return need == Need::Read
+        return !need.writes()
             && (owner == crate::people::FILE || owner == crate::environment::FILE);
     }
     if let Asker::Person(me) = asker {
@@ -194,15 +215,16 @@ pub fn allows(root: &Path, asker: &Asker, relative: &Path, need: Need) -> bool {
     if document == SHARING {
         return false;
     }
-    // A part a list keeps its entries in is read by whoever may read its document - a reader of
-    // the text is sent its name with the document's. Only read: it is written through its document,
+    // A part a list keeps its entries in is read by whoever may read its document, and as text by
+    // whoever may read the document's - a reader of the text is sent its name with the document's.
+    // Only read: it is written through its document,
     // by whoever may change that - see `may_write_part`. Nor does a share of the folder it is in
     // reach it by its own name, for the same reason.
     let host = part_of(&inside);
     let sharing = sharing_of(&root.join(&owner));
     sharing.shares.iter().any(|share| {
         let reached = match &host {
-            Some(host) => need == Need::Read && share.documents().iter().any(|entry| covers_host(entry, host)),
+            Some(host) => !need.writes() && share.documents().iter().any(|entry| covers_host(entry, host)),
             None => share.documents().iter().any(|entry| covers(entry, &document)),
         };
         reached
@@ -212,7 +234,7 @@ pub fn allows(root: &Path, asker: &Asker, relative: &Path, need: Need) -> bool {
                 Asker::Visitor => false,
                 Asker::Anyone => true,
             })
-            && (need == Need::Read || share.can == "edit")
+            && share.grants(need)
     })
 }
 
@@ -281,7 +303,9 @@ pub const SHARING_STARTER: &str = "div (hidden=true) {\r
     div Share (layout=\"horizontal\") {\r
         string document (label=\"Document\") = \"\"\r
         string with (label=\"With\") = \"\"\r
-        string can (label=\"Can\") = \"read\"\r
+        bool edit (label=\"Edit\") = false\r
+        bool read_source (label=\"Read its text\") = false\r
+        bool edit_source (label=\"Write its text\") = false\r
     }\r
 \r
     div Group (layout=\"horizontal\") {\r
@@ -291,12 +315,14 @@ pub const SHARING_STARTER: &str = "div (hidden=true) {\r
 }\r
 \r
 tab sharing (label=\"Sharing\", mutable=true) {\r
-    text about = \"Each entry shares documents of yours: *document* names one, several separated by commas, or a folder ending in `/` for everything in it, now and later. *With* is a username, a group of yours, or `everyone` for anyone at all, signed in or not, several separated by commas. *Can* is `read` or `edit`; where entries overlap, the widest wins.\"\r
+    text about = \"Each entry shares documents of yours: *document* names one, several separated by commas, or a folder ending in `/` for everything in it, now and later. *With* is a username, a group of yours, or `everyone` for anyone at all, signed in or not, several separated by commas. Whoever it is with may read the documents in the page; *Edit* lets them change them there too, *Read its text* lets them read the text as written - formulas, hidden fields and all - through the API, and *Write its text* lets them write the whole text, which can do everything the other two can. Where entries overlap, the widest wins.\"\r
 \r
     div adding (layout=\"horizontal\") {\r
         textbox document (placeholder=\"tasks.os, or projects/\") = \"\"\r
         textbox with (placeholder=\"a username, a group, or everyone\") = \"\"\r
-        textbox can (placeholder=\"read or edit\") = \"\"\r
+        bool edit (label=\"Edit\", mutable=\"guarded\") = false\r
+        bool read_source (label=\"Read its text\", mutable=\"guarded\") = false\r
+        bool edit_source (label=\"Write its text\", mutable=\"guarded\") = false\r
 \r
         button add (label=\"Share\") {\r
             on click {\r
@@ -351,10 +377,37 @@ pub struct Share {
     pub document: String,
     /// One or more usernames, groups or `everyone`, separated by commas.
     pub with: String,
-    pub can: String,
+    /// Whether it may be changed in the page.
+    pub edit: bool,
+    /// Whether its text may be read.
+    pub read_source: bool,
+    /// Whether its whole text may be written, which can do anything the other two can.
+    pub edit_source: bool,
 }
 
 impl Share {
+    /// Whether the entry lets whoever it is with do `need` with what it covers.
+    pub fn grants(&self, need: Need) -> bool {
+        match need {
+            Need::Read => true,
+            Need::Edit => self.edit || self.edit_source,
+            Need::ReadSource => self.read_source || self.edit_source,
+            Need::EditSource => self.edit_source,
+        }
+    }
+
+    /// What it allows, in words: `read` when nothing more, else what it adds, as `edit, read source`.
+    pub fn can(&self) -> String {
+        if self.edit_source {
+            return "edit source".into();
+        }
+        let said: Vec<&str> = [(self.edit, "edit"), (self.read_source, "read source")]
+            .into_iter()
+            .filter_map(|(on, word)| on.then_some(word))
+            .collect();
+        if said.is_empty() { "read".into() } else { said.join(", ") }
+    }
+
     /// The names `document` gives, each as written.
     pub fn documents(&self) -> Vec<&str> {
         names(&self.document)
@@ -426,7 +479,7 @@ pub fn sharing_of(folder: &Path) -> Sharing {
     sharing
 }
 
-/// The entries of a `sharing.os`, worked out as any document is, so an entry that leaves `can`
+/// The entries of a `sharing.os`, worked out as any document is, so an entry that leaves an access
 /// out has the template's.
 pub fn read_shares(text: &str) -> Vec<Share> {
     read_sharing(text).shares
@@ -448,7 +501,7 @@ fn collect(nodes: &[crate::types::OverseerNode], out: &mut Sharing) {
     for node in nodes {
         if node.node_type == "list" {
             for (_, entry) in crate::addressing::effective_children(node) {
-                let field = |name: &str| {
+                let value = |name: &str| {
                     crate::addressing::effective_children(entry)
                         .into_iter()
                         .map(|(_, child)| child)
@@ -460,11 +513,12 @@ fn collect(nodes: &[crate::types::OverseerNode], out: &mut Sharing) {
                                 .or_else(|| child.parameters.get("value"))
                                 .cloned()
                         })
-                        .and_then(|value| match value {
-                            crate::types::OverseerValue::String(s) => Some(s.trim().to_string()),
-                            _ => None,
-                        })
                 };
+                let field = |name: &str| match value(name) {
+                    Some(crate::types::OverseerValue::String(s)) => Some(s.trim().to_string()),
+                    _ => None,
+                };
+                let ticked = |name: &str| matches!(value(name), Some(crate::types::OverseerValue::Boolean(true)));
                 if let (Some(document), Some(with)) = (field("document"), field("with")) {
                     // A name written from the top of the folder, `/projects/`, is named within it.
                     let document = names(&document)
@@ -475,7 +529,10 @@ fn collect(nodes: &[crate::types::OverseerNode], out: &mut Sharing) {
                     out.shares.push(Share {
                         document,
                         with: with.to_lowercase(),
-                        can: field("can").unwrap_or_else(|| "read".into()).to_lowercase(),
+                        // An entry written before the accesses were ticks says `can = "edit"`.
+                        edit: ticked("edit") || field("can").is_some_and(|can| can.eq_ignore_ascii_case("edit")),
+                        read_source: ticked("read_source"),
+                        edit_source: ticked("edit_source"),
                     });
                 } else if let (Some(name), Some(members)) = (field("name"), field("members")) {
                     let name = name.to_lowercase();

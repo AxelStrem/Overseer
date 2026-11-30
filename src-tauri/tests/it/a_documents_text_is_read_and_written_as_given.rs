@@ -1,11 +1,12 @@
 //! `GET /v1/source` gives a document's text as it is written, and its version, to whoever may
-//! read the document - for a program that reads documents with a parser of its own, as the
-//! agentic loop's tracker scripts do. It reaches what a read reaches and nothing more. A caller
-//! that already holds the text's version is told so, and not sent the text again.
+//! read the document's text - for a program that reads documents with a parser of its own, as the
+//! agentic loop's tracker scripts do. Someone a document is shared with only to see in the page is
+//! refused it. A caller that already holds the text's version is told so, and not sent the text
+//! again.
 //!
 //! `PUT /v1/source` writes a document's whole text as given, making it if it is not there. It
-//! never replaces a document unless told which version it is replacing, and it reaches what a
-//! write reaches and nothing more.
+//! never replaces a document unless told which version it is replacing, and only someone who may
+//! write a document's text writes it: editing it in the page is not enough.
 //!
 //!   cargo test --features server --test it a_documents_text_is_read_and_written_as_given::
 
@@ -18,7 +19,7 @@ use std::process::{Child, Command, Stdio};
 
 const TOKEN: &str = "the-service-token-of-this-test";
 
-const SHARING: &str = "div (hidden=true) {\r\n    div Share {\r\n        string document = \"\"\r\n        string with = \"\"\r\n        string can = \"read\"\r\n    }\r\n}\r\n\r\nlist Shares (entry=<Share>) {\r\n    - {\r\n        - document = \"foods.os\"\r\n        - with = \"bob\"\r\n        - can = \"edit\"\r\n    }\r\n    - {\r\n        - document = \"log.os\"\r\n        - with = \"bob\"\r\n    }\r\n}\r\n";
+const SHARING: &str = "div (hidden=true) {\r\n    div Share {\r\n        string document = \"\"\r\n        string with = \"\"\r\n        bool edit = false\r\n        bool read_source = false\r\n        bool edit_source = false\r\n    }\r\n}\r\n\r\nlist Shares (entry=<Share>) {\r\n    - {\r\n        - document = \"foods.os\"\r\n        - with = \"bob\"\r\n        - edit = true\r\n        - read_source = true\r\n    }\r\n    - {\r\n        - document = \"log.os\"\r\n        - with = \"bob\"\r\n        - read_source = true\r\n    }\r\n    - {\r\n        - document = \"seen.os, edited.os\"\r\n        - with = \"bob\"\r\n    }\r\n    - {\r\n        - document = \"edited.os\"\r\n        - with = \"bob\"\r\n        - edit = true\r\n    }\r\n}\r\n";
 
 // CRLF, a comment and a field left to its template: what a parser of the text has to see as it
 // is, and what a resolved read would not give back.
@@ -55,6 +56,8 @@ fn start(port: u16, name: &str) -> Server {
     write(&root, "ap31/sharing.os", SHARING);
     write(&root, "ap31/foods.os", FOODS);
     write(&root, "ap31/private.os", "string entry = \"a secret\"\r\n");
+    write(&root, "ap31/seen.os", "string entry = \"shown\"\r\n");
+    write(&root, "ap31/edited.os", "string entry = \"shown\"\r\n");
     write(&root, "bob/weight.os", "int kg = 80\r\n");
     write(&root, "ap31/log.os", LOG);
     write(&root, "ap31/log.parts/History/a.os", PART_A);
@@ -246,6 +249,25 @@ fn it_reaches_what_a_read_reaches_and_no_more() {
 }
 
 #[test]
+fn a_document_shared_without_its_text_is_seen_but_not_read_as_text() {
+    let _shared = shared();
+    let server = start(4877, "unread");
+    let port = server.port;
+    let key = bobs_key(&server);
+    for document in ["ap31/seen.os", "ap31/edited.os"] {
+        let node = ask(port, "GET", &format!("/v1/node?document={}&address=entry", document), &[key.clone()], None);
+        assert_eq!(node.status, 200, "{} is read in the page: {}", document, node.body);
+        let text = source(port, document, &[key.clone()]);
+        assert_eq!(text.status, 403, "{}: {}", document, text.body);
+        assert!(text.body.contains(overseer::access::NO_SOURCE), "{}", text.body);
+    }
+    // Editing in the page is no more than that: the edit is written, the text still kept back.
+    let set = ask(port, "POST", "/v1/node?document=ap31/edited.os&address=entry", &[key.clone()], json("{\"value\":{\"String\":\"changed\"}}"));
+    assert_eq!(set.status, 200, "{}", set.body);
+    assert_eq!(source(port, "ap31/edited.os", &[key]).status, 403);
+}
+
+#[test]
 fn a_text_unchanged_since_the_version_held_is_not_sent_again() {
     let _shared = shared();
     let server = start(4873, "unchanged");
@@ -342,7 +364,7 @@ fn a_document_names_its_parts_and_whoever_reads_it_reads_them() {
 // The writes are asked of `DocumentRoot` itself, in this process: no server, no accounts made by
 // joining. Only `a_put_answers_as_http_says` goes over the wire, for the answers' codes.
 
-const SHARED_FOR_WRITING: &str = "div (hidden=true) {\r\n    div Share {\r\n        string document = \"\"\r\n        string with = \"\"\r\n        string can = \"read\"\r\n    }\r\n}\r\n\r\nlist Shares (entry=<Share>) {\r\n    - {\r\n        - document = \"shared/\"\r\n        - with = \"bob\"\r\n        - can = \"edit\"\r\n    }\r\n    - {\r\n        - document = \"foods.os\"\r\n        - with = \"bob\"\r\n    }\r\n}\r\n";
+const SHARED_FOR_WRITING: &str = "div (hidden=true) {\r\n    div Share {\r\n        string document = \"\"\r\n        string with = \"\"\r\n        bool edit = false\r\n        bool read_source = false\r\n        bool edit_source = false\r\n    }\r\n}\r\n\r\nlist Shares (entry=<Share>) {\r\n    - {\r\n        - document = \"shared/\"\r\n        - with = \"bob\"\r\n        - edit_source = true\r\n    }\r\n    - {\r\n        - document = \"foods.os\"\r\n        - with = \"bob\"\r\n        - read_source = true\r\n    }\r\n    - {\r\n        - document = \"page/\"\r\n        - with = \"bob\"\r\n        - edit = true\r\n        - read_source = true\r\n    }\r\n}\r\n";
 
 const TRACKER: &str = "// made by a program\r\ntab project (mutable=true) {\r\n    string name = \"Parser\"\r\n}\r\n";
 
@@ -352,6 +374,7 @@ fn documents(name: &str) -> (DocumentRoot, std::path::PathBuf) {
     let root = dir.join("documents");
     write(&root, "ap31/sharing.os", SHARED_FOR_WRITING);
     write(&root, "ap31/foods.os", FOODS);
+    write(&root, "ap31/page/plan.os", TRACKER);
     write(&root, "bob/weight.os", "int kg = 80\r\n");
     let documents = DocumentRoot::new(&root).unwrap().with_accounts(|n| n == "ap31" || n == "bob");
     (documents, root)
@@ -412,6 +435,15 @@ fn a_text_reaches_only_where_its_writer_may_write() {
     // Shared to read, not to change.
     let version = overseer::app_api::version_of(FOODS);
     assert!(matches!(put(&documents, bob(), "ap31/foods.os", TRACKER, Expect::Version(vec![version])), Err(RequestError::ReadOnly(_))));
+    // Shared to edit in the page and to read as text: still not to write as text, nor to make one beside it.
+    let version = overseer::app_api::version_of(TRACKER);
+    assert_eq!(
+        put(&documents, bob(), "ap31/page/plan.os", "int x = 1\r\n", Expect::Version(vec![version])),
+        Err(RequestError::ReadOnly(overseer::access::NO_EDIT_SOURCE.into()))
+    );
+    assert_eq!(std::fs::read_to_string(root.join("ap31/page/plan.os")).unwrap(), TRACKER);
+    assert!(matches!(put(&documents, bob(), "ap31/page/new.os", TRACKER, Expect::Anything), Err(RequestError::ReadOnly(_))));
+    assert!(!root.join("ap31/page/new.os").exists());
     // Nobody signed in, a path that climbs, and the shipped library.
     assert_eq!(put(&documents, Asker::Stranger, "ap31/shared/x.os", TRACKER, Expect::Anything), Err(RequestError::SignIn));
     assert!(matches!(put(&documents, bob(), "../x.os", TRACKER, Expect::Anything), Err(RequestError::Rejected(_))));

@@ -191,7 +191,7 @@ fn a_one_document_one_account_entry_means_what_it_meant() {
     assert_eq!(shares.len(), 1);
     assert_eq!(shares[0].document, "shopping.os");
     assert_eq!(shares[0].with, "alice");
-    assert_eq!(shares[0].can, "read");
+    assert_eq!(shares[0].can(), "read");
     assert!(overseer::access::covers("shopping.os", "shopping.os"));
     assert!(!overseer::access::covers("shopping.os", "shopping.os/x.os"));
 }

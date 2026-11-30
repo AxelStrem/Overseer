@@ -270,10 +270,7 @@ impl DocumentRoot {
         if name == crate::drawer::LIBRARY_NAME {
             let file = crate::drawer::base_file()
                 .ok_or_else(|| RequestError::NotFound(format!("no document '{}'", name)))?;
-            return match need {
-                crate::access::Need::Read => Ok(file),
-                crate::access::Need::Edit => Err(RequestError::ReadOnly(crate::access::READ_ONLY.into())),
-            };
+            return if need.writes() { Err(RequestError::ReadOnly(crate::access::READ_ONLY.into())) } else { Ok(file) };
         }
         let asker = crate::access::asker();
         if let Some(rest) = name.strip_prefix(LIBRARY) {
@@ -291,8 +288,13 @@ impl DocumentRoot {
         if crate::access::may(&path, need) {
             return Ok(path);
         }
-        if need == crate::access::Need::Edit && crate::access::may(&path, crate::access::Need::Read) {
-            return Err(RequestError::ReadOnly(crate::access::READ_ONLY.into()));
+        if need != crate::access::Need::Read && crate::access::may(&path, crate::access::Need::Read) {
+            let why = match need {
+                crate::access::Need::ReadSource => crate::access::NO_SOURCE,
+                crate::access::Need::EditSource => crate::access::NO_EDIT_SOURCE,
+                _ => crate::access::READ_ONLY,
+            };
+            return Err(RequestError::ReadOnly(why.into()));
         }
         Err(hidden())
     }
@@ -318,15 +320,15 @@ impl DocumentRoot {
         if !crate::access::may(&file, crate::access::Need::Read) {
             return Err(missing());
         }
-        match need {
-            crate::access::Need::Read => Ok(file),
-            crate::access::Need::Edit => Err(RequestError::ReadOnly(crate::access::READ_ONLY.into())),
+        if need.writes() {
+            return Err(RequestError::ReadOnly(crate::access::READ_ONLY.into()));
         }
+        Ok(file)
     }
 
     /// The names a document's bases are read by: `library:<path>` for one found in a library,
-    /// the document's own name for one under the root that whoever is asking may read. A base
-    /// anywhere else is not named.
+    /// the document's own name for one under the root whose text whoever is asking may read. A
+    /// base anywhere else is not named.
     fn base_names(&self, path: &Path, text: &str) -> Vec<String> {
         let Ok((_, nodes)) = crate::parser::parse_document(text) else {
             return Vec::new();
@@ -337,7 +339,7 @@ impl DocumentRoot {
                 .into_iter()
                 .filter_map(|file| {
                     if let Ok(relative) = file.strip_prefix(&self.root) {
-                        if !crate::access::may(&file, crate::access::Need::Read) {
+                        if !crate::access::may(&file, crate::access::Need::ReadSource) {
                             return None;
                         }
                         let name = relative.to_string_lossy().replace('\\', "/");
@@ -458,7 +460,7 @@ impl DocumentRoot {
             .map(|share| Reach {
                 document: share.document.clone(),
                 with: share.with.clone(),
-                can: share.can.clone(),
+                can: share.can(),
                 documents: theirs
                     .iter()
                     .filter(|name| {
@@ -1941,7 +1943,7 @@ impl DocumentRoot {
     /// the document's layout. Asked of the document alone, its mounts and bases are not read; the
     /// parts its lists keep their entries in are named, each to be read as a document of its own.
     pub fn source(&self, name: &str) -> std::result::Result<Source, RequestError> {
-        let path = self.resolve(name)?;
+        let path = self.resolve_for(name, crate::access::Need::ReadSource)?;
         let text = std::fs::read_to_string(&path)
             .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", name, e)))?;
         // A library's document is named as it was asked for, not in the asker's folder.
@@ -1985,7 +1987,7 @@ impl DocumentRoot {
         let document = self.named(name);
         let relative = self.checked_name(&document)?.to_path_buf();
         let created = !self.root.join(&relative).exists();
-        let path = if created { self.new_document(&document, &relative)? } else { self.resolve_for(name, crate::access::Need::Edit)? };
+        let path = if created { self.new_document(&document, &relative)? } else { self.resolve_for(name, crate::access::Need::EditSource)? };
         let _held = crate::writelock::lock(&path);
         match (std::fs::read_to_string(&path).ok(), &expect) {
             (Some(_), Expect::Absent) => {
@@ -2023,13 +2025,14 @@ impl DocumentRoot {
     }
 
     /// Where a document not there yet is to go, for whoever is asking: refused unless they may
-    /// change a document of that name, and made only inside the root, its folders included.
+    /// write the text of a document of that name, and made only inside the root, its folders
+    /// included.
     fn new_document(&self, document: &str, relative: &Path) -> std::result::Result<PathBuf, RequestError> {
         use crate::access::{allows, Asker, Need};
         let asker = crate::access::asker();
         let may = match &asker {
             Asker::Anyone => relative != Path::new(crate::people::FILE) && relative != Path::new(crate::environment::FILE),
-            Asker::Person(_) => allows(&self.root, &asker, relative, Need::Edit),
+            Asker::Person(_) => allows(&self.root, &asker, relative, Need::EditSource),
             Asker::Stranger => return Err(RequestError::SignIn),
             Asker::Visitor => false,
         };
