@@ -20,9 +20,11 @@
 //! there, those whose formulas read one of them or a context that changed - and what those read.
 //! A key it leaves out has the value of the copy above, where a read climbs on to, and which the
 //! page's stylesheet hands down: a comment that says one backdrop does not carry the whole theme,
-//! once for each comment. A key that reads anything but the context's own keys and other contexts
-//! stays, for what it reads may be another thing here. A copy stays whole where there is nothing
-//! to climb on to, or where a `base=` starts it over.
+//! once for each comment. A key that reads a name of the document stays only where that name could
+//! be another thing here than at the copy above - where a node of that name stands on one of the
+//! levels walked down since that copy - or where it reads from where it stands, with a relative
+//! step or a function such as `depth()`; anything else it reads is found the same from either copy.
+//! A copy stays whole where there is nothing to climb on to, or where a `base=` starts it over.
 //!
 //! Being first among its container's children, a copy is what a formula reading `theme/accent`
 //! meets as it climbs from where it is - the existing lookup, with nothing taught about contexts
@@ -143,15 +145,24 @@ fn declares_any(nodes: &[OverseerNode]) -> bool {
 }
 
 /// One name a container sees: its worked-out node, whether the document declared it rather than
-/// only the environment, and the words its formulas are written with.
+/// only the environment, and what its formulas read.
 #[derive(Clone)]
 struct Seen {
     name: String,
     node: OverseerNode,
     declared: bool,
-    reads: Vec<String>,
+    reads: Reads,
     /// The same for each of the node's children, in order.
-    key_reads: Vec<Vec<String>>,
+    key_reads: Vec<Reads>,
+}
+
+/// What a node's formulas read, as far as a copy needs to know: the words that could name
+/// something, and whether any formula reads from where it stands - a relative step, or a function
+/// whose answer depends on the place it is called from.
+#[derive(Clone, Default)]
+struct Reads {
+    words: Vec<String>,
+    here: bool,
 }
 
 /// What a container sees, by name, in the order the names were first declared. Shared, for every
@@ -163,15 +174,15 @@ fn visible<'a>(seen: &'a Visible, name: &str) -> Option<&'a OverseerNode> {
 }
 
 fn set_visible(seen: &mut Visible, name: &str, node: OverseerNode, declared: bool) {
-    let mut reads = Vec::new();
-    words_of(&node, &mut reads);
+    let mut reads = Reads::default();
+    reads_of(&node, &mut reads);
     let key_reads = node
         .children
         .iter()
         .map(|key| {
-            let mut words = Vec::new();
-            words_of(key, &mut words);
-            words
+            let mut reads = Reads::default();
+            reads_of(key, &mut reads);
+            reads
         })
         .collect();
     let slot = seen.iter_mut().find(|s| s.name == name);
@@ -189,22 +200,76 @@ fn set_visible(seen: &mut Visible, name: &str, node: OverseerNode, declared: boo
     }
 }
 
-/// Every word the formulas in a node are written with - a name, or a step of an address. More
-/// than the names a formula reads (a word inside a quoted string counts too), which costs at most a
-/// copy that was not needed, never a value worked out in the wrong place.
-fn words_of(node: &OverseerNode, out: &mut Vec<String>) {
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+/// The functions whose answer depends on where they are called from: the element, cell or tree
+/// entry the formula stands in.
+const PLACED: &[&str] = &["index", "date", "depth", "row", "column", "cells", "at"];
+
+/// What the formulas in a node read: every word they are written with that could name something -
+/// a name, or a step of an address - and whether one reads from where it stands. A quoted string
+/// names nothing, nor does a method or a function called by name. A word written with a hyphen
+/// counts whole and in its parts, for `a-b` may be a subtraction. More words than the names a
+/// formula reads cost at most a key kept that was not needed, never a value worked out in the
+/// wrong place.
+fn reads_of(node: &OverseerNode, out: &mut Reads) {
     for value in node.parameters.values() {
         if let OverseerValue::Formula(text) = value {
-            for found in text.split(|c: char| !word(c)) {
-                if !found.is_empty() && !out.iter().any(|w| w == found) {
-                    out.push(found.to_string());
-                }
-            }
+            formula_reads(text, out);
         }
     }
     for child in &node.children {
-        words_of(child, out);
+        reads_of(child, out);
+    }
+}
+
+fn formula_reads(text: &str, out: &mut Reads) {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let add = |found: &str, out: &mut Reads| {
+        if !found.is_empty() && !out.words.iter().any(|w| w == found) {
+            out.words.push(found.to_string());
+        }
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' {
+            // A string runs to the next quote, with no escapes, as the formula parser reads it.
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '.' && matches!(chars.get(i + 1), Some('.') | Some('/')) {
+            out.here = true;
+        }
+        if !word(c) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && word(chars[i]) {
+            i += 1;
+        }
+        let found: String = chars[start..i].iter().collect();
+        let before = chars[..start].iter().rev().find(|c| !c.is_whitespace());
+        let after = chars[i..].iter().find(|c| !c.is_whitespace());
+        // `.name` after anything but `..` is a method; a step of `../name` comes after a slash.
+        let method = before == Some(&'.') && !(start >= 2 && chars[start - 2] == '.');
+        let called = after == Some(&'(');
+        if called && !method && PLACED.contains(&found.as_str()) {
+            out.here = true;
+        }
+        if method || called {
+            continue;
+        }
+        add(&found, out);
+        if found.contains('-') {
+            for part in found.split('-') {
+                add(part, out);
+            }
+        }
     }
 }
 
@@ -224,7 +289,7 @@ fn changed_here(here: &Visible, declared: &[&OverseerNode]) -> Vec<bool> {
             let reads_one = here
                 .iter()
                 .zip(&changed)
-                .any(|(other, &is)| is && seen.reads.iter().any(|w| *w == other.name));
+                .any(|(other, &is)| is && seen.reads.words.iter().any(|w| *w == other.name));
             if reads_one {
                 changed[index] = true;
                 grew = true;
@@ -249,8 +314,15 @@ fn key_names<'a>(nodes: &'a [OverseerNode], out: &mut Vec<&'a str>) {
 
 /// Which keys of a context a container's copy keeps, one for each child of the context. See the
 /// top of this file for what and why. `changed` names the contexts the container changes, `here`
-/// is all it sees.
-fn keys_held(context: &Seen, declared: &[&OverseerNode], changed: &[&str], here: &Visible) -> Vec<bool> {
+/// is all it sees, and `between` the names on the levels walked since the copy above - those a
+/// read from this copy could find where a read from that one finds something else.
+fn keys_held(
+    context: &Seen,
+    declared: &[&OverseerNode],
+    changed: &[&str],
+    here: &Visible,
+    between: &[&str],
+) -> Vec<bool> {
     let keys = &context.node.children;
     let mut said = Vec::new();
     for declaration in declared.iter().filter(|d| d.name == context.name) {
@@ -260,12 +332,14 @@ fn keys_held(context: &Seen, declared: &[&OverseerNode], changed: &[&str], here:
     let mut held: Vec<bool> = keys
         .iter()
         .zip(&context.key_reads)
-        .map(|(key, words)| {
+        .map(|(key, reads)| {
             key.name.is_empty()
                 || said.contains(&key.name.as_str())
-                || words.iter().any(|word| {
+                || reads.here
+                || reads.words.iter().any(|word| {
                     changed.contains(&word.as_str())
-                        || !(is_key(word) || here.iter().any(|seen| seen.name == *word))
+                        || (!(is_key(word) || here.iter().any(|seen| seen.name == *word))
+                            && between.contains(&word.as_str()))
                 })
         })
         .collect();
@@ -274,6 +348,7 @@ fn keys_held(context: &Seen, declared: &[&OverseerNode], changed: &[&str], here:
         let mut grew = false;
         for index in 0..keys.len() {
             let reads_one = context.key_reads[index]
+                .words
                 .iter()
                 .any(|word| keys.iter().zip(&held).any(|(key, &is)| is && key.name == *word));
             if !held[index] && reads_one {
@@ -293,7 +368,7 @@ fn keys_held(context: &Seen, declared: &[&OverseerNode], changed: &[&str], here:
                 continue;
             }
             for (other, key) in keys.iter().enumerate() {
-                if !held[other] && context.key_reads[index].iter().any(|word| *word == key.name) {
+                if !held[other] && context.key_reads[index].words.iter().any(|word| *word == key.name) {
                     held[other] = true;
                     grew = true;
                 }
@@ -305,15 +380,23 @@ fn keys_held(context: &Seen, declared: &[&OverseerNode], changed: &[&str], here:
     }
 }
 
-/// What a container's copy of a context holds. `above` is what it sees from above.
-fn copy_of(context: &Seen, declared: &[&OverseerNode], changed: &[&str], here: &Visible, above: &Visible) -> OverseerNode {
+/// What a container's copy of a context holds. `above` is what it sees from above, and `between`
+/// the names on the levels walked since the copy above - see `keys_held`.
+fn copy_of(
+    context: &Seen,
+    declared: &[&OverseerNode],
+    changed: &[&str],
+    here: &Visible,
+    above: &Visible,
+    between: &[&str],
+) -> OverseerNode {
     let starts_over = declared
         .iter()
         .any(|d| d.name == context.name && d.parameters.contains_key("base"));
     if starts_over || visible(above, &context.name).is_none() {
         return context.node.clone();
     }
-    let mut held = keys_held(context, declared, changed, here).into_iter();
+    let mut held = keys_held(context, declared, changed, here, between).into_iter();
     let mut copy = context.node.clone();
     copy.children.retain(|_| held.next().unwrap_or(true));
     copy
@@ -354,7 +437,7 @@ pub fn resolve_contexts(nodes: &mut Vec<OverseerNode>) {
     }
     let mut work = Work::default();
     let at_the_top = !seen.is_empty();
-    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work);
+    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut Way::default());
 
     for (at, why) in work.refused {
         if let Some(node) = node_at_mut(nodes, &at) {
@@ -407,7 +490,7 @@ pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
     }
     let mut work = Work { only: Some(at.to_vec()), ..Work::default() };
     let at_the_top = !seen.is_empty();
-    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work);
+    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut Way::default());
     let within = |place: &Vec<usize>| place.starts_with(at);
     for (place, why) in work.refused.into_iter().filter(|(place, _)| within(place)) {
         if let Some(node) = node_at_mut(nodes, &place) {
@@ -455,17 +538,56 @@ fn level_of<'a>(
     }
 }
 
+/// The way down to the container being walked: the names on each level of it, the top's first,
+/// and where each context's copy nearest above was put - the place in `levels` of the container
+/// that holds it. What a copy keeps depends on the names between the two.
+#[derive(Default)]
+struct Way<'a> {
+    levels: Vec<Vec<&'a str>>,
+    copied: Vec<(String, usize)>,
+}
+
+impl Way<'_> {
+    /// The names on the levels walked since the copy of `name` above, this one's included.
+    fn since(&self, name: &str) -> Vec<&str> {
+        let from = self
+            .copied
+            .iter()
+            .rev()
+            .find(|(copied, _)| copied == name)
+            .map_or(0, |(_, place)| place + 1);
+        let mut names: Vec<&str> = self.levels[from.min(self.levels.len())..]
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+}
+
 /// One container: `children` are its children, `at` where it is.
-fn walk_scope(
+fn walk_scope<'a>(
     root: &[OverseerNode],
-    children: &[OverseerNode],
+    children: &'a [OverseerNode],
     at: &Vec<usize>,
     seen: &mut Visible,
     always: bool,
     work: &mut Work,
+    way: &mut Way<'a>,
 ) {
     let mut level = Vec::new();
     level_of(children, at, &mut level);
+    way.levels.push(
+        level
+            .iter()
+            .filter(|(_, node)| !node.name.is_empty() && !is_context(node))
+            .map(|(_, node)| node.name.as_str())
+            .collect(),
+    );
+    let depth = way.levels.len() - 1;
+    let copied_before = way.copied.len();
 
     let declared: Vec<&OverseerNode> = level
         .iter()
@@ -501,10 +623,14 @@ fn walk_scope(
                 if always {
                     seen_here.node.clone()
                 } else {
-                    copy_of(seen_here, &declared, &changed, &here, seen)
+                    let between = way.since(&seen_here.name);
+                    copy_of(seen_here, &declared, &changed, &here, seen, &between)
                 }
             })
             .collect::<Vec<_>>();
+        for name in &changed {
+            way.copied.push((name.to_string(), depth));
+        }
         // A copy goes first so that a lookup meets it before the declaration of the same name.
         // With no declaration here - only the environment, at the top of a document that declares
         // nothing - nothing shares its name, and it goes last, where it moves no node's place.
@@ -542,11 +668,13 @@ fn walk_scope(
             Some(found) => {
                 let mut inside = here.clone();
                 inside.remove(found);
-                walk_scope(root, &node.children, place, &mut inside, false, work);
+                walk_scope(root, &node.children, place, &mut inside, false, work, way);
             }
-            None => walk_scope(root, &node.children, place, &mut here, false, work),
+            None => walk_scope(root, &node.children, place, &mut here, false, work, way),
         }
     }
+    way.levels.pop();
+    way.copied.truncate(copied_before);
 }
 
 /// A declaration merged onto what it overrides: the context visible from above, or the node its

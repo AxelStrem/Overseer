@@ -268,3 +268,114 @@ fn resolving_twice_comes_to_the_same() {
     overseer::contexts::resolve_contexts(&mut nodes);
     assert_eq!(keys_in(&nodes, "box"), ["radius"]);
 }
+
+#[test]
+fn a_key_reading_a_name_shadowed_on_the_way_down_stays() {
+    let _serial = serial();
+    let nodes = resolved(
+        r#"string colour = "outer"
+context theme {
+    - tint = $(colour)
+    - radius = "8px"
+}
+div mid {
+    string colour = "inner"
+    div box {
+        context theme {
+            - radius = "2px"
+        }
+        string seen = $(theme/tint)
+    }
+}
+"#,
+    );
+    assert_eq!(value_of(&nodes, "seen"), "inner");
+    assert_eq!(keys_in(&nodes, "box"), ["tint", "radius"]);
+}
+
+#[test]
+fn a_key_reading_what_is_found_the_same_from_both_copies_climbs() {
+    let _serial = serial();
+    let nodes = resolved(
+        r#"div (hidden=true) {
+    div Comment {
+        context theme {
+            - radius = "2px"
+        }
+        string body = ""
+        string seen = $(theme/tint)
+    }
+}
+tab t (label="T") {
+    div item {
+        int waiting = 1
+        context theme {
+            - tint = $(waiting > 0 ? "grey" : "inherit")
+        }
+        list Comments (entry=<Comment>) {
+            - first { }
+        }
+    }
+}
+"#,
+    );
+    let entry = find(&nodes, "first").expect("the entry");
+    assert_eq!(value_of(std::slice::from_ref(entry), "seen"), "grey");
+    assert_eq!(keys_in(&nodes, "first"), ["radius"]);
+}
+
+#[test]
+fn words_in_a_string_or_a_method_name_keep_no_key() {
+    let _serial = serial();
+    let nodes = resolved(
+        r#"div (hidden=true) {
+    div Row {
+        string v = ""
+    }
+}
+list rows (entry=<Row>) {
+    - a { }
+    - b { }
+}
+context theme {
+    - tone = $("inherit")
+    - many = $(rows.count())
+    - radius = "8px"
+}
+div box {
+    string inherit = "no"
+    int count = 0
+    context theme {
+        - radius = "2px"
+    }
+    string heard = $(theme/tone)
+    int counted = $(theme/many)
+}
+"#,
+    );
+    assert_eq!(keys_in(&nodes, "box"), ["radius"]);
+    assert_eq!(value_of(&nodes, "heard"), "inherit");
+    let counted = find(&nodes, "counted").expect("the field");
+    let value = counted.parameters.get("_computed_value").or_else(|| counted.parameters.get("value"));
+    assert!(matches!(value, Some(OverseerValue::Integer(2))), "{:?}", value);
+}
+
+#[test]
+fn a_key_reading_from_where_it_stands_stays() {
+    let _serial = serial();
+    let nodes = resolved(
+        r#"context theme {
+    - near = $(../radius)
+    - deep = $(depth())
+    - wide = $(rows.count())
+    - radius = "8px"
+}
+div box {
+    context theme {
+        - radius = "2px"
+    }
+}
+"#,
+    );
+    assert_eq!(keys_in(&nodes, "box"), ["near", "deep", "radius"]);
+}

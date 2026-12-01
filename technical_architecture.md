@@ -60,7 +60,9 @@ declares one sees - the context from above with the container's declarations mer
 same merge an instance uses - and puts a copy of each in front of that container's children,
 marked `_context_copy`. A copy holds only what its container changes: the keys declared there,
 those that read them or a context that changed, and what those read, so that a theme overridden in a
-list's template is not the whole theme once per entry. Being first, a copy is what the ordinary
+list's template is not the whole theme once per entry. A key that reads the document is kept only
+where what it reads could be something else than at the copy above - a node of that name on a level
+walked down since that copy, a relative step, or a function of the place such as `depth()`. Being first, a copy is what the ordinary
 climb of a formula's lookup meets, and a key it does not hold is looked for further up - by a bare
 path as by any climb, and by `/` and `..` paths through `past_a_copy`; the page's variables inherit
 the same way;
