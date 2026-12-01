@@ -25,3 +25,23 @@ services:
       OVERSEER_ACCOUNTS: /config/accounts.json
       OVERSEER_ADMIN: ${OVERSEER_ADMIN}
       OVERSEER_DISK_CACHE: /cache
+
+  # A workload beside Overseer (DEPLOYING.md, "Running things beside Overseer"): its own image,
+  # with the documents mounted for a tool that works on the files, and the server's address and a
+  # key of its own account for one that uses the API. Add PLUGIN_KEY to the .env, and drop
+  # whichever of the two ways it does not use.
+  #
+  # plugin:
+  #   image: ghcr.io/<you>/<plugin>:latest
+  #   container_name: plugin
+  #   restart: unless-stopped
+  #   depends_on:
+  #     - overseer
+  #   volumes:
+  #     - /mnt/user/appdata/overseer/documents:/documents
+  #   environment:
+  #     PUID: "99"
+  #     PGID: "100"
+  #     TZ: "Etc/UTC"
+  #     OVERSEER_URL: http://overseer:4747
+  #     OVERSEER_KEY: ${PLUGIN_KEY}

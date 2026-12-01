@@ -94,6 +94,70 @@ Railway, Render, Fly, Heroku and the like can build the `Dockerfile` in this rep
 To put documents on the volume, copy them in with the host's tools, or start empty and create
 them from the page.
 
+## Running things beside Overseer
+
+The server does nothing with documents by itself: they sit in storage until a person or a program
+changes them. What should happen on a schedule or in answer to a change - a sync of the documents
+to a Git remote, a bot that answers questions about them from a messenger - is a separate
+workload on the same machine, its own image released from its own repository. Overseer ships none
+of it, and the desktop app never hears of it. It ships what a workload needs to attach: this
+contract.
+
+A workload comes in by the API, by the files, or both.
+
+- **By the API.** The workload has an account of its own, made by an invite from yours with the
+  `bot` flag, and a key of it ("Keys" in [API.md](API.md)). The documents it is to reach are
+  shared with it in your `sharing.os` ("Whose documents"), and it reaches nothing else. By
+  convention it reads the server's address from `OVERSEER_URL` and the key from `OVERSEER_KEY`.
+  `GET /v1/watch` tells it when a document changed, so it need not poll; what it writes goes
+  through the same writer as the page, with undo, and is logged in `overseer-writes.jsonl`.
+- **By the files.** The workload mounts the same folder that Overseer has at `/data` - one folder
+  per person, with the server's own settings file beside them - `rw` for one that writes, such as
+  a sync pulling from a remote, `ro` for one that only reads. It runs as the same `PUID` and
+  `PGID` as Overseer, so each can write what the other wrote. The server notices a file changed
+  from outside within a couple of seconds, so a pull into the folder does not confuse it.
+
+The schedule is the workload's: a loop in its own process, a cron inside its container, whatever
+it prefers. A host that runs one service per volume (Railway, Render) cannot mount `/data` into
+a second service, and a workload there uses the API only. Where one container is all there is,
+a workload can still ride along as an image built `FROM ghcr.io/axelstrem/overseer:latest` that
+adds it, rebuilt on each release.
+
+Each workload is updated on its own, from its own `:latest` tag, by whatever updates Overseer:
+`docker compose pull && docker compose up -d`, Watchtower, or Unraid as below.
+[`docker/compose.yaml`](docker/compose.yaml) has a commented-out service to start from.
+
+### On Unraid
+
+Unraid's Docker tab runs one container per template, and a template cannot bring a second
+container along, so each workload ships a template of its own, from its own repository, as
+[`docker/unraid/overseer.xml`](docker/unraid/overseer.xml) ships from this one.
+
+1. Add the workload's template repository under Template repositories once, and add its container
+   as Overseer's was added. What is typed into the template - paths, a remote, a deploy key,
+   `OVERSEER_URL`, `OVERSEER_KEY` - is kept in
+   `/boot/config/plugins/dockerMan/templates-user/` and reused on every update.
+2. Install *Auto Update Applications* from Community Applications and turn it on for the
+   containers. It updates on a schedule every one it is told to - Overseer and its workloads
+   alike - by pulling the new image and recreating the container with the settings it has.
+3. A workload that works on the files gets a Path in its template whose default is Overseer's own,
+   `/mnt/user/appdata/overseer/documents`, in `rw` mode, and `PUID` and `PGID` defaulting to `99`
+   and `100`. A git sync needs nothing else.
+4. A workload that uses the API needs an address for the server. Unraid's default `bridge`
+   network does not resolve container names, so it is either `http://<tower>:4747`, or
+   `docker network create overseer` once and that network chosen as the Network type of both
+   templates, where `http://overseer:4747` works.
+
+What a workload's template should carry to match `overseer.xml`: a Path named `Documents` for the
+folder, targeting `/documents` or wherever the workload reads it; `PUID`, `PGID` and `TZ` with
+`overseer.xml`'s defaults; `OVERSEER_URL`, and `OVERSEER_KEY` with `Mask="true"`, where it uses
+the API; and its repository, registry and support links in the same fields.
+
+The Compose Manager plugin is the other route: one stack lists `overseer` and its workloads
+together, with a shared network and the same folder mounted into each. That is closer to one
+bundle, but an update is a `docker compose pull && docker compose up -d` of the stack, from its
+button or a scheduled job of the User Scripts plugin, not Auto Update Applications.
+
 ## Memory, and letting the service sleep
 
 A document the server has worked out is kept in memory, so that opening it again is quick, up to
