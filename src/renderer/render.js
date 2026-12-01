@@ -296,22 +296,44 @@ export class RenderMethods {
     renderNode(node, container, inheritedStyles = {}, path = []) {
     if (DEBUG_MODE) console.log('renderNode called with:', node, 'container:', container)
 
+        node = this.nodeToDraw(node, path)
+        if (!node) return
+        this.ensureUid(node)
+
+        const element = this.createNodeElement(node)
+    if (DEBUG_MODE) console.log('Created element:', element)
+        if (!element) {
+            if (DEBUG_MODE) console.warn('Failed to create element for node:', node)
+            return
+        }
+
+        // Guard against null/undefined container (can occur during selective patch attempts when DOM node not found)
+        if (!this.attachNodeElement(element, node, container, path)) return
+
+        // One guard for all that follows, as a node drawn half-way is better than none.
+        try {
+            const nextInherited = this.paintBackground(element, node, inheritedStyles)
+            if (this.drawLinkProxy(element, node, path, nextInherited)) return
+            this.drawChildren(element, node, path, nextInherited)
+        } catch (e) { if (DEBUG_MODE) console.warn('Style inheritance error:', e) }
+    }
+
+    // The node as it is to be drawn, or null when it is not drawn at all - in this order.
+    nodeToDraw(node, path) {
         if (!node || typeof node !== 'object') {
             if (DEBUG_MODE) console.warn('Invalid node:', node)
-            return
+            return null
         }
 
         // A leading underscore marks something the machinery put there - the resolver, the
         // serializer, or this renderer's own bookkeeping. None of it is content, and a field
         // named that way has no label to explain itself, so it shows up as a bare string of
         // characters in the middle of a document nobody wrote it into.
-        if (typeof node.name === 'string' && node.name.startsWith('_')) {
-            return
-        }
+        if (typeof node.name === 'string' && node.name.startsWith('_')) return null
 
         // A context is what the nodes inside its container see - a theme, a mode - and not one of
         // them: it is read, never drawn.
-        if ((node.node_type || node.type) === 'context') return
+        if ((node.node_type || node.type) === 'context') return null
 
         // A day only a year draws, as a square of its style: the server worked out nothing under
         // it, so nothing under it is drawn - see `_drawn_by_style`. Its hover gives its date, and
@@ -322,7 +344,7 @@ export class RenderMethods {
         }
 
         // The children of an entry of a tree are drawn as rows of the tree - see `treeOf`.
-        try { if (this.isTreeBranch(node, path)) return } catch (_) { /* drawn as a list */ }
+        try { if (this.isTreeBranch(node, path)) return null } catch (_) { /* drawn as a list */ }
 
         // Record a stable render path on the node for downstream components (charts, events)
         try { node.__overseer_path = Array.isArray(path) ? path.slice() : [] } catch (_) {}
@@ -332,665 +354,547 @@ export class RenderMethods {
         try {
             const hiddenParam = this.getParameterValue(node, 'hidden')
             if ((hiddenParam === true || String(hiddenParam).toLowerCase() === 'true') && !this.isOpenForEditing(node)) {
-                return
+                return null
             }
         } catch (_) { /* no-op */ }
 
         // A div folded away with no header to bring it back by is not drawn at all - see `isFolded`.
         try {
-            if (this.isFoldable(node) && !this.foldHeaderLabel(node) && this.isFolded(node, path)) return
+            if (this.isFoldable(node) && !this.foldHeaderLabel(node) && this.isFolded(node, path)) return null
         } catch (_) { /* drawn open */ }
 
-        // Ensure node has a stable uid (for list items and any node we need to target precisely)
+        return node
+    }
+
+    // Ensure node has a stable uid (for list items and any node we need to target precisely)
+    ensureUid(node) {
         try {
-            if (!node.__uid) {
-                const existingUid = (() => {
-                    try { const u = node.parameters?._uid; if (u && typeof u === 'object' && u.String !== undefined) return String(u.String) } catch(_) {}
-                    return null
-                })()
-                if (existingUid) {
-                    node.__uid = existingUid
-                } else {
-                    const gen = `uid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`
-                    if (!node.parameters) node.parameters = {}
-                    node.parameters._uid = { String: gen }
-                    node.__uid = gen
-                }
-                if (!this._uidToNode) this._uidToNode = new Map()
-                this._uidToNode.set(node.__uid, node)
-            } else {
-                if (!this._uidToNode) this._uidToNode = new Map()
+            if (!this._uidToNode) this._uidToNode = new Map()
+            if (node.__uid) {
                 if (!this._uidToNode.has(node.__uid)) this._uidToNode.set(node.__uid, node)
+                return
+            }
+            let existingUid = null
+            try { const u = node.parameters?._uid; if (u && typeof u === 'object' && u.String !== undefined) existingUid = String(u.String) } catch(_) {}
+            if (existingUid) {
+                node.__uid = existingUid
+            } else {
+                const gen = `uid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`
+                if (!node.parameters) node.parameters = {}
+                node.parameters._uid = { String: gen }
+                node.__uid = gen
+            }
+            this._uidToNode.set(node.__uid, node)
+        } catch(_) { /* best-effort */ }
+    }
+
+    // The element into its container, with what belongs to it before its background and
+    // children: its path, motion, presses, contexts, fold header and the problems it carries.
+    // False when there is no container to put it in.
+    attachNodeElement(element, node, container, path) {
+        // Attach path metadata for event handling (DOM-only; do not mutate node)
+        try {
+            if (element.dataset) {
+                element.dataset.path = JSON.stringify(Array.isArray(path) ? path : [])
+                if (node.__uid) element.dataset.uid = node.__uid
+            }
+        } catch (_) { /* no-op */ }
+        try { this.applyMotion(element, node, path) } catch (_) { /* never break a render over a motion */ }
+        try { this.applyEase(element, node, path) } catch (_) { /* never break a render over an easing */ }
+
+        if (!container) { if (DEBUG_MODE) console.warn('renderNode: null container for path', path, 'node', node); return false }
+        // A tab goes in its parent's tab system rather than straight into the parent.
+        if (this.isTab(node)) this.placeTab(element, node, container, path)
+        else container.appendChild(element)
+
+        // A div that says `on click` is pressed wherever it is touched - see `makePressable`.
+        try { this.makePressable(element, node) } catch (_) { /* it still shows, unpressable */ }
+
+        // What this container changes of the theme, for everything drawn inside it.
+        try { this.applyContexts(element, node.children) } catch (_) { /* drawn in the theme above */ }
+
+        // Before the children, so it is the first thing in the div - see `drawFoldHeader`.
+        try { this.drawFoldHeader(element, node, path) } catch (_) { /* it still shows, unfoldable */ }
+        try { this.markFloating(element, node, path) } catch (_) { /* drawn in the flow */ }
+        try { this.applyPlacement(element, node) } catch (_) { /* drawn where its turn puts it */ }
+
+        // After the fold header, so the header stays first - see `drawInheritError`.
+        try { this.drawInheritError(element, node, container) } catch (_) { /* drawn as written */ }
+        try { this.drawInheritError(element, node, container, '_parse_error') } catch (_) { /* drawn as read */ }
+        try { this.drawInheritError(element, node, container, '_spelling_problem') } catch (_) { /* drawn as written */ }
+        try { this.drawInheritError(element, node, container, '_picker_problem') } catch (_) { /* drawn as written */ }
+        return true
+    }
+
+    // The node's background, and the styles its children inherit.
+    //
+    // Precedence:
+    // 1) Own computed background-color when present
+    // 2) If no computed and raw is a literal color, use it
+    // 3) Otherwise inherit from parent (except for control elements)
+    paintBackground(element, node, inheritedStyles) {
+        const nodeTypeLower = (node.node_type || node.type || '').toLowerCase()
+        const hasComputedBg = !!(node?.parameters && node.parameters['_computed_background-color'] !== undefined)
+        const hasRawFormulaBg = this.parameterHasFormula(node, 'background-color')
+        const ownBgAny = this.getParameterValue(node, 'background-color')
+
+        // Compute own effective background only if we can trust it (computed or literal)
+        const ownEffectiveBg = hasComputedBg
+            ? this.convertColorValue(ownBgAny)
+            : (!hasRawFormulaBg && ownBgAny !== null && ownBgAny !== undefined
+                ? this.convertColorValue(ownBgAny)
+                : null)
+
+        // Controls/fields should not force inherit to keep native look unless explicitly set
+        const skipBgInherit = ['button','checkbox','string','textbox','text','int','float','bool','date','timestamp'].includes(nodeTypeLower)
+        const effectiveBg = (ownEffectiveBg !== null && ownEffectiveBg !== undefined)
+            ? ownEffectiveBg
+            : (!skipBgInherit ? (inheritedStyles.backgroundColor ?? null) : null)
+
+        if (DEBUG_MODE) {
+            const dbgName = node.name || node.node_type || node.type || 'unknown'
+            console.log(`[BG] node=${dbgName} parentBg=${inheritedStyles?.backgroundColor ?? 'null'} computed=${hasComputedBg} rawFormula=${hasRawFormulaBg} ownEffective=${ownEffectiveBg ?? 'null'} effectiveBg=${effectiveBg ?? 'null'}`)
+        }
+
+        // Painted only where the colour changes. A node that carries on the colour it was
+        // handed shows its parent through instead of painting it again: a translucent
+        // tint painted at every level compounds into a darker shade per level, where an
+        // opaque one only looked the same. `transparent` rather than nothing, so that a
+        // surface the stylesheet gives the element does not cover the parent either.
+        // `effectiveBg` still goes to the children and to the button shading below.
+        const handedBg = inheritedStyles.backgroundColor ?? null
+        const carriesItOn = effectiveBg === null || effectiveBg === undefined
+            || (handedBg !== null && String(effectiveBg).trim() === String(handedBg).trim())
+        if (carriesItOn) {
+            // A container whose theme has a background of its own paints it - see
+            // `applyContexts` - unless it is given a colour outright.
+            const themed = element.classList.contains('ov-themed-background')
+            if (!skipBgInherit) element.style.backgroundColor = themed ? 'var(--ov-background)' : 'transparent'
+            // A field keeps its native look, but `applyNodeStyles` has already painted
+            // it with the colour it carries, which is its parent's.
+            else if (handedBg !== null && ownEffectiveBg !== null && ownEffectiveBg !== undefined) {
+                element.style.backgroundColor = ''
+            }
+        } else {
+            try { element.style.backgroundColor = effectiveBg } catch (_) {}
+        }
+
+        if (nodeTypeLower === 'button') this.shadeButton(element, node, handedBg)
+
+        // Kept on the element too, for a redraw of something inside it - see `colourHandedAt`.
+        element.ovHandsOn = effectiveBg ?? null
+        return {
+            backgroundColor: effectiveBg,
+            // Keep legacy key for potential future use; not used for decisions now
+            rawBgFormula: null
+        }
+    }
+
+    // A button painted the colour it sits on disappears into it. Brightened from that colour
+    // instead, with hover brighter again and press darker, so it reads as a raised thing that
+    // answers being pressed.
+    //
+    // Only when the button says no colour of its own. A document that says what colour a button
+    // is gets that colour, which is the point of saying it - and all three can be said:
+    // `background-color`, `hover-color`, `press-color`.
+    shadeButton(element, node, handedBg) {
+        try {
+            const stated = (name) => {
+                const raw = this.getParameterValue(node, name)
+                if (raw === null || raw === undefined) return null
+                const asColour = this.convertColorValue(raw)
+                return typeof asColour === 'string' ? asColour : null
+            }
+            const ownColour = stated('background-color')
+            if (ownColour) element.dataset.ownColour = '1'
+            const sitsOn = ownColour ? null : handedBg
+            const base = ownColour || this.shiftedBy(sitsOn, 0.2)
+            const hover = stated('hover-color') || this.shiftedBy(base, 0.12)
+            const press = stated('press-color') || this.shiftedBy(base, -0.12)
+            if (base) {
+                // Through the stylesheet only: an inline background outranks its
+                // `:hover` and `:active`, and the button would never change colour.
+                element.style.backgroundColor = ''
+                element.style.setProperty('--overseer-button-bg', base)
+                // Readable on whatever it turned out to be, and only when the
+                // document has not said - the same rule the colour itself follows.
+                const saidTheText = !!(node && node.parameters
+                    && node.parameters['font-color'] !== undefined)
+                if (!saidTheText) {
+                    element.style.color = this.wantsDarkText(base) ? '#1a1a1a' : '#ffffff'
+                } else {
+                    element.dataset.ownText = '1'
+                }
+            }
+            // Handed no colour but "show what is behind you" - a row tinted only
+            // sometimes says `inherit` the rest of the time. Nothing to brighten, so it
+            // stays see-through, and hover and press wash it with its own text colour.
+            const seeThrough = !ownColour && !base
+                && /^(inherit|transparent)$/i.test(String(sitsOn || '').trim())
+            if (seeThrough) {
+                element.style.backgroundColor = ''
+                element.style.setProperty('--overseer-button-bg', 'transparent')
+            }
+            const wash = (share) => `color-mix(in srgb, currentColor ${share}%, transparent)`
+            const hoverAs = hover || (seeThrough ? wash(15) : null)
+            const pressAs = press || (seeThrough ? wash(25) : null)
+            if (hoverAs) element.style.setProperty('--overseer-button-hover', hoverAs)
+            if (pressAs) element.style.setProperty('--overseer-button-press', pressAs)
+        } catch (_) { /* a button left the stylesheet's colour is no disaster */ }
+    }
+
+    // The raw link, and the server's reading of its `$(...)` beside it when there is one.
+    linkOf(node) {
+        try {
+            const p = node.parameters || {}
+            if (p.link !== undefined) {
+                const v = p.link
+                return (typeof v === 'object' && v !== null && v.String !== undefined) ? v.String : v
+            }
+            // Fallback: legacy documents may only have computed
+            return this.getParameterValue(node, 'link')
+        } catch(_) { return this.getParameterValue(node, 'link') }
+    }
+
+    // A container declaring (link="/path") acts as a view into that target: it draws the
+    // target's children in place of its own, and edits and events route to the target via
+    // dataset.path of the rendered subtree. A target not yet in the document - a phantom - is
+    // drawn from the server's preview of it. True when the link drew the node's insides, a
+    // placeholder for a broken one included; false when there is no link, or links nest too
+    // deep, and the node's own children are drawn.
+    drawLinkProxy(element, node, path, nextInherited) {
+        const linkVal = this.linkOf(node)
+        if (linkVal === null || linkVal === undefined) return false
+        try {
+            const { targetNode, targetPath, phantomPreviewNode, phantomMeta, computedLink } = this.resolveLinkTarget(linkVal, path, this.workedOutLink(node))
+            // What was followed, for `linkProxiesThatMoved` to compare with. Kept off the
+            // parameters, which are the server's: a parameter set here differed from every
+            // change the server described, and drew the div again for nothing.
+            if (computedLink !== undefined) node.__overseer_link = String(computedLink)
+            if (phantomPreviewNode && phantomMeta) {
+                this._linkDepth = (this._linkDepth || 0) + 1
+                if (this._linkDepth <= 6) {
+                    this.drawPhantomLink(element, node, path, nextInherited, phantomPreviewNode, phantomMeta)
+                    this._linkDepth -= 1
+                    return true
+                }
+                if (DEBUG_MODE) console.warn('Link depth exceeded; skipping nested phantom rendering')
+                this._linkDepth -= 1
+                return false
+            }
+            if (targetNode && targetPath && Array.isArray(targetPath)) {
+                this._linkDepth = (this._linkDepth || 0) + 1
+                if (this._linkDepth <= 6) {
+                    this.drawLinkedTarget(element, node, nextInherited, targetNode, targetPath)
+                    this._linkDepth -= 1
+                    return true
+                }
+                if (DEBUG_MODE) console.warn('Link depth exceeded; skipping nested link rendering')
+                this._linkDepth -= 1
+                return false
+            }
+            // Show minimal placeholder to indicate broken link
+            this.drawLinkPlaceholder(element, '⚠ broken link: ' + String(linkVal))
+            // Ensure phantom flag is cleared on broken link as well
+            try { element.removeAttribute('data-link-phantom') } catch(_) {}
+            // Also render any event controls present on this container
+            try { this.renderEventControls(node, element) } catch(_) {}
+            // Skip own children to avoid confusion
+            return true
+        } catch (e) {
+            if (DEBUG_MODE) console.warn('Failed to render link target:', e)
+            this.drawLinkPlaceholder(element, '⚠ link error')
+            // Render any event controls even if link resolution failed
+            try { this.renderEventControls(node, element) } catch(_) {}
+            return true
+        }
+    }
+
+    drawLinkPlaceholder(element, text) {
+        const placeholder = document.createElement('div')
+        placeholder.className = 'overseer-link-placeholder'
+        placeholder.textContent = text
+        placeholder.style.opacity = '0.7'
+        placeholder.style.fontStyle = 'italic'
+        element.appendChild(placeholder)
+    }
+
+    // A link to a target not yet in the document, drawn from the server's preview of it as the
+    // node it would become once it is made.
+    drawPhantomLink(element, node, path, nextInherited, preview, phantomMeta) {
+        try { this.renderEventControls(node, element) } catch(_) {}
+        try { element.setAttribute('data-link-proxy', '1') } catch(_) {}
+        try { element.setAttribute('data-link-phantom', JSON.stringify(phantomMeta)) } catch(_) {}
+        try { element.removeAttribute('data-link-target-path') } catch(_) {}
+        this.materializePhantomOnAccess(element, node, nextInherited, phantomMeta)
+        this.mergeLinkRootParams(node, preview)
+
+        // The background that drives the phantom's inheritance: the proxy's own, which the merge
+        // above has filled from the preview root's literal one when the proxy says none; else
+        // the preview root's computed or literal colour. A real target has no such step - its
+        // root's colour reaches its children through the merged parameters alone.
+        let previewBg = null
+        try {
+            const p = preview.parameters || {}
+            if (p['_computed_background-color'] !== undefined) {
+                previewBg = this.convertColorValue(p['_computed_background-color'])
+            } else if (!this.parameterHasFormula(preview, 'background-color') && p['background-color'] !== null && p['background-color'] !== undefined) {
+                previewBg = this.convertColorValue(p['background-color'])
+            }
+        } catch(_) { /* ignore */ }
+        const proxyRaw = this.ownLinkBackground(node)
+        let proxyBg = null
+        try { if (proxyRaw !== null) proxyBg = this.convertColorValue(proxyRaw) || proxyRaw } catch(_) { /* ignore */ }
+        const selectedBg = (proxyBg !== null && proxyBg !== undefined)
+            ? proxyBg
+            : ((previewBg !== null && previewBg !== undefined) ? previewBg : null)
+        let inheritedForChildren = nextInherited
+        try {
+            if (selectedBg !== null && selectedBg !== undefined) {
+                element.style.backgroundColor = selectedBg
+                inheritedForChildren = Object.assign({}, nextInherited, { backgroundColor: selectedBg })
+            }
+        } catch(_) { /* ignore */ }
+
+        let children = this.cloneChildrenWithOverrides(preview, node)
+        // So that inheritance from the proxy or the preview root works on the first paint. A
+        // phantom's descendants lose their computed colour even under a formula, as the preview
+        // computed it for the target's place, not the proxy's.
+        const useBg = proxyRaw !== null ? proxyRaw : selectedBg
+        if (useBg !== null && useBg !== undefined) children = this.scrubLinkedBackgrounds(children, { formulaShadowToo: true })
+
+        // Leaf target fallback: a link that points straight at a field has no children to
+        // render, so the target itself is drawn as the single child, for the field to be edited.
+        try {
+            if ((!children || children.length === 0) && (
+                !Array.isArray(preview.children) || preview.children.length === 0
+            )) {
+                const leafClone = JSON.parse(JSON.stringify(preview))
+                // Ensure it does not accidentally carry a link that would recurse.
+                if (leafClone.parameters && leafClone.parameters.link) {
+                    try { delete leafClone.parameters.link } catch(_) {}
+                }
+                children = [leafClone]
+            }
+        } catch(_) { /* best-effort leaf fallback */ }
+
+        // A phantom's children have no real address yet: they are drawn under a stand-in one.
+        const syntheticPath = path.concat(['<phantom>'])
+        const previewParent = { children }
+        for (const ch of children) {
+            this.renderNode(ch, element, inheritedForChildren, this.childPathFor(previewParent, ch, syntheticPath))
+        }
+        if (selectedBg !== null && selectedBg !== undefined) this.inheritProxyBackground(element, selectedBg)
+    }
+
+    // A phantom that says `phantom-materialize="append-on-access"` (or prepend) is made real as
+    // soon as it is drawn, and drawn again at its real place.
+    materializePhantomOnAccess(element, node, nextInherited, phantomMeta) {
+        try {
+            const policyRaw = this.getParameterValue(node, 'phantom-materialize')
+            const policy = (policyRaw ? String(policyRaw) : 'none').toLowerCase()
+            if (!policy.endsWith('on-access')) return
+            const isPrepend = policy.startsWith('prepend')
+            this._materializePhantomAndComputePath(Object.assign({}, phantomMeta), { position: isPrepend ? 'prepend' : 'append' })
+                .then((realPath) => {
+                    if (!realPath) return
+                    try { element.removeAttribute('data-link-phantom') } catch(_) {}
+                    const pathArr = String(realPath).split('/')
+                    const nodeReal = this.findNodeByPath(this.app.currentDocument, pathArr)
+                    if (nodeReal) {
+                        try { element.innerHTML = '' } catch(_) {}
+                        this.renderNode(nodeReal, element, nextInherited, pathArr)
+                    }
+                })
+                .catch(() => {/* ignore */})
+        } catch(_) { /* ignore */ }
+    }
+
+    // Flattened link rendering: the proxy element acts as the target root visually, its
+    // children drawn at the target's own addresses.
+    drawLinkedTarget(element, node, nextInherited, targetNode, targetPath) {
+        try { element.removeAttribute('data-link-phantom') } catch(_) {}
+        try { this.renderEventControls(node, element) } catch(_) {}
+        try { element.setAttribute('data-link-proxy', '1') } catch(_) {}
+        try { element.setAttribute('data-link-target-path', JSON.stringify(targetPath)) } catch(_) {}
+        this.mergeLinkRootParams(node, targetNode)
+
+        let children = this.cloneChildrenWithOverrides(targetNode, node)
+        // Unlike a phantom's, a real target's descendants keep a colour worked out by a formula:
+        // it was worked out where they are.
+        let proxyBg = null
+        try { proxyBg = this.getParameterValue(node, 'background-color') } catch(_) { proxyBg = null }
+        if (proxyBg !== null && proxyBg !== undefined) children = this.scrubLinkedBackgrounds(children, { formulaShadowToo: false })
+
+        for (const ch of children) {
+            const segBase = (ch.name || ch.node_type || ch.type || 'child')
+            this.renderNode(ch, element, nextInherited, targetPath.concat([segBase]))
+        }
+        if (proxyBg !== null && proxyBg !== undefined) {
+            let colour = proxyBg
+            try { colour = this.convertColorValue(proxyBg) || proxyBg } catch(_) { /* as said */ }
+            this.inheritProxyBackground(element, colour)
+        }
+    }
+
+    // The background the proxy says itself, as written, or null.
+    ownLinkBackground(node) {
+        try {
+            const p = node.parameters || {}
+            return (p['background-color'] !== undefined && p['background-color'] !== null) ? p['background-color'] : null
+        } catch(_) { return null }
+    }
+
+    // The link root's parameters merged into the proxy, without overwriting what the proxy
+    // says itself; the ones taken are listed in `_injected_link_params`. A proxy that says its
+    // own background takes neither of the root's.
+    mergeLinkRootParams(node, root) {
+        try {
+            const tgtParams = root.parameters || {}
+            const proxyParams = node.parameters = node.parameters || {}
+            if (!Array.isArray(proxyParams._injected_link_params)) proxyParams._injected_link_params = []
+            const proxyHasBgOverride = proxyParams['background-color'] !== undefined && proxyParams['background-color'] !== null
+            for (const k of Object.keys(tgtParams)) {
+                if (proxyHasBgOverride && (k === '_computed_background-color' || k === 'background-color')) continue
+                if (proxyParams[k] !== undefined) continue
+                proxyParams[k] = tgtParams[k]
+                try { if (!proxyParams._injected_link_params.includes(k)) proxyParams._injected_link_params.push(k) } catch(_) {}
+            }
+            // If proxy overrides background-color, remove any lingering computed bg so style block uses override
+            if (proxyHasBgOverride && proxyParams['_computed_background-color'] !== undefined) {
+                try { delete proxyParams['_computed_background-color'] } catch(_) {}
+            }
+        } catch(_) { /* ignore */ }
+    }
+
+    // A copy of the link root's children with the proxy's own children laid over them: a child
+    // of the proxy names one of the root's, and its parameters replace that one's, all the way
+    // down.
+    cloneChildrenWithOverrides(root, node) {
+        try {
+            const baseChildren = Array.isArray(root.children) ? JSON.parse(JSON.stringify(root.children)) : []
+            const overrideSpecs = (node.children || []).filter(ch => ch && !this.isBehaviourNode(ch))
+            const applyOverride = (kids, oNode) => {
+                if (!kids) return
+                const exact = kids.find(c => c && c.name === oNode.name)
+                if (!exact) return
+                const sp = oNode.parameters || {}
+                if (!exact.parameters) exact.parameters = {}
+                for (const k of Object.keys(sp)) exact.parameters[k] = sp[k]
+                const oKids = Array.isArray(oNode.children) ? oNode.children : []
+                for (const ok of oKids) applyOverride(exact.children, ok)
+            }
+            for (const ov of overrideSpecs) applyOverride(baseChildren, ov)
+            return baseChildren
+        } catch(_) { return Array.isArray(root.children) ? root.children : [] }
+    }
+
+    // A copy of the children without the backgrounds they carry, so that they inherit the
+    // proxy's: a literal colour goes unless a formula gives it, and the computed one goes with
+    // it - under a formula too when `formulaShadowToo`.
+    scrubLinkedBackgrounds(children, { formulaShadowToo }) {
+        try {
+            const scrub = (n) => {
+                if (!n || !n.parameters) return
+                const hasFormula = this.parameterHasFormula(n, 'background-color')
+                if ((formulaShadowToo || !hasFormula) && n.parameters['_computed_background-color'] !== undefined) {
+                    try { delete n.parameters['_computed_background-color'] } catch(_) {}
+                }
+                if (!hasFormula && n.parameters['background-color'] !== undefined) {
+                    try { delete n.parameters['background-color'] } catch(_) {}
+                }
+                const kids = Array.isArray(n.children) ? n.children : []
+                for (const k of kids) scrub(k)
+            }
+            const copy = JSON.parse(JSON.stringify(children))
+            for (const c of copy) scrub(c)
+            return copy
+        } catch(_) { return children }
+    }
+
+    // Post-pass: every descendant drawn inside the proxy takes its background, through a CSS
+    // variable, unless it is marked `data-bg-explicit`.
+    inheritProxyBackground(element, colour) {
+        try {
+            try {
+                element.style.setProperty('--overseer-link-proxy-bg', colour)
+                element.setAttribute('data-proxy-bg','1')
+            } catch(_) {}
+            for (const d of element.querySelectorAll(':scope *')) {
+                try {
+                    if (!d.hasAttribute('data-bg-explicit')) {
+                        const styleBg = d.style && d.style.backgroundColor
+                        if (styleBg && styleBg !== 'inherit') d.style.removeProperty('background-color')
+                        d.style.backgroundColor = 'var(--overseer-link-proxy-bg)'
+                    }
+                } catch(_) {}
             }
         } catch(_) { /* best-effort */ }
+    }
 
-        const element = this.createNodeElement(node)
-    if (DEBUG_MODE) console.log('Created element:', element)
+    // The node's children: lists in display order, stub tabs, trees, calendar views and folds,
+    // and what a list, grid, array or calendar sets up once they are drawn.
+    drawChildren(element, node, path, nextInherited) {
+        const nodeTypeLower = (node.node_type || node.type || '').toLowerCase()
+        // A view holds no days of its own, and draws those of the calendar it shows.
+        if (!((node.children && Array.isArray(node.children)) || (nodeTypeLower === 'calendar' && this.calendarViewOf(node)))) {
+            if (DEBUG_MODE) console.log('No children for node:', node)
+            // An empty list still draws its heading, which is when a heading says most.
+            if (nodeTypeLower === 'list') {
+                this.setUpTable(element, node)
+                this.setUpBoard(element, node)
+                this.setUpCanvas(element, node)
+                this.makeEntriesMovable(element, node)
+            }
+            return
+        }
+        this.drawEachChild(element, node, path, nextInherited, nodeTypeLower)
+        if (nodeTypeLower === 'grid') this.setUpGrid(element, node)
+        if (nodeTypeLower === 'array') this.setUpArray(element, node)
+        if (nodeTypeLower === 'calendar') this.setUpCalendar(element, node)
+        if (nodeTypeLower === 'list') {
+            this.setUpTree(element, node)
+            this.setUpTable(element, node)
+            this.drawEntriesLeftOut(element, node, path)
+            this.setUpBoard(element, node)
+            this.setUpCanvas(element, node)
+            this.makeEntriesMovable(element, node)
+        }
+    }
 
-        if (element) {
-            // Attach path metadata for event handling (DOM-only; do not mutate node)
-            try {
-                if (element.dataset) {
-                    element.dataset.path = JSON.stringify(Array.isArray(path) ? path : [])
-                    if (node.__uid) element.dataset.uid = node.__uid
-                }
-            } catch (_) { /* no-op */ }
-            try { this.applyMotion(element, node, path) } catch (_) { /* never break a render over a motion */ }
-            try { this.applyEase(element, node, path) } catch (_) { /* never break a render over an easing */ }
-
-            // Guard against null/undefined container (can occur during selective patch attempts when DOM node not found)
-            if (!container) { if (DEBUG_MODE) console.warn('renderNode: null container for path', path, 'node', node); return }
-            // A tab goes in its parent's tab system rather than straight into the parent.
-            if (this.isTab(node)) this.placeTab(element, node, container, path)
-            else container.appendChild(element)
-            if (DEBUG_MODE) console.log('Appended element to container')
-
-            // A div that says `on click` is pressed wherever it is touched - see `makePressable`.
-            try { this.makePressable(element, node) } catch (_) { /* it still shows, unpressable */ }
-
-            // What this container changes of the theme, for everything drawn inside it.
-            try { this.applyContexts(element, node.children) } catch (_) { /* drawn in the theme above */ }
-
-            // Before the children, so it is the first thing in the div - see `drawFoldHeader`.
-            try { this.drawFoldHeader(element, node, path) } catch (_) { /* it still shows, unfoldable */ }
-            try { this.markFloating(element, node, path) } catch (_) { /* drawn in the flow */ }
-            try { this.applyPlacement(element, node) } catch (_) { /* drawn where its turn puts it */ }
-
-            // After the fold header, so the header stays first - see `drawInheritError`.
-            try { this.drawInheritError(element, node, container) } catch (_) { /* drawn as written */ }
-            try { this.drawInheritError(element, node, container, '_parse_error') } catch (_) { /* drawn as read */ }
-            try { this.drawInheritError(element, node, container, '_spelling_problem') } catch (_) { /* drawn as written */ }
-            try { this.drawInheritError(element, node, container, '_picker_problem') } catch (_) { /* drawn as written */ }
-
-            // Apply background-color with correct precedence:
-            // 1) Own computed background-color when present
-            // 2) If no computed and raw is a literal color, use it
-            // 3) Otherwise inherit from parent (except for control elements)
-            try {
-                const nodeTypeLower = (node.node_type || node.type || '').toLowerCase()
-                const hasComputedBg = !!(node?.parameters && node.parameters['_computed_background-color'] !== undefined)
-                const hasRawFormulaBg = this.parameterHasFormula(node, 'background-color')
-                const ownBgAny = this.getParameterValue(node, 'background-color')
-
-                // Compute own effective background only if we can trust it (computed or literal)
-                const ownEffectiveBg = hasComputedBg
-                    ? this.convertColorValue(ownBgAny)
-                    : (!hasRawFormulaBg && ownBgAny !== null && ownBgAny !== undefined
-                        ? this.convertColorValue(ownBgAny)
-                        : null)
-
-                // Controls/fields should not force inherit to keep native look unless explicitly set
-                const skipBgInherit = ['button','checkbox','string','textbox','text','int','float','bool','date','timestamp'].includes(nodeTypeLower)
-                const effectiveBg = (ownEffectiveBg !== null && ownEffectiveBg !== undefined)
-                    ? ownEffectiveBg
-                    : (!skipBgInherit ? (inheritedStyles.backgroundColor ?? null) : null)
-
-                if (DEBUG_MODE) {
-                    try {
-                        const dbgName = node.name || node.node_type || node.type || 'unknown'
-                        if (DEBUG_MODE) console.log(`[BG] enter node=${dbgName} type=${node.node_type || node.type} parentBg=${inheritedStyles?.backgroundColor ?? 'null'}`)
-                        if (DEBUG_MODE) console.log(`[BG] node=${dbgName} ownAny=${ownBgAny ? JSON.stringify(ownBgAny) : 'null'} computed=${hasComputedBg} rawFormula=${hasRawFormulaBg} ownEffective=${ownEffectiveBg ?? 'null'} effectiveBg=${effectiveBg ?? 'null'}`)
-                    } catch (_) { /* no-op */ }
-                }
-
-                // Painted only where the colour changes. A node that carries on the colour it was
-                // handed shows its parent through instead of painting it again: a translucent
-                // tint painted at every level compounds into a darker shade per level, where an
-                // opaque one only looked the same. `transparent` rather than nothing, so that a
-                // surface the stylesheet gives the element does not cover the parent either.
-                // `effectiveBg` still goes to the children and to the button shading below.
-                const handedBg = inheritedStyles.backgroundColor ?? null
-                const carriesItOn = effectiveBg === null || effectiveBg === undefined
-                    || (handedBg !== null && String(effectiveBg).trim() === String(handedBg).trim())
-                if (carriesItOn) {
-                    // A container whose theme has a background of its own paints it - see
-                    // `applyContexts` - unless it is given a colour outright.
-                    const themed = element.classList.contains('ov-themed-background')
-                    if (!skipBgInherit) element.style.backgroundColor = themed ? 'var(--ov-background)' : 'transparent'
-                    // A field keeps its native look, but `applyNodeStyles` has already painted
-                    // it with the colour it carries, which is its parent's.
-                    else if (handedBg !== null && ownEffectiveBg !== null && ownEffectiveBg !== undefined) {
-                        element.style.backgroundColor = ''
-                    }
-                } else {
-                    try { element.style.backgroundColor = effectiveBg } catch (_) {}
-                }
-
-                // A button painted the colour it sits on disappears into it. Brightened from that
-                // colour instead, with hover brighter again and press darker, so it reads as a
-                // raised thing that answers being pressed.
-                //
-                // Only when the button says no colour of its own. A document that says what
-                // colour a button is gets that colour, which is the point of saying it - and all
-                // three can be said: `background-color`, `hover-color`, `press-color`.
-                if (nodeTypeLower === 'button') {
-                    try {
-                        const stated = (name) => {
-                            const raw = this.getParameterValue(node, name)
-                            if (raw === null || raw === undefined) return null
-                            const asColour = this.convertColorValue(raw)
-                            return typeof asColour === 'string' ? asColour : null
-                        }
-                        const ownColour = stated('background-color')
-                        if (ownColour) element.dataset.ownColour = '1'
-                        const sitsOn = ownColour ? null : handedBg
-                        const base = ownColour || this.shiftedBy(sitsOn, 0.2)
-                        const hover = stated('hover-color') || this.shiftedBy(base, 0.12)
-                        const press = stated('press-color') || this.shiftedBy(base, -0.12)
-                        if (base) {
-                            // Through the stylesheet only: an inline background outranks its
-                            // `:hover` and `:active`, and the button would never change colour.
-                            element.style.backgroundColor = ''
-                            element.style.setProperty('--overseer-button-bg', base)
-                            // Readable on whatever it turned out to be, and only when the
-                            // document has not said - the same rule the colour itself follows.
-                            const saidTheText = !!(node && node.parameters
-                                && node.parameters['font-color'] !== undefined)
-                            if (!saidTheText) {
-                                element.style.color = this.wantsDarkText(base) ? '#1a1a1a' : '#ffffff'
-                            } else {
-                                element.dataset.ownText = '1'
-                            }
-                        }
-                        // Handed no colour but "show what is behind you" - a row tinted only
-                        // sometimes says `inherit` the rest of the time. Nothing to brighten, so it
-                        // stays see-through, and hover and press wash it with its own text colour.
-                        const seeThrough = !ownColour && !base
-                            && /^(inherit|transparent)$/i.test(String(sitsOn || '').trim())
-                        if (seeThrough) {
-                            element.style.backgroundColor = ''
-                            element.style.setProperty('--overseer-button-bg', 'transparent')
-                        }
-                        const wash = (share) => `color-mix(in srgb, currentColor ${share}%, transparent)`
-                        const hoverAs = hover || (seeThrough ? wash(15) : null)
-                        const pressAs = press || (seeThrough ? wash(25) : null)
-                        if (hoverAs) element.style.setProperty('--overseer-button-hover', hoverAs)
-                        if (pressAs) element.style.setProperty('--overseer-button-press', pressAs)
-                    } catch (_) { /* a button left the stylesheet's colour is no disaster */ }
-                }
-
-                // Prepare styles to pass to children (inherit current effective bg)
-                // Kept on the element too, for a redraw of something inside it - see
-                // `colourHandedAt`.
-                element.ovHandsOn = effectiveBg ?? null
-                const nextInherited = {
-                    backgroundColor: effectiveBg,
-                    // Keep legacy key for potential future use; not used for decisions now
-                    rawBgFormula: null
-                }
-
-                // Render children (filter out non-visual action/event nodes)
-                // Special case: link proxy — render another subtree inside this container
-                // A container declaring (link="/path") acts as a view into that target.
-                // Edits and events should route to the target via dataset.path of the rendered subtree.
-                // The raw link, and the server's reading of its `$(...)` beside it when there is one.
-                let linkVal = null
-                try {
-                    const p = node.parameters || {}
-                    if (p.link !== undefined) {
-                        const v = p.link
-                        linkVal = (typeof v === 'object' && v !== null && v.String !== undefined) ? v.String : v
-                    } else {
-                        // Fallback: legacy documents may only have computed
-                        linkVal = this.getParameterValue(node, 'link')
-                    }
-                } catch(_) { linkVal = this.getParameterValue(node, 'link') }
-                if (linkVal !== null && linkVal !== undefined) {
-                    try {
-                        // Resolve target path and node
-                        const { targetNode, targetPath, phantomPreviewNode, phantomMeta, computedLink } = this.resolveLinkTarget(linkVal, path, this.workedOutLink(node))
-                        // What was followed, for `linkProxiesThatMoved` to compare with. Kept off the
-                        // parameters, which are the server's: a parameter set here differed from every
-                        // change the server described, and drew the div again for nothing.
-                        if (computedLink !== undefined) node.__overseer_link = String(computedLink)
-                        if (phantomPreviewNode && phantomMeta) {
-                            // Flattened phantom rendering: behave like future materialized node root.
-                            this._linkDepth = (this._linkDepth || 0) + 1
-                            if (this._linkDepth <= 6) {
-                                try { this.renderEventControls(node, element) } catch(_) {}
-                                try { element.setAttribute('data-link-proxy', '1') } catch(_) {}
-                                try { element.setAttribute('data-link-phantom', JSON.stringify(phantomMeta)) } catch(_) {}
-                                try { element.removeAttribute('data-link-target-path') } catch(_) {}
-                                // Policy: auto materialize on-access if configured
-                                try {
-                                    const policyRaw = this.getParameterValue(node, 'phantom-materialize')
-                                    const policy = (policyRaw ? String(policyRaw) : 'none').toLowerCase()
-                                    if (policy.endsWith('on-access')) {
-                                        const isPrepend = policy.startsWith('prepend')
-                                        this._materializePhantomAndComputePath(Object.assign({}, phantomMeta), { position: isPrepend ? 'prepend' : 'append' })
-                                            .then((realPath) => {
-                                                if (!realPath) return
-                                                try { element.removeAttribute('data-link-phantom') } catch(_) {}
-                                                const pathArr = String(realPath).split('/')
-                                                const nodeReal = this.findNodeByPath(this.app.currentDocument, pathArr)
-                                                if (nodeReal) {
-                                                    try { element.innerHTML = '' } catch(_) {}
-                                                    this.renderNode(nodeReal, element, nextInherited, pathArr)
-                                                }
-                                            })
-                                            .catch(() => {/* ignore */})
-                                    }
-                                } catch(_) { /* ignore */ }
-                                // Merge phantom root params into proxy without clobbering explicit overrides
-                                try {
-                                    const tgtParams = phantomPreviewNode.parameters || {}
-                                    const proxyParams = node.parameters = node.parameters || {}
-                                    const proxyHasBgOverride = proxyParams['background-color'] !== undefined && proxyParams['background-color'] !== null
-                                    // Initialize tracking list for injected params if not present
-                                    if (!Array.isArray(proxyParams._injected_link_params)) proxyParams._injected_link_params = []
-                                    for (const k of Object.keys(tgtParams)) {
-                                        // Skip copying target's computed bg and raw bg if proxy explicitly overrides bg
-                                        if (proxyHasBgOverride && (k === '_computed_background-color' || k === 'background-color')) continue
-                                        if (proxyParams[k] !== undefined) continue
-                                        proxyParams[k] = tgtParams[k]
-                                        try { if (!proxyParams._injected_link_params.includes(k)) proxyParams._injected_link_params.push(k) } catch(_) {}
-                                    }
-                                    // Remove any lingering computed bg on proxy if it overrides bg
-                                    if (proxyHasBgOverride && proxyParams['_computed_background-color'] !== undefined) {
-                                        try { delete proxyParams['_computed_background-color'] } catch(_) {}
-                                    }
-                                } catch(_) { /* ignore */ }
-                                // Determine which background should drive inheritance for the phantom subtree:
-                                // 1) Explicit proxy override if present
-                                // 2) Otherwise, a literal or computed background on the phantom preview root
-                                let phantomEffectiveBg = null
-                                try {
-                                    // Prefer computed if available on preview (rare), else a literal non-formula value
-                                    const p = (phantomPreviewNode && phantomPreviewNode.parameters) ? phantomPreviewNode.parameters : {}
-                                    const previewHasComputed = p && p['_computed_background-color'] !== undefined
-                                    const previewRaw = p ? p['background-color'] : null
-                                    const previewHasFormula = this.parameterHasFormula(phantomPreviewNode, 'background-color')
-                                    if (previewHasComputed) {
-                                        phantomEffectiveBg = this.convertColorValue(p['_computed_background-color'])
-                                    } else if (!previewHasFormula && previewRaw !== null && previewRaw !== undefined) {
-                                        phantomEffectiveBg = this.convertColorValue(previewRaw)
-                                    }
-                                } catch(_) { /* ignore */ }
-                                let proxyExplicitBg = null
-                                let proxyHasBgOverride = false
-                                try {
-                                    const p = node.parameters || {}
-                                    if (p['background-color'] !== undefined && p['background-color'] !== null) {
-                                        proxyHasBgOverride = true
-                                        proxyExplicitBg = this.convertColorValue(p['background-color']) || p['background-color']
-                                    }
-                                } catch(_) { /* ignore */ }
-                                // Decide selected background and propagate to current element and children
-                                const selectedInheritedBg = (proxyExplicitBg !== null && proxyExplicitBg !== undefined)
-                                    ? proxyExplicitBg
-                                    : ((phantomEffectiveBg !== null && phantomEffectiveBg !== undefined) ? phantomEffectiveBg : null)
-                                // Override element background and update inherited styles for children
-                                let inheritedForChildren = nextInherited
-                                try {
-                                    if (selectedInheritedBg !== null && selectedInheritedBg !== undefined) {
-                                        element.style.backgroundColor = selectedInheritedBg
-                                        inheritedForChildren = Object.assign({}, nextInherited, { backgroundColor: selectedInheritedBg })
-                                    }
-                                } catch(_) { /* ignore */ }
-                                // Apply overrides recursively to a clone of children
-                                let mergedChildren = []
-                                try {
-                                    const baseChildren = Array.isArray(phantomPreviewNode.children) ? JSON.parse(JSON.stringify(phantomPreviewNode.children)) : []
-                                    const overrideSpecs = (node.children || []).filter(ch => ch && !this.isBehaviourNode(ch))
-                                    if (overrideSpecs.length > 0) {
-                                        const applyOverrideRecursive = (kids, oNode) => {
-                                            if (!kids) return
-                                            const exact = kids.find(c => c && c.name === oNode.name)
-                                            const mergeParams = (target, src) => {
-                                                if (!target || !src) return
-                                                const sp = src.parameters || {}
-                                                if (!target.parameters) target.parameters = {}
-                                                for (const k of Object.keys(sp)) target.parameters[k] = sp[k]
-                                            }
-                                            if (exact) {
-                                                mergeParams(exact, oNode)
-                                                const oKids = Array.isArray(oNode.children) ? oNode.children : []
-                                                for (const ok of oKids) applyOverrideRecursive(exact.children, ok)
-                                            }
-                                        }
-                                        for (const ov of overrideSpecs) applyOverrideRecursive(baseChildren, ov)
-                                    }
-                                    mergedChildren = baseChildren
-                                } catch(_) { mergedChildren = Array.isArray(phantomPreviewNode.children) ? phantomPreviewNode.children : [] }
-                                // Sanitize child backgrounds (same as real target flatten path) so inheritance from proxy/phantom works on first paint
-                                try {
-                                    const proxyBgRaw = (() => { try { const p = node.parameters||{}; return (p['background-color'] !== undefined && p['background-color'] !== null) ? p['background-color'] : null } catch(_) { return null } })()
-                                    const useBg = (proxyBgRaw !== null && proxyBgRaw !== undefined) ? proxyBgRaw : selectedInheritedBg
-                                    if (useBg !== null && useBg !== undefined) {
-                                        const scrubNode = (n) => {
-                                            if (!n || !n.parameters) return
-                                            // Always remove computed background so proxy override can take effect, even if there is a formula
-                                            if (n.parameters['_computed_background-color'] !== undefined) { try { delete n.parameters['_computed_background-color'] } catch(_) {} }
-                                            // Remove explicit literal background only when it's not a formula
-                                            const hasFormula = this.parameterHasFormula(n, 'background-color')
-                                            if (!hasFormula && n.parameters['background-color'] !== undefined) { try { delete n.parameters['background-color'] } catch(_) {} }
-                                            const kids = Array.isArray(n.children) ? n.children : []
-                                            for (const k of kids) scrubNode(k)
-                                        }
-                                        mergedChildren = JSON.parse(JSON.stringify(mergedChildren))
-                                        for (const c of mergedChildren) scrubNode(c)
-                                    }
-                                } catch(_) { /* ignore */ }
-                                // Leaf target fallback: if link points directly at a field (string/number/etc.) there will be no children to render.
-                                // In that case render the target node itself (as if it were a single child) so the field UI appears for editing.
-                                try {
-                                    if ((!mergedChildren || mergedChildren.length === 0) && phantomPreviewNode && (
-                                        !Array.isArray(phantomPreviewNode.children) || phantomPreviewNode.children.length === 0
-                                    )) {
-                                        // Avoid mutating original preview node; clone shallow.
-                                        const leafClone = JSON.parse(JSON.stringify(phantomPreviewNode))
-                                        // Ensure it does not accidentally carry a link that would recurse; leaf nodes in tests do not, but guard anyway.
-                                        if (leafClone.parameters && leafClone.parameters.link) {
-                                            try { delete leafClone.parameters.link } catch(_) {}
-                                        }
-                                        mergedChildren = [leafClone]
-                                    }
-                                } catch(_) { /* best-effort leaf fallback */ }
-                                const syntheticPath = path.concat(['<phantom>'])
-                                const previewParent = { children: mergedChildren }
-                                for (const ch of mergedChildren) {
-                                    const chPath = this.childPathFor(previewParent, ch, syntheticPath)
-                                    this.renderNode(ch, element, inheritedForChildren, chPath)
-                                }
-                                // Post-pass: enforce inheritance visually for descendants without explicit override using CSS variable
-                                try {
-                                    if (selectedInheritedBg !== null && selectedInheritedBg !== undefined) {
-                                        try {
-                                            const conv = selectedInheritedBg
-                                            element.style.setProperty('--overseer-link-proxy-bg', conv)
-                                            element.setAttribute('data-proxy-bg','1')
-                                        } catch(_) {}
-                                        const descendants = element.querySelectorAll(':scope *')
-                                        for (const d of descendants) {
-                                            try {
-                                                const styleBg = d.style && d.style.backgroundColor
-                                                const hasExplicit = !!styleBg && styleBg !== '' && styleBg !== 'inherit'
-                                                if (hasExplicit) {
-                                                    if (!d.hasAttribute('data-bg-explicit')) {
-                                                        d.style.removeProperty('background-color')
-                                                    }
-                                                }
-                                                if (!d.hasAttribute('data-bg-explicit')) {
-                                                    d.style.backgroundColor = 'var(--overseer-link-proxy-bg)'
-                                                }
-                                            } catch(_) {}
-                                        }
-                                    }
-                                } catch(_) { /* best-effort */ }
-                                this._linkDepth -= 1
-                                return
-                            } else {
-                                if (DEBUG_MODE) console.warn('Link depth exceeded; skipping nested phantom rendering')
-                            }
-                            this._linkDepth -= 1
-                        } else if (targetNode && targetPath && Array.isArray(targetPath)) {
-                            // Flattened link rendering: make this proxy element act as the target root visually.
-                            this._linkDepth = (this._linkDepth || 0) + 1
-                            if (this._linkDepth <= 6) {
-                                try { element.removeAttribute('data-link-phantom') } catch(_) {}
-                                try { this.renderEventControls(node, element) } catch(_) {}
-                                try { element.setAttribute('data-link-proxy', '1') } catch(_) {}
-                                try { element.setAttribute('data-link-target-path', JSON.stringify(targetPath)) } catch(_) {}
-                                // Merge target root parameters into proxy (without overwriting explicit overrides)
-                                try {
-                                    const tgtParams = targetNode.parameters || {}
-                                    const proxyParams = node.parameters = node.parameters || {}
-                                    if (!Array.isArray(proxyParams._injected_link_params)) proxyParams._injected_link_params = []
-                                    const proxyHasBgOverride = proxyParams['background-color'] !== undefined && proxyParams['background-color'] !== null
-                                    for (const k of Object.keys(tgtParams)) {
-                                        // Skip copying target's computed background shadow if proxy overrides bg
-                                        if (proxyHasBgOverride && (k === '_computed_background-color' || k === 'background-color')) continue
-                                        if (proxyParams[k] !== undefined) continue
-                                        proxyParams[k] = tgtParams[k]
-                                        try { if (!proxyParams._injected_link_params.includes(k)) proxyParams._injected_link_params.push(k) } catch(_) {}
-                                    }
-                                    // If proxy overrides background-color, remove any lingering computed bg so style block uses override
-                                    if (proxyHasBgOverride && proxyParams['_computed_background-color'] !== undefined) {
-                                        try { delete proxyParams['_computed_background-color'] } catch(_) {}
-                                    }
-                                } catch(_) { /* ignore */ }
-                                // Prepare cloned children with overrides applied
-                                let mergedChildren = []
-                                try {
-                                    const baseChildren = Array.isArray(targetNode.children) ? JSON.parse(JSON.stringify(targetNode.children)) : []
-                                    const overrideSpecs = (node.children || []).filter(ch => ch && !this.isBehaviourNode(ch))
-                                    if (overrideSpecs.length > 0) {
-                                        const applyOverrideRecursive = (kids, oNode) => {
-                                            if (!kids) return
-                                            const exact = kids.find(c => c && c.name === oNode.name)
-                                            const mergeParams = (target, src) => {
-                                                if (!target || !src) return
-                                                const sp = src.parameters || {}
-                                                if (!target.parameters) target.parameters = {}
-                                                for (const k of Object.keys(sp)) target.parameters[k] = sp[k]
-                                            }
-                                            if (exact) {
-                                                mergeParams(exact, oNode)
-                                                const oKids = Array.isArray(oNode.children) ? oNode.children : []
-                                                for (const ok of oKids) applyOverrideRecursive(exact.children, ok)
-                                            }
-                                        }
-                                        for (const ov of overrideSpecs) applyOverrideRecursive(baseChildren, ov)
-                                    }
-                                    mergedChildren = baseChildren
-                                } catch(_) { mergedChildren = Array.isArray(targetNode.children) ? targetNode.children : [] }
-                                // If proxy sets explicit background-color, strip descendant computed background colors so they inherit.
-                                try {
-                                    const parentHasBgOverride = (() => { try { const raw = this.getParameterValue(node, 'background-color'); return raw !== null && raw !== undefined } catch(_) { return false } })()
-                                    if (parentHasBgOverride) {
-                                        // Capture original target root bg (computed or literal) to identify inherited duplicates.
-                                        let originalRootBg = null
-                                        try {
-                                            const tp = targetNode.parameters || {}
-                                            if (tp['_computed_background-color'] !== undefined) originalRootBg = tp['_computed_background-color']
-                                            else if (tp['background-color'] !== undefined) originalRootBg = tp['background-color']
-                                        } catch(_) { /* ignore */ }
-                                        const proxyBg = (() => { try { return this.getParameterValue(node, 'background-color') } catch(_) { return null } })()
-                                        const normalize = (v) => {
-                                            if (v == null) return null
-                                            let s = String(v).trim().toLowerCase()
-                                            // Collapse 8-digit hex with full alpha to 6-digit for comparison (#rrggbbff -> #rrggbb)
-                                            if (/^#([0-9a-f]{8})$/.test(s)) {
-                                                const core = s.slice(1)
-                                                const rgb = core.slice(0,6)
-                                                const alpha = core.slice(6)
-                                                if (alpha === 'ff') s = '#'+rgb
-                                            }
-                                            return s
-                                        }
-                                        const normOriginal = normalize(originalRootBg)
-                                        const normProxy = normalize(proxyBg)
-                                        const stripInheritedBg = (n) => {
-                                            if (!n || !n.parameters) return
-                                            const p = n.parameters
-                                            const hasFormula = this.parameterHasFormula(n, 'background-color')
-                                            if (!hasFormula) {
-                                                const explicit = p['background-color']
-                                                const comp = p['_computed_background-color']
-                                                const normExplicit = normalize(explicit)
-                                                const normComp = normalize(comp)
-                                                // Remove computed shadow always so it can inherit proxy override
-                                                if (comp !== undefined) { try { delete p['_computed_background-color'] } catch(_) {} }
-                                                // Remove explicit literal if:
-                                                //  a) it matches original root bg we're overriding OR
-                                                //  b) it matches proxy bg (duplicate not needed) OR
-                                                //  c) we cannot determine origin but want inheritance (treat as inherited) AND it is not an explicitly overridden child.
-                                                // Heuristic (c): if explicit exists but this node name not present in overrideSpecs list (captured earlier) and normProxy is non-null.
-                                                const isExplicitlyOverridden = false // we don't track per-child override mark; future improvement could tag
-                                                if (explicit !== undefined) {
-                                                    if ((normExplicit === normOriginal && normOriginal !== normProxy) ||
-                                                        (normExplicit === normProxy) ||
-                                                        (!isExplicitlyOverridden && normProxy)) {
-                                                        try { delete p['background-color'] } catch(_) {}
-                                                    }
-                                                }
-                                            }
-                                            const kids = Array.isArray(n.children) ? n.children : []
-                                            for (const k of kids) stripInheritedBg(k)
-                                        }
-                                        for (const ch of mergedChildren) stripInheritedBg(ch)
-                                    }
-                                } catch(_) { /* ignore */ }
-                                const basePath = targetPath.slice()
-                                // Build sanitized clones so descendants without explicit override inherit proxy bg deterministically.
-                                let childrenToRender = mergedChildren
-                                try {
-                                    const proxyBg = (() => { try { return this.getParameterValue(node, 'background-color') } catch(_) { return null } })()
-                                    if (proxyBg !== null && proxyBg !== undefined) {
-                                        const scrubNode = (n) => {
-                                            if (!n || !n.parameters) return
-                                            const hasFormula = this.parameterHasFormula(n, 'background-color')
-                                            if (!hasFormula) {
-                                                if (n.parameters['_computed_background-color'] !== undefined) { try { delete n.parameters['_computed_background-color'] } catch(_) {} }
-                                                if (n.parameters['background-color'] !== undefined) { try { delete n.parameters['background-color'] } catch(_) {} }
-                                            }
-                                            const kids = Array.isArray(n.children) ? n.children : []
-                                            for (const k of kids) scrubNode(k)
-                                        }
-                                        childrenToRender = JSON.parse(JSON.stringify(mergedChildren))
-                                        for (const c of childrenToRender) scrubNode(c)
-                                    }
-                                } catch(_) { /* best-effort */ }
-                                for (const ch of childrenToRender) {
-                                    const segBase = (ch.name || ch.node_type || ch.type || 'child')
-                                    const chPath = basePath.concat([segBase])
-                                    this.renderNode(ch, element, nextInherited, chPath)
-                                }
-                                // Post-pass: enforce inheritance visually for descendants without explicit override.
-                                try {
-                                    const proxyBg = (() => { try { return this.getParameterValue(node, 'background-color') } catch(_) { return null } })()
-                                    if (proxyBg !== null && proxyBg !== undefined) {
-                                        // Establish a stable CSS variable for proxy background so descendants consistently inherit it
-                                        try {
-                                            const conv = this.convertColorValue(proxyBg) || proxyBg
-                                            element.style.setProperty('--overseer-link-proxy-bg', conv)
-                                            element.setAttribute('data-proxy-bg','1')
-                                        } catch(_) {}
-                                        const descendants = element.querySelectorAll(':scope *')
-                                        for (const d of descendants) {
-                                            try {
-                                                // If descendant has a hard-coded inline background (not a gradient or transparent), but its dataset path derives from the link target subtree, normalize it.
-                                                const styleBg = d.style && d.style.backgroundColor
-                                                const hasExplicit = !!styleBg && styleBg !== '' && styleBg !== 'inherit'
-                                                if (hasExplicit) {
-                                                    // Whitelist: if element carries data-bg-explicit we respect it
-                                                    if (!d.hasAttribute('data-bg-explicit')) {
-                                                        d.style.removeProperty('background-color')
-                                                    }
-                                                }
-                                                // Always set variable-based background if no explicit override marker.
-                                                if (!d.hasAttribute('data-bg-explicit')) {
-                                                    d.style.backgroundColor = 'var(--overseer-link-proxy-bg)'
-                                                }
-                                            } catch(_) {}
-                                        }
-                                    }
-                                } catch(_) { /* best-effort */ }
-                                this._linkDepth -= 1
-                                return
-                            } else {
-                                if (DEBUG_MODE) console.warn('Link depth exceeded; skipping nested link rendering')
-                            }
-                            this._linkDepth -= 1
-                        } else {
-                            // Show minimal placeholder to indicate broken link
-                            const placeholder = document.createElement('div')
-                            placeholder.className = 'overseer-link-placeholder'
-                            placeholder.textContent = '⚠ broken link: ' + String(linkVal)
-                            placeholder.style.opacity = '0.7'
-                            placeholder.style.fontStyle = 'italic'
-                            element.appendChild(placeholder)
-                            // Ensure phantom flag is cleared on broken link as well
-                            try { element.removeAttribute('data-link-phantom') } catch(_) {}
-                            // Also render any event controls present on this container
-                            try { this.renderEventControls(node, element) } catch(_) {}
-                            // Skip own children to avoid confusion
-                            return
-                        }
-                    } catch (e) {
-                        if (DEBUG_MODE) console.warn('Failed to render link target:', e)
-                        const placeholder = document.createElement('div')
-                        placeholder.className = 'overseer-link-placeholder'
-                        placeholder.textContent = '⚠ link error'
-                        placeholder.style.opacity = '0.7'
-                        placeholder.style.fontStyle = 'italic'
-                        element.appendChild(placeholder)
-                        // Render any event controls even if link resolution failed
-                        try { this.renderEventControls(node, element) } catch(_) {}
-                        return
-                    }
-                }
-
-                // A view holds no days of its own, and draws those of the calendar it shows.
-                if ((node.children && Array.isArray(node.children)) || (nodeTypeLower === 'calendar' && this.calendarViewOf(node))) {
-                    // For list nodes, render in UI-sorted order using _ui_sort_key
-                    const renderChildren = () => {
-                        // A tab sent as a stub holds nothing to draw yet: it is read whole when
-                        // it is shown - see `readTabWhenShown`.
-                        if (isStubTab(node)) {
-                            const waiting = document.createElement('div')
-                            waiting.className = 'tab-reading'
-                            waiting.textContent = 'Loading…'
-                            element.appendChild(waiting)
-                            return
-                        }
-                        // A tree draws every row of itself, at every depth - see `treeOf`.
-                        if (nodeTypeLower === 'list' && this.treeOf(node) && !this.entriesAreTabs(node)) {
-                            this.drawTreeRows(element, node, path, nextInherited)
-                            return
-                        }
-                        let children = node.children
-                        if (nodeTypeLower === 'list') children = this.inDisplayOrder(node)
-                        // A view draws the days of the calendar it shows, at their own paths, so
-                        // that what is done in one is done to that day - see `calendarViewOf`.
-                        const view = nodeTypeLower === 'calendar' ? this.calendarViewOf(node) : null
-                        if (view) {
-                            children = view.days
-                            element.dataset.calendarView = view.at
-                            element.dataset.calendarViewOf = view.path.join('/')
-                        }
-                        // A folded div draws its header and nothing under it.
-                        const foldedAway = this.isFoldable(node) && this.isFolded(node, path)
-                        const filteredChildren = foldedAway ? [] : children.filter(ch => this.shouldRenderChild(node, ch))
-                        if (DEBUG_MODE) console.log('Rendering', filteredChildren.length, 'children for node:', node)
-                        for (const child of filteredChildren) {
-                            const seg = (child.name || child.node_type || child.type || 'child')
-                            const childPath = view ? [...view.path, child.name] : this.childPathFor(node, child, path)
-                            if (DEBUG_MODE) {
-                                try {
-                                    const dbgParent = node.name || node.node_type || node.type || 'unknown'
-                                    const dbgChild = seg
-                                    if (DEBUG_MODE) console.log(`[BG] pass to child parent=${dbgParent} child=${dbgChild} inheritedBg=${nextInherited.backgroundColor ?? 'null'}`)
-                                } catch (_) { /* no-op */ }
-                            }
-                            this.renderNode(view ? this.dayAsViewed(node, child) : child, element, nextInherited, childPath)
-                        }
-                    }
-                    renderChildren()
-                    if (nodeTypeLower === 'grid') this.setUpGrid(element, node)
-                    if (nodeTypeLower === 'array') this.setUpArray(element, node)
-                    if (nodeTypeLower === 'calendar') this.setUpCalendar(element, node)
-                    if (nodeTypeLower === 'list') {
-                        this.setUpTree(element, node)
-                        this.setUpTable(element, node)
-                        this.drawEntriesLeftOut(element, node, path)
-                        this.setUpBoard(element, node)
-                        this.setUpCanvas(element, node)
-                        this.makeEntriesMovable(element, node)
-                    }
-                } else {
-                    if (DEBUG_MODE) console.log('No children for node:', node)
-                    // An empty list still draws its heading, which is when a heading says most.
-                    if (nodeTypeLower === 'list') {
-                        this.setUpTable(element, node)
-                        this.setUpBoard(element, node)
-                        this.setUpCanvas(element, node)
-                        this.makeEntriesMovable(element, node)
-                    }
-                }
-            } catch (e) { if (DEBUG_MODE) console.warn('Style inheritance error:', e) }
-        } else {
-            if (DEBUG_MODE) console.warn('Failed to create element for node:', node)
+    drawEachChild(element, node, path, nextInherited, nodeTypeLower) {
+        // A tab sent as a stub holds nothing to draw yet: it is read whole when it is shown -
+        // see `readTabWhenShown`.
+        if (isStubTab(node)) {
+            const waiting = document.createElement('div')
+            waiting.className = 'tab-reading'
+            waiting.textContent = 'Loading…'
+            element.appendChild(waiting)
+            return
+        }
+        // A tree draws every row of itself, at every depth - see `treeOf`.
+        if (nodeTypeLower === 'list' && this.treeOf(node) && !this.entriesAreTabs(node)) {
+            this.drawTreeRows(element, node, path, nextInherited)
+            return
+        }
+        // A list draws its entries in UI-sorted order - see `inDisplayOrder`.
+        let children = node.children
+        if (nodeTypeLower === 'list') children = this.inDisplayOrder(node)
+        // A view draws the days of the calendar it shows, at their own paths, so that what is
+        // done in one is done to that day - see `calendarViewOf`.
+        const view = nodeTypeLower === 'calendar' ? this.calendarViewOf(node) : null
+        if (view) {
+            children = view.days
+            element.dataset.calendarView = view.at
+            element.dataset.calendarViewOf = view.path.join('/')
+        }
+        // A folded div draws its header and nothing under it.
+        const foldedAway = this.isFoldable(node) && this.isFolded(node, path)
+        const filteredChildren = foldedAway ? [] : children.filter(ch => this.shouldRenderChild(node, ch))
+        if (DEBUG_MODE) console.log('Rendering', filteredChildren.length, 'children for node:', node)
+        for (const child of filteredChildren) {
+            const childPath = view ? [...view.path, child.name] : this.childPathFor(node, child, path)
+            this.renderNode(view ? this.dayAsViewed(node, child) : child, element, nextInherited, childPath)
         }
     }
 
