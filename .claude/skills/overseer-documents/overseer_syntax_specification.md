@@ -1153,6 +1153,36 @@ calendar Steps (entry=int, period="month") {
 
   Said as a problem on the view: an `of=` that names no calendar, or names another view; days
   written in its own block; an `entry=` that is not a template made from the days'.
+- **A list's entries over the days**: `events=` names a list by path, as `of=` names a calendar,
+  and a calendar drawn by `week` or `month` draws its entries as bars across their days, under
+  each week's dates. An entry's days run from its `start=` field to its `end=` field - `date` or
+  `timestamp` fields, named on the calendar beside `events=` or else on the list, as a timeline
+  names them (see "Drawing a list as a timeline"). An entry with no end, or one before its start,
+  is one day; one with no start, or none of whose days are in view, is not drawn.
+
+  ```overseer
+  div (hidden=true) {
+      div Trip (background-color=$(kind == "work" ? "#d0e4ff" : "#ffe2c4")) {
+          string title = ""
+          enum kind (options="work, rest") = "rest"
+          date starts = ""
+          date ends = ""
+      }
+  }
+
+  list Trips (entry=<Trip>, key="title", start="starts", end="ends") { }
+  calendar Days (entry=int, period="month", at=$(../showing), view="month", events="../Trips")
+  ```
+
+  A bar is the entry, drawn from its template at its own address: its style colours it, its
+  fields show in it, its `on click` is pressed from it, and a `float` of it opens over the page.
+  An entry crossing a week row is drawn once for each row, each piece the whole entry cut square
+  on the side it runs on, as is a side past the days in view. Each row packs its bars into lanes
+  of its own, so a bar may stand in a different lane in each. A box that narrows the list narrows
+  its bars too. The `agenda`, `day` and `year` views draw no bars.
+
+  Said as a problem on the calendar: an `events=` that names no list, and a list whose entries
+  neither the calendar nor the list names a `start=` for.
 
 ## Advanced Features
 
@@ -3885,7 +3915,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `link` and `phantom-materialize` (on a `div`: `none`, `append-on-edit`, `prepend-on-edit`, `append-on-access`, `prepend-on-access`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
 - **Values**: `precision`, `format` (`date`, `time`, `datetime`, `iso`, `elapsed`, `remaining`, on a `timestamp`), `clock` (`seconds`, `hh:mm:ss`, `mm:ss`, `long`, on an `elapsed` or `remaining` timestamp), `prefix`, `suffix`, `shown`, `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`; `color`, on a `string` or `textbox`; `secret`, on a `textbox`), `limit`, `color`
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
-- **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`)
+- **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`), `events` (a list whose entries are drawn over the days), `start` and `end` (their date fields)
 - **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
 - **Lists**: `entry`, `key`, `key-precision`, `window`, `parts`, `sort-by`, `view` (`table`, `board`, `canvas`, `timeline`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `start` and `end` (a timeline's date fields), `from`, `to`, `period` and `at` (the days a timeline shows), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`

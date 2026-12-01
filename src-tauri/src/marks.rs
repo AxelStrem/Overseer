@@ -268,6 +268,13 @@ pub const DRAWN_BY_STYLE: &str = "_drawn_by_style";
 /// layout: the address of the calendar it shows.
 pub const VIEW_OF: &str = "_view_of";
 
+/// On a calendar with `events=`: the address of the list whose entries it draws over its days.
+pub const EVENTS_OF: &str = "_events_of";
+
+/// On a calendar with `events=`: why its entries cannot be drawn - the name is no list, or no
+/// `start=` says which of their fields is the day they begin.
+pub const EVENTS_PROBLEM: &str = "_events_problem";
+
 /// On a view: its own address, which names it on the days it shows - see `IN_VIEW_OF`.
 pub const VIEW_AT: &str = "_view_at";
 

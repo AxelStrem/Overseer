@@ -1,4 +1,4 @@
-import { DAY_MS, calendarDay, calendarWeekday, WEEK_DAYS, MONTH_NAMES } from './shared.js'
+import { DAY_MS, calendarDay, calendarWeekday, WEEK_DAYS, MONTH_NAMES, packLanes } from './shared.js'
 
 // The longest range a timeline draws, as a calendar's is: past it the page would hold a column for
 // every day of decades.
@@ -228,15 +228,10 @@ export class TimelineMethods {
             .filter((el) => el.hasAttribute('data-uid') && el.dataset.timelineFrom !== undefined)
             .map((el, order) => ({ el, order, a: Number(el.dataset.timelineFrom), b: Number(el.dataset.timelineTo) }))
         const shown = bars.filter(({ el }) => !el.hidden && !el.classList.contains('filtered-out'))
-        shown.sort((x, y) => x.a - y.a || (y.b - y.a) - (x.b - x.a) || x.order - y.order)
-        const lanesEnd = []
         const headRows = Number(area.dataset.headRows || 0)
-        for (const bar of shown) {
-            let lane = lanesEnd.findIndex((end) => end < bar.a)
-            if (lane < 0) { lane = lanesEnd.length; lanesEnd.push(bar.b) } else lanesEnd[lane] = bar.b
-            bar.el.style.gridRow = String(headRows + lane + 1)
-        }
-        const lanes = Math.max(lanesEnd.length, 1)
+        const packed = packLanes(shown)
+        shown.forEach((bar, i) => { bar.el.style.gridRow = String(headRows + packed.lanes[i] + 1) })
+        const lanes = Math.max(packed.count, 1)
         area.style.gridTemplateRows = `${headRows ? 'auto auto ' : ''}repeat(${lanes}, auto)`
         for (const mark of area.querySelectorAll(':scope > .timeline-mark')) {
             mark.style.gridRow = `${headRows + 1} / ${headRows + lanes + 1}`

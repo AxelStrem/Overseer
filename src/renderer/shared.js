@@ -149,6 +149,22 @@ const calendarDay = (name) => {
 }
 // Monday is 0, as ISO counts; a calendar's week starts on its `week_start`, counted the same way.
 const calendarWeekday = (ms) => (new Date(ms).getUTCDay() + 6) % 7
+/// Lanes for bars across days, `{ a, b }` the first and last day each covers: each goes in the
+/// first lane free from its start on, earlier starts first and the longer of two that start
+/// together, then the order given. Returns each bar's lane, in the order given, and how many
+/// lanes there are - as a timeline packs its bars and a calendar the bars of each week.
+const packLanes = (bars) => {
+    const order = bars.map((bar, i) => ({ ...bar, i }))
+    order.sort((x, y) => x.a - y.a || (y.b - y.a) - (x.b - x.a) || x.i - y.i)
+    const ends = []
+    const lanes = new Array(bars.length)
+    for (const bar of order) {
+        let lane = ends.findIndex((end) => end < bar.a)
+        if (lane < 0) { lane = ends.length; ends.push(bar.b) } else ends[lane] = bar.b
+        lanes[bar.i] = lane
+    }
+    return { lanes, count: ends.length }
+}
 const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const WEEK_DAYS = WEEKDAY_NAMES.map(name => name.toLowerCase())
 /// The first day of the week in this browser's locale, as `week_start` names it, Monday where the
@@ -1244,7 +1260,7 @@ const NAME_MARKUP = /[*_~`\\]|<(?:color|motion)=/
 export {
     DEBUG_MODE, refusalIn, floatOf, escapeHtml, COLOR_VALUE, ICON_IN_TEXT, CHIP_IN_TEXT,
     CHIP_IN_HTML, MAY_HOLD_A_CHIP, PICKER_FINDS_FROM, PICKER_SHOWS, raiseToTopLayer, CANVAS_MIN_SIZE,
-    gridColumnLetters, gridCellPlace, gridPlaceIn, DAY_MS, calendarDay, calendarWeekday,
+    gridColumnLetters, gridCellPlace, gridPlaceIn, DAY_MS, calendarDay, calendarWeekday, packLanes,
     WEEKDAY_NAMES, WEEK_DAYS, MONTH_NAMES, CALENDAR_LAYOUTS, BUTTON_HOVERS, BACKDROP_MOTIONS,
     SPARKLE_COUNT, SPARKLE_MOST, MOTIONS_ONCE, MOTIONS_LOOPING, EASED_PROPERTIES, easeDuration,
     easedValues, HOLD_STYLES, HOLD_DOTS, BURST_DOTS, BUTTON_STYLES, THEME_KINDS, KINDS_HOLDING,

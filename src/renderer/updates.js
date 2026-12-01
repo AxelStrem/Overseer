@@ -138,6 +138,7 @@ export class UpdateMethods {
             if (fresh) {
                 parent.replaceChild(fresh, parent.children[idx])
                 try { this.repaintCalendarViews(documentArray, pathArray, fresh) } catch (_) { /* never break a repaint over a view */ }
+                try { this.arrangeCalendarEventsTouching([pathArray]) } catch (_) { /* never break a repaint over a view */ }
                 // What was just put on the page is new elements, which know nothing about any
                 // filter over them, or about the table they landed in. Without this a filtered
                 // list quietly refills the moment anything else nearby changes - the same shape

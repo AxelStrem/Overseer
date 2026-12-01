@@ -116,6 +116,14 @@ export class RepaintMethods {
         for (const list of resorted) {
             if (!within(list.__overseer_path) && !this.putEntriesInOrder(list)) redraw(list.__overseer_path)
         }
+        // A calendar draws the entries of a list over its days, and they may have just changed.
+        if (this.scopedOne('.overseer-calendar[data-calendar-events]')) try {
+            // A field never drawn - hidden in its entry - is known by the nearest node above it
+            // that was.
+            const drawnPath = (n) => n && (n.__overseer_path
+                || (this.ancestorsOf(doc, n) || []).slice().reverse().map((a) => a.__overseer_path).find(Array.isArray))
+            this.arrangeCalendarEventsTouching([...all.map(drawnPath), ...resorted.map(drawnPath)])
+        } catch (_) { /* never break a repaint over a view */ }
         // An entry repainted in a board stays in the column it was drawn in until asked again.
         try { this.arrangeBoards() } catch (_) { /* never break a repaint over a view */ }
         try { this.arrangeTrees() } catch (_) { /* never break a repaint over a view */ }
@@ -290,6 +298,10 @@ export class RepaintMethods {
         } catch (_) {
             matches = Array.from(this.scopedAll('[data-path]')).filter((el) => el.getAttribute('data-path') === wanted)
         }
+        // A calendar's bar is another drawing of an entry, at the entry's address; what is drawn
+        // again by address is the list's own, and the calendar draws its bars again after - see
+        // `arrangeCalendarEventsTouching`.
+        matches = matches.filter((el) => !el.closest('.calendar-events'))
         if (matches.length === 0) return null
         let candidates = matches
         if (expectedClass) {

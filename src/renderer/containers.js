@@ -290,12 +290,22 @@ export class ContainerMethods {
                         const date = new Date(ms).getUTCDate()
                         const h = heading(layout === 'week' ? `${weekday(ms).slice(0, 3)} ${date}` : String(date), 'column date')
                         if (!day) h.classList.add('outside')
+                        h.dataset.day = String(ms)
                         items.push(h)
                     }
                 }
-                for (const { ms, day } of week) if (ms <= lastDay) items.push(day ? day.cell : blank())
+                for (const { ms, day } of week) {
+                    if (ms > lastDay) continue
+                    if (day) { items.push(day.cell); continue }
+                    // A blank knows its day, so that the week it stands in can be told - see
+                    // `arrangeCalendarEvents`.
+                    const b = blank()
+                    b.dataset.day = String(ms)
+                    items.push(b)
+                }
             }
             put(items)
+            this.arrangeCalendarEvents(element, node)
             return
         }
 

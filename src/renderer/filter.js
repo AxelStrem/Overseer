@@ -146,6 +146,8 @@ export class FilterMethods {
         for (const board of this.scopedAll('.overseer-board')) this.countBoardColumns(board)
         // A timeline's lanes are packed with the bars that show.
         for (const timeline of this.scopedAll('.overseer-list.view-timeline')) this.packTimeline(timeline)
+        // And a calendar's, with the pieces of the entries the boxes let through.
+        for (const calendar of this.scopedAll('.overseer-calendar[data-calendar-events]')) this.packCalendarEvents(calendar)
         // A tree's lines run on only to what shows.
         for (const tree of this.scopedAll('.overseer-list.view-tree')) this.drawTreeLines(tree)
         // And a canvas's to the cards that show.

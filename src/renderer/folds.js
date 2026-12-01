@@ -372,6 +372,7 @@ export class FoldMethods {
     ///
     /// So is `_spelling_problem`: a spelling the engine still reads, and the one to write instead.
     /// And `_picker_problem`: a lambda where the page needs the one field of each entry it reads.
+    /// And `_events_problem`: a calendar's `events=` that names no list it can draw.
     drawInheritError(element, node, container, key = '_inherit_error') {
         const why = this.getParameterValue(node, key)
         if (why === null || why === undefined || why === '') return

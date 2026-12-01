@@ -9,6 +9,7 @@ import { ContainerMethods } from './renderer/containers.js'
 import { ListMethods } from './renderer/lists.js'
 import { CanvasMethods } from './renderer/canvas.js'
 import { TimelineMethods } from './renderer/timeline.js'
+import { CalendarEventsMethods } from './renderer/calendar_events.js'
 import { TreeMethods } from './renderer/trees.js'
 import { PressMethods } from './renderer/presses.js'
 import { EntryDragMethods } from './renderer/entry_drag.js'
@@ -128,6 +129,7 @@ for (const part of [
     ListMethods,
     CanvasMethods,
     TimelineMethods,
+    CalendarEventsMethods,
     TreeMethods,
     PressMethods,
     EntryDragMethods,

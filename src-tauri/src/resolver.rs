@@ -1490,6 +1490,7 @@ pub fn resolve_structure(nodes: &mut Vec<OverseerNode>) {
     // After the templates, so that a spelling a template writes is said on each node made from it.
     crate::spellings::report(nodes);
     crate::entry_picker::report(nodes);
+    mark_calendar_events(nodes);
 }
 
 /// A number written in a field holds the field's type: `float x = 1` is the float 1, and
@@ -3882,12 +3883,17 @@ pub use crate::marks::VIEW_AT;
 pub use crate::marks::IN_VIEW_OF;
 pub use crate::marks::VIEW_PARAMETER;
 
-/// The address `of=` names, from the view at `address`: `../Days` from the view's place, as a
-/// formula's path steps over named nodes only; `/log/Days` from the nearest ancestor holding
-/// `log`; a bare `Days` on the view and then up through its ancestors. Nothing for an address no
-/// node is at.
+/// The address `of=` names, from the view at `address` - see `named_address`.
 fn view_target_address(view: &OverseerNode, address: &str, root: &[OverseerNode]) -> Option<String> {
-    let said = match view.parameters.get("of") {
+    named_address(view, "of", address, root)
+}
+
+/// The address a parameter of the node at `address` names - a calendar's `of=` or `events=`:
+/// `../Days` from the node's place, as a formula's path steps over named nodes only; `/log/Days`
+/// from the nearest ancestor holding `log`; a bare `Days` on the node and then up through its
+/// ancestors. Nothing for an address no node is at.
+fn named_address(node: &OverseerNode, parameter: &str, address: &str, root: &[OverseerNode]) -> Option<String> {
+    let said = match node.parameters.get(parameter) {
         Some(OverseerValue::String(s)) => s.trim().to_string(),
         _ => return None,
     };
@@ -3930,6 +3936,63 @@ fn holds_a_view(nodes: &[OverseerNode]) -> bool {
     nodes
         .iter()
         .any(|n| (n.node_type == "calendar" && n.parameters.contains_key("of")) || holds_a_view(&n.children))
+}
+
+pub use crate::marks::EVENTS_OF;
+pub use crate::marks::EVENTS_PROBLEM;
+
+/// Marks each calendar with `events=` with the address of the list it names, `_events_of`, for
+/// the page to draw that list's entries over the days, or says why it cannot: the name is no list,
+/// or neither the calendar nor the list says `start=`. Worked out with the document's shape, as
+/// the addresses are; the page reads the entries' days itself.
+pub fn mark_calendar_events(nodes: &mut [OverseerNode]) {
+    fn holds_events(nodes: &[OverseerNode]) -> bool {
+        nodes
+            .iter()
+            .any(|n| (n.node_type == "calendar" && n.parameters.contains_key("events")) || holds_events(&n.children))
+    }
+    if !holds_events(nodes) {
+        return;
+    }
+    // Found by address over the tree as it stands, then put on each calendar by which node it is:
+    // the walk reads the tree, and nothing changes it in between.
+    let mut found: std::collections::HashMap<*const OverseerNode, Result<String, String>> = std::collections::HashMap::new();
+    crate::addressing::walk(nodes, &mut |address, node| {
+        if node.node_type != "calendar" || !node.parameters.contains_key("events") {
+            return;
+        }
+        let target = named_address(node, "events", address, nodes);
+        let list = target.as_deref().and_then(|at| crate::addressing::find(nodes, at)).filter(|t| t.node_type == "list");
+        let said_start = |n: &OverseerNode| matches!(n.parameters.get("start"), Some(OverseerValue::String(s)) if !s.trim().is_empty());
+        let result = match (list, target) {
+            (Some(list), Some(at)) if said_start(node) || said_start(list) => Ok(at),
+            (Some(_), _) => Err(format!("calendar '{}': events= needs start= on the calendar or the list", node.name)),
+            _ => Err(format!("calendar '{}': events= names no list", node.name)),
+        };
+        found.insert(node as *const OverseerNode, result);
+    });
+    fn put(nodes: &mut [OverseerNode], found: &std::collections::HashMap<*const OverseerNode, Result<String, String>>) {
+        for node in nodes.iter_mut() {
+            if node.node_type == "calendar" {
+                match found.get(&(node as *const OverseerNode)) {
+                    Some(Ok(at)) => {
+                        node.parameters.insert(EVENTS_OF.to_string(), OverseerValue::String(at.clone()));
+                        node.parameters.remove(EVENTS_PROBLEM);
+                    }
+                    Some(Err(why)) => {
+                        node.parameters.remove(EVENTS_OF);
+                        node.parameters.insert(EVENTS_PROBLEM.to_string(), OverseerValue::String(why.clone()));
+                    }
+                    None => {
+                        node.parameters.remove(EVENTS_OF);
+                        node.parameters.remove(EVENTS_PROBLEM);
+                    }
+                }
+            }
+            put(&mut node.children, found);
+        }
+    }
+    put(nodes, &found);
 }
 
 /// The views of the calendar at `target`, each with its address.

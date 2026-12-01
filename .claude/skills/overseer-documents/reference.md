@@ -41,6 +41,10 @@ is right. The section names below are the specification's, for reading further.
   lists drawn behind its cards); a timeline's `start` and `end` (date or timestamp fields, each
   entry a bar across its days, drawn from its template) and the days it shows, `from` and `to` or
   `period` and `at`, as a calendar's.
+- **Calendars**: `entry`, `from` and `to` or `period` and `at`, `view` (`agenda`, `day`, `week`,
+  `month`, `year`), `header`, `of` (a view of another calendar's days), `events` (a list whose
+  entries are drawn as bars over a `week` or `month`, from their `start` field to their `end`,
+  said on the calendar or the list).
 - **Top-level nodes**: `tick` (how often `on tick` runs).
 
 Any parameter can be a formula: `background-color=$(late ? "#fee2e2" : "#ffffff")`.

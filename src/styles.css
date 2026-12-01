@@ -1424,6 +1424,48 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
 .overseer-calendar .overseer-grid-heading.outside {
     opacity: 0.4;
 }
+/* A list's entries over a calendar's days: a band under each week's dates, its seven columns
+   lined up with the days', each piece across the days of that week it spans - see
+   arrangeCalendarEvents. */
+.overseer-calendar > .calendar-events {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    column-gap: inherit;
+    row-gap: 2px;
+}
+.calendar-events > .calendar-event {
+    position: relative;
+    margin: 0 !important;
+    width: auto !important;
+    max-width: none !important;
+    min-width: 0;
+    overflow: hidden;
+    flex-wrap: nowrap !important;
+    white-space: nowrap;
+    align-items: center;
+    padding: 2px 6px !important;
+    border-radius: 6px;
+    background-color: color-mix(in srgb, var(--ov-surface) 80%, var(--ov-theme-accent, var(--ov-accent)));
+    border: 1px solid color-mix(in srgb, var(--ov-line, rgba(127, 127, 127, 0.35)) 60%, var(--ov-theme-accent, var(--ov-accent)));
+}
+.calendar-events > .calendar-event .overseer-floating {
+    white-space: normal;
+}
+.calendar-events > .calendar-event.calendar-event-cut-start {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-left-style: dashed;
+}
+.calendar-events > .calendar-event.calendar-event-cut-end {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    border-right-style: dashed;
+}
+.calendar-events > .calendar-event.filtered-out,
+.overseer-calendar > .calendar-events.calendar-events-empty {
+    display: none;
+}
 .overseer-calendar.calendar-year {
     --ov-calendar-square: 12px;
     grid-auto-flow: column;

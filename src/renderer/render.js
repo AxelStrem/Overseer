@@ -423,6 +423,7 @@ export class RenderMethods {
         try { this.drawInheritError(element, node, container, '_parse_error') } catch (_) { /* drawn as read */ }
         try { this.drawInheritError(element, node, container, '_spelling_problem') } catch (_) { /* drawn as written */ }
         try { this.drawInheritError(element, node, container, '_picker_problem') } catch (_) { /* drawn as written */ }
+        try { this.drawInheritError(element, node, container, '_events_problem') } catch (_) { /* drawn without its bars */ }
         return true
     }
 
