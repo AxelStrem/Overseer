@@ -17,14 +17,77 @@ Chart.register(
     ArcElement,
     PieController,
     DoughnutController,
-    // A chart that says `kind="bar"` draws its figures against a limit each - see the branch
-    // in `createChartElement`. Same reason these are listed: unregistered fails at draw time.
+    // A chart that says `kind="bar"` draws its figures against a limit each - see
+    // `barChartConfig`. Same reason these are listed: unregistered fails at draw time.
     BarElement,
     BarController,
     Title,
     Tooltip,
     Legend
 );
+
+const DEFAULT_COLOR = '#4A90E2'
+const OVER_COLOR = '#e63e11'
+
+// A figure a bar can be a share of.
+const limited = ({ limit }) => isFinite(limit) && limit > 0
+// A figure as a bar's tooltip says it: whole from a hundred up, to a tenth below.
+const roundFigure = (n) => (Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10)
+// The x axis of a bar chart, which only names the bars.
+const quietAxis = () => ({ grid: { display: false }, ticks: { font: { size: 10 } } })
+
+const parseAspectRatio = (v) => {
+    if (v === null || v === undefined) return null
+    if (typeof v === 'number') return v > 0 ? Number(v) : null
+    const s = String(v).trim()
+    if (!s) return null
+    // Formats: "16:9", "4/3", "1.777", "1:1"
+    if (s.includes(':') || s.includes('/')) {
+        const sep = s.includes(':') ? ':' : '/'
+        const [a, b] = s.split(sep)
+        const na = parseFloat(a), nb = parseFloat(b)
+        if (!isNaN(na) && !isNaN(nb) && nb > 0) return na / nb
+        return null
+    }
+    const n = parseFloat(s)
+    return isNaN(n) || n <= 0 ? null : n
+}
+
+const parseDim = (raw, parentPx, fallback) => {
+    if (raw === null || raw === undefined) return fallback
+    if (typeof raw === 'number') return Math.max(10, Math.floor(raw))
+    const s = String(raw).trim()
+    if (s.endsWith('%')) {
+        const p = parseFloat(s.slice(0, -1))
+        if (!isNaN(p)) return Math.max(10, Math.floor((parentPx * p) / 100))
+    }
+    const n = parseInt(s, 10)
+    return isNaN(n) ? fallback : Math.max(10, n)
+}
+
+// How a line goes from one point to the next: `straight`, `smooth` or `step`. Smooth is
+// monotone, so a curve never bulges past the points it joins - a week of the same figure stays
+// flat.
+const curveOptions = (curve) => {
+    switch ((curve || 'straight').toString().toLowerCase()) {
+        case 'smooth': return { tension: 0.4, cubicInterpolationMode: 'monotone', stepped: false }
+        case 'step': return { tension: 0, stepped: true }
+        default: return { tension: 0, stepped: false }
+    }
+}
+
+// Where `value` stands in `from`, which is in order, said in the terms of `to`: in proportion
+// between two neighbours, and past either end at the end's own pace.
+const between = (from, to, value) => {
+    const n = from.length
+    if (n === 0) return value
+    if (n === 1) return to[0]
+    let i = 1
+    while (i < n - 1 && from[i] < value) i++
+    const span = from[i] - from[i - 1]
+    if (span === 0) return to[i - 1]
+    return to[i - 1] + (value - from[i - 1]) / span * (to[i] - to[i - 1])
+}
 
 // Charts, drawn with Chart.js.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -74,19 +137,47 @@ export class ChartMethods {
     }
 
     createChartElement(node) {
+        const { container, canvas, computeSize } = this.chartBox(node)
+        const plots = (node.children || []).filter(c => (c.node_type || '').toLowerCase() === 'plot')
+
+        // A pie is a different shape of question: not a series over an axis, but a handful of
+        // parts of one whole. Each plot contributes a single `amount` and its own colour, and
+        // the axes and domains of a line chart have nothing to say about it.
+        const kind = (this.getParameterValue(node, 'kind') || 'line').toString().toLowerCase()
+        if (kind === 'pie' || kind === 'doughnut') {
+            return this.placeChart(container, canvas, this.pieChartConfig(kind, plots))
+        }
+        if (kind === 'bar') {
+            return this.placeChart(container, canvas, this.barChartConfig(plots))
+        }
+
+        const config = this.lineChartConfig(node, plots)
+        if (!config) {
+            // Show placeholder when no data is available
+            const ctx = canvas.getContext('2d')
+            ctx.fillStyle = '#666'
+            ctx.font = '14px system-ui, Arial'
+            ctx.fillText('Chart: ' + (node.name || 'Unnamed'), 10, 30)
+            ctx.fillText('(no series yet — add plot nodes with source/x/y)', 10, 50)
+            this.applyNodeStyles(container, node)
+            return container
+        }
+        return this.drawChart(node, container, canvas, computeSize, config)
+    }
+
+    // The chart's box and its canvas, sized by the chart's width, height and aspect ratio.
+    // `computeSize` sizes the canvas again, for when the box has changed.
+    chartBox(node) {
         const container = document.createElement('div')
         container.className = 'overseer-chart'
         // Placed above the chart, as any popup is where there is room, so it stays clear of the
         // chart's own tooltips for its points.
         this.sayOnHover(container, node, textWithoutIcons(this.getParameterValue(node, 'label') || ''),
             { fromContext: false })
-        
-        // Create canvas for Chart.js
+
         const canvas = document.createElement('canvas')
         container.appendChild(canvas)
-        
-        // Size handling - support width/height parameters.
-        //
+
         // Through the css converter: `260px` reaches here as { Pixels: 260 }, which the size
         // parser below turns into "[object Object]" and quietly discards in favour of the
         // container's width. Percentages happen to arrive as strings, which is why charts sized
@@ -94,41 +185,10 @@ export class ChartMethods {
         const asCss = (v) => (v === null || v === undefined ? v : this.convertCssSizeValue(v))
         const rawW = asCss(this.getParameterValue(node, 'width'))
         const rawH = asCss(this.getParameterValue(node, 'height'))
-        const rawAR = this.getParameterValue(node, 'aspect-ratio')
-        
-        const parseAspectRatio = (v) => {
-            if (v === null || v === undefined) return null
-            if (typeof v === 'number') return v > 0 ? Number(v) : null
-            const s = String(v).trim()
-            if (!s) return null
-            // Formats: "16:9", "4/3", "1.777", "1:1"
-            if (s.includes(':') || s.includes('/')) {
-                const sep = s.includes(':') ? ':' : '/'
-                const [a, b] = s.split(sep)
-                const na = parseFloat(a), nb = parseFloat(b)
-                if (!isNaN(na) && !isNaN(nb) && nb > 0) return na / nb
-                return null
-            }
-            const n = parseFloat(s)
-            return isNaN(n) || n <= 0 ? null : n
-        }
-        
-        const aspect = parseAspectRatio(rawAR) // width/height
-        
-        const parseDim = (raw, parentPx, fallback) => {
-            if (raw === null || raw === undefined) return fallback
-            if (typeof raw === 'number') return Math.max(10, Math.floor(raw))
-            const s = String(raw).trim()
-            if (s.endsWith('%')) {
-                const p = parseFloat(s.slice(0, -1))
-                if (!isNaN(p)) return Math.max(10, Math.floor((parentPx * p) / 100))
-            }
-            const n = parseInt(s, 10)
-            return isNaN(n) ? fallback : Math.max(10, n)
-        }
-        
+        const aspect = parseAspectRatio(this.getParameterValue(node, 'aspect-ratio')) // width/height
+
         let width = 400, height = 200
-        
+
         const computeSize = () => {
             // Use the container's content box as the reference for percentage sizes
             const rect = container.getBoundingClientRect()
@@ -136,10 +196,10 @@ export class ChartMethods {
             const viewportW = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0)
             const pw = Math.max(10, Math.floor(container.clientWidth || parentW || rect.width || viewportW || 0))
             const phMeasured = Math.max(0, Math.floor(container.clientHeight || rect.height || 0))
-            
+
             width = parseDim(rawW, pw, pw || 400)
             const defaultH = aspect ? Math.max(10, Math.round(width / aspect)) : Math.max(200, Math.round(width * 0.5))
-            
+
             // If height is %, but parent height is 0/unknown, fall back to aspect/default
             const isPercentH = typeof rawH === 'string' && rawH.trim().endsWith('%')
             if (rawH === null || rawH === undefined) {
@@ -149,18 +209,17 @@ export class ChartMethods {
             } else {
                 height = parseDim(rawH, phMeasured, defaultH)
             }
-            
+
             // Cap width to container (avoid overflow on 100%) and enforce a sensible floor
             width = Math.max(50, Math.min(width, pw))
             // Only cap height if we have a measurable container height (non-zero)
             if (phMeasured > 1) height = Math.max(50, Math.min(height, phMeasured))
             else height = Math.max(50, height)
-            
-            // Set CSS size
+
             canvas.style.width = width + 'px'
             canvas.style.height = height + 'px'
         }
-        
+
         computeSize()
 
         // A chart given a size in pixels keeps it. The stylesheet stretches a canvas to its
@@ -185,261 +244,222 @@ export class ChartMethods {
             if (isPixelSize(rawH)) container.style.height = height + 'px'
         }
 
-        // Get plot children
-        const plotsAll = (node.children || []).filter(c => (c.node_type||'').toLowerCase() === 'plot')
+        return { container, canvas, computeSize }
+    }
 
-        // A pie is a different shape of question: not a series over an axis, but a handful of
-        // parts of one whole. Each plot contributes a single `amount` and its own colour, and
-        // the axes and domains below have nothing to say about it.
-        const kind = (this.getParameterValue(node, 'kind') || 'line').toString().toLowerCase()
-        if (kind === 'pie' || kind === 'doughnut') {
-            const labels = []
-            const values = []
-            const colors = []
-            for (const { amount, label, color } of this.chartFigures(plotsAll)) {
-                if (!isFinite(amount) || amount <= 0) continue
-                labels.push(label || 'Slice')
-                values.push(amount)
-                colors.push(this.convertColorValue(color || '#4A90E2'))
-            }
-            if (values.length === 0) return container
+    // A pie or a bar chart, drawn as it is: unlike a line chart it has no first-time animation
+    // gate, theme colours, background, node styles or resize watcher. No config, nothing drawn.
+    placeChart(container, canvas, config) {
+        if (!config) return container
+        const chart = new Chart(canvas, config)
+        canvas._chartInstance = chart
+        container._chartInstance = chart
+        return container
+    }
 
-            const pie = new Chart(canvas, {
-                type: kind,
-                data: {
-                    labels,
-                    datasets: [{ data: values, backgroundColor: colors, borderWidth: 0 }],
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: true, position: 'right', labels: { usePointStyle: true, boxWidth: 8 } },
-                        tooltip: {
-                            callbacks: {
-                                // The number itself is rarely the point; the share is.
-                                label: (item) => {
-                                    const total = values.reduce((a, b) => a + b, 0)
-                                    const share = total > 0 ? Math.round((item.parsed / total) * 100) : 0
-                                    return `${item.label}: ${Math.round(item.parsed)} (${share}%)`
-                                },
+    pieChartConfig(kind, plots) {
+        const labels = []
+        const values = []
+        const colors = []
+        for (const { amount, label, color } of this.chartFigures(plots)) {
+            if (!isFinite(amount) || amount <= 0) continue
+            labels.push(label || 'Slice')
+            values.push(amount)
+            colors.push(this.convertColorValue(color || DEFAULT_COLOR))
+        }
+        if (values.length === 0) return null
+
+        return {
+            type: kind,
+            data: {
+                labels,
+                datasets: [{ data: values, backgroundColor: colors, borderWidth: 0 }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: true, position: 'right', labels: { usePointStyle: true, boxWidth: 8 } },
+                    tooltip: {
+                        callbacks: {
+                            // The number itself is rarely the point; the share is.
+                            label: (item) => {
+                                const total = values.reduce((a, b) => a + b, 0)
+                                const share = total > 0 ? Math.round((item.parsed / total) * 100) : 0
+                                return `${item.label}: ${Math.round(item.parsed)} (${share}%)`
                             },
                         },
                     },
                 },
-            })
-            canvas._chartInstance = pie
-            container._chartInstance = pie
-            return container
+            },
         }
+    }
 
-        // A bar chart against a limit. Not a series and not parts of a whole: a handful of
-        // figures that are each supposed to stay under a number of their own.
+    // A bar chart where no plot gives a limit is a distribution - days in each weight bracket -
+    // and its figures share one unit, so they are drawn as they are, on an axis in that unit,
+    // with no line and nothing over. A chart where any plot gives a limit is a chart of shares.
+    barChartConfig(plots) {
+        const figures = this.chartFigures(plots)
+        return figures.some(limited) ? this.limitBarConfig(figures) : this.distributionBarConfig(figures)
+    }
+
+    distributionBarConfig(figures) {
+        const shown = figures.filter(({ amount }) => isFinite(amount))
+        if (shown.length === 0) return null
+        // A plot's figures share its suffix; the axis takes the first, as a chart that mixes
+        // units on one axis has no single right one.
+        const suffix = shown[0].suffix
+        return {
+            type: 'bar',
+            data: {
+                labels: shown.map(({ label }) => label || 'Bar'),
+                datasets: [{
+                    data: shown.map(({ amount }) => amount),
+                    backgroundColor: shown.map(({ color }) => this.convertColorValue(color || DEFAULT_COLOR)),
+                    borderWidth: 0,
+                }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: quietAxis(),
+                    y: {
+                        beginAtZero: true,
+                        grid: { display: false },
+                        ticks: {
+                            font: { size: 10 },
+                            // Whole figures - counts - get whole steps, not "0.5 d".
+                            ...(shown.every(({ amount }) => Number.isInteger(amount)) ? { precision: 0 } : {}),
+                            callback: (value) => `${value}${suffix}`,
+                        },
+                    },
+                },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (item) => {
+                                const fact = shown[item.dataIndex]
+                                return fact ? `${item.label}: ${roundFigure(fact.amount)}${fact.suffix}` : item.label
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    // A bar chart against a limit. Not a series and not parts of a whole: a handful of figures
+    // that are each supposed to stay under a number of their own.
+    //
+    // The bars are normalised, so what is drawn is the *share of the limit used* rather than the
+    // figure itself. That is the whole point of it: salt in grams and caffeine in milligrams
+    // differ by a factor of a thousand, and on a shared axis the salt bar is invisible and the
+    // chart says nothing. Against their own limits they are comparable, and the limit line is
+    // the one thing worth reading - a bar over it is over it, whatever the units were.
+    //
+    // The real figures are kept for the tooltip, because "84% of the salt you are allowed" is
+    // the reading and "4.2 g of 5 g" is the fact behind it.
+    limitBarConfig(figures) {
+        const labels = []
+        const shares = []
+        const colors = []
+        const facts = []
+        for (const { amount, limit, label, color, suffix } of figures) {
+            // A plot with no limit has nothing to be a share of. Skipped rather than drawn
+            // against the others, which would put it on an axis it does not belong to.
+            if (!isFinite(amount) || !limited({ limit })) continue
+            const share = amount / limit
+            labels.push(label || 'Bar')
+            shares.push(share)
+            // Over the limit is the thing the chart exists to show, so it is not left to the
+            // reader to compare a bar against a line: it changes colour.
+            colors.push(share > 1
+                ? this.convertColorValue(OVER_COLOR)
+                : this.convertColorValue(color || DEFAULT_COLOR))
+            facts.push({ amount, limit, suffix })
+        }
+        if (shares.length === 0) return null
+
+        // How tall to make the axis, which is the one real design decision here.
         //
-        // The bars are normalised, so what is drawn is the *share of the limit used* rather than
-        // the figure itself. That is the whole point of it: salt in grams and caffeine in
-        // milligrams differ by a factor of a thousand, and on a shared axis the salt bar is
-        // invisible and the chart says nothing. Against their own limits they are comparable,
-        // and the limit line is the one thing worth reading - a bar over it is over it, whatever
-        // the units were.
+        // Not simply the tallest bar: on real days the sugar figure reaches four times its
+        // limit, and an axis that fits it leaves the other four bars a few pixels high and the
+        // limit line down in the noise. Not a fixed ceiling either, or a day when everything
+        // came in under would draw five stubs against a line near the top.
         //
-        // The real figures are kept for the tooltip, because "84% of the salt you are allowed"
-        // is the reading and "4.2 g of 5 g" is the fact behind it.
-        if (kind === 'bar') {
-            const figures = this.chartFigures(plotsAll)
-            const limited = ({ limit }) => isFinite(limit) && limit > 0
-            const round = (n) => (Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10)
-            const quiet = { grid: { display: false }, ticks: { font: { size: 10 } } }
+        // So: always leave room above the line, always keep the line in the upper half, and stop
+        // growing at three times over. A bar past that is clipped, stays red, and says the real
+        // figure when pointed at - by then "a lot" is the whole reading anyway.
+        const tallest = Math.max(1.5, Math.min(3, Math.max(...shares) * 1.1))
 
-            // A chart where no plot gives a limit is a distribution - days in each weight
-            // bracket - and its figures share one unit, so they are drawn as they are, on an axis
-            // in that unit, with no line and nothing over. A chart where any plot gives a limit
-            // stays the chart of shares below.
-            if (!figures.some(limited)) {
-                const shown = figures.filter(({ amount }) => isFinite(amount))
-                if (shown.length === 0) return container
-                // A plot's figures share its suffix; the axis takes the first, as a chart that
-                // mixes units on one axis has no single right one.
-                const suffix = shown[0].suffix
-                const counts = new Chart(canvas, {
-                    type: 'bar',
-                    data: {
-                        labels: shown.map(({ label }) => label || 'Bar'),
-                        datasets: [{
-                            data: shown.map(({ amount }) => amount),
-                            backgroundColor: shown.map(({ color }) => this.convertColorValue(color || '#4A90E2')),
-                            borderWidth: 0,
-                        }],
+        return {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    {
+                        data: shares,
+                        backgroundColor: colors,
+                        borderWidth: 0,
+                        order: 2,
                     },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        scales: {
-                            x: quiet,
-                            y: {
-                                beginAtZero: true,
-                                grid: { display: false },
-                                ticks: {
-                                    font: { size: 10 },
-                                    // Whole figures - counts - get whole steps, not "0.5 d".
-                                    ...(shown.every(({ amount }) => Number.isInteger(amount)) ? { precision: 0 } : {}),
-                                    callback: (value) => `${value}${suffix}`,
-                                },
-                            },
-                        },
-                        plugins: {
-                            legend: { display: false },
-                            tooltip: {
-                                callbacks: {
-                                    label: (item) => {
-                                        const fact = shown[item.dataIndex]
-                                        return fact ? `${item.label}: ${round(fact.amount)}${fact.suffix}` : item.label
-                                    },
-                                },
-                            },
+                    {
+                        // The limit, as a line across every bar. A dataset rather than an
+                        // annotation because the annotation plugin is not loaded, and one flat
+                        // dataset says the same thing with nothing new to register.
+                        type: 'line',
+                        data: labels.map(() => 1),
+                        borderColor: 'rgba(230, 62, 17, 0.75)',
+                        borderWidth: 1,
+                        borderDash: [4, 3],
+                        pointRadius: 0,
+                        fill: false,
+                        order: 1,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: quietAxis(),
+                    y: {
+                        beginAtZero: true,
+                        max: tallest,
+                        grid: { display: false },
+                        ticks: {
+                            font: { size: 10 },
+                            // As shares of the limit, since that is what the heights are.
+                            callback: (value) => Math.round(value * 100) + '%',
                         },
                     },
-                })
-                canvas._chartInstance = counts
-                container._chartInstance = counts
-                return container
-            }
-
-            const labels = []
-            const shares = []
-            const colors = []
-            const facts = []
-            for (const { amount, limit, label, color, suffix } of figures) {
-                // A plot with no limit has nothing to be a share of. Skipped rather than drawn
-                // against the others, which would put it on an axis it does not belong to.
-                if (!isFinite(amount) || !limited({ limit })) continue
-                const share = amount / limit
-                labels.push(label || 'Bar')
-                shares.push(share)
-                // Over the limit is the thing the chart exists to show, so it is not left to the
-                // reader to compare a bar against a line: it changes colour.
-                colors.push(share > 1
-                    ? this.convertColorValue('#e63e11')
-                    : this.convertColorValue(color || '#4A90E2'))
-                facts.push({ amount, limit, suffix })
-            }
-            if (shares.length === 0) return container
-
-            // How tall to make the axis, which is the one real design decision here.
-            //
-            // Not simply the tallest bar: on real days the sugar figure reaches four times its
-            // limit, and an axis that fits it leaves the other four bars a few pixels high and
-            // the limit line down in the noise. Not a fixed ceiling either, or a day when
-            // everything came in under would draw five stubs against a line near the top.
-            //
-            // So: always leave room above the line, always keep the line in the upper half, and
-            // stop growing at three times over. A bar past that is clipped, stays red, and says
-            // the real figure when pointed at - by then "a lot" is the whole reading anyway.
-            const tallest = Math.max(1.5, Math.min(3, Math.max(...shares) * 1.1))
-
-            const bars = new Chart(canvas, {
-                type: 'bar',
-                data: {
-                    labels,
-                    datasets: [
-                        {
-                            data: shares,
-                            backgroundColor: colors,
-                            borderWidth: 0,
-                            order: 2,
-                        },
-                        {
-                            // The limit, as a line across every bar. A dataset rather than an
-                            // annotation because the annotation plugin is not loaded, and one
-                            // flat dataset says the same thing with nothing new to register.
-                            type: 'line',
-                            data: labels.map(() => 1),
-                            borderColor: 'rgba(230, 62, 17, 0.75)',
-                            borderWidth: 1,
-                            borderDash: [4, 3],
-                            pointRadius: 0,
-                            fill: false,
-                            order: 1,
-                        },
-                    ],
                 },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        x: quiet,
-                        y: {
-                            beginAtZero: true,
-                            max: tallest,
-                            grid: { display: false },
-                            ticks: {
-                                font: { size: 10 },
-                                // As shares of the limit, since that is what the heights are.
-                                callback: (value) => Math.round(value * 100) + '%',
-                            },
-                        },
-                    },
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            filter: (item) => item.datasetIndex === 0,
-                            callbacks: {
-                                label: (item) => {
-                                    const fact = facts[item.dataIndex]
-                                    if (!fact) return item.label
-                                    const share = Math.round(item.parsed.y * 100)
-                                    return `${item.label}: ${round(fact.amount)}${fact.suffix} of `
-                                        + `${round(fact.limit)}${fact.suffix} (${share}%)`
-                                },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        filter: (item) => item.datasetIndex === 0,
+                        callbacks: {
+                            label: (item) => {
+                                const fact = facts[item.dataIndex]
+                                if (!fact) return item.label
+                                const share = Math.round(item.parsed.y * 100)
+                                return `${item.label}: ${roundFigure(fact.amount)}${fact.suffix} of `
+                                    + `${roundFigure(fact.limit)}${fact.suffix} (${share}%)`
                             },
                         },
                     },
                 },
-            })
-            canvas._chartInstance = bars
-            container._chartInstance = bars
-            return container
+            },
         }
+    }
 
-
-        
-        // Check if we have computed series data
-        const hasData = plotsAll.some(plot => {
-            const seriesJson = this.getParameterValue(plot, '_computed_series')
-            if (!seriesJson) return false
-            try {
-                const series = JSON.parse(seriesJson)
-                return Array.isArray(series) && series.length > 0
-            } catch (_) {
-                return false
-            }
-        })
-        
-        if (!hasData) {
-            // Show placeholder when no data is available
-            const ctx = canvas.getContext('2d')
-            ctx.fillStyle = '#666'
-            ctx.font = '14px system-ui, Arial'
-            ctx.fillText('Chart: ' + (node.name || 'Unnamed'), 10, 30)
-            ctx.fillText('(no series yet — add plot nodes with source/x/y)', 10, 50)
-            this.applyNodeStyles(container, node)
-            return container
-        }
-        
-        // Prepare datasets for Chart.js
-        const datasets = []
-        const allDataPoints = []
-
-        // How a line goes from one point to the next: `straight`, `smooth` or `step`, said by
-        // the chart for all its plots or by a plot for itself. Smooth is monotone, so a curve
-        // never bulges past the points it joins - a week of the same figure stays flat.
-        // `trend` is the one that joins nothing: the points are dots, and a line is fitted to them.
-        const chartCurve = this.getParameterValue(node, 'curve')
-        const chartSmoothing = this.getParameterValue(node, 'smoothing')
-
-        // What each plot has to draw, read once: the x axis below is laid out from all of them.
+    // What each plot of a line chart has to draw, read once: the x axis is laid out from all of
+    // them. A plot with no points, or points that do not parse, draws nothing.
+    chartPlotted(plots) {
         const plotted = []
-        for (const plot of plotsAll) {
+        for (const plot of plots) {
             const seriesJson = this.getParameterValue(plot, '_computed_series')
             if (!seriesJson) continue
             let series
@@ -451,84 +471,102 @@ export class ChartMethods {
             if (!Array.isArray(series) || series.length === 0) continue
             plotted.push({ plot, points: series.map(([x, y]) => ({ x: Number(x), y: Number(y) })) })
         }
+        return plotted
+    }
 
-        // `x-scale="even"` gives every x the chart has, across its plots, one equal step, so
-        // months without a point take no more room than a day between two. The axis Chart.js
-        // draws is then one of ranks, and everything that reads it - ticks, tooltips, the
-        // domain - goes through these two to get from a real x to its place and back.
+    // `x-scale="even"` gives every x the chart has, across its plots, one equal step, so months
+    // without a point take no more room than a day between two. The axis Chart.js draws is then
+    // one of ranks, and everything that reads it - ticks, tooltips, the domain - goes through
+    // `toAxis` and `fromAxis` to get from a real x to its place and back.
+    chartXAxis(node, plotted) {
         const evenX = (this.getParameterValue(node, 'x-scale') || '').toString().toLowerCase() === 'even'
         const xsInOrder = evenX
             ? [...new Set(plotted.flatMap(p => p.points.map(q => q.x)).filter(Number.isFinite))].sort((a, b) => a - b)
             : []
-        const between = (from, to, value) => {
-            // Where `value` stands in `from`, which is in order, said in the terms of `to`:
-            // in proportion between two neighbours, and past either end at the end's own pace.
-            const n = from.length
-            if (n === 0) return value
-            if (n === 1) return to[0]
-            let i = 1
-            while (i < n - 1 && from[i] < value) i++
-            const span = from[i] - from[i - 1]
-            if (span === 0) return to[i - 1]
-            return to[i - 1] + (value - from[i - 1]) / span * (to[i] - to[i - 1])
-        }
         const ranks = xsInOrder.map((_, i) => i)
-        const toAxis = (x) => evenX ? between(xsInOrder, ranks, x) : x
-        const fromAxis = (at) => evenX ? between(ranks, xsInOrder, at) : at
-
-        // A line fitted to the points rather than drawn through them: at each place along the
-        // plot, a straight line fitted to the nearest `share` of its points, the nearer weighing
-        // more (LOESS). One odd day moves it a little; a run of them moves it all the way.
-        const trendOf = (points, share) => {
-            const sorted = points.filter(p => Number.isFinite(p.x) && Number.isFinite(p.y))
-                .sort((a, b) => a.x - b.x)
-            const n = sorted.length
-            if (n < 3) return []
-            const first = sorted[0].x
-            const last = sorted[n - 1].x
-            if (last === first) return []
-            const near = Math.min(n, Math.max(3, Math.ceil(share * n)))
-            const places = 80
-            const line = []
-            for (let i = 0; i <= places; i++) {
-                const x0 = first + (last - first) * i / places
-                const reach = sorted.map(p => Math.abs(p.x - x0)).sort((a, b) => a - b)[near - 1] * 1.001
-                let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0
-                for (const p of sorted) {
-                    const d = reach > 0 ? Math.abs(p.x - x0) / reach : 0
-                    if (d >= 1) continue
-                    const w = (1 - d ** 3) ** 3
-                    const dx = p.x - x0
-                    sw += w; swx += w * dx; swy += w * p.y; swxx += w * dx * dx; swxy += w * dx * p.y
-                }
-                if (sw === 0) continue
-                const spread = sw * swxx - swx * swx
-                // Points all at one x have no slope to fit: their weighted mean is the answer.
-                const y = spread > 1e-9 * sw * swxx
-                    ? (swy * swxx - swx * swxy) / spread
-                    : swy / sw
-                line.push({ x: x0, y })
-            }
-            return line
+        return {
+            evenX,
+            toAxis: (x) => evenX ? between(xsInOrder, ranks, x) : x,
+            fromAxis: (at) => evenX ? between(ranks, xsInOrder, at) : at,
         }
-        const curveOptions = (curve) => {
-            switch ((curve || 'straight').toString().toLowerCase()) {
-                case 'smooth': return { tension: 0.4, cubicInterpolationMode: 'monotone', stepped: false }
-                case 'step': return { tension: 0, stepped: true }
-                default: return { tension: 0, stepped: false }
-            }
-        }
+    }
 
+    // A line fitted to the points rather than drawn through them: at each place along the plot,
+    // a straight line fitted to the nearest `share` of its points, the nearer weighing more
+    // (LOESS). One odd day moves it a little; a run of them moves it all the way.
+    chartTrend(points, share) {
+        const sorted = points.filter(p => Number.isFinite(p.x) && Number.isFinite(p.y))
+            .sort((a, b) => a.x - b.x)
+        const n = sorted.length
+        if (n < 3) return []
+        const first = sorted[0].x
+        const last = sorted[n - 1].x
+        if (last === first) return []
+        const near = Math.min(n, Math.max(3, Math.ceil(share * n)))
+        const places = 80
+        const line = []
+        for (let i = 0; i <= places; i++) {
+            const x0 = first + (last - first) * i / places
+            const reach = sorted.map(p => Math.abs(p.x - x0)).sort((a, b) => a - b)[near - 1] * 1.001
+            let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0
+            for (const p of sorted) {
+                const d = reach > 0 ? Math.abs(p.x - x0) / reach : 0
+                if (d >= 1) continue
+                const w = (1 - d ** 3) ** 3
+                const dx = p.x - x0
+                sw += w; swx += w * dx; swy += w * p.y; swxx += w * dx * dx; swxy += w * dx * p.y
+            }
+            if (sw === 0) continue
+            const spread = sw * swxx - swx * swx
+            // Points all at one x have no slope to fit: their weighted mean is the answer.
+            const y = spread > 1e-9 * sw * swxx
+                ? (swy * swxx - swx * swxy) / spread
+                : swy / sw
+            line.push({ x: x0, y })
+        }
+        return line
+    }
+
+    // The bounds of a line chart's axes: the ones it states, else the ones the resolver worked
+    // out from its plots, with x put on the axis as it is drawn. A bound not known is NaN.
+    chartDomain(node, toAxis, evenX) {
+        const bound = (name) => {
+            const said = parseFloat(this.getParameterValue(node, 'domain-' + name))
+            return isNaN(said) ? parseFloat(this.getParameterValue(node, '_computed_' + name.replace(/-/g, '_'))) : said
+        }
+        let xmin = bound('x-min')
+        let xmax = bound('x-max')
+        const ymin = bound('y-min')
+        const ymax = bound('y-max')
+        if (evenX) {
+            if (!isNaN(xmin)) xmin = toAxis(xmin)
+            if (!isNaN(xmax)) xmax = toAxis(xmax)
+        }
+        return { xmin, xmax, ymin, ymax }
+    }
+
+    // A line chart of its plots' series, or null when no plot has a point yet.
+    lineChartConfig(node, plots) {
+        const plotted = this.chartPlotted(plots)
+        if (plotted.length === 0) return null
+        const { evenX, toAxis, fromAxis } = this.chartXAxis(node, plotted)
+
+        // A curve is said by the chart for all its plots or by a plot for itself. `trend` is the
+        // one that joins nothing: the points are dots, and a line is fitted to them.
+        const chartCurve = this.getParameterValue(node, 'curve')
+        const chartSmoothing = this.getParameterValue(node, 'smoothing')
+
+        const datasets = []
+        const allDataPoints = []
         for (const { plot, points } of plotted) {
-            // Convert series data to Chart.js format. On an even axis a point stands at its
-            // rank and keeps its real x in `at`, for the tooltip.
+            // On an even axis a point stands at its rank and keeps its real x in `at`, for the
+            // tooltip.
             const data = evenX
                 ? points.map(p => ({ x: toAxis(p.x), y: p.y, at: p.x }))
                 : points
             allDataPoints.push(...points)
 
-            // Get plot styling
-            const color = this.convertColorValue(this.getParameterValue(plot, 'color') || '#4A90E2')
+            const color = this.convertColorValue(this.getParameterValue(plot, 'color') || DEFAULT_COLOR)
             // A canvas holds only text, so a label's icons are left out of the legend.
             const label = textWithoutIcons(this.getParameterValue(plot, 'label') || '') || plot.name || 'Series'
             const curve = (this.getParameterValue(plot, 'curve') ?? chartCurve ?? '').toString().toLowerCase()
@@ -538,7 +576,7 @@ export class ChartMethods {
             let trend = []
             if (curve === 'trend') {
                 const said = parseFloat(this.getParameterValue(plot, 'smoothing') ?? chartSmoothing)
-                trend = trendOf(data, isNaN(said) ? 0.5 : Math.min(1, Math.max(0, said)))
+                trend = this.chartTrend(data, isNaN(said) ? 0.5 : Math.min(1, Math.max(0, said)))
             }
 
             datasets.push({
@@ -573,28 +611,11 @@ export class ChartMethods {
                 })
             }
         }
-        
+
         // Determine if X axis looks like time data
         const xValues = allDataPoints.map(p => p.x)
         const xLooksLikeTime = xValues.length > 0 && xValues.every(x => Math.abs(x) > 1e10)
-        
-        // Get explicit domain bounds if provided
-        let xmin = parseFloat(this.getParameterValue(node, 'domain-x-min'))
-        let xmax = parseFloat(this.getParameterValue(node, 'domain-x-max'))
-        let ymin = parseFloat(this.getParameterValue(node, 'domain-y-min'))
-        let ymax = parseFloat(this.getParameterValue(node, 'domain-y-max'))
-        
-        // If not explicit, try computed bounds
-        if (isNaN(xmin)) xmin = parseFloat(this.getParameterValue(node, '_computed_x_min'))
-        if (isNaN(xmax)) xmax = parseFloat(this.getParameterValue(node, '_computed_x_max'))
-        if (isNaN(ymin)) ymin = parseFloat(this.getParameterValue(node, '_computed_y_min'))
-        if (isNaN(ymax)) ymax = parseFloat(this.getParameterValue(node, '_computed_y_max'))
-        if (evenX) {
-            if (!isNaN(xmin)) xmin = toAxis(xmin)
-            if (!isNaN(xmax)) xmax = toAxis(xmax)
-        }
-        
-        // Chart.js configuration
+
         const config = {
             type: 'line',
             data: {
@@ -692,8 +713,9 @@ export class ChartMethods {
                 }
             }
         }
-        
-        // Apply explicit bounds if provided
+
+        // An axis takes its bounds only when both ends are known.
+        const { xmin, xmax, ymin, ymax } = this.chartDomain(node, toAxis, evenX)
         if (!isNaN(xmin) && !isNaN(xmax)) {
             config.options.scales.x.min = xmin
             config.options.scales.x.max = xmax
@@ -702,13 +724,17 @@ export class ChartMethods {
             config.options.scales.y.min = ymin
             config.options.scales.y.max = ymax
         }
-        
-        // Apply chart background color if specified
+        return config
+    }
+
+    // A line chart into its box: its background, the first-time animation, the theme's colours
+    // and a watcher that sizes it again with its box.
+    drawChart(node, container, canvas, computeSize, config) {
         const bgColor = this.getParameterValue(node, 'background-color')
         if (bgColor) {
             container.style.backgroundColor = this.convertColorValue(bgColor)
         }
-        
+
         // Animate a chart the first time it appears, and not afterwards.
         //
         // A re-render destroys the Chart.js instance and builds a new one, which replays the
@@ -729,7 +755,6 @@ export class ChartMethods {
             if (DEBUG_MODE) console.warn('Chart animation gating failed:', e)
         }
 
-        // Create Chart.js instance
         let chartInstance = null
         try {
             chartInstance = new Chart(canvas, config)
@@ -743,8 +768,7 @@ export class ChartMethods {
             this.applyNodeStyles(container, node)
             return container
         }
-        
-        // Handle resize
+
         // The axes, grid and legend in the theme's colours rather than ones that only read on a
         // dark page. The theme reaches the chart as CSS variables, which a canvas cannot read and
         // which are only there once the chart is in the page - so on its first measuring.
@@ -776,11 +800,11 @@ export class ChartMethods {
             }
         })
         resizeObserver.observe(container)
-        
+
         // Store chart instance for cleanup
         container._chartInstance = chartInstance
         container._resizeObserver = resizeObserver
-        
+
         this.applyNodeStyles(container, node)
         return container
     }
