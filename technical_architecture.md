@@ -225,9 +225,14 @@ knowing about because each has a cost:
   more. A change reported under such a day finds no node in the page and is passed over.
 - **An equality index** for `filter`, built per pass and keyed by the field compared, or by a
   function of the entry's own fields through functions that read nothing else, such as
-  `day(x/finished_at) == ../day_key`. Strings only: `compare_values` falls back to text, so
-  `5 == "5"` while `5.0 != "5.0"`, and an index over a comparison that is not transitive would
-  answer differently from the scan it replaces. A list with parts it has not read, answered
+  `day(x/finished_at) == ../day_key`; `same_day(x/at, ..)` is read as the comparison of two
+  `day`s it is. An index holds one kind of value - strings, numbers keyed as the `f64` they are
+  compared as, or booleans - and is asked only about a value of that kind: `compare_values`
+  falls back to text across kinds, so `5 == "5"` while `5.0 != "5.0"`, and an index over a
+  comparison that is not transitive would answer differently from the scan it replaces. Every
+  condition of an `&&` an index answers narrows the entries, and only what is left asks the
+  rest. A chart's series, worked out after the passes, keeps indexes while it is worked out,
+  since nothing is written until it is. A list with parts it has not read, answered
   from their summaries, has the entries it holds indexed on their own, so that each reader of a
   keyed chain over it - each day of a year asking for its own day - looks its day up rather
   than walking them.

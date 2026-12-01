@@ -2054,6 +2054,9 @@ unsafe fn recursively_compute_chart_series(
         {
             let node: &OverseerNode = &*node_ptr;
             let document_root: &[OverseerNode] = &*document_root;
+            // Nothing is written until the series are, below, so a filter over a list can be
+            // answered from an index of it - see `indexes_while_unchanged`.
+            let _indexes = FormulaEvaluator::indexes_while_unchanged();
             // A chart's series is worked out here rather than with the formulas, so it has to say what
             // it is working out or the lists it reads are recorded against nobody - and an edit to a
             // reading would leave the graph it is drawn on showing the old one.

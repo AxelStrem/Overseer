@@ -8,8 +8,9 @@
 //! An index may only stand in for the walk where the two cannot disagree, and equality here is not
 //! as simple as it looks: `compare_values` falls back to comparing the two sides written out as
 //! text, so `5` equals `"5"` while `5.0` does not equal `"5.0"`. Equality that is not transitive
-//! cannot be grouped into buckets, so anything but strings on both sides falls back to the walk.
-//! These are the cases where getting that wrong would show.
+//! cannot be grouped into buckets, so an index holds one kind of value - strings, numbers or
+//! booleans - and is asked only about a value of the same kind; anything else falls back to the
+//! walk. These are the cases where getting that wrong would show.
 
 use crate::common::shared;
 use overseer::app_api;
@@ -221,10 +222,10 @@ tab t (label="T") {
 "#;
 
 #[test]
-fn a_field_holding_numbers_is_not_indexed_but_is_still_matched() {
+fn a_field_holding_numbers_is_matched_by_a_number_and_by_its_text() {
     let _shared = shared();
-    // The index only groups strings, so this list is refused and walked. Both have to keep
-    // working: `compare_values` compares two numbers numerically, and a number against a string
+    // A number is answered from an index of the numbers, and the same number written as text by
+    // the walk: `compare_values` compares two numbers numerically, and a number against a string
     // by writing both out as text - which is the looseness that cannot be put into buckets.
     assert_eq!(text(NOT_STRINGS, "by_number"), "five");
     assert_eq!(text(NOT_STRINGS, "by_numeric_string"), "five");
@@ -586,10 +587,10 @@ fn a_function_of_the_fields_narrows_beside_another_condition() {
 }
 
 #[test]
-fn a_function_giving_numbers_is_not_indexed_but_is_still_matched() {
+fn a_function_giving_numbers_is_still_matched_by_their_text() {
     let _shared = shared();
-    // `year` gives a number, which the walk matches against "2026" as text; an index of strings
-    // would hold none of them. The row without a time is in no year.
+    // `year` gives a number, which the walk matches against "2026" as text; an index of numbers
+    // is not asked about a string. The row without a time is in no year.
     assert_eq!(of_day(BY_DAY, "first", "by_year"), OverseerValue::Integer(3));
 }
 
@@ -604,5 +605,164 @@ fn a_change_to_the_field_a_function_reads_reaches_every_reader() {
     let reached = graph.nodes_to_work_out_again(&["t/Rows/c/at".to_string()]);
     for value in ["t/Days/Day__1/points", "t/Days/Day__3/points", "t/Days/Day__1/done", "t/Days/Day__3/done"] {
         assert!(reached.contains(&value.to_string()), "{} not reached: {:?}", value, reached);
+    }
+}
+
+/// The shape of drums.os: takes of exercises, each the best of its exercise's day or not, read by
+/// number, by day and by whether they are the best - the questions an index of numbers, of
+/// booleans and of days answers, alone and together.
+const TAKES: &str = r#"
+tab t (label="T") {
+    div (hidden=true) {
+        div Take {
+            int eid = 0
+            timestamp time = ""
+            float avg = 0
+            bool best = $(/t/Takes.filter(|y| day(y/time) == day(time) && y/eid == eid && (y/avg > avg || (y/avg == avg && y/time > time))).count() == 0)
+        }
+        div Exercise {
+            int id = 0
+            int days = $(/t/Takes.filter(|x| x/eid == ../id && x/best).count())
+        }
+    }
+
+    list Takes (entry=<Take>) {
+        - {
+            - eid = 1
+            - time = "2026-03-01T10:00:00Z"
+            - avg = 0.5
+        }
+        - {
+            - eid = 1
+            - time = "2026-03-01T11:00:00Z"
+            - avg = 0.7
+        }
+        - {
+            - eid = 2
+            - time = "2026-03-01T12:00:00Z"
+            - avg = 0.5
+        }
+        - {
+            - eid = 1
+            - time = "2026-03-02T10:00:00Z"
+            - avg = 0.5
+        }
+        - {
+            - eid = 1
+            - time = "2026-03-02T14:00:00Z"
+            - avg = 0.5
+        }
+        - {
+            - eid = 3
+            - time = "2026-03-03T12:00:00Z"
+            - avg = 0.25
+        }
+        - {
+            - eid = 1
+        }
+    }
+
+    list Exercises (entry=<Exercise>, key="id") {
+        - {
+            - id = 1
+        }
+        - {
+            - id = 2
+        }
+        - {
+            - id = 3
+        }
+        - {
+            - id = 4
+        }
+    }
+
+    timestamp first_day = "2026-03-01T12:00:00Z"
+    int ones = $(Takes.filter(|x| x/eid == 1).count())
+    int ones_as_float = $(Takes.filter(|x| x/eid == 1.0).count())
+    int ones_as_text = $(Takes.filter(|x| x/eid == "1").count())
+    int halves = $(Takes.filter(|x| x/avg == 0.5).count())
+    int halves_by_fraction = $(Takes.filter(|x| x/avg == 1 / 2).count())
+    int bests = $(Takes.filter(|x| x/best == true).count())
+    int on_first = $(Takes.filter(|x| same_day(x/time, first_day)).count())
+    int first_and_one = $(Takes.filter(|x| same_day(x/time, first_day) && x/eid == 1).count())
+    int two_on_first = $(Takes.filter(|x| x/eid == 2 && same_day(first_day, x/time)).count())
+    int ones_best_first = $(Takes.filter(|x| x/eid == 1 && x/best == true && day(x/time) == day(first_day)).count())
+
+    chart C {
+        plot P (source=$(/t/Takes.filter(|x| x/eid == 1 && x/best && x/time != "")), x=$(|t| t/avg),
+                y=$(|t| /t/Takes.filter(|x| same_day(x/time, t/time) && x/best).average(|x| x/avg)))
+    }
+}
+"#;
+
+/// A field of the exercise whose id is `id`, worked out.
+fn of_exercise(source: &str, id: i64, field: &str) -> OverseerValue {
+    let nodes = app_api::load_document(source.to_string()).expect("document did not load");
+    let exercises = find(&nodes, "Exercises").expect("no Exercises");
+    let exercise = exercises
+        .children
+        .iter()
+        .find(|e| find(&e.children, "id").and_then(|h| h.parameters.get("value")) == Some(&OverseerValue::Integer(id)))
+        .unwrap_or_else(|| panic!("no exercise `{id}`"));
+    find(&exercise.children, field)
+        .and_then(|f| f.parameters.get("_computed_value"))
+        .cloned()
+        .unwrap_or(OverseerValue::Null)
+}
+
+#[test]
+fn a_row_is_found_by_the_number_it_holds_however_the_number_is_written() {
+    let _shared = shared();
+    // The take without a time is exercise 1 too.
+    assert_eq!(number(TAKES, "ones"), 5.0);
+    assert_eq!(number(TAKES, "ones_as_float"), 5.0);
+    // Text against a number is compared as text, by the walk.
+    assert_eq!(number(TAKES, "ones_as_text"), 5.0);
+    assert_eq!(number(TAKES, "halves"), 4.0);
+    assert_eq!(number(TAKES, "halves_by_fraction"), 4.0);
+}
+
+#[test]
+fn a_row_is_found_by_the_boolean_it_holds() {
+    let _shared = shared();
+    // The best of each exercise's day: the second take of the first day, the other exercise that
+    // day, the later of two equal takes the next day, the third exercise, and the take without a
+    // time, which no take can be compared with.
+    assert_eq!(number(TAKES, "bests"), 5.0);
+}
+
+#[test]
+fn every_condition_an_index_answers_narrows_the_rows() {
+    let _shared = shared();
+    // `y/eid == eid` and `day(y/time) == day(time)` are both answered by an index, and only the
+    // takes in both are asked the rest.
+    assert_eq!(of_exercise(TAKES, 1, "days"), OverseerValue::Integer(3));
+    assert_eq!(of_exercise(TAKES, 2, "days"), OverseerValue::Integer(1));
+    assert_eq!(of_exercise(TAKES, 3, "days"), OverseerValue::Integer(1));
+    assert_eq!(of_exercise(TAKES, 4, "days"), OverseerValue::Integer(0));
+    assert_eq!(number(TAKES, "ones_best_first"), 1.0);
+}
+
+#[test]
+fn same_day_finds_the_rows_of_the_day_either_way_round() {
+    let _shared = shared();
+    assert_eq!(number(TAKES, "on_first"), 3.0);
+    // Both conditions answered by an index, and nothing left to ask.
+    assert_eq!(number(TAKES, "first_and_one"), 2.0);
+    assert_eq!(number(TAKES, "two_on_first"), 1.0);
+}
+
+#[test]
+fn a_plot_reads_each_points_day_through_the_index() {
+    let _shared = shared();
+    // Exercise 1's best takes are on the first and second days, at 0.7 and 0.5. The first day's
+    // bests average 0.7 and exercise 2's 0.5; the second day's is 0.5 alone.
+    let (_rest, mut nodes) = overseer::parser::parse_document(TAKES).expect("parse");
+    overseer::resolver::resolve_document(&mut nodes);
+    let plot = find(&nodes, "P").expect("no plot");
+    match plot.parameters.get("_computed_series") {
+        Some(OverseerValue::String(series)) => assert_eq!(series, "[[0.7,0.6],[0.5,0.5]]"),
+        other => panic!("no series: {other:?}"),
     }
 }

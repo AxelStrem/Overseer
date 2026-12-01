@@ -321,7 +321,7 @@ fn keys_held(
     declared: &[&OverseerNode],
     changed: &[&str],
     here: &Visible,
-    between: &[&str],
+    between: &Between,
 ) -> Vec<bool> {
     let keys = &context.node.children;
     let mut said = Vec::new();
@@ -339,7 +339,7 @@ fn keys_held(
                 || reads.words.iter().any(|word| {
                     changed.contains(&word.as_str())
                         || (!(is_key(word) || here.iter().any(|seen| seen.name == *word))
-                            && between.contains(&word.as_str()))
+                            && between.contains(word))
                 })
         })
         .collect();
@@ -388,7 +388,7 @@ fn copy_of(
     changed: &[&str],
     here: &Visible,
     above: &Visible,
-    between: &[&str],
+    between: &Between,
 ) -> OverseerNode {
     let starts_over = declared
         .iter()
@@ -549,21 +549,28 @@ struct Way<'a> {
 
 impl Way<'_> {
     /// The names on the levels walked since the copy of `name` above, this one's included.
-    fn since(&self, name: &str) -> Vec<&str> {
+    ///
+    /// Asked of, not gathered: a level can be a list of thousands of entries, and gathering and
+    /// sorting its names for the copy in each entry cost the square of the list - most of the
+    /// time drums.os, two and a half thousand records, took to open. A copy asks only about the
+    /// few words its keys read, and most copies about none.
+    fn since(&self, name: &str) -> Between<'_> {
         let from = self
             .copied
             .iter()
             .rev()
             .find(|(copied, _)| copied == name)
             .map_or(0, |(_, place)| place + 1);
-        let mut names: Vec<&str> = self.levels[from.min(self.levels.len())..]
-            .iter()
-            .flatten()
-            .copied()
-            .collect();
-        names.sort_unstable();
-        names.dedup();
-        names
+        Between(&self.levels[from.min(self.levels.len())..])
+    }
+}
+
+/// The names on some levels of the way down - see `Way::since`.
+struct Between<'w>(&'w [Vec<&'w str>]);
+
+impl Between<'_> {
+    fn contains(&self, word: &str) -> bool {
+        self.0.iter().any(|level| level.contains(&word))
     }
 }
 
