@@ -87,7 +87,7 @@ tab blood_pressure (label="Blood Pressure", mutable=true) {
         }
     }
     // Newest last, like everything else here: both an assistant and the buttons append.
-    // Newest first. `sort_by` sorts ascending only, so the instant is negated - the same way
+    // Newest first. `sort-by` sorts ascending only, so the instant is negated - the same way
     // `tasks/Open` negates its priority. `millis_since_epoch` rather than "how long ago",
     // because a key that follows the clock changes every minute and every entry of it then
     // lands in the delta of every interaction.

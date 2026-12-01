@@ -75,7 +75,7 @@ tab diary (label="Diary", mutable=true) {
     // Newest first, which is the one history here that reads better that way: the entry you
     // want is nearly always yesterday's, and the list only grows.
     //
-    // Sorted by the day itself, negated - `sort_by` sorts one way only, so newest-first means
+    // Sorted by the day itself, negated - `sort-by` sorts one way only, so newest-first means
     // ascending on something that shrinks as the date grows. This said `days_since(x/day)`
     // first, which reads better but follows the clock: every key shifts when a day turns over,
     // and every entry then lands in the next delta. `millis_since_epoch` never moves.

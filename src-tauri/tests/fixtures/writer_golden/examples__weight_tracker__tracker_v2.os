@@ -475,7 +475,7 @@ tab tracker_v2 (label="Calories", mutable=true) {
         float limit_caffeine (label="caffeine", suffix=" mg", precision=0) = 400.5
     }
 
-    // Newest first, so today is at the top and the scroll goes backwards in time. `sort_by`
+    // Newest first, so today is at the top and the scroll goes backwards in time. `sort-by`
     // sorts ascending only, so the instant is negated - the same idiom the diary, the shopping
     // list and the blood pressure log all use. `millis_since_epoch` rather than "how long ago",
     // because a key that follows the clock changes every minute and would then put every entry
@@ -493,7 +493,7 @@ tab tracker_v2 (label="Calories", mutable=true) {
     // does the list of meals inside it. The history is forty-three days and grows; three is what
     // anyone reads.
     //
-    // Which three depends on `sort_by` above, because that is the order they are shown in. Nothing
+    // Which three depends on `sort-by` above, because that is the order they are shown in. Nothing
     // here aggregates across the history - the charts are a pie per day - so a day out of view is
     // genuinely unread rather than quietly wrong.
     list History (entry=<DayRecord>, key="date", key-precision="day", window=3, sort-by=$(|x| 0 - millis_since_epoch(x/date))) {

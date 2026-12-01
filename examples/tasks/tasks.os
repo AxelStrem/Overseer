@@ -485,7 +485,7 @@ tab tasks (label="Tasks", mutable=true) {
     }
 
     // Most urgent first. Presentation only - the file keeps them in the order they arrived,
-    // and `sort_by` sorts ascending, so the priority is negated to put the largest on top.
+    // and `sort-by` sorts ascending, so the priority is negated to put the largest on top.
     list Open (entry=<Task>, key="added", layout="vertical",
                sort-by=$(|x| 0 - x/rank), spacing=6) {
         - {
@@ -588,7 +588,7 @@ tab tasks (label="Tasks", mutable=true) {
     text history_header = "## Done"
 
     // Newest last, like every other history here.
-    // Newest first. `sort_by` sorts ascending only, so the instant is negated - the same way
+    // Newest first. `sort-by` sorts ascending only, so the instant is negated - the same way
     // `tasks/Open` negates its priority. `millis_since_epoch` rather than "how long ago",
     // because a key that follows the clock changes every minute and every entry of it then
     // lands in the delta of every interaction.

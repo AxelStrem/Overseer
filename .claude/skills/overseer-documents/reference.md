@@ -133,7 +133,9 @@ A path can go on after a method: `Items.find("parser")/points`.
 ## Spellings read for a while
 
 `key_precision`/`keyPrecision`, `sort_by`, `on_top`, `keyField`, `keyValue`, `fromList`, `fromPath`, `from=` on `remove`, `path=` on `clear_list`,
-`offsetSeconds`, `to=` on append, `remove_from_list`, `preload=true`,
-`position="prepend"`, `horizontal-size`, `border`, `font-weight="bolder"`/`"lighter"` and the type
-`checkbox` still work, and show a problem naming the spelling to write - see the specification's
-"Spellings read for a while". Never write them.
+the actions `set_now` and `set_now_ts` (and its `offsetSeconds`), `to=` on append, `remove_from_list`, `preload=true`,
+`position="prepend"`, `horizontal-size`, `border`, `font-weight="bolder"`/`"lighter"`, the type
+`checkbox` and its `on toggle`/`on check`/`on uncheck`, `span=` and `layout=` on a calendar, `kind=` on a
+`string` or `textbox`, `mode="elapsed"`/`"remaining"` on a `timestamp`, `by="$(...)"` on `sort` and
+`- colour = ...` in an entry still work, and show a problem naming the spelling to write - see the
+specification's "Spellings read for a while". Never write them.

@@ -323,14 +323,33 @@ window.__preview = {
         out.covered = over ? over.tagName.toLowerCase() + (over.className ? '.' + String(over.className).trim().split(/\s+/).join('.') : '') : 'nothing on screen'
         return out
     },
-    problems() {
+    // The document with every tab the page holds as a stub read whole, in a copy: the page itself
+    // is left as it is, so a script that asks for problems() midway draws nothing it did not.
+    async wholeDocument() {
+        const app = window.app
+        const whole = async (nodes, trail) => Promise.all((nodes || []).map(async (node, i) => {
+            if (!node || typeof node !== 'object') return node
+            const at = [...trail, i]
+            const stub = node.parameters && node.parameters._stub
+            if (stub === true || (stub && stub.Boolean === true)) {
+                let tab = await app.ask('read_overseer_tab', { path: app.currentFile, tab: at, ...app.showing() }).catch(() => null)
+                if (!tab && typeof app._currentText === 'string') {
+                    tab = await app.ask('read_overseer_tab', { path: app.currentFile, tab: at, content: app._currentText }).catch(() => null)
+                }
+                return tab || node
+            }
+            return { ...node, children: await whole(node.children, at) }
+        }))
+        return whole(app.currentDocument, [])
+    },
+    async problems() {
         const out = []
         const status = document.getElementById('status-message')
         if (status && (status.classList.contains('error') || status.classList.contains('warning'))) out.push('status: ' + status.textContent.trim())
         const screen = document.getElementById('error-screen')
         if (screen && screen.classList.contains('active')) out.push('error screen: ' + (document.getElementById('error-message') || screen).textContent.trim())
-        // Read from the document rather than the page, so that what is hidden or folded away is
-        // found too. A formula that fails is worked out as this text, in a value or a parameter.
+        // Read from the document rather than the page, so that what is hidden, folded away or in
+        // a tab not shown is found too. A formula that fails is worked out as this text, in a value or a parameter.
         const failed = 'invalid formula error'
         // A template's own formulas have no entry to read from, and fail there by design. A
         // template is known by its instances, which carry its name as their type, or by the
@@ -343,7 +362,8 @@ window.__preview = {
             if (entry) kinds.add(entry[1])
             for (const c of node.children || []) gather(c)
         }
-        for (const node of window.app.currentDocument || []) gather(node)
+        const doc = await this.wholeDocument()
+        for (const node of doc) gather(node)
         const walk = (node, at) => {
             if (node.name && node.node_type !== node.name && kinds.has(node.name)) return
             const params = node.parameters || {}
@@ -370,7 +390,7 @@ window.__preview = {
                 walk(child, at + step)
             }
         }
-        for (const node of window.app.currentDocument || []) walk(node, (node.name && node.name !== node.node_type) ? '/' + node.name : '')
+        for (const node of doc) walk(node, (node.name && node.name !== node.node_type) ? '/' + node.name : '')
         return [...new Set(out)]
     },
     // A node to read in a log: its name, type, value and the parameters the document gave it -

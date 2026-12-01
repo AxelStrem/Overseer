@@ -192,7 +192,7 @@ tab shopping (label="Shopping", mutable=true) {
     text history_header = "## Bought"
 
     // Newest last, like every other history here.
-    // Newest first. `sort_by` sorts ascending only, so the instant is negated - the same way
+    // Newest first. `sort-by` sorts ascending only, so the instant is negated - the same way
     // `tasks/Open` negates its priority. `millis_since_epoch` rather than "how long ago",
     // because a key that follows the clock changes every minute and every entry of it then
     // lands in the delta of every interaction.

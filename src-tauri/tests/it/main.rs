@@ -260,6 +260,7 @@ mod empty_block_bodies;
 mod event_from_text;
 mod every_project_tracker_has_a_discussion_tab;
 mod every_project_tracker_has_a_features_canvas;
+mod every_shipped_document_is_written_in_the_current_syntax;
 #[cfg(feature = "server")]
 mod examples_are_served_to_anyone_to_read;
 mod exercise_chart_has_data;
