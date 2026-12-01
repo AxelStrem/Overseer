@@ -850,6 +850,12 @@ its days in it is not drawn. Weekends are shaded, today is marked with a line, a
 leaves the names of the days and months out. The days scroll sideways where they are wider than
 the page.
 
+Where the entries may be changed, a bar dragged sideways moves its entry by whole days, its start
+and its end alike, and a bar dragged by either side moves that side alone, never past the other;
+an entry with no end that is stretched gets one. Each drag is one change, with each field's
+`on change` run in it, and a timestamp keeps its time of day. A timeline's entries are not
+reordered by dragging, whatever `movable` says.
+
 Nothing moves in the list itself, so a filter, `narrows`, `sort-by` and `window` work on a timeline
 as on any list, and a bar the filter hides keeps no lane. A `start` that names no `date` or
 `timestamp` field of the entries has no days to lay them on, and the list is drawn as an ordinary

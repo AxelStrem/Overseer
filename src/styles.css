@@ -1018,6 +1018,42 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     display: none;
 }
 
+/* A bar that can be changed is dragged sideways to move it, and by a grip at either side to
+   stretch it. */
+.view-timeline[data-timeline-drag="1"] .timeline-area > [data-uid] {
+    cursor: grab;
+}
+
+.timeline-grip {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: ew-resize;
+    touch-action: none;
+    z-index: 2;
+}
+
+.timeline-grip-start { left: 0; }
+.timeline-grip-end { right: 0; }
+
+.timeline-grip:hover {
+    background: color-mix(in srgb, var(--ov-theme-accent, var(--ov-accent)) 35%, transparent);
+}
+
+.timeline-area > [data-uid].timeline-dragged {
+    z-index: 3;
+    opacity: 0.85;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.timeline-dragging,
+.timeline-dragging * {
+    cursor: grabbing;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
 /* A list drawn as a canvas: its cards stand where their entries say on an open area, which grows
    to hold the farthest of them and scrolls both ways inside a frame no taller than most of the
    screen - so on a phone the page still scrolls past it. A card is as wide as its template says,

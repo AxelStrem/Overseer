@@ -24,6 +24,13 @@ export class EntryDragMethods {
         if (!moves && !copies) return
         if (this.getEffectiveMutableMode(node, element) !== 'true') return
         if (this.entriesAreTabs(node)) return
+        // A timeline's bars stand on their days, and a drag moves them across those - see
+        // `armTimelineDrag`: there is no order on screen to drag them into.
+        if (element.classList.contains('view-timeline')) {
+            delete element.dataset.movable
+            delete element.dataset.copyable
+            return
+        }
         // Nor is there anywhere to drag to while a reader has it sorted: the order on screen is
         // not the list's, and a drag in it would write an order nobody can see.
         if (this.isColumnSorted(node)) {
