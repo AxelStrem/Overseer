@@ -172,6 +172,35 @@ struct Boundary {
     frame: Option<Option<std::sync::Arc<FrameRoots>>>,
 }
 
+/// What a host keeps of a node a mount brought in - see `FormulaEvaluator::mounted_values_kept`.
+///
+/// A mounted node's formulas are worked out in its file's `Frame`, which differs from the file
+/// worked out on its own only in the host's contexts beside its top, and in the clock, which the
+/// host reads later. So a value of the file's that looked up none of those names at its top, and
+/// read nothing that did, is the same in the frame as on its own: the host takes it as the mount
+/// brought it in, and works out again only the rest. Without this every mounted formula was worked
+/// out twice on every open - 110 to 140 ms of each for the body weight tracker.
+pub struct KeptMount {
+    /// The host's path to the node the mount brought in.
+    pub at: Vec<String>,
+    /// Where that node is in its own file.
+    pub source: Vec<String>,
+    /// The nodes of the file, by their paths there, that are worked out again in the host.
+    pub outside: std::collections::HashSet<String>,
+}
+
+impl KeptMount {
+    /// Whether the host takes the values of its node at `path` as the mount brought them in.
+    pub fn keeps(&self, path: &[String], node: &OverseerNode) -> bool {
+        if path.len() < self.at.len() || path[..self.at.len()] != self.at[..] {
+            return false;
+        }
+        let own: Vec<&str> =
+            self.source.iter().chain(&path[self.at.len()..]).map(String::as_str).collect();
+        !self.outside.contains(&own.join("/")) && FormulaEvaluator::worked_out_whole(node)
+    }
+}
+
 /// A mounted file's document as worked out on its own, and after its top the contexts its host
 /// has at the mount - what a mounted node's formulas are worked out in. See `Boundary`, and
 /// `FrameRoots` for how it holds them.
@@ -978,6 +1007,44 @@ impl FormulaEvaluator {
             walk(root, &mut Vec::new(), &mut crate::addressing::Level::default(), &top, true, &mut out);
         }
         out
+    }
+
+    /// For each node a mount brought into `root`, which of its values the host can take as its file
+    /// worked them out on its own, rather than work them out again in the file's frame - see
+    /// `KeptMount`. Nothing for a mount whose file is no longer held as it read it.
+    pub fn mounted_values_kept(root: &[OverseerNode]) -> Vec<KeptMount> {
+        Self::boundaries_in(root)
+            .into_iter()
+            .filter_map(|boundary| {
+                let (reading, reads) = crate::actions::ActionExecutor::mounted_reads(&boundary.file)?;
+                // Recorded as the very reading the mount brought in, or of no use for it.
+                if boundary.stamp.rsplit('|').next() != Some(reading.to_string().as_str()) {
+                    return None;
+                }
+                let names: Vec<String> = boundary.copies.iter().map(|copy| copy.name.clone()).collect();
+                Some(KeptMount { at: boundary.at, source: boundary.source, outside: reads.reading_from_outside(&names) })
+            })
+            .collect()
+    }
+
+    /// Whether a node's values are all worked out as its parameters stand - the reading of a
+    /// mounted file holds it so, unless a window left it out or it asks to be frozen.
+    pub fn worked_out_whole(node: &OverseerNode) -> bool {
+        if Self::unworked(&node.parameters) || node.parameters.contains_key("freeze") {
+            return false;
+        }
+        node.parameters.iter().all(|(key, value)| match value {
+            OverseerValue::Formula(f)
+                if key != "value"
+                    && key != "fallback"
+                    && key != "default"
+                    && !marks::is_template_key(key)
+                    && !f.trim_start().starts_with('|') =>
+            {
+                node.parameters.contains_key(&marks::computed_of(key))
+            }
+            _ => true,
+        })
     }
 
     /// Of the entries a document's reads reached past a window, those of lists mounts brought in:
@@ -4852,6 +4919,9 @@ impl FormulaEvaluator {
     /// is worked out only in its copies.
     fn at_the_top<'a>(root: &'a [OverseerNode], step: &str) -> Option<&'a OverseerNode> {
         let (name, which) = crate::addressing::split_step(step);
+        // Where a host's contexts are, for a mounted file: so what looks here may read otherwise
+        // in a host - see `dependencies::AT_THE_TOP`.
+        crate::dependencies::note_read_at_the_top(name);
         if which == 0 {
             if let Some(copy) =
                 Self::top_level(root).find(|n| crate::contexts::is_copy(n) && n.name == name)

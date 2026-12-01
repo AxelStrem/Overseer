@@ -90,7 +90,11 @@ document, with the contexts the host has at the mount after its top, at the node
 so its absolute paths, the names above it and its mounts are the file's own, and it sees the
 environment through its host. The frame is made the first time a pass asks for it and kept until
 the file changes; a mount keeps how the files its file's own mounts read stood, so a host is as
-current as all of them. A read that reaches past a window of a mounted list is held in the file
+current as all of them. A frame differs from the file worked out on its own only in the host's
+contexts beside its top and in the clock, so the file is recorded as it is worked out, and a name
+looked for at its top is noted there. The host takes as they are the values that looked up none of
+its contexts' names at the top, read no clock, and read nothing that did: only the rest is worked
+out again in the frame. A read that reaches past a window of a mounted list is held in the file
 too, at its place there, and the file read again with it before the host's next round. A worked-out document
 is held under its text, its folder, and the mode it came to, and is let go once `settings.os` or a
 theme it is based on changes, as for the files its mounts and bases read.

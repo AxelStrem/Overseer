@@ -98,6 +98,71 @@ fn name_it(id: PathId, text: impl FnOnce() -> String) {
     });
 }
 
+/// What a name looked for at a document's top is called in the graph: `@top/me`. Not a path any
+/// node can have.
+///
+/// Noted only while a mounted file is recorded on its own - see `recorded_apart`. A name a formula
+/// finds nowhere above it is looked for at the top, and a host mounting the file has its contexts
+/// beside that top: `me/handle` finds nothing in the file and the host's `me` in the host. So a
+/// value that looked a name up there may read differently in a host, and one that never did reads
+/// the same - see `Graph::reading_from_outside`.
+pub const AT_THE_TOP: &str = "@top";
+
+thread_local! {
+    /// Whether to note the names looked for at the top - see `AT_THE_TOP`.
+    static NOTING_THE_TOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Note that the value being worked out looked for this name at the top of its document.
+pub fn note_read_at_the_top(name: &str) {
+    if !NOTING_THE_TOP.get() || !is_recording() {
+        return;
+    }
+    note_read(&[AT_THE_TOP.to_string(), name.to_string()]);
+}
+
+/// Work something out on a recording of its own, and take it, whatever was being recorded around
+/// it - which goes on afterwards as it stood. The names looked for at the top are noted in it.
+///
+/// For a mounted file read in the middle of a host's resolve, which a host's recording may be
+/// around: what the file's formulas read is the file's, and the host records its own.
+pub fn recorded_apart<T>(work: impl FnOnce() -> T) -> (T, Graph) {
+    struct Outer {
+        recording: bool,
+        noting: bool,
+        recorded: HashMap<PathId, HashSet<PathId>>,
+        names: HashMap<PathId, String>,
+        stack: Vec<(PathId, Vec<PathId>)>,
+    }
+    fn swap(outer: &mut Outer) {
+        RECORDING.with(|on| std::mem::swap(&mut *on.borrow_mut(), &mut outer.recording));
+        outer.noting = NOTING_THE_TOP.replace(outer.noting);
+        RECORDED.with(|r| std::mem::swap(&mut *r.borrow_mut(), &mut outer.recorded));
+        NAMES.with(|n| std::mem::swap(&mut *n.borrow_mut(), &mut outer.names));
+        BEING_WORKED_OUT.with(|s| std::mem::swap(&mut *s.borrow_mut(), &mut outer.stack));
+    }
+    // Put back on the way out of a panic too, or the host's recording is lost and this one goes on.
+    struct PutBack(Outer);
+    impl Drop for PutBack {
+        fn drop(&mut self) {
+            swap(&mut self.0);
+        }
+    }
+    let mut outer = Outer {
+        recording: true,
+        noting: true,
+        recorded: HashMap::new(),
+        names: HashMap::new(),
+        stack: Vec::new(),
+    };
+    swap(&mut outer);
+    let put_back = PutBack(outer);
+    let out = work();
+    let graph = take_recording();
+    drop(put_back);
+    (out, graph)
+}
+
 /// Start recording. Anything previously recorded is discarded.
 pub fn start_recording() {
     RECORDING.with(|on| *on.borrow_mut() = true);
@@ -602,6 +667,19 @@ impl Graph {
 
     pub fn reads_the_clock(&self) -> bool {
         !self.readers(crate::formula_evaluator::CLOCK).is_empty()
+    }
+
+    /// The nodes of a mounted file whose values may read differently in a host that has contexts
+    /// of these names beside its top: those that looked one of them up at the top, or read the
+    /// clock - which a host reads later than the file was - and everything worked out from them.
+    /// Every other value the file worked out on its own is what the host would work out again.
+    pub fn reading_from_outside(&self, names: &[String]) -> HashSet<String> {
+        let changed: Vec<String> = names
+            .iter()
+            .map(|name| format!("{}/{}", AT_THE_TOP, name))
+            .chain(std::iter::once(crate::formula_evaluator::CLOCK.to_string()))
+            .collect();
+        self.nodes_to_work_out_again(&changed).into_iter().collect()
     }
 
     /// Which of these names something read under, from outside every one of them: the contexts

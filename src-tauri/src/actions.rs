@@ -60,6 +60,10 @@ struct Mounted {
     /// Which reading of the file this is, so a frame made from an earlier one is not taken for it.
     reading: u64,
     nodes: std::sync::Arc<Vec<OverseerNode>>,
+    /// What each of its values read as it was worked out - for a host to tell the values its own
+    /// contexts could change from those it can take as they are, see
+    /// `FormulaEvaluator::mounted_values_kept`.
+    reads: std::sync::Arc<crate::dependencies::Graph>,
 }
 
 static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -3218,6 +3222,13 @@ impl ActionExecutor {
         cache.get(&path.to_string()).map(|held| (held.reading, held.nodes.clone()))
     }
 
+    /// What a mounted file's values read as they were worked out, and which reading of it that
+    /// was - see `Mounted::reads`.
+    pub(crate) fn mounted_reads(path: &str) -> Option<(u64, std::sync::Arc<crate::dependencies::Graph>)> {
+        let mut cache = MOUNTED.lock().ok()?;
+        cache.get(&path.to_string()).map(|held| (held.reading, held.reads.clone()))
+    }
+
     /// Reads again the mounts in `nodes` of these files, as they stand with what is held now - for
     /// a host that reached past a window of one of them. See `resolver::resolve_document`.
     pub fn read_mounts_again(nodes: &mut Vec<OverseerNode>, files: &[String]) {
@@ -3380,12 +3391,17 @@ impl ActionExecutor {
         // Its own mounts are its own, read from its folder: its formulas are worked out here, in
         // its own document, and reach the host only for the contexts - see `formula_evaluator`'s
         // `Frame`.
+        //
+        // Recorded as it is worked out, so a host can take what reads nothing of its own as it is
+        // here rather than work it out again - see `Mounted::reads`.
         let folder = std::path::Path::new(path).parent().map(|dir| dir.to_path_buf());
-        crate::environment::without(|| {
-            crate::docmgr::manager::DocumentManager::with_document(folder, || {
-                crate::docmgr::manager::DocumentManager::without_document_file(|| {
-                    Self::preload_mounts(&mut ext_nodes);
-                    crate::resolver::resolve_document(&mut ext_nodes)
+        let ((), reads) = crate::dependencies::recorded_apart(|| {
+            crate::environment::without(|| {
+                crate::docmgr::manager::DocumentManager::with_document(folder, || {
+                    crate::docmgr::manager::DocumentManager::without_document_file(|| {
+                        Self::preload_mounts(&mut ext_nodes);
+                        crate::resolver::resolve_document(&mut ext_nodes)
+                    })
                 })
             })
         });
@@ -3400,10 +3416,10 @@ impl ActionExecutor {
         if let (Some(stamp), false) = (stamp, circle_met) {
             if let Ok(mut cache) = cache.lock() {
                 let reading = READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                let bytes = crate::document_cache::footprint(&ext_nodes);
+                let bytes = crate::document_cache::footprint(&ext_nodes) + reads.footprint();
                 cache.insert(
                     key,
-                    Mounted { stamp, within, held: held_now, reading, nodes: ext_nodes.clone() },
+                    Mounted { stamp, within, held: held_now, reading, nodes: ext_nodes.clone(), reads: std::sync::Arc::new(reads) },
                     bytes,
                     crate::bounded::limit(),
                 );

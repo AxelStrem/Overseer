@@ -5398,7 +5398,7 @@ fn forget_worked_out_values_at(
             }
             let path = trail.join("/");
             if targets.contains(&path) {
-                node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX));
+                forget_unless_kept(node, trail);
             }
             if wrapper {
                 walk(&mut node.children, trail, level, targets, ordered);
@@ -5414,12 +5414,109 @@ fn forget_worked_out_values_at(
     walk(nodes, &mut Vec::new(), &mut crate::addressing::Level::default(), targets, &ordered);
 }
 
-/// Take away every value a resolve worked out, so the next one starts from what is written.
+/// Take away every value a resolve worked out, so the next one starts from what is written - but
+/// for what the host keeps of its mounts, see `KEPT`.
 fn forget_worked_out_values(nodes: &mut [OverseerNode]) {
-    for node in nodes.iter_mut() {
-        node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX));
-        forget_worked_out_values(&mut node.children);
+    fn everywhere(nodes: &mut [OverseerNode]) {
+        for node in nodes.iter_mut() {
+            node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX));
+            everywhere(&mut node.children);
+        }
     }
+    // Named as a pass names them, only where there is something kept.
+    fn walk(nodes: &mut [OverseerNode], trail: &mut Vec<String>, level: &mut crate::addressing::Level) {
+        for node in nodes.iter_mut() {
+            let wrapper = crate::addressing::is_wrapper(node);
+            if !wrapper {
+                trail.push(level.segment(&node.name));
+            }
+            forget_unless_kept(node, trail);
+            if wrapper {
+                walk(&mut node.children, trail, level);
+            } else {
+                walk(&mut node.children, trail, &mut crate::addressing::Level::default());
+                trail.pop();
+            }
+        }
+    }
+    if KEPT.with(|kept| kept.borrow().is_empty()) {
+        everywhere(nodes);
+    } else {
+        walk(nodes, &mut Vec::new(), &mut crate::addressing::Level::default());
+    }
+}
+
+thread_local! {
+    /// What a host keeps, while its formulas are worked out, of the values its mounts brought in as
+    /// their files worked them out: neither taken away before a pass nor worked out again in it -
+    /// see `formula_evaluator::KeptMount`.
+    static KEPT: std::cell::RefCell<Vec<crate::formula_evaluator::KeptMount>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// Whether to keep them at all - see `keep_mounted_values`.
+    static KEEPING: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// How many times a pass on this thread has kept a node's values rather than work them out.
+    static KEPT_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a pass on this thread has taken a mounted node's values as its file worked them
+/// out, rather than work them out again - an answer that is the same either way, so only a count
+/// can tell. See `KEPT`.
+pub fn mounted_nodes_kept() -> usize {
+    KEPT_NODES.with(|n| n.get())
+}
+
+/// Whether a host keeps the values its mounts brought in that its contexts cannot change - on
+/// unless a test turns it off, to see that the answer is the same either way.
+pub fn keep_mounted_values(keep: bool) {
+    KEEPING.set(keep);
+}
+
+/// Has `KEPT` say what `nodes` keeps for as long as it is held, and what it said before afterwards:
+/// a mounted file is worked out in the middle of its host's resolve.
+struct Keeping(Vec<crate::formula_evaluator::KeptMount>);
+
+impl Keeping {
+    fn of(nodes: &[OverseerNode]) -> Keeping {
+        let kept = if KEEPING.get() { FormulaEvaluator::mounted_values_kept(nodes) } else { Vec::new() };
+        Keeping(KEPT.with(|held| std::mem::replace(&mut *held.borrow_mut(), kept)))
+    }
+}
+
+impl Drop for Keeping {
+    fn drop(&mut self) {
+        let outer = std::mem::take(&mut self.0);
+        KEPT.with(|held| *held.borrow_mut() = outer);
+    }
+}
+
+/// Whether the node at `path` is one whose values the host keeps - see `KEPT`.
+fn is_kept(path: &[String], node: &OverseerNode) -> bool {
+    KEPT.with(|kept| {
+        let kept = kept.borrow();
+        !kept.is_empty() && kept.iter().any(|mount| mount.keeps(path, node))
+    })
+}
+
+/// Take away what a resolve worked out on this node - or, for a node whose values are kept, all of
+/// it but those values, so it stands as a node worked out in the host would.
+fn forget_unless_kept(node: &mut OverseerNode, path: &[String]) {
+    if !is_kept(path, node) {
+        node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX));
+        return;
+    }
+    let mut values: Vec<String> = node
+        .parameters
+        .iter()
+        .filter_map(|(key, value)| match value {
+            OverseerValue::Formula(_) if &**key == "value" => Some(marks::COMPUTED_VALUE.to_string()),
+            OverseerValue::Formula(_) => Some(marks::computed_of(&**key)),
+            _ => None,
+        })
+        .collect();
+    if matches!(node.parameters.get("link"), Some(OverseerValue::String(link)) if link.contains("$(")) {
+        values.push(marks::COMPUTED_LINK.to_string());
+    }
+    node.parameters.retain(|key, _| !key.starts_with(marks::COMPUTED_PREFIX) || values.iter().any(|v| v == &**key));
 }
 
 fn evaluate_formulas_in_document_multi_pass(nodes: &mut Vec<OverseerNode>) {
@@ -5453,6 +5550,7 @@ fn evaluate_formulas_in_document_multi_pass(nodes: &mut Vec<OverseerNode>) {
     // stale answer is exactly what makes a further pass necessary. With nothing left behind,
     // every read in the first pass works out what it needs where it lives, and the first pass is
     // the last - see `FormulaEvaluator::doubts`.
+    let _keeping = Keeping::of(nodes);
     forget_worked_out_values(nodes);
 
     while pass < MAX_PASSES && progress {
@@ -5556,6 +5654,7 @@ fn evaluate_formulas_for_specific_fields(
     // taken away first, a read of any of them works it out where it lives, and the first pass
     // is the last unless something read in it is in doubt - see `FormulaEvaluator::doubts`.
     // What the change does not reach keeps its answers, which is what makes this selective.
+    let _keeping = Keeping::of(nodes);
     forget_worked_out_values_at(nodes, field_paths);
     const MAX_PASSES: usize = 4;
     let selective_started = std::time::Instant::now();
@@ -6253,7 +6352,13 @@ unsafe fn recursively_evaluate_node_formulas_selective(
         );
     }
 
-    if should_evaluate_this_node {
+    // A node a mount brought in whose values the host keeps as its file worked them out - see
+    // `KEPT`. What is under it is worked out or kept on its own account.
+    let kept = should_evaluate_this_node && is_kept(current_path, &*node_ptr);
+    if kept {
+        KEPT_NODES.with(|n| n.set(n.get() + 1));
+    }
+    if should_evaluate_this_node && !kept {
         debug_resolver!(
             "🔄 Selectively evaluating formulas for node at path: {}",
             current_path_str

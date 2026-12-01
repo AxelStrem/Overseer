@@ -15,7 +15,10 @@ static ALLOCATOR: Counting<std::alloc::System> = Counting(std::alloc::System);
 
 const MB: usize = 1024 * 1024;
 
-const HOST: &str = r#"tab weight (label="Weight") {
+// The host's context is what the mounted days read through it, and what a frame is made for: a
+// mounted value that reads none is taken as its file worked it out, with no frame.
+const HOST: &str = r#"context accent = "host blue"
+tab weight (label="Weight") {
     mount CAL (lazy=false, mutable=false, hidden=true, source="side.os/s/History") { }
     float first = $(CAL/History.find("d1")/kcal)
 }
@@ -28,6 +31,7 @@ fn side(days: usize) -> String {
         string day = ""
         float grams = 0
         float kcal = $(grams * /s/per_gram)
+        string seen = $(accent)
         string note = "a note long enough to make every entry of the mounted list weigh something"
     }
 }
