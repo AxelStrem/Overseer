@@ -118,6 +118,19 @@ describe('a link proxy hands its background to the target', () => {
     expect(element.hasAttribute('data-link-target-path')).toBe(false)
   })
 
+  it('hands a phantom\'s descendants the proxy\'s colour as a colour', () => {
+    const { element } = render({ 'background-color': { String: '#ff0000' } }, phantom())
+    expect(element.style.getPropertyValue('--overseer-link-proxy-bg')).toBe('#ff0000')
+    const inside = [...element.querySelectorAll('[data-path]')]
+    expect(inside.length).toBeGreaterThan(0)
+    expect(inside.every(d => d.style.backgroundColor === 'var(--overseer-link-proxy-bg)')).toBe(true)
+  })
+
+  it('hands a phantom\'s descendants the preview root\'s colour when the proxy says none', () => {
+    const { element } = render({}, phantom())
+    expect(element.style.getPropertyValue('--overseer-link-proxy-bg')).toBe('#112233')
+  })
+
   it('draws a phantom that is a single field as that field', () => {
     const resolved = phantom()
     resolved.phantomPreviewNode = base('weight', 'float', { value: { Float: 70 }, link: { String: '/x' } })

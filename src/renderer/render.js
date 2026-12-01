@@ -633,18 +633,21 @@ export class RenderMethods {
         // above has filled from the preview root's literal one when the proxy says none; else
         // the preview root's computed or literal colour. A real target has no such step - its
         // root's colour reaches its children through the merged parameters alone.
+        // Parameters come wrapped (`{ String: '#ff0000' }`), and `convertColorValue` does not
+        // unwrap every form, so each colour is read through `getParameterValue` first.
+        const asColour = (v) => (v === null || v === undefined) ? null : (this.convertColorValue(v) || v)
         let previewBg = null
         try {
             const p = preview.parameters || {}
             if (p['_computed_background-color'] !== undefined) {
-                previewBg = this.convertColorValue(p['_computed_background-color'])
+                previewBg = asColour(this.getParameterValue(preview, '_computed_background-color'))
             } else if (!this.parameterHasFormula(preview, 'background-color') && p['background-color'] !== null && p['background-color'] !== undefined) {
-                previewBg = this.convertColorValue(p['background-color'])
+                previewBg = asColour(this.getParameterValue(preview, 'background-color'))
             }
         } catch(_) { /* ignore */ }
         const proxyRaw = this.ownLinkBackground(node)
         let proxyBg = null
-        try { if (proxyRaw !== null) proxyBg = this.convertColorValue(proxyRaw) || proxyRaw } catch(_) { /* ignore */ }
+        try { if (proxyRaw !== null) proxyBg = asColour(this.getParameterValue(node, 'background-color')) } catch(_) { /* ignore */ }
         const selectedBg = (proxyBg !== null && proxyBg !== undefined)
             ? proxyBg
             : ((previewBg !== null && previewBg !== undefined) ? previewBg : null)
