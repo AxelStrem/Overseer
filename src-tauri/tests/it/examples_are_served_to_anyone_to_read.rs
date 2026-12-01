@@ -240,3 +240,16 @@ fn without_the_flag_nothing_is_served_without_a_token() {
     assert_eq!(ask(server.port, "GET", "/__overseer/bridge.js", &[&token], None).status, 200);
     assert_ne!(ask(server.port, "GET", "/examples/tasks.os", &[JSON, &token], None).status, 200);
 }
+
+#[test]
+fn the_bridge_is_served_with_the_most_a_command_may_weigh() {
+    let _shared = shared();
+    let server = start(47906, "limit", true);
+    let image = overseer::app_api::IMAGE_MOST_BYTES as usize;
+    let sound = overseer::app_api::AUDIO_MOST_BYTES as usize;
+    let most = image.max(sound).div_ceil(3) * 4 + 1024 * 1024;
+    let bridge = ask(server.port, "GET", "/__overseer/bridge.js", &[], None);
+    assert_eq!(bridge.status, 200, "{}", bridge.body);
+    assert!(!bridge.body.contains("__API_MOST_BYTES__"), "the mark was served as it is");
+    assert!(bridge.body.contains(&format!("Number('{most}')")), "the limit is not in the bridge");
+}

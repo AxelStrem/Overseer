@@ -92,6 +92,11 @@ fn sign_in_first() -> (StatusCode, Json<serde_json::Value>) {
 /// What lets the frontend run against this server rather than the desktop app.
 const BRIDGE: &str = include_str!("../bridge.js");
 
+/// Where the bridge states the largest body this server takes, so the page can say how large a
+/// request was before sending it: a body refused by the limit is answered with a dropped
+/// connection, which the browser reports only as a failure to reach the server.
+const BRIDGE_LIMIT_MARK: &str = "__API_MOST_BYTES__";
+
 /// The most a command's body may weigh: room for the largest image or sound kept, in base64, and
 /// the JSON around it. A sound is the larger - a long recording from a markdown editor - and a
 /// body sized for images alone refused one of a few minutes before its own cap was ever asked.
@@ -265,7 +270,7 @@ async fn bridge() -> Response {
         // The document being viewed is named in the URL, so this must not be reused across
         // documents from cache.
         .header(header::CACHE_CONTROL, "no-store")
-        .body(Body::from(BRIDGE))
+        .body(Body::from(BRIDGE.replace(BRIDGE_LIMIT_MARK, &API_MOST_BYTES.to_string())))
         .expect("static response")
 }
 

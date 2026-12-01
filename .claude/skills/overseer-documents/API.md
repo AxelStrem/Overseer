@@ -545,6 +545,10 @@ A document may hold at most 95 MiB, just under the size at which GitHub turns a 
 that would take a document, or a file it mounts, past that is a 422 that says so, and nothing is
 written. A write that leaves a file already past it no larger goes through, and so does an undo.
 
+The page sends a document whole to open it, in a command body the server limits to about 23 MiB, so
+a document past that is still read and written here but not opened in the page, which says how large
+it is and what the server takes.
+
 ## Errors
 
 An error is a JSON body `{"error": "<sentence>"}` that names what was wrong and never a path on

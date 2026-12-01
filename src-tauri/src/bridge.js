@@ -86,16 +86,31 @@
         return value == null ? undefined : decodeURIComponent(value)
     }
 
+    // The most a request's body may weigh, which the server puts in place of the mark when it
+    // serves this file. A body over it is refused by the server with a dropped connection, which
+    // a browser reports as no more than a failure to fetch, so it is measured here and said.
+    // Served any other way the mark stays, and no limit is known.
+    const MOST_BYTES = Number('__API_MOST_BYTES__') || Infinity
+    const megabytes = (bytes) => `${Math.ceil(bytes / (1024 * 1024))} MB`
+
     async function call(cmd, args, options) {
         const asked = { document: said(options, OF) ?? documentName, session, scheme: scheme(), week_start: weekStart(), args: args || {} }
         const open = said(options, BESIDE)
         if (open) asked.open = open
+        const json = JSON.stringify(asked)
+        // Only a body that could be over is encoded to be counted: a character weighs three bytes at most.
+        if (MOST_BYTES !== Infinity && json.length * 3 > MOST_BYTES) {
+            const size = new TextEncoder().encode(json).length
+            if (size > MOST_BYTES) {
+                throw new Error(`it is ${megabytes(size)}, and this server takes at most ${megabytes(MOST_BYTES)} at once`)
+            }
+        }
         let response
         try {
             response = await fetch(`${base}/api/${encodeURIComponent(cmd)}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(asked),
+                body: json,
             })
         } catch (_) {
             throw new Error('the server could not be reached')
