@@ -3393,7 +3393,7 @@ fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
 
 /// Marks a fresh copy of what a template holds as the template's, and clears the marks of an
 /// override it carried from the template: only what the copy's own instance writes sets them.
-fn mark_as_template_copy(node: &mut OverseerNode) {
+pub(crate) fn mark_as_template_copy(node: &mut OverseerNode) {
     mark_template_child_recursive(node);
     node.parameters.remove(marks::EXPLICIT_CHILD_OVERRIDE);
 }

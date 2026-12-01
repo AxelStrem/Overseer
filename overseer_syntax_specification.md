@@ -1478,7 +1478,10 @@ tab project (label="Project") {
   is worked out from them each time the document is.
 - **It is addressed by its declaration**, once: `project/Sidebar/theme/surface` is the line the
   document wrote, and a write there changes it. What a container sees, worked out, has no address
-  of its own, and a node read over the server does not list it among its children.
+  of its own, and a node read over the server does not list it among its children. A context a
+  list's template declares is addressed at the template: an entry that did not change it lists
+  none of its own, and a write into it there - `Items/[one]/theme/accent` - makes it the entry's
+  own, said in the entry's block.
 - **Some names the page reads itself**: `theme` and `week_start` (below), and `vocabulary`,
   `hide-labels` and `hover-text`, which say how the fields inside a container are drawn (see
   "Tags", "Hiding Labels" and "Saying More When Asked"). A field's own parameter of the same name

@@ -5,6 +5,9 @@
 //! it is no part of the container's contents for anyone outside. It used to take the plain
 //! address, pushing the declaration to `theme#1`: an entry read over the server listed every
 //! context its template declares twice, and a write to the declaration's own address failed.
+//!
+//! An entry holds no declaration it took unchanged from its list's template, so such a context is
+//! addressed at the template, and the entry lists none until something writes into it.
 
 use crate::common::{serial, shared};
 use overseer::server::DocumentRoot;
@@ -63,7 +66,7 @@ fn every_context_has_one_address() {
     let _serial = serial();
     let nodes = resolved();
     let addresses = overseer::addressing::addresses(&nodes);
-    for wanted in ["t/items/[first]/hide-labels", "t/plain/theme", "t/plain/theme/accent"] {
+    for wanted in ["Item/hide-labels", "t/plain/theme", "t/plain/theme/accent"] {
         assert_eq!(
             addresses.iter().filter(|a| *a == wanted).count(),
             1,
@@ -72,6 +75,11 @@ fn every_context_has_one_address() {
             addresses
         );
     }
+    assert!(
+        !addresses.iter().any(|a| a == "t/items/[first]/hide-labels"),
+        "the entry took the context unchanged, and holds none of its own: {:?}",
+        addresses
+    );
     assert!(
         addresses.iter().all(|a| !a.contains('#')),
         "nothing here shares a name with anything else: {:?}",
@@ -133,9 +141,14 @@ fn a_contexts_address_is_its_declaration() {
 }
 
 #[test]
-fn an_entry_read_over_the_server_lists_its_context_once() {
+fn an_entry_read_over_the_server_lists_its_context_once_it_holds_one() {
     let _shared = shared();
     let (_sandbox, documents) = sandbox("read");
+    let view = documents.read_at("doc.os", "t/items/[first]").expect("the entry");
+    assert_eq!(view.child_addresses, ["t/items/[first]/name", "t/items/[first]/seen"]);
+    documents
+        .set_at("doc.os", "t/items/[first]/hide-labels", OverseerValue::Boolean(false))
+        .expect("a write reaches the context the entry took from its template");
     let view = documents.read_at("doc.os", "t/items/[first]").expect("the entry");
     assert_eq!(
         view.child_addresses,

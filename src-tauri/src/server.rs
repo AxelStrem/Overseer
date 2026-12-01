@@ -2174,6 +2174,11 @@ impl DocumentRoot {
         value: OverseerValue,
     ) -> std::result::Result<WriteOutcome, RequestError> {
         let (_, node) = self.edit(name, address, |nodes| {
+            // A context an entry took unchanged from its template is held by the template alone
+            // until something writes into it - see `contexts`.
+            if crate::addressing::name_path(nodes, address).is_none() {
+                crate::contexts::bring_back_on_the_way(nodes, address);
+            }
             let path = crate::addressing::name_path(nodes, address).ok_or_else(|| {
                 RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name))
             })?;

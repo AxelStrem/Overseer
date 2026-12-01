@@ -68,7 +68,13 @@ path as by any climb, and by `/` and `..` paths through `past_a_copy`; the page'
 the same way;
 searches that go down into other containers, method chains, and the page leave contexts out. The
 declarations themselves are left as they were read, and are not worked out where they stand, so
-the writer takes the copies out and writes the rest as it would any node. The page reads a few
+the writer takes the copies out and writes the rest as it would any node. An entry of a list holds
+no declaration it took unchanged from the list's template: the walk takes those out first, comparing
+each with the template's, found as `append` finds it, and works the entry's copies out from the
+template's declarations, with any the entry changed in their place. An entry with more stacked on
+its template keeps its own. A write into such an entry's context - a `set` from an action, or one
+over the server - first gives the entry back its own copy of the declaration (`contexts::bring_back`),
+so the write is said in the entry's block as it always was. The page reads a few
 contexts itself - `theme`, and `vocabulary`, `hide-labels` and `hover-text` for a field that does
 not say its own - by climbing from the field and looking only at each container's leading children,
 where the copies are.

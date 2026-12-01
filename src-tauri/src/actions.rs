@@ -2648,6 +2648,29 @@ impl ActionExecutor {
         }
     }
 
+    /// As `found_at`, for a value about to be written. An entry holds no context it took unchanged
+    /// from its list's template - see `contexts` - so a path into one is given it back first.
+    fn found_to_write(
+        nodes: &mut Vec<OverseerNode>,
+        owner_path: &[String],
+        target: &str,
+    ) -> Result<(Vec<usize>, Option<String>), OverseerError> {
+        let missing = match Self::found_at(nodes, owner_path, target, "Target not found") {
+            Ok(found) => return Ok(found),
+            Err(missing) => missing,
+        };
+        let (segments, _, anchored) = Self::split_path_and_param(target);
+        for reach in (1..segments.len()).rev() {
+            let Some(at) = Self::resolve_target_indices(nodes, owner_path, anchored, &segments[..reach]) else {
+                continue;
+            };
+            if crate::contexts::bring_back(nodes, &at, &segments[reach]) {
+                return Self::found_at(nodes, owner_path, target, "Target not found").map_err(|_| missing);
+            }
+        }
+        Err(missing)
+    }
+
     /// The node a path an action names leads to - see `found_at`.
     fn target_at(nodes: &Vec<OverseerNode>, owner_path: &[String], path: &str) -> Result<Vec<usize>, OverseerError> {
         Self::found_at(nodes, owner_path, path, "Target not found").map(|(indices, _)| indices)
@@ -3035,7 +3058,7 @@ impl ActionExecutor {
         target: &str,
         value: OverseerValue,
     ) -> Result<(), OverseerError> {
-        let (indices, explicit_param) = Self::found_at(nodes, owner_path, target, "Target not found")?;
+        let (indices, explicit_param) = Self::found_to_write(nodes, owner_path, target)?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         // Named before the borrow, in the form the dependency graph uses, so whatever reads
         // this value can be found without working the document out again.
@@ -3179,7 +3202,7 @@ impl ActionExecutor {
     /// worked out. It is worked out here, as the resolver works it out for the entries it draws -
     /// see `resolver::as_a_template` - or a copy into it found none of the fields it inherits, and
     /// a list kept by one of them refused the entry for having no key.
-    pub(crate) fn template_for(document: &Vec<OverseerNode>, indices: &[usize], name: &str) -> Option<OverseerNode> {
+    pub(crate) fn template_for(document: &[OverseerNode], indices: &[usize], name: &str) -> Option<OverseerNode> {
         let mut level: &[OverseerNode] = document;
         let mut mounted_from = None;
         for &at in indices {
@@ -3629,7 +3652,7 @@ impl ActionExecutor {
         target: &str,
         by: f64,
     ) -> Result<(), OverseerError> {
-        let (indices, explicit_param) = Self::found_at(nodes, owner_path, target, "Target not found")?;
+        let (indices, explicit_param) = Self::found_to_write(nodes, owner_path, target)?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);
@@ -3769,7 +3792,7 @@ impl ActionExecutor {
         owner_path: &[String],
         target: &str,
     ) -> Result<(), OverseerError> {
-        let (indices, explicit_param) = Self::found_at(nodes, owner_path, target, "Target not found")?;
+        let (indices, explicit_param) = Self::found_to_write(nodes, owner_path, target)?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         Self::invalidate_source_fingerprints(nodes, &indices);
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
@@ -3817,7 +3840,7 @@ impl ActionExecutor {
         owner_path: &[String],
         target: &str,
     ) -> Result<(), OverseerError> {
-        let (indices, explicit_param) = Self::found_at(nodes, owner_path, target, "Target not found")?;
+        let (indices, explicit_param) = Self::found_to_write(nodes, owner_path, target)?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);

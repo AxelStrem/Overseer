@@ -26,6 +26,15 @@
 //! step or a function such as `depth()`; anything else it reads is found the same from either copy.
 //! A copy stays whole where there is nothing to climb on to, or where a `base=` starts it over.
 //!
+//! An entry of a list holds no declaration it took unchanged from the list's template: every
+//! comment of a tracker would otherwise carry the same `context theme` its template writes. The
+//! walk that works the copies out takes such a declaration out of each entry first, and then works
+//! the entry's copies out from the template's, found as `append` finds the template it makes an
+//! entry from. One the entry changed, in a `context` block of its own, stays where it is, and an
+//! entry with more stacked on its template keeps all of its own. An opened entry and one an action
+//! has just made are given the same shape by the same walk, and the writer, which leaves out what
+//! an entry took from its template, finds the same text to write either way.
+//!
 //! Being first among its container's children, a copy is what a formula reading `theme/accent`
 //! meets as it climbs from where it is - the existing lookup, with nothing taught about contexts
 //! but to leave them out of searches that go *down* into other containers, where a copy would be
@@ -40,6 +49,7 @@
 
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The type a declaration is written with.
@@ -435,9 +445,11 @@ pub fn resolve_contexts(nodes: &mut Vec<OverseerNode>) {
         let worked_out = override_with(&[], visible(&seen, &declaration.name), declaration);
         set_visible(&mut seen, &declaration.name, worked_out, false);
     }
+    let given = leave_out_what_entries_took(nodes, None);
     let mut work = Work::default();
     let at_the_top = !seen.is_empty();
-    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut Way::default());
+    let mut way = Way { given: Some(&given), ..Way::default() };
+    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut way, Taken::default());
 
     for (at, why) in work.refused {
         if let Some(node) = node_at_mut(nodes, &at) {
@@ -478,7 +490,12 @@ pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
         return;
     };
     leave_out_copies(&mut container.children);
-    if !declares_any(&container.children) {
+    let given = leave_out_what_entries_took(nodes, Some(at));
+    let Some(container) = node_at_mut(nodes, at) else {
+        return;
+    };
+    // An entry whose declarations are all its template's holds none of them by now.
+    if !declares_any(&container.children) && given.values().all(Vec::is_empty) {
         return;
     }
     let mut environment = crate::environment::declarations();
@@ -490,7 +507,8 @@ pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
     }
     let mut work = Work { only: Some(at.to_vec()), ..Work::default() };
     let at_the_top = !seen.is_empty();
-    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut Way::default());
+    let mut way = Way { given: Some(&given), ..Way::default() };
+    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut way, Taken::default());
     let within = |place: &Vec<usize>| place.starts_with(at);
     for (place, why) in work.refused.into_iter().filter(|(place, _)| within(place)) {
         if let Some(node) = node_at_mut(nodes, &place) {
@@ -507,6 +525,247 @@ pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
             }
         }
     }
+}
+
+/// The declarations the entries of a list take from its template, by the list's template: the file
+/// mounted where the list stands, if it stands in a mount, and the path its `entry=` names.
+type Given = HashMap<(Option<String>, String), Vec<OverseerNode>>;
+
+/// Take out of every entry of a list the declarations it took unchanged from the list's template,
+/// and give back what each template declares, for the walk to work the entries' copies out from.
+/// With `only`, only the entries in that container or around it, as `resolve_contexts_within`
+/// walks; the lists on the way down to it are still found.
+fn leave_out_what_entries_took(nodes: &mut [OverseerNode], only: Option<&[usize]>) -> Given {
+    let mut given = Given::new();
+    let mut taken = Vec::new();
+    find_taken(nodes, nodes, &mut Vec::new(), None, only, &mut given, &mut taken);
+    // Last first: taking a node out moves the places of the nodes after it, never of those before.
+    taken.sort_unstable_by(|a, b| b.cmp(a));
+    for place in taken {
+        let Some((last, entry)) = place.split_last() else { continue };
+        if let Some(entry) = node_at_mut(nodes, entry) {
+            if *last < entry.children.len() {
+                entry.children.remove(*last);
+            }
+        }
+    }
+    given
+}
+
+fn find_taken(
+    root: &[OverseerNode],
+    children: &[OverseerNode],
+    at: &mut Vec<usize>,
+    mount: Option<&str>,
+    only: Option<&[usize]>,
+    given: &mut Given,
+    taken: &mut Vec<Vec<usize>>,
+) {
+    for (index, node) in children.iter().enumerate() {
+        if is_context(node) || node.node_type == "on" || crate::resolver::not_worked_out(node) {
+            continue;
+        }
+        at.push(index);
+        if only.is_none_or(|only| only.starts_with(at) || at.starts_with(only)) {
+            let mount = mounted_at(node).or(mount);
+            if let Some(key) = template_key(node, mount) {
+                let declarations = given
+                    .entry(key)
+                    .or_insert_with_key(|(_, path)| template_declarations(root, at, path));
+                for (place, entry) in node.children.iter().enumerate() {
+                    if declarations.is_empty() || !takes_from_template(entry) {
+                        continue;
+                    }
+                    at.push(place);
+                    if only.is_none_or(|only| at.starts_with(only)) {
+                        for (child_place, child) in entry.children.iter().enumerate() {
+                            let unchanged = is_declaration(child)
+                                && declarations.iter().any(|d| same_text(d, child));
+                            if unchanged {
+                                let mut place = at.clone();
+                                place.push(child_place);
+                                taken.push(place);
+                            }
+                        }
+                    }
+                    at.pop();
+                }
+            }
+            find_taken(root, &node.children, at, mount, only, given, taken);
+        }
+        at.pop();
+    }
+}
+
+/// The file a mount reads, which the templates of the lists inside it are found in.
+fn mounted_at(node: &OverseerNode) -> Option<&str> {
+    match node.parameters.get(marks::MOUNT_FILE) {
+        Some(OverseerValue::String(file)) if node.node_type == "mount" => Some(file.as_str()),
+        _ => None,
+    }
+}
+
+/// What a list's template is known by in `Given`, for a list made from a template.
+fn template_key(list: &OverseerNode, mount: Option<&str>) -> Option<(Option<String>, String)> {
+    if list.node_type != "list" {
+        return None;
+    }
+    match list.parameters.get("entry") {
+        Some(OverseerValue::Template(path)) => Some((mount.map(str::to_string), path.clone())),
+        _ => None,
+    }
+}
+
+/// The declarations written in a list's template, found as `append` finds the template it makes an
+/// entry from - in the file mounted where the list stands, else in the document - or else in the
+/// file its path names. A name the template declares twice is left out: an entry that changes one
+/// of the two could not then be told from one that took both, and keeps both.
+fn template_declarations(root: &[OverseerNode], list_at: &[usize], path: &str) -> Vec<OverseerNode> {
+    let Some(template) = template_of_list(root, list_at, path) else { return Vec::new() };
+    let declared: Vec<&OverseerNode> = template.children.iter().filter(|c| is_declaration(c)).collect();
+    declared
+        .iter()
+        .filter(|d| declared.iter().filter(|other| other.name == d.name).count() == 1)
+        .map(|d| (*d).clone())
+        .collect()
+}
+
+/// Give the entry at `entry_at` back the declaration of `name` it took unchanged from its list's
+/// template and was left without, for a write that reaches into it: the write changes the entry's
+/// own copy, as it did before the entry was left without one, and the writer says what changed in
+/// the entry's block. Says whether one was given back.
+pub fn bring_back(nodes: &mut [OverseerNode], entry_at: &[usize], name: &str) -> bool {
+    let Some((_, list_at)) = entry_at.split_last() else { return false };
+    let declaration = {
+        let mut mount = None;
+        let mut level: &[OverseerNode] = nodes;
+        let mut list = None;
+        for &place in list_at {
+            let Some(node) = level.get(place) else { return false };
+            mount = mounted_at(node).or(mount);
+            list = Some(node);
+            level = &node.children;
+        }
+        let Some(key) = list.and_then(|list| template_key(list, mount)) else { return false };
+        let Some(entry) = level.get(entry_at[entry_at.len() - 1]) else { return false };
+        let holds = entry.children.iter().any(|c| is_declaration(c) && c.name == name);
+        if holds || !takes_from_template(entry) {
+            return false;
+        }
+        if !template_declarations(nodes, list_at, &key.1).iter().any(|d| d.name == name) {
+            return false;
+        }
+        let Some(template) = template_of_list(nodes, list_at, &key.1) else { return false };
+        let Some(at) = template.children.iter().position(|c| is_declaration(c) && c.name == name) else {
+            return false;
+        };
+        // Where an entry made now would hold it: after the template's child before it.
+        let before = template.children[..at].iter().rev().find(|c| !is_declaration(c)).map(|c| c.name.clone());
+        (template.children[at].clone(), before)
+    };
+    let (mut declaration, before) = declaration;
+    crate::resolver::mark_as_template_copy(&mut declaration);
+    let Some(entry) = node_at_mut(nodes, entry_at) else { return false };
+    // After the copies, which a lookup is to meet first.
+    let after_copies = entry.children.iter().take_while(|c| is_copy(c)).count();
+    let place = before
+        .and_then(|name| entry.children.iter().position(|c| !is_context(c) && c.name == name))
+        .map_or(after_copies, |found| found + 1);
+    entry.children.insert(place, declaration);
+    true
+}
+
+/// The same for an address nothing answers to: the entry nearest the end of it that holds no
+/// declaration of the next step's name, and is given it back. Says whether one was.
+pub fn bring_back_on_the_way(nodes: &mut [OverseerNode], address: &str) -> bool {
+    let mut held = address;
+    while let Some(holder) = crate::addressing::parent_address(held) {
+        let step = &held[holder.len() + 1..];
+        if let Some(at) = indices_of(nodes, holder) {
+            if bring_back(nodes, &at, step) {
+                return true;
+            }
+        }
+        held = holder;
+    }
+    false
+}
+
+fn template_of_list(root: &[OverseerNode], list_at: &[usize], path: &str) -> Option<OverseerNode> {
+    crate::actions::ActionExecutor::template_for(root, list_at, &crate::bases::short(path))
+        .or_else(|| crate::bases::find(root, path))
+}
+
+/// The child indices from the top of the node at an address.
+fn indices_of(nodes: &[OverseerNode], address: &str) -> Option<Vec<usize>> {
+    let wanted: *const OverseerNode = crate::addressing::find(nodes, address)?;
+    fn look(nodes: &[OverseerNode], wanted: *const OverseerNode, trail: &mut Vec<usize>) -> bool {
+        for (index, node) in nodes.iter().enumerate() {
+            trail.push(index);
+            if std::ptr::eq(node, wanted) || look(&node.children, wanted, trail) {
+                return true;
+            }
+            trail.pop();
+        }
+        false
+    }
+    let mut trail = Vec::new();
+    look(nodes, wanted, &mut trail).then_some(trail)
+}
+
+/// Whether an entry is made from its list's template alone, and so holds what that template holds.
+fn takes_from_template(entry: &OverseerNode) -> bool {
+    entry.node_type != "-"
+        && !crate::resolver::not_worked_out(entry)
+        && matches!(entry.parameters.get(marks::FROM_TEMPLATE), Some(OverseerValue::Boolean(true)))
+        && !entry.parameters.contains_key(crate::bases::STACKED)
+}
+
+/// Whether two nodes say the same: their names, types and written parameters, and their children
+/// in order, whatever the engine has marked on either.
+fn same_text(a: &OverseerNode, b: &OverseerNode) -> bool {
+    fn written(node: &OverseerNode) -> Vec<(&str, &OverseerValue)> {
+        let mut written: Vec<(&str, &OverseerValue)> = node
+            .parameters
+            .iter()
+            .filter(|(key, _)| !key.starts_with('_'))
+            .map(|(key, value)| (key.as_str(), value))
+            .collect();
+        written.sort_unstable_by_key(|(key, _)| *key);
+        written
+    }
+    a.name == b.name
+        && a.node_type == b.node_type
+        && a.authored_plus == b.authored_plus
+        && a.children.len() == b.children.len()
+        && written(a) == written(b)
+        && a.children.iter().zip(&b.children).all(|(a, b)| same_text(a, b))
+}
+
+/// The declarations a container is worked out from: its own, and for an entry those it takes from
+/// its template, in the template's order with each it changed in place of the template's, then
+/// those only it declares.
+fn declarations_of<'a>(level: &[(Vec<usize>, &'a OverseerNode)], takes: &'a [OverseerNode]) -> Vec<&'a OverseerNode> {
+    let own: Vec<&'a OverseerNode> = level
+        .iter()
+        .map(|(_, node)| *node)
+        // Not a copy: a walk of one container meets those the containers above it already hold.
+        .filter(|node| is_declaration(node))
+        .collect();
+    if takes.is_empty() {
+        return own;
+    }
+    let mut declared: Vec<&'a OverseerNode> = Vec::with_capacity(takes.len() + own.len());
+    for taken in takes {
+        let changed: Vec<&'a OverseerNode> = own.iter().copied().filter(|o| o.name == taken.name).collect();
+        if changed.is_empty() {
+            declared.push(taken);
+        } else {
+            declared.extend(changed);
+        }
+    }
+    declared.extend(own.iter().copied().filter(|o| !takes.iter().any(|t| t.name == o.name)));
+    declared
 }
 
 fn node_at_mut<'a>(nodes: &'a mut [OverseerNode], at: &[usize]) -> Option<&'a mut OverseerNode> {
@@ -545,6 +804,17 @@ fn level_of<'a>(
 struct Way<'a> {
     levels: Vec<Vec<&'a str>>,
     copied: Vec<(String, usize)>,
+    /// What the templates of the lists declare - see `leave_out_what_entries_took`.
+    given: Option<&'a Given>,
+}
+
+/// What a container takes from a template: `own`, the declarations it takes as an entry of a list;
+/// `entries`, those its entries take, it being a list; and the file mounted where it stands.
+#[derive(Clone, Copy, Default)]
+struct Taken<'a> {
+    own: &'a [OverseerNode],
+    entries: &'a [OverseerNode],
+    mount: Option<&'a str>,
 }
 
 impl Way<'_> {
@@ -575,6 +845,7 @@ impl Between<'_> {
 }
 
 /// One container: `children` are its children, `at` where it is.
+#[allow(clippy::too_many_arguments)]
 fn walk_scope<'a>(
     root: &[OverseerNode],
     children: &'a [OverseerNode],
@@ -583,6 +854,7 @@ fn walk_scope<'a>(
     always: bool,
     work: &mut Work,
     way: &mut Way<'a>,
+    taken: Taken<'a>,
 ) {
     let mut level = Vec::new();
     level_of(children, at, &mut level);
@@ -596,12 +868,7 @@ fn walk_scope<'a>(
     let depth = way.levels.len() - 1;
     let copied_before = way.copied.len();
 
-    let declared: Vec<&OverseerNode> = level
-        .iter()
-        .map(|(_, node)| *node)
-        // Not a copy: a walk of one container meets those the containers above it already hold.
-        .filter(|node| is_declaration(node))
-        .collect();
+    let declared = declarations_of(&level, taken.own);
     let mut here: Visible = seen.clone();
     // Where the document declares nothing, the copies above serve: but at its top there is nothing
     // above, and the environment is seen there only by being put there.
@@ -671,13 +938,22 @@ fn walk_scope<'a>(
                 continue;
             }
         }
+        let mount = mounted_at(node).or(taken.mount);
+        let given = way.given;
+        let inner = Taken {
+            own: if takes_from_template(node) { taken.entries } else { &[] },
+            entries: template_key(node, mount)
+                .and_then(|key| given?.get(&key))
+                .map_or(&[], Vec::as_slice),
+            mount,
+        };
         match hides {
             Some(found) => {
                 let mut inside = here.clone();
                 inside.remove(found);
-                walk_scope(root, &node.children, place, &mut inside, false, work, way);
+                walk_scope(root, &node.children, place, &mut inside, false, work, way, inner);
             }
-            None => walk_scope(root, &node.children, place, &mut here, false, work, way),
+            None => walk_scope(root, &node.children, place, &mut here, false, work, way, inner),
         }
     }
     way.levels.pop();

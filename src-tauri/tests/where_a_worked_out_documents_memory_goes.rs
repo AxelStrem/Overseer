@@ -360,6 +360,34 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
         row(&format!("  {}", what), *tally, t);
     }
     row("  _template_<p> equal to <p>", b.template_copies_same, t);
+    // A context's declarations, as written, and the copies worked out from them: subtrees counted
+    // once each, with every node inside.
+    {
+        fn subtree(node: &OverseerNode) -> (usize, usize) {
+            node.children.iter().fold((1, own_bytes(node)), |(n, bytes), child| {
+                let (cn, cb) = subtree(child);
+                (n + cn, bytes + cb)
+            })
+        }
+        fn tally(nodes: &[OverseerNode], declarations: &mut [usize; 3], copies: &mut [usize; 3]) {
+            for node in nodes {
+                if overseer::contexts::is_context(node) {
+                    let (n, bytes) = subtree(node);
+                    let into = if overseer::contexts::is_copy(node) { &mut *copies } else { &mut *declarations };
+                    into[0] += 1;
+                    into[1] += n;
+                    into[2] += bytes;
+                } else {
+                    tally(&node.children, declarations, copies);
+                }
+            }
+        }
+        let (mut declarations, mut copies) = ([0; 3], [0; 3]);
+        tally(nodes, &mut declarations, &mut copies);
+        for (what, [count, n, bytes]) in [("context declarations", declarations), ("context copies", copies)] {
+            println!("  {:<34} {:>9} {:>9} nodes {:>10}", what, count, n, mb(bytes));
+        }
+    }
     // The struct's fields, with their sizes, and how many nodes set each: a field most nodes leave
     // at its default costs its size on all of them.
     {
