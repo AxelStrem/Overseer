@@ -814,6 +814,47 @@ list Notes (entry=<Card>, view="canvas", x="x", y="y", under="/Zones") { }
 list Zones (entry=<Zone>, key="title", view="canvas", x="x", y="y", w="w", h="h") { }
 ```
 
+#### Drawing a list as a timeline
+
+`view="timeline"` draws one list across days, a column a day: each entry is a bar from the day
+in the `date` or `timestamp` field named by `start` to the day in the one named by `end`, the
+days of the month and the months themselves named above. Bars that overlap are put in lanes of
+their own, each in the first lane free on its first day, and the others share one. A lane is as
+tall as its tallest bar. A timestamp counts as the day it falls on. An entry with no end, or an
+end before its start, is one day, and one with no start is not drawn.
+
+```overseer
+div Jam (layout="horizontal", background-color=$(kind == "game" ? "#dbeafe" : "#fde68a")) {
+    string title (label="", mutable=false) = ""
+    date starts (hidden=true) = ""
+    date ends (hidden=true) = ""
+    enum kind (hidden=true, vocabulary="game, art") = "game"
+}
+
+list Jams (entry=<Jam>, key="title", view="timeline", start="starts", end="ends", from=$(../showing), to=$(date_add_days(../showing, 41))) { }
+```
+
+A bar is the entry drawn from its template, as anywhere else, so the template says everything
+about it: its colour and border by its style, which can be formulas of the entry; what it shows
+by its fields; what a press does by `on click` and `on hold` on it; what it says on hover by
+`hover-text`; and more about it in a `foldable` div, or in one that also says `float=true` and
+opens over the page beside the bar. The days decide a bar's width, whatever its template's
+`width` says, and what does not fit in its days is cut off at its end.
+
+The days shown are said as a calendar says its range (see "Calendars"): `from=` and `to=`, which
+may be formulas, or `period=` - `"day"`, `"week"`, `"month"` or `"year"` - holding `at=`, today when
+it says nothing. A range read from a guarded date moves with buttons that step it, for whoever
+pressed. With none of them, the timeline runs from the first start to the last end among its
+entries. A bar that runs on past the range is drawn cut square on that side, and one with none of
+its days in it is not drawn. Weekends are shaded, today is marked with a line, and `header=false`
+leaves the names of the days and months out. The days scroll sideways where they are wider than
+the page.
+
+Nothing moves in the list itself, so a filter, `narrows`, `sort-by` and `window` work on a timeline
+as on any list, and a bar the filter hides keeps no lane. A `start` that names no `date` or
+`timestamp` field of the entries has no days to lay them on, and the list is drawn as an ordinary
+list.
+
 #### Drawing a list as a tree
 
 `tree=` draws a list as an outline: each entry under its parent, indented by its depth, with lines
@@ -3840,7 +3881,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
 - **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`)
 - **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
-- **Lists**: `entry`, `key`, `key-precision`, `window`, `parts`, `sort-by`, `view` (`table`, `board`, `canvas`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
+- **Lists**: `entry`, `key`, `key-precision`, `window`, `parts`, `sort-by`, `view` (`table`, `board`, `canvas`, `timeline`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `start` and `end` (a timeline's date fields), `from`, `to`, `period` and `at` (the days a timeline shows), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`
 - **Arrays**: `entry`, `length`, `header`, `layout`
 - **Mounts**: `source`, `lazy`, `mutable`, `hidden`

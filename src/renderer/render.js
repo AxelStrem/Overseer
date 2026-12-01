@@ -847,6 +847,7 @@ export class RenderMethods {
                 this.setUpTable(element, node)
                 this.setUpBoard(element, node)
                 this.setUpCanvas(element, node)
+                this.setUpTimeline(element, node)
                 this.makeEntriesMovable(element, node)
             }
             return
@@ -861,6 +862,7 @@ export class RenderMethods {
             this.drawEntriesLeftOut(element, node, path)
             this.setUpBoard(element, node)
             this.setUpCanvas(element, node)
+            this.setUpTimeline(element, node)
             this.makeEntriesMovable(element, node)
         }
     }

@@ -144,6 +144,8 @@ export class FilterMethods {
         }
         // A board's columns say how many they show, and the boxes have just changed that.
         for (const board of this.scopedAll('.overseer-board')) this.countBoardColumns(board)
+        // A timeline's lanes are packed with the bars that show.
+        for (const timeline of this.scopedAll('.overseer-list.view-timeline')) this.packTimeline(timeline)
         // A tree's lines run on only to what shows.
         for (const tree of this.scopedAll('.overseer-list.view-tree')) this.drawTreeLines(tree)
         // And a canvas's to the cards that show.

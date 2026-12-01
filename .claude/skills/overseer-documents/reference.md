@@ -34,11 +34,13 @@ is right. The section names below are the specification's, for reading further.
   (`"top right"`, `"bottom"`, `"center"`: laid over its parent, out of the flow).
 - **Style**: `background-color`, `font-size`, `font-weight`, `font-color`, `border-style`,
   `border-radius`, `shadow`, `hide-labels`.
-- **Lists**: `entry`, `key`, `view` (`table`, `board`, `canvas`), `sort-by`, `window`, `parts`,
+- **Lists**: `entry`, `key`, `view` (`table`, `board`, `canvas`, `timeline`), `sort-by`, `window`, `parts`,
   `tree`, `movable`, `sortable`, `copyable`, `header`, `sticky`; a canvas's `x`, `y` and `lines`
   (fields naming other entries by key, each styled by its own `line-color`, `line-style`,
   `line-arrow`), `w` and `h` (size fields, resized by a corner grip) and `under` (other canvas
-  lists drawn behind its cards).
+  lists drawn behind its cards); a timeline's `start` and `end` (date or timestamp fields, each
+  entry a bar across its days, drawn from its template) and the days it shows, `from` and `to` or
+  `period` and `at`, as a calendar's.
 - **Top-level nodes**: `tick` (how often `on tick` runs).
 
 Any parameter can be a formula: `background-color=$(late ? "#fee2e2" : "#ffffff")`.

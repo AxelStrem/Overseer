@@ -912,6 +912,112 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     outline-offset: 1px;
 }
 
+/* A list drawn as a timeline: a column for each day in view, the months and dates above them,
+   and each entry a bar across the days it spans, in the lane it was packed into. The frame
+   scrolls sideways where the days are wider than the page. A bar is the entry as its template
+   draws it; what it shows past its days is cut off. */
+.overseer-list.view-timeline {
+    display: block;
+    --ov-timeline-day: 28px;
+}
+
+.overseer-timeline {
+    overflow-x: auto;
+    border: 1px solid var(--ov-line, rgba(127, 127, 127, 0.35));
+    border-radius: 6px;
+    background: var(--ov-background);
+    -webkit-overflow-scrolling: touch;
+}
+
+.timeline-area {
+    display: grid;
+    width: max-content;
+    min-width: 100%;
+    align-content: start;
+    row-gap: 3px;
+    padding-bottom: 4px;
+}
+
+.timeline-month {
+    padding: 2px 6px;
+    font-size: 0.8em;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    border-left: 1px solid var(--ov-line, rgba(127, 127, 127, 0.35));
+}
+
+.timeline-date {
+    text-align: center;
+    font-size: 0.75em;
+    opacity: 0.75;
+    border-bottom: 1px solid var(--ov-line, rgba(127, 127, 127, 0.35));
+}
+
+.timeline-date.timeline-today {
+    color: var(--ov-theme-accent, var(--ov-accent));
+    font-weight: 700;
+    opacity: 1;
+}
+
+.timeline-mark {
+    pointer-events: none;
+    z-index: 0;
+}
+
+.timeline-mark.timeline-weekend {
+    background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.timeline-mark.timeline-today {
+    justify-self: center;
+    width: 2px;
+    background: var(--ov-theme-accent, var(--ov-accent));
+    opacity: 0.6;
+}
+
+.timeline-area > [data-uid] {
+    position: relative;
+    z-index: 1;
+    /* The days decide where a bar starts and how wide it is, whatever width or margin its
+       template draws it with elsewhere. */
+    margin: 1px 1px !important;
+    width: auto !important;
+    max-width: none !important;
+    min-width: 0;
+    overflow: hidden;
+    /* A bar is one line, its days deciding its width: what does not fit is cut off at its end
+       rather than wrapped below. */
+    flex-wrap: nowrap !important;
+    white-space: nowrap;
+    align-items: center;
+    padding: 2px 6px !important;
+    border-radius: 6px;
+    background-color: color-mix(in srgb, var(--ov-surface) 80%, var(--ov-theme-accent, var(--ov-accent)));
+    border: 1px solid color-mix(in srgb, var(--ov-line, rgba(127, 127, 127, 0.35)) 60%, var(--ov-theme-accent, var(--ov-accent)));
+}
+
+.timeline-area > [data-uid] .overseer-floating {
+    white-space: normal;
+}
+
+.timeline-area > [data-uid].timeline-cut-start {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-left-style: dashed;
+}
+
+.timeline-area > [data-uid].timeline-cut-end {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    border-right-style: dashed;
+}
+
+.timeline-area > [data-uid].timeline-out,
+.timeline-area > [data-uid].filtered-out {
+    display: none;
+}
+
 /* A list drawn as a canvas: its cards stand where their entries say on an open area, which grows
    to hold the farthest of them and scrolls both ways inside a frame no taller than most of the
    screen - so on a phone the page still scrolls past it. A card is as wide as its template says,

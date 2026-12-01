@@ -230,7 +230,7 @@ export class RepaintMethods {
         const path = list.__overseer_path
         if (!Array.isArray(path) || path.length === 0 || change.renamed || change.whole) return false
         const view = String(this.getParameterValue(list, 'view') || '')
-        if (view === 'table' || view === 'board' || view === 'canvas') return false
+        if (view === 'table' || view === 'board' || view === 'canvas' || view === 'timeline') return false
         // A tree works out where each entry stands from the others - see `arrangeTree`.
         if (this.treeOf(list)) return false
         // Entries that are tabs are drawn as one system, not as rows of the list.

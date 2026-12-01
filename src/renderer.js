@@ -8,6 +8,7 @@ import { TabMethods } from './renderer/tabs.js'
 import { ContainerMethods } from './renderer/containers.js'
 import { ListMethods } from './renderer/lists.js'
 import { CanvasMethods } from './renderer/canvas.js'
+import { TimelineMethods } from './renderer/timeline.js'
 import { TreeMethods } from './renderer/trees.js'
 import { PressMethods } from './renderer/presses.js'
 import { EntryDragMethods } from './renderer/entry_drag.js'
@@ -126,6 +127,7 @@ for (const part of [
     ContainerMethods,
     ListMethods,
     CanvasMethods,
+    TimelineMethods,
     TreeMethods,
     PressMethods,
     EntryDragMethods,

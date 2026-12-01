@@ -514,6 +514,7 @@ export class ListMethods {
             if (node) this.arrangeBoard(element, node)
         }
         this.arrangeCanvases()
+        this.arrangeTimelines()
     }
 
     /**
