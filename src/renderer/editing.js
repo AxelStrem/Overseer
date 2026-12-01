@@ -283,55 +283,15 @@ export class EditingMethods {
         return !!(node && this._openForEditing && this._openForEditing.has(node))
     }
 
+    /// Open a field's editor in place of its value. What `finish` is called with is committed in
+    /// steps: the typed value shown, a phantom link entry made real, the value written, the page
+    /// refreshed and the change told - `commitEdit` says the order and why.
     makeFieldEditable(element, node, isMultiline = false) {
         // Capture the old displayed value before editing starts (for selective update diff only)
         const oldValue = this.textOf(element)
-
-        // Initialize editor with the raw user-provided value, not the displayed fallback/computed value
-        const originalParam = node?.parameters?.value
-        const hasFormula = originalParam && typeof originalParam === 'object' && originalParam.Formula !== undefined
-        const initialEditorText = (() => {
-            // 1) If raw value is a formula, show it
-            if (hasFormula) return `$(${originalParam.Formula})`
-            // 2) Prefer parameters.value, else node.value
-            const raw = (originalParam !== undefined) ? originalParam : (node && node.value !== undefined ? node.value : undefined)
-            if (raw === undefined || raw === null) return ''
-            if (typeof raw === 'string') {
-                // Treat literal "Null" as empty when editing
-                return raw.trim().toLowerCase() === 'null' ? '' : raw
-            }
-            if (typeof raw === 'object') {
-                if (raw.Null !== undefined) return ''
-                if (raw.String !== undefined) return String(raw.String)
-                if (raw.Integer !== undefined) return String(raw.Integer)
-                if (raw.Float !== undefined) return String(raw.Float)
-                if (raw.Boolean !== undefined) return String(raw.Boolean)
-                if (raw.Date !== undefined) return String(raw.Date)
-                if (raw.Timestamp !== undefined) return String(raw.Timestamp)
-                if (raw.Formula !== undefined) return `$(${raw.Formula})`
-                // Unknown shape -> best-effort
-                try { return JSON.stringify(raw) } catch(_) { return '' }
-            }
-            try { return String(raw) } catch(_) { return '' }
-        })()
-
-        const input = document.createElement(isMultiline ? 'textarea' : 'input')
-        input.value = initialEditorText
-        input.className = 'field-editor'
-        
-        if (isMultiline) {
-            input.rows = 3
-        }
-        
-        // Replace the element with the input. The display it was drawn with is put back after,
-        // not a fixed one: a value is a block or an inline-block, and shown again as inline its
-        // padding stopped counting towards the field's height, so the field sat off its
-        // neighbours in a row until it was next drawn.
-        const displayBefore = element.style.display
-        element.style.display = 'none'
-        element.parentNode.insertBefore(input, element.nextSibling)
-        input.focus()
-        input.select()
+        const initialEditorText = this.editorTextFor(node)
+        const edit = { element, node, oldValue, ...this.openEditor(element, initialEditorText, isMultiline) }
+        const { input } = edit
         const draft = this.keepDraftOf(element, node, input, initialEditorText)
 
         let editingFinished = false
@@ -339,441 +299,9 @@ export class EditingMethods {
             if (editingFinished) return
             editingFinished = true
             draft.drop()
-
-            // Capture field path before any DOM manipulation (may be synthetic for phantom)
-            let fieldPath = null
-            try {
-                fieldPath = this.buildNodePath(element).join('/')
-            } catch (e) {
-                if (DEBUG_MODE) console.warn('Failed to build field path before editing:', e)
-            }
-            // Detect if this edit is occurring under a phantom link preview (before we touch DOM text)
-            let isUnderPhantom = false
-            try {
-                let scan = element
-                while (scan && scan !== document.body && !scan.hasAttribute?.('data-link-phantom')) { scan = scan.parentElement }
-                if (scan && scan.hasAttribute && scan.hasAttribute('data-link-phantom')) {
-                    isUnderPhantom = true
-                }
-            } catch(_) {}
-
-            const newValue = input.value
-            const prevDisplay = this.textOf(element)
-            const isFormulaInput = typeof newValue === 'string' && /\$\([\s\S]*\)/.test(newValue.trim())
-            element.style.display = displayBefore
-
-            // Safely remove input element
-            try {
-                input.remove()
-            } catch (e) {
-                if (DEBUG_MODE) console.warn('Input element already removed:', e)
-            }
-
-            // Show what was just typed, without waiting for the round trip. Re-resolving a
-            // document takes hundreds of milliseconds, and the display used to keep its old
-            // value for that whole window - so the edit looked like it had been ignored, and
-            // on a slow document there was time to retype it. The authoritative value still
-            // arrives with the response and overwrites this.
-            //
-            // A formula is the exception: what a field displays is the computed result, which
-            // only the backend can produce, so showing the typed source would be a lie that
-            // then flickers.
-            if (!isFormulaInput) {
-                try {
-                    const asText = (newValue == null) ? '' : String(newValue)
-                    if (element.classList && element.classList.contains('markdown-enabled')) {
-                        element.innerHTML = this.renderMarkdown(asText, node)
-                        this.wakeControls(element, node)
-                    } else {
-                        this.setTextWithIcons(element, asText, node)
-                    }
-                } catch (e) {
-                    if (DEBUG_MODE) console.warn('Optimistic repaint failed:', e)
-                }
-            }
-            
-            // If this edit is under a phantom link preview, materialize the item first and recompute a real path
-            let materializedRealPath = null
-            // Will hold the link container path (the proxy that hosted the phantom) for targeted refresh after materialization.
-            let linkContainerPathArr = null
-            try {
-                let p = element
-                while (p && p !== document.body && !p.hasAttribute?.('data-link-phantom')) { p = p.parentElement }
-                if (p && p.hasAttribute && p.hasAttribute('data-link-phantom')) {
-                    const meta = JSON.parse(p.getAttribute('data-link-phantom') || '{}')
-                    try { linkContainerPathArr = JSON.parse(p.dataset.path || '[]') } catch(_) {}
-                    // Derive tail segments from the edited element's synthetic path relative to the link container
-                    let metaWithTail = meta
-                    try {
-                        const containerPathArr = JSON.parse(p.dataset.path || '[]')
-                        const elementPathArr = this.buildNodePath(element)
-                        // Expect element path: [...containerPathArr, '<phantom>', ...tail]
-                        const idxAfterPhantom = containerPathArr.length + 1
-                        const hasPhantomMarker = elementPathArr[containerPathArr.length] === '<phantom>'
-                        if (hasPhantomMarker && elementPathArr.length > idxAfterPhantom) {
-                            const derivedTail = elementPathArr.slice(idxAfterPhantom)
-                            const existingTail = Array.isArray(meta.tailSegments) ? meta.tailSegments : []
-                            // Remove common prefix to avoid duplication when link already included trailing segments
-                            let i = 0
-                            while (i < derivedTail.length && i < existingTail.length && derivedTail[i] === existingTail[i]) i++
-                            const toAdd = derivedTail.slice(i)
-                            metaWithTail = Object.assign({}, meta, { tailSegments: existingTail.concat(toAdd) })
-                        }
-                    } catch (_) { /* fallback to original meta */ }
-                    // Respect phantom-materialize policy on the link container element
-                    let position = 'append'
-                    try {
-                        const containerNodePath = JSON.parse(p.dataset.path || '[]')
-                        const containerNode = this.findNodeByPath(this.app.currentDocument, containerNodePath)
-                        const policyRaw = this.getParameterValue(containerNode, 'phantom-materialize')
-                        const policy = (policyRaw ? String(policyRaw) : 'none').toLowerCase()
-                        if (policy.endsWith('on-edit')) {
-                            position = policy.startsWith('prepend') ? 'prepend' : 'append'
-                        }
-                    } catch(_) { /* default to append */ }
-                    // The edit travels with the making. Both are one change - a person typed
-                    // into one field once - so making the entry and writing what was typed is
-                    // one file write and one press of Undo. The ordinary commit below still
-                    // writes the value; finding the file already says it, that write records no
-                    // step of its own.
-                    let asAValue
-                    try {
-                        asAValue = this.app.coerceToOverseerValue(node, newValue)
-                    } catch (_) { asAValue = undefined }
-                    const realPath = await this._materializePhantomAndComputePath(
-                        metaWithTail, { position, value: asAValue })
-                    
-                    if (DEBUG_MODE) console.debug('[Overseer] Phantom materialized on edit. Computed realPath:', realPath)
-                    if (realPath) { fieldPath = realPath; materializedRealPath = realPath }
-                    // After materialization, switch the proxy container from phantom preview to the real target
-                    try {
-                        p.removeAttribute('data-link-phantom')
-                        const containerPathArr = JSON.parse(p.dataset.path || '[]')
-                        if (Array.isArray(containerPathArr) && containerPathArr.length > 0) {
-                            if (DEBUG_MODE) console.debug('[Overseer] Re-rendering link proxy container after materialization at path:', containerPathArr.join('/'))
-                            this.rerenderSubtree(this.app.currentDocument, containerPathArr)
-                        }
-                    } catch(_) { /* best-effort */ }
-                    // Additionally, re-render the owning list subtree to ensure DOM paths align with the new instance
-                    try {
-                        const listPathArr = Array.isArray(metaWithTail.listPath) ? metaWithTail.listPath : []
-                        if (listPathArr.length > 0) {
-                            
-                            this.rerenderSubtree(this.app.currentDocument, listPathArr)
-                        }
-                    } catch(_) { /* best-effort */ }
-                }
-            } catch(_) {}
-
-            // Update the node value in the document structure (using real path if computed)
-            // Instead of using the local node reference, find and update the node in the main document
-            let skipElementEvent = false
-            // Track if we performed a direct update on a newly materialized target to suppress duplicate events later
-            let usedDirectMaterializedUpdate = false
-            // Snapshot the existing explicit value (if any) before applying updates to support guarded revert
-            let preExistingValueSnapshot = undefined
-            try {
-                const probePath = materializedRealPath ? materializedRealPath : fieldPath
-                if (probePath && this.app && this.app.currentDocument) {
-                    const arr = String(probePath).split('/')
-                    const target = this.findNodeByPath(this.app.currentDocument, arr)
-                    if (target && target.parameters && target.parameters.value !== undefined) {
-                        try { preExistingValueSnapshot = JSON.parse(JSON.stringify(target.parameters.value)) } catch(_) { preExistingValueSnapshot = target.parameters.value }
-                    }
-                }
-            } catch(_) { /* best-effort */ }
-            // Optimization/guard: if we just materialized and the target field already equals the edited value,
-            // skip issuing an update to avoid redundant UI churn.
-            try {
-                if (materializedRealPath) {
-                    // Strong guarantee: Prefer a direct update of the newly materialized node immediately
-                    try {
-                        // Nothing here any more. The page used to keep a direct reference to the
-                        // node it had just made, and write the value straight into it rather than
-                        // through its path - with a stretch of pointer-correction beside it that
-                        // looked for a child named `weight`, by that name. The entry comes from
-                        // the backend now, with the edit already applied, so the value arrives
-                        // the way every other value does.
-                    } catch(_) { /* fall through to gates below if direct route not available */ }
-                    
-                    // First, compare against what the user actually saw (prevDisplay). If equal, skip.
-                    const prevStr = String(prevDisplay ?? '')
-                    const newStrDirect = String(newValue ?? '')
-                    const eqNum = (() => {
-                        // Use parseFloat to tolerate suffixes like ` kg` in display
-                        const a = parseFloat(prevStr)
-                        const b = parseFloat(newStrDirect)
-                        return !isNaN(a) && !isNaN(b) && Math.abs(a - b) < 1e-9
-                    })()
-                    
-                    if (prevStr === newStrDirect || eqNum) {
-                        
-                        // Nothing to mark. These are the branches taken when the entry has just been made and
-                        // the value shown is already the value typed - which used to mean the change existed
-                        // only in the page, so the save had to be told there was something to carry. The entry
-                        // and the edit are written as part of being made now, so marking the document would
-                        // leave it looking unsaved and send the whole of it up to repeat what the file says.
-                        return
-                    }
-                    const arr = materializedRealPath.split('/')
-                    const nodeAtTarget = this.findNodeByPath(this.app.currentDocument, arr)
-                    if (nodeAtTarget) {
-                        const currentStr = String(this.getNodeValue(nodeAtTarget) ?? '')
-                        const newStr = String(newValue ?? '')
-                        const eqNum2 = (() => { const a=parseFloat(currentStr), b=parseFloat(newStr); return !isNaN(a)&&!isNaN(b)&&Math.abs(a-b)<1e-9 })()
-                        
-                        if (currentStr === newStr || eqNum2) {
-                            
-                            // Paint the DOM immediately so the user sees the updated value on the new instance
-                            try {
-                                const targetPathArr = materializedRealPath.split('/')
-                                const selector = `[data-path='${JSON.stringify(targetPathArr)}']`
-                                let targetEl = null
-                                // Scope to owning list to avoid touching stale duplicates
-                                try {
-                                    const listPathArr = targetPathArr.slice(0, -2)
-                                    const listSelector = `[data-path='${JSON.stringify(listPathArr)}']`
-                                    const listEl = this.scopedOne(listSelector)
-                                    if (listEl) targetEl = listEl.querySelector(selector)
-                                } catch(_) {}
-                                if (!targetEl) targetEl = this.scopedOne(selector)
-                                if (targetEl) {
-                                    const holder = targetEl.querySelector('.field-value, .text-content, .overseer-list-value') || targetEl
-                                    // Try to respect numeric formatting (precision, prefix, suffix)
-                                    let display = String(newStr)
-                                    try {
-                                        const nodeAt = this.findNodeByPath(this.app.currentDocument, targetPathArr)
-                                        const pref = String(this.getParameterValue(nodeAt, 'prefix') ?? '')
-                                        const suf = String(this.getParameterValue(nodeAt, 'suffix') ?? '')
-                                        const precRaw = this.getParameterValue(nodeAt, 'precision')
-                                        let body = newStr
-                                        const asNum = parseFloat(newStr)
-                                        if (!isNaN(asNum)) {
-                                            const p = (precRaw === null || precRaw === undefined) ? undefined : parseInt(precRaw, 10)
-                                            if (!isNaN(p) && p >= 0) body = asNum.toFixed(p)
-                                            else body = String(asNum)
-                                        }
-                                        display = `${pref}${body}${suf}`
-                                    } catch(_) { /* fallback to raw newStr */ }
-                                    this.setTextWithIcons(holder, display)
-                                } else {
-                                    // As a fallback, re-render the owning list subtree
-                                    try {
-                                        const listPathArr = materializedRealPath.split('/').slice(0, -2)
-                                        this.rerenderSubtree(this.app.currentDocument, listPathArr)
-                                    } catch(_) {}
-                                }
-                            } catch(_) { /* best-effort paint */ }
-                            // We still want to mark the document modified minimally so save picks up the new instance.
-                            // Nothing to mark. These are the branches taken when the entry has just been made and
-                            // the value shown is already the value typed - which used to mean the change existed
-                            // only in the page, so the save had to be told there was something to carry. The entry
-                            // and the edit are written as part of being made now, so marking the document would
-                            // leave it looking unsaved and send the whole of it up to repeat what the file says.
-                            return
-                        }
-                    }
-                }
-            } catch(_) {}
-            if (fieldPath && this.app && this.app.currentDocument) {
-                if (DEBUG_MODE) console.log('🔧 Updating node in main document at path:', fieldPath, 'with value:', newValue)
-                // If we have a materialized path, check the rendered element first; if it already shows the same value, skip
-                try {
-                    if (materializedRealPath && typeof newValue === 'string') {
-                        const targetPathArr = materializedRealPath.split('/')
-                        const sel = `[data-path='${JSON.stringify(targetPathArr)}']`
-                        const el = this.scopedOne(sel)
-                        if (el) {
-                            const holder = el.querySelector('.field-value, .text-content, .overseer-list-value') || el
-                            const shownRaw = holder ? this.textOf(holder) : ''
-                            // Try to account for numeric fields that render with prefix/suffix (e.g., kg)
-                            let prefix = '', suffix = ''
-                            try {
-                                const n = this.findNodeByPath(this.app.currentDocument, targetPathArr)
-                                prefix = String(this.getParameterValue(n, 'prefix') ?? '')
-                                suffix = String(this.getParameterValue(n, 'suffix') ?? '')
-                            } catch(_) {}
-                            const stripAffixes = (s) => {
-                                let out = String(s || '')
-                                if (prefix && out.startsWith(prefix)) out = out.slice(prefix.length)
-                                if (suffix && out.endsWith(suffix)) out = out.slice(0, -suffix.length)
-                                return out.trim()
-                            }
-                            const shown = stripAffixes(shownRaw)
-                            const want = String(newValue ?? '')
-                            const a = parseFloat(shown)
-                            const b = parseFloat(want)
-                            const eqNum3 = (!isNaN(a) && !isNaN(b) && Math.abs(a - b) < 1e-9)
-                            // A field drawn as its `shown` text does not show its value, so what
-                            // it shows says nothing about whether the value is already there.
-                            let drawnAsShown = false
-                            try { drawnAsShown = this.shownText(this.findNodeByPath(this.app.currentDocument, targetPathArr)) !== null } catch(_) {}
-                            
-                            if (!drawnAsShown && (shown === want || eqNum3)) {
-                                
-                                // Nothing to mark. These are the branches taken when the entry has just been made and
-                                // the value shown is already the value typed - which used to mean the change existed
-                                // only in the page, so the save had to be told there was something to carry. The entry
-                                // and the edit are written as part of being made now, so marking the document would
-                                // leave it looking unsaved and send the whole of it up to repeat what the file says.
-                                return
-                            }
-                        }
-                    }
-                } catch(_) {}
-                // The node the edit was drawn from, at its path in the document in hand; the node
-                // the editor holds only when the document has nothing there.
-                if (!this.updateNodeValueByPath(this.app.currentDocument, fieldPath, newValue)) {
-                    if (DEBUG_MODE) console.warn('⚠️ No node at the edited path; updating the drawn node')
-                    this.updateNodeValue(node, newValue)
-                }
-
-                // If this was a guarded edit, mark the node so serializer can drop or revert the change
-                try {
-                    const mode = this.getEffectiveMutableMode(node, element)
-                    const wasGuarded = (element && element.getAttribute && element.getAttribute('data-guarded-edit') === '1') || mode === 'guarded'
-                    if (wasGuarded) {
-                        const arr = String(fieldPath).split('/')
-                        const target = this.findNodeByPath(this.app.currentDocument, arr)
-                        if (target) {
-                            if (!target.parameters) target.parameters = {}
-                            target.parameters._guarded_edit = { Boolean: true }
-                            if (preExistingValueSnapshot === undefined) {
-                                // No explicit value existed prior; this override is new in-session -> allow serializer to drop it
-                                target.parameters._guarded_was_new_override = { Boolean: true }
-                            } else {
-                                // Preserve the original explicit value to restore during serialization
-                                try { target.parameters._guarded_original_value = JSON.parse(JSON.stringify(preExistingValueSnapshot)) } catch(_) { target.parameters._guarded_original_value = preExistingValueSnapshot }
-                            }
-                        }
-                        try { element.removeAttribute('data-guarded-edit') } catch(_) {}
-                    }
-                } catch(_) { /* best-effort */ }
-                // Immediately record this user edit for save-time merge to guard against
-                // any interim resolve that might overwrite the value before persisting.
-                try {
-                    if (this.app && this.app._pendingUserEdits && typeof this.app._pendingUserEdits.set === 'function') {
-                        this.app._pendingUserEdits.set(fieldPath, { value: newValue, ts: Date.now() })
-                    }
-                } catch(_) { /* best-effort only */ }
-            } else {
-                this.updateNodeValue(node, newValue)
-            }
-            // If user entered a formula, also set a client-side computed value to avoid showing raw formula on re-render
-            if (isFormulaInput) {
-                try {
-                    if (!node.parameters) node.parameters = {}
-                    node.parameters["_computed_value"] = { String: prevDisplay }
-                } catch (e) {
-                    // no-op
-                }
-            }
-            if (DEBUG_MODE) console.log('Field updated:', node.name, newValue)
-
-            // With an `on change` and a file, the value travels with the handler and the two are
-            // written as one change, as an enum's pick is: written apart, they were two steps to
-            // take back, and the handler's write could land before the value's and lose it. A
-            // formula typed in, and an entry just made from a phantom, keep the way below.
-            const handled = this.declaresEvent(node, 'change')
-            if (handled && this.app && this.app.currentFile && fieldPath
-                && !isFormulaInput && !isUnderPhantom && !materializedRealPath) {
-                let target = null
-                try { target = this.findNodeByPath(this.app.currentDocument, String(fieldPath).split('/')) } catch(_) {}
-                const value = this.app.coerceToOverseerValue(target || node, newValue)
-                try { await this.emitEvent(node, element, 'change', value) } catch(_) {}
-                return
-            }
-
-            // Mark document as modified
-            if (this.app && this.app.markDocumentModified) {
-                this.app.markDocumentModified()
-            }
-            // Trigger reevaluation so formulas and computed values refresh
-            if (this.app && this.app.reevaluateDocumentSelective) {
-                // Use pre-captured field path for selective update
-                if (fieldPath) {
-                    if (DEBUG_MODE) console.log('🔄 Triggering selective update for field:', fieldPath)
-                    // Pass the old and new values to help selective update system
-                    const updateResult = await this.app.reevaluateDocumentSelective([fieldPath], [{
-                        path: fieldPath,
-                        oldValue: oldValue,
-                        newValue: newValue
-                    }])
-                    
-                    // Skip event emission for any successful selective update (DOM-only or backend
-                    // selective), which keeps a chart from redrawing - unless the field has a
-                    // handler of its own, which is then asked for after the value is in.
-                    if (updateResult && updateResult.success && !handled) {
-                        if (updateResult.domOnly) {
-                            if (DEBUG_MODE) console.log('🎯 Skipping element event for DOM-only update (prevents chart refresh)')
-                        } else {
-                            if (DEBUG_MODE) console.log('🎯 Skipping element event for successful selective backend update (prevents chart refresh)')
-                        }
-                        skipElementEvent = true
-                    }
-                    // If we just materialized a phantom, ensure the correct instance element reflects the new value immediately
-                    try {
-                        if (materializedRealPath) {
-                            const targetPathArr = materializedRealPath.split('/')
-                            const selector = `[data-path='${JSON.stringify(targetPathArr)}']`
-                            // Try to scope the search within the owning list container to avoid stale duplicates
-                            let targetEl = null
-                            try {
-                                const listPathArr = targetPathArr.slice(0, -2)
-                                const listSelector = `[data-path='${JSON.stringify(listPathArr)}']`
-                                const listEl = this.scopedOne(listSelector)
-                                if (listEl) {
-                                    // Remove any stray duplicates for the same path outside this list container
-                                    const allMatches = Array.from(this.scopedAll(selector))
-                                    for (const m of allMatches) {
-                                        if (!listEl.contains(m)) {
-                                            try { m.remove() } catch(_) {}
-                                        }
-                                    }
-                                    targetEl = listEl.querySelector(selector)
-                                }
-                            } catch(_) { /* ignore; fall back to global */ }
-                            if (!targetEl) targetEl = this.scopedOne(selector)
-                            if (targetEl) {
-                                const holder = targetEl.querySelector('.field-value, .text-content, .overseer-list-value') || targetEl
-                                const nv = (newValue == null) ? '' : String(newValue)
-                                if (holder.classList && holder.classList.contains('text-content') && holder.classList.contains('markdown-enabled')) {
-                                    this.setTextWithIcons(holder, nv)
-                                } else {
-                                    this.setTextWithIcons(holder, nv)
-                                }
-                                if (DEBUG_MODE) console.debug('[Overseer] Painted materialized field at', materializedRealPath)
-                            } else {
-                                if (DEBUG_MODE) console.debug('[Overseer] No DOM element yet for', materializedRealPath, '— refreshing list subtree again')
-                                // Last resort: refresh owning list subtree again
-                                try {
-                                    const listPathArr = materializedRealPath.split('/').slice(0, -2) // .../WeightRecord__N/field -> take list path
-                                    this.rerenderSubtree(this.app.currentDocument, listPathArr)
-                                } catch(_) {}
-                            }
-                        }
-                    } catch(_) {}
-                    // If we used a direct update for a materialized target, suppress subsequent event emission to avoid unintended side-effects
-                    if (usedDirectMaterializedUpdate) {
-                        skipElementEvent = true
-                    }
-                } else {
-                    if (DEBUG_MODE) console.warn('No field path available, falling back to full update')
-                    await this.app.reevaluateDocumentSelective([])
-                }
-            }
-            // Emit change event for actions (only if not DOM-only/ selective backend update)
-            if (!skipElementEvent) {
-                try { await this.emitEvent(node, element, 'change') } catch(_) {}
-                // Also bubble a change event to the nearest link-proxy container (if any)
-                try {
-                    let p = element
-                    while (p && p !== document.body && !p.hasAttribute?.('data-link-proxy')) { p = p.parentElement }
-                    if (p && p.dataset && p.dataset.path) { await this.emitEvent(node, p, 'change') }
-                } catch(_) {}
-            }
+            await this.commitEdit(edit)
         }
-        
+
         // Leaving the window is not leaving the field: the editor stays open, what was typed in
         // it kept, and the field is finished when it is left on the page.
         input.addEventListener('blur', () => { if (!this.blurLeftTheWindow(input)) finishEditing() })
@@ -784,17 +312,444 @@ export class EditingMethods {
             if (e.key === 'Escape') {
                 editingFinished = true
                 draft.drop()
-                element.style.display = displayBefore
-                try {
-                    input.remove()
-                } catch (e) {
-                    if (DEBUG_MODE) console.warn('Input element already removed:', e)
-                }
+                this.closeEditor(edit)
             }
         })
         // For a value set by other means than typing - a colour picked - which then travels the
         // same way a typed one does: the editor is given the value and finished at once.
         return { input, finish: finishEditing }
+    }
+
+    /// The text an editor opens with: the raw value a person wrote, not the displayed fallback
+    /// or computed one - a formula as its source.
+    editorTextFor(node) {
+        const originalParam = node?.parameters?.value
+        if (originalParam && typeof originalParam === 'object' && originalParam.Formula !== undefined) {
+            return `$(${originalParam.Formula})`
+        }
+        const raw = (originalParam !== undefined) ? originalParam : (node && node.value !== undefined ? node.value : undefined)
+        if (raw === undefined || raw === null) return ''
+        if (typeof raw === 'string') {
+            // Treat literal "Null" as empty when editing
+            return raw.trim().toLowerCase() === 'null' ? '' : raw
+        }
+        if (typeof raw === 'object') {
+            if (raw.Null !== undefined) return ''
+            if (raw.String !== undefined) return String(raw.String)
+            if (raw.Integer !== undefined) return String(raw.Integer)
+            if (raw.Float !== undefined) return String(raw.Float)
+            if (raw.Boolean !== undefined) return String(raw.Boolean)
+            if (raw.Date !== undefined) return String(raw.Date)
+            if (raw.Timestamp !== undefined) return String(raw.Timestamp)
+            if (raw.Formula !== undefined) return `$(${raw.Formula})`
+            // Unknown shape -> best-effort
+            try { return JSON.stringify(raw) } catch(_) { return '' }
+        }
+        try { return String(raw) } catch(_) { return '' }
+    }
+
+    /// Put an input (a textarea, multiline) in the element's place, focused with its text
+    /// selected. The display the element was drawn with is kept to put back, not a fixed one: a
+    /// value is a block or an inline-block, and shown again as inline its padding stopped
+    /// counting towards the field's height, so the field sat off its neighbours in a row until
+    /// it was next drawn.
+    openEditor(element, text, isMultiline) {
+        const input = document.createElement(isMultiline ? 'textarea' : 'input')
+        input.value = text
+        input.className = 'field-editor'
+        if (isMultiline) {
+            input.rows = 3
+        }
+        const displayBefore = element.style.display
+        element.style.display = 'none'
+        element.parentNode.insertBefore(input, element.nextSibling)
+        input.focus()
+        input.select()
+        return { input, displayBefore }
+    }
+
+    /// Take the editor away and show the element again.
+    closeEditor({ element, input, displayBefore }) {
+        element.style.display = displayBefore
+        try {
+            input.remove()
+        } catch (e) {
+            if (DEBUG_MODE) console.warn('Input element already removed:', e)
+        }
+    }
+
+    /// Commit what the editor holds. The order matters: the path and the phantom it may sit
+    /// under are read before the page is touched; a phantom entry is made before the value is
+    /// written, and the value is then written at the entry's real path; the explicit value there
+    /// is kept before the write, for a guarded field to be put back; and a value written with
+    /// its `on change` handler is the whole commit.
+    async commitEdit(edit) {
+        const { element, input } = edit
+        // Captured before any DOM manipulation (may be synthetic for a phantom)
+        edit.fieldPath = null
+        try {
+            edit.fieldPath = this.buildNodePath(element).join('/')
+        } catch (e) {
+            if (DEBUG_MODE) console.warn('Failed to build field path before editing:', e)
+        }
+        edit.phantom = this.phantomHolderOf(element)
+        edit.newValue = input.value
+        edit.prevDisplay = this.textOf(element)
+        edit.isFormula = typeof edit.newValue === 'string' && /\$\([\s\S]*\)/.test(edit.newValue.trim())
+        this.closeEditor(edit)
+
+        if (!edit.isFormula) this.showTypedValue(edit)
+
+        // Awaited only under a phantom: an ordinary edit is written before `finish` first
+        // yields, so the document holds it as soon as the editor is left.
+        edit.madePath = edit.phantom ? await this.materialisePhantomEdit(edit) : null
+        if (edit.madePath) edit.fieldPath = edit.madePath
+
+        edit.snapshot = this.explicitValueSnapshot(edit.fieldPath)
+        if (edit.madePath && this.madeEntryShowsEdit(edit)) return
+
+        if (await this.writeEdit(edit)) return
+        const skipElementEvent = await this.refreshAfterEdit(edit)
+        if (!skipElementEvent) await this.emitEditChange(edit)
+    }
+
+    /// The link preview standing in for an entry not made yet, which the element is drawn under.
+    phantomHolderOf(element) {
+        try {
+            let scan = element
+            while (scan && scan !== document.body && !scan.hasAttribute?.('data-link-phantom')) { scan = scan.parentElement }
+            if (scan && scan.hasAttribute && scan.hasAttribute('data-link-phantom')) return scan
+        } catch(_) {}
+        return null
+    }
+
+    /// Show what was just typed, without waiting for the round trip. Re-resolving a document
+    /// takes hundreds of milliseconds, and the display used to keep its old value for that whole
+    /// window - so the edit looked like it had been ignored, and on a slow document there was
+    /// time to retype it. The authoritative value still arrives with the response and overwrites
+    /// this.
+    ///
+    /// A formula is not shown so: what a field displays is the computed result, which only the
+    /// backend can produce, so showing the typed source would be a lie that then flickers.
+    showTypedValue({ element, node, newValue }) {
+        try {
+            const asText = (newValue == null) ? '' : String(newValue)
+            if (element.classList && element.classList.contains('markdown-enabled')) {
+                element.innerHTML = this.renderMarkdown(asText, node)
+                this.wakeControls(element, node)
+            } else {
+                this.setTextWithIcons(element, asText, node)
+            }
+        } catch (e) {
+            if (DEBUG_MODE) console.warn('Optimistic repaint failed:', e)
+        }
+    }
+
+    /// Make the entry a phantom link preview stands for, with the edit in it, and give the real
+    /// path of the edited field - none when the edit is under no phantom or the entry could not
+    /// be made.
+    ///
+    /// The edit travels with the making. Both are one change - a person typed into one field
+    /// once - so making the entry and writing what was typed is one file write and one press of
+    /// Undo. The ordinary commit still writes the value; finding the file already says it, that
+    /// write records no step of its own.
+    async materialisePhantomEdit({ element, node, newValue, phantom: p }) {
+        let realPath = null
+        try {
+            const meta = JSON.parse(p.getAttribute('data-link-phantom') || '{}')
+            // Derive tail segments from the edited element's synthetic path relative to the link container
+            let metaWithTail = meta
+            try {
+                const containerPathArr = JSON.parse(p.dataset.path || '[]')
+                const elementPathArr = this.buildNodePath(element)
+                // Expect element path: [...containerPathArr, '<phantom>', ...tail]
+                const idxAfterPhantom = containerPathArr.length + 1
+                const hasPhantomMarker = elementPathArr[containerPathArr.length] === '<phantom>'
+                if (hasPhantomMarker && elementPathArr.length > idxAfterPhantom) {
+                    const derivedTail = elementPathArr.slice(idxAfterPhantom)
+                    const existingTail = Array.isArray(meta.tailSegments) ? meta.tailSegments : []
+                    // Remove common prefix to avoid duplication when link already included trailing segments
+                    let i = 0
+                    while (i < derivedTail.length && i < existingTail.length && derivedTail[i] === existingTail[i]) i++
+                    const toAdd = derivedTail.slice(i)
+                    metaWithTail = Object.assign({}, meta, { tailSegments: existingTail.concat(toAdd) })
+                }
+            } catch (_) { /* fallback to original meta */ }
+            // Respect phantom-materialize policy on the link container element
+            let position = 'append'
+            try {
+                const containerNodePath = JSON.parse(p.dataset.path || '[]')
+                const containerNode = this.findNodeByPath(this.app.currentDocument, containerNodePath)
+                const policyRaw = this.getParameterValue(containerNode, 'phantom-materialize')
+                const policy = (policyRaw ? String(policyRaw) : 'none').toLowerCase()
+                if (policy.endsWith('on-edit')) {
+                    position = policy.startsWith('prepend') ? 'prepend' : 'append'
+                }
+            } catch(_) { /* default to append */ }
+            let asAValue
+            try {
+                asAValue = this.app.coerceToOverseerValue(node, newValue)
+            } catch (_) { asAValue = undefined }
+            realPath = (await this._materializePhantomAndComputePath(
+                metaWithTail, { position, value: asAValue })) || null
+
+            if (DEBUG_MODE) console.debug('[Overseer] Phantom materialized on edit. Computed realPath:', realPath)
+            // After materialization, switch the proxy container from phantom preview to the real target
+            try {
+                p.removeAttribute('data-link-phantom')
+                const containerPathArr = JSON.parse(p.dataset.path || '[]')
+                if (Array.isArray(containerPathArr) && containerPathArr.length > 0) {
+                    if (DEBUG_MODE) console.debug('[Overseer] Re-rendering link proxy container after materialization at path:', containerPathArr.join('/'))
+                    this.rerenderSubtree(this.app.currentDocument, containerPathArr)
+                }
+            } catch(_) { /* best-effort */ }
+            // Additionally, re-render the owning list subtree to ensure DOM paths align with the new instance
+            try {
+                const listPathArr = Array.isArray(metaWithTail.listPath) ? metaWithTail.listPath : []
+                if (listPathArr.length > 0) {
+                    this.rerenderSubtree(this.app.currentDocument, listPathArr)
+                }
+            } catch(_) { /* best-effort */ }
+        } catch(_) {}
+        return realPath
+    }
+
+    /// A copy of the value written explicitly at a path, if there is one: what a guarded edit
+    /// puts back.
+    explicitValueSnapshot(path) {
+        try {
+            if (path && this.app && this.app.currentDocument) {
+                const target = this.findNodeByPath(this.app.currentDocument, String(path).split('/'))
+                if (target && target.parameters && target.parameters.value !== undefined) {
+                    try { return JSON.parse(JSON.stringify(target.parameters.value)) } catch(_) { return target.parameters.value }
+                }
+            }
+        } catch(_) { /* best-effort */ }
+        return undefined
+    }
+
+    /// Whether an entry just made from a phantom already shows the value typed - what the person
+    /// saw, the value at its path, or what its element shows - so that there is nothing left to
+    /// write. Nothing is marked either: the entry and the edit were written as part of being
+    /// made, so marking the document would leave it looking unsaved and send the whole of it up
+    /// to repeat what the file says.
+    madeEntryShowsEdit({ madePath, newValue, prevDisplay }) {
+        const sameNumber = (a, b) => { a = parseFloat(a); b = parseFloat(b); return !isNaN(a) && !isNaN(b) && Math.abs(a - b) < 1e-9 }
+        const targetPathArr = madePath.split('/')
+        try {
+            // What the person saw; parseFloat tolerates suffixes like ` kg` in the display.
+            const prevStr = String(prevDisplay ?? '')
+            const newStr = String(newValue ?? '')
+            if (prevStr === newStr || sameNumber(prevStr, newStr)) return true
+
+            const nodeAtTarget = this.findNodeByPath(this.app.currentDocument, targetPathArr)
+            if (nodeAtTarget) {
+                const currentStr = String(this.getNodeValue(nodeAtTarget) ?? '')
+                if (currentStr === newStr || sameNumber(currentStr, newStr)) {
+                    // Paint it at once so the person sees the value on the new instance.
+                    try {
+                        // Try to respect numeric formatting (precision, prefix, suffix)
+                        let display = String(newStr)
+                        try {
+                            const pref = String(this.getParameterValue(nodeAtTarget, 'prefix') ?? '')
+                            const suf = String(this.getParameterValue(nodeAtTarget, 'suffix') ?? '')
+                            const precRaw = this.getParameterValue(nodeAtTarget, 'precision')
+                            let body = newStr
+                            const asNum = parseFloat(newStr)
+                            if (!isNaN(asNum)) {
+                                const p = (precRaw === null || precRaw === undefined) ? undefined : parseInt(precRaw, 10)
+                                if (!isNaN(p) && p >= 0) body = asNum.toFixed(p)
+                                else body = String(asNum)
+                            }
+                            display = `${pref}${body}${suf}`
+                        } catch(_) { /* fallback to raw newStr */ }
+                        this.paintMadeField(targetPathArr, display)
+                    } catch(_) { /* best-effort paint */ }
+                    return true
+                }
+            }
+        } catch(_) {}
+
+        // What its element shows, once its prefix and suffix are taken off.
+        try {
+            if (this.app && this.app.currentDocument && typeof newValue === 'string') {
+                const el = this.scopedOne(`[data-path='${JSON.stringify(targetPathArr)}']`)
+                if (el) {
+                    const holder = el.querySelector('.field-value, .text-content, .overseer-list-value') || el
+                    const shownRaw = holder ? this.textOf(holder) : ''
+                    let prefix = '', suffix = ''
+                    try {
+                        const n = this.findNodeByPath(this.app.currentDocument, targetPathArr)
+                        prefix = String(this.getParameterValue(n, 'prefix') ?? '')
+                        suffix = String(this.getParameterValue(n, 'suffix') ?? '')
+                    } catch(_) {}
+                    let shown = String(shownRaw || '')
+                    if (prefix && shown.startsWith(prefix)) shown = shown.slice(prefix.length)
+                    if (suffix && shown.endsWith(suffix)) shown = shown.slice(0, -suffix.length)
+                    shown = shown.trim()
+                    const want = String(newValue ?? '')
+                    // A field drawn as its `shown` text does not show its value, so what
+                    // it shows says nothing about whether the value is already there.
+                    let drawnAsShown = false
+                    try { drawnAsShown = this.shownText(this.findNodeByPath(this.app.currentDocument, targetPathArr)) !== null } catch(_) {}
+                    if (!drawnAsShown && (shown === want || sameNumber(shown, want))) return true
+                }
+            }
+        } catch(_) {}
+        return false
+    }
+
+    /// Show a text on the element of a field in an entry just made from a phantom, looked for in
+    /// its owning list first to avoid touching stale duplicates - which `dropStrays` removes - or,
+    /// with no element drawn yet, draw the owning list again.
+    paintMadeField(targetPathArr, text, { dropStrays = false } = {}) {
+        const selector = `[data-path='${JSON.stringify(targetPathArr)}']`
+        let targetEl = null
+        try {
+            const listPathArr = targetPathArr.slice(0, -2)
+            const listEl = this.scopedOne(`[data-path='${JSON.stringify(listPathArr)}']`)
+            if (listEl) {
+                if (dropStrays) {
+                    for (const m of Array.from(this.scopedAll(selector))) {
+                        if (!listEl.contains(m)) {
+                            try { m.remove() } catch(_) {}
+                        }
+                    }
+                }
+                targetEl = listEl.querySelector(selector)
+            }
+        } catch(_) { /* ignore; fall back to global */ }
+        if (!targetEl) targetEl = this.scopedOne(selector)
+        if (targetEl) {
+            const holder = targetEl.querySelector('.field-value, .text-content, .overseer-list-value') || targetEl
+            this.setTextWithIcons(holder, text)
+            return true
+        }
+        // .../WeightRecord__N/field -> the list path
+        try { this.rerenderSubtree(this.app.currentDocument, targetPathArr.slice(0, -2)) } catch(_) {}
+        return false
+    }
+
+    /// Write the edited value into the document at its path, with what a guarded field needs to
+    /// be put back. A field with an `on change` and a file is handed its handler with the value,
+    /// and the two are written as one change, as an enum's pick is: written apart, they were two
+    /// steps to take back, and the handler's write could land before the value's and lose it. A
+    /// formula typed in, and an entry just made from a phantom, keep the ordinary way. Returns
+    /// whether the handler took the value, which leaves nothing more to do.
+    async writeEdit(edit) {
+        const { element, node, fieldPath, newValue, isFormula } = edit
+        if (fieldPath && this.app && this.app.currentDocument) {
+            if (DEBUG_MODE) console.log('🔧 Updating node in main document at path:', fieldPath, 'with value:', newValue)
+            // The node the edit was drawn from, at its path in the document in hand; the node
+            // the editor holds only when the document has nothing there.
+            if (!this.updateNodeValueByPath(this.app.currentDocument, fieldPath, newValue)) {
+                if (DEBUG_MODE) console.warn('⚠️ No node at the edited path; updating the drawn node')
+                this.updateNodeValue(node, newValue)
+            }
+            this.markGuardedEdit(edit)
+            // Immediately record this user edit for save-time merge to guard against
+            // any interim resolve that might overwrite the value before persisting.
+            try {
+                if (this.app && this.app._pendingUserEdits && typeof this.app._pendingUserEdits.set === 'function') {
+                    this.app._pendingUserEdits.set(fieldPath, { value: newValue, ts: Date.now() })
+                }
+            } catch(_) { /* best-effort only */ }
+        } else {
+            this.updateNodeValue(node, newValue)
+        }
+        // If user entered a formula, also set a client-side computed value to avoid showing raw formula on re-render
+        if (isFormula) {
+            try {
+                if (!node.parameters) node.parameters = {}
+                node.parameters["_computed_value"] = { String: edit.prevDisplay }
+            } catch (e) {
+                // no-op
+            }
+        }
+        if (DEBUG_MODE) console.log('Field updated:', node.name, newValue)
+
+        edit.handled = this.declaresEvent(node, 'change')
+        if (edit.handled && this.app && this.app.currentFile && fieldPath
+            && !isFormula && !edit.phantom && !edit.madePath) {
+            let target = null
+            try { target = this.findNodeByPath(this.app.currentDocument, String(fieldPath).split('/')) } catch(_) {}
+            const value = this.app.coerceToOverseerValue(target || node, newValue)
+            try { await this.emitEvent(node, element, 'change', value) } catch(_) {}
+            return true
+        }
+        return false
+    }
+
+    /// A guarded edit marks its node so the serializer can drop the change, or put back the
+    /// explicit value there was before it.
+    markGuardedEdit({ element, node, fieldPath, snapshot }) {
+        try {
+            const mode = this.getEffectiveMutableMode(node, element)
+            const wasGuarded = (element && element.getAttribute && element.getAttribute('data-guarded-edit') === '1') || mode === 'guarded'
+            if (!wasGuarded) return
+            const target = this.findNodeByPath(this.app.currentDocument, String(fieldPath).split('/'))
+            if (target) {
+                if (!target.parameters) target.parameters = {}
+                target.parameters._guarded_edit = { Boolean: true }
+                if (snapshot === undefined) {
+                    // No explicit value existed prior; this override is new in-session -> allow serializer to drop it
+                    target.parameters._guarded_was_new_override = { Boolean: true }
+                } else {
+                    // Preserve the original explicit value to restore during serialization
+                    try { target.parameters._guarded_original_value = JSON.parse(JSON.stringify(snapshot)) } catch(_) { target.parameters._guarded_original_value = snapshot }
+                }
+            }
+            try { element.removeAttribute('data-guarded-edit') } catch(_) {}
+        } catch(_) { /* best-effort */ }
+    }
+
+    /// Mark the document modified and reevaluate it - selectively, by the edited field's path,
+    /// when there is one. Returns whether the field's `change` is to be left untold: after a
+    /// successful selective update it is, which keeps a chart from redrawing - unless the field
+    /// has a handler of its own, which is then asked for after the value is in.
+    async refreshAfterEdit({ fieldPath, oldValue, newValue, handled, madePath }) {
+        if (this.app && this.app.markDocumentModified) {
+            this.app.markDocumentModified()
+        }
+        if (!(this.app && this.app.reevaluateDocumentSelective)) return false
+        if (!fieldPath) {
+            if (DEBUG_MODE) console.warn('No field path available, falling back to full update')
+            await this.app.reevaluateDocumentSelective([])
+            return false
+        }
+        if (DEBUG_MODE) console.log('🔄 Triggering selective update for field:', fieldPath)
+        // Pass the old and new values to help selective update system
+        const updateResult = await this.app.reevaluateDocumentSelective([fieldPath], [{
+            path: fieldPath,
+            oldValue: oldValue,
+            newValue: newValue
+        }])
+        const skipElementEvent = !!(updateResult && updateResult.success && !handled)
+        if (skipElementEvent && DEBUG_MODE) {
+            console.log(updateResult.domOnly
+                ? '🎯 Skipping element event for DOM-only update (prevents chart refresh)'
+                : '🎯 Skipping element event for successful selective backend update (prevents chart refresh)')
+        }
+        // If we just materialized a phantom, ensure the correct instance element reflects the new value immediately
+        if (madePath) {
+            try {
+                const painted = this.paintMadeField(madePath.split('/'), (newValue == null) ? '' : String(newValue), { dropStrays: true })
+                if (DEBUG_MODE) console.debug(painted
+                    ? `[Overseer] Painted materialized field at ${madePath}`
+                    : `[Overseer] No DOM element yet for ${madePath} — refreshing list subtree again`)
+            } catch(_) {}
+        }
+        return skipElementEvent
+    }
+
+    /// Tell the field's `change`, and bubble it to the nearest link proxy holding the field.
+    async emitEditChange({ element, node }) {
+        try { await this.emitEvent(node, element, 'change') } catch(_) {}
+        try {
+            let p = element
+            while (p && p !== document.body && !p.hasAttribute?.('data-link-proxy')) { p = p.parentElement }
+            if (p && p.dataset && p.dataset.path) { await this.emitEvent(node, p, 'change') }
+        } catch(_) {}
     }
 
     /// An image or a sound pasted or dropped into a markdown editor is kept beside the document -
