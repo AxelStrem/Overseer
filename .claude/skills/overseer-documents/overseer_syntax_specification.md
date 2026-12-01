@@ -1114,7 +1114,8 @@ calendar Steps (entry=int, period="month") {
   | `year` | a heatmap: weeks as columns and weekdays as rows, each day a small square, the months named above the week each begins in; a day shows its date on hover, and a field its value too, and scrolls sideways where the page is narrower |
 
   A day of the heatmap takes its colour from its template's own style, worked out from its value:
-  `div Day (background-color=$(commits > 3 ? "#30a14e" : "")) { int commits = 0 }`.
+  `div Day (background-color=$(commits > 3 ? "#30a14e" : "")) { int commits = 0 }`. Its
+  shape too: `border-radius="50%"` draws it as a dot, `"0 50%"` as a leaf.
   `header=false` leaves the dates and names out.
 - **A view** is a calendar with `of=`, naming another calendar by path as a formula would: it
   keeps no days of its own and draws that calendar's days with its own range, `view=` and
@@ -3442,7 +3443,12 @@ div TableCell (
 // Corner control
 div RoundedBox (border-radius=8px) {                // Rounded corners
 div SharpBox (border-radius=0px) {                  // Sharp corners
+div Leaf (border-radius="0 50%") {                  // Corners as CSS rounds them
 ```
+
+`border-radius` takes what CSS does: one size for every corner, or two to four in quotes, from
+the top left round, `"0 50%"` for a leaf. A quoted `width` or `height` is CSS as written too,
+`"calc(100% - 8px)"`.
 
 A width in parts, `2fr`, is a share of what a horizontal row has left once the widths in pixels
 and percent and the gaps between its children are taken: two children at `1fr` and `2fr` split it

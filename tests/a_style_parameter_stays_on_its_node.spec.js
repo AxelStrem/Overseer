@@ -76,6 +76,33 @@ describe('a style parameter', () => {
     expect(at('round').style.borderRadius).toBe('8px')
   })
 
+  it('takes a quoted radius as CSS writes it, with one value or several', async () => {
+    render(
+      div('leaf', { 'border-radius': { String: '0 50%' } }, []),
+      div('round', { 'border-radius': { String: '50%' } }, []),
+      div('corners', { 'border-radius': { String: '4px 0 4px 0' } }, []),
+    )
+    await settle()
+    expect(at('leaf').style.borderRadius).toBe('0 50%')
+    expect(at('round').style.borderRadius).toBe('50%')
+    expect(at('corners').style.borderRadius).toBe('4px 0 4px 0')
+  })
+
+  it('takes a radius a formula gives, and none from a formula not yet worked out', async () => {
+    render(
+      div('worked', { 'border-radius': { Formula: 'n > 0 ? "50%" : "0"' }, '_computed_border-radius': { String: '50%' } }, []),
+      div('pending', { 'border-radius': { Formula: 'n > 0 ? "50%" : "0"' } }, []),
+    )
+    await settle()
+    expect(at('worked').style.borderRadius).toBe('50%')
+    expect(at('pending').style.borderRadius).toBe('')
+  })
+
+  it('takes a quoted width as CSS writes it', () => {
+    render(div('box', { width: { String: 'calc(100% - 8px)' } }, []))
+    expect(at('box').style.width).toBe('calc(100% - 8px)')
+  })
+
   it('takes away its own frame, and leaves the frames of the fields inside a container', async () => {
     render(
       field('bare', { 'border-style': none }),

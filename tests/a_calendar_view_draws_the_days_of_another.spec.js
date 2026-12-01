@@ -73,6 +73,14 @@ describe('a calendar view', () => {
     expect(cell('[data-calendar-view="t/Recent"]', '2026-11-05').style.backgroundColor).not.toBe('red')
   })
 
+  it('shapes the days with a radius of several values from its own entry', () => {
+    const doc = documentWithViews()
+    for (const day of doc[0].children[0].children) day.parameters['_view@t/Heat@border-radius'] = { String: '0 50%' }
+    render(doc)
+    const cell = document.querySelector(`[data-calendar-view="t/Heat"] > [data-path='${JSON.stringify(['t', 'Days', '2026-11-03'])}']`)
+    expect(cell.style.borderRadius).toBe('0 50%')
+  })
+
   it('takes a colour the document now gives a day, once updated', () => {
     const app = render(documentWithViews())
     const after = documentWithViews()

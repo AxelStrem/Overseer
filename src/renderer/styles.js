@@ -363,8 +363,14 @@ export class StyleMethods {
         }
 
         // Border radius parameter for controlling corner rounding
-        const statedRadius = params['border-radius']
-        if (statedRadius !== undefined && statedRadius !== null) {
+        // Read worked out, so that `border-radius=$(...)` is the value its formula gives.
+        // A formula not yet worked out sets nothing, rather than its own text.
+        const radiusSaid = params['border-radius']
+        const radiusPending = radiusSaid && radiusSaid.Formula !== undefined
+            && params['_computed_border-radius'] === undefined
+        const statedRadius = radiusSaid !== undefined && radiusSaid !== null && !radiusPending
+            ? this.getParameterValue(node, 'border-radius') : null
+        if (statedRadius !== undefined && statedRadius !== null && statedRadius !== '') {
             const radius = this.convertCssSizeValue(statedRadius)
             for (const el of [element, ...ownValues()]) {
                 el.style.borderRadius = radius
@@ -805,6 +811,12 @@ export class StyleMethods {
         const bare = (typeof sizeParam === 'object' && sizeParam !== null)
             ? (sizeParam.Integer ?? sizeParam.Float) : sizeParam
         if (typeof bare === 'number' && Number.isFinite(bare)) return `${bare}px`
+        // A quoted size - `border-radius="0 50%"`, `width="calc(100% - 8px)"` - comes tagged as
+        // `{ String: ... }`, and is CSS as written. Handed on as the object, the browser threw
+        // the style away.
+        if (typeof sizeParam === 'object' && sizeParam !== null && typeof sizeParam.String === 'string') {
+            return unitVariants[sizeParam.String] || sizeParam.String
+        }
         if (typeof sizeParam === 'string') {
             return unitVariants[sizeParam] || sizeParam // Legacy string sizes
         }
