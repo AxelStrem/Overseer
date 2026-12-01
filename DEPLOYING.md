@@ -98,7 +98,8 @@ them from the page.
 
 The server does nothing with documents by itself: they sit in storage until a person or a program
 changes them. What should happen on a schedule or in answer to a change - a sync of the documents
-to a Git remote, a bot that answers questions about them from a messenger - is a separate
+to a Git remote ([overseer-git-sync](https://github.com/AxelStrem/overseer-git-sync) is one), a
+bot that answers questions about them from a messenger - is a separate
 workload on the same machine, its own image released from its own repository. Overseer ships none
 of it, and the desktop app never hears of it. It ships what a workload needs to attach: this
 contract.
