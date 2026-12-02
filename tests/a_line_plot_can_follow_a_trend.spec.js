@@ -123,6 +123,16 @@ describe('a line plot can follow a trend', () => {
     expect(shown).toEqual([true, true, false, false])
   })
 
+  it('keeps within its points across a long gap between them', () => {
+    const runs = [[1, 10], [2, 12], [3, 15], [4, 19], [5, 24], [40, 20], [41, 18], [42, 15], [43, 11], [44, 6]]
+    const [, line] = render([plot('a', runs)], { ...trend, smoothing: { Float: 0.25 } }).data.datasets
+    for (const p of line.data) {
+      expect(p.y).toBeGreaterThanOrEqual(6)
+      expect(p.y).toBeLessThanOrEqual(24)
+      if (p.x > 5 && p.x < 40) expect(p.y).toBeGreaterThanOrEqual(15)
+    }
+  })
+
   it('draws a plot of fewer than three points straight', () => {
     const datasets = render([plot('a', [[0, 1], [1, 2]])], trend).data.datasets
     expect(datasets).toHaveLength(1)

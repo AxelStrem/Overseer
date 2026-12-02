@@ -3271,7 +3271,9 @@ and a plot can say its own.
 `curve="trend"` joins nothing: the points are drawn as dots, and a smooth line is fitted to them,
 following where they tend rather than each of them. `smoothing`, from `0` to `1` and `0.5` unless
 said, is the share of the plot's points each place of the line is fitted to: the more, the calmer
-the line. It is said where `curve` is. A plot of fewer than three points is drawn straight.
+the line. It is said where `curve` is. The line never runs above or below the points it is
+fitted to, so across a long gap between points it holds level rather than diving off the chart.
+A plot of fewer than three points is drawn straight.
 
 `x-scale="even"` on the chart gives every x its plots have one equal step, in order, so a month
 without a point takes no more room than a day between two. The axis still says the real values,

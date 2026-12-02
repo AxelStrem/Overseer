@@ -509,19 +509,24 @@ export class ChartMethods {
             const x0 = first + (last - first) * i / places
             const reach = sorted.map(p => Math.abs(p.x - x0)).sort((a, b) => a - b)[near - 1] * 1.001
             let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0
+            let low = Infinity, high = -Infinity
             for (const p of sorted) {
                 const d = reach > 0 ? Math.abs(p.x - x0) / reach : 0
                 if (d >= 1) continue
                 const w = (1 - d ** 3) ** 3
                 const dx = p.x - x0
                 sw += w; swx += w * dx; swy += w * p.y; swxx += w * dx * dx; swxy += w * dx * p.y
+                if (w > 0) { low = Math.min(low, p.y); high = Math.max(high, p.y) }
             }
             if (sw === 0) continue
             const spread = sw * swxx - swx * swx
             // Points all at one x have no slope to fit: their weighted mean is the answer.
-            const y = spread > 1e-9 * sw * swxx
+            const fitted = spread > 1e-9 * sw * swxx
                 ? (swy * swxx - swx * swxy) / spread
                 : swy / sw
+            // Inside a gap the nearest points all lie on one side of it, and their line would run
+            // on along their slope far past them; the line is kept within the points it was fitted to.
+            const y = Math.min(high, Math.max(low, fitted))
             line.push({ x: x0, y })
         }
         return line
