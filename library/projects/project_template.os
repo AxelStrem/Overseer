@@ -985,13 +985,13 @@ tab project (label=$(name), mutable=true) {
         div NewTask (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none) {
             textbox handle (label="", placeholder="id", width=10%) = $(fresh_key(/project/Items, /project/History, /project/Discussion))
             textbox title (label="", placeholder="what needs doing", width=18%) = ""
-            textbox parent (label="", placeholder="under", vocabulary="/project/Items", limit=1, width=10%) = ""
+            textbox parent (label="", placeholder="under", vocabulary="/project/Items", limit=1, width=8%) = ""
             textbox after (label="", placeholder="after", vocabulary="/project/Items, /project/History",
-                           width=10%) = ""
-            textbox labels (label="", placeholder="tags", vocabulary="/project/Labels", width=10%) = ""
+                           width=8%) = ""
+            textbox labels (label="", placeholder="tags", vocabulary="/project/Labels", width=8%) = ""
             textbox milestones (label="", placeholder="milestones", vocabulary="/project/Milestones",
-                                shape="slant", width=12%) = ""
-            textbox flags (label="", placeholder="flags", vocabulary="/project/Flags", width=10%) = "manual"
+                                shape="slant", width=9%) = ""
+            textbox flags (label="", placeholder="flags", vocabulary="/project/Flags", width=8%) = "manual"
             textbox points (label="", placeholder="pts", width=7%) = "5"
             button add (label="+ task", margin=0, width=12%) {
                 on click {
