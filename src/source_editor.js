@@ -13,6 +13,7 @@
 import { EditorState, Compartment } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from '@codemirror/view'
 import { history, defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { overseerLanguage, overseerHighlight } from './source_language.js'
 
 const MIN_HEIGHT = 80
 
@@ -86,6 +87,8 @@ export class SourceEditor {
                     drawSelection(),
                     history(),
                     EditorState.tabSize.of(4),
+                    overseerLanguage,
+                    overseerHighlight,
                     keymap.of([
                         { key: 'Mod-s', run: () => { this.save(); return true }, preventDefault: true },
                         { key: 'Escape', run: () => { this.close(); return true } },
