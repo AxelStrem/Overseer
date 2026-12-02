@@ -1,50 +1,56 @@
-//! `remove (path="..")` in a button of an entry takes away that entry, and only it.
+//! `remove (path="..")` in a button takes away the entry the button is in, with no key.
 //!
-//! The keyed form, `remove (list, key-field, key-value)`, finds the entry by a field it holds, and
-//! cannot tell apart entries that hold the same - a food log with five plain apples on one day,
-//! say. A press stands in one entry, so a path from the button names it whatever its neighbours
-//! hold, and whether or not its list has a key.
+//! A log whose entries hold nothing unique - five plain apples on one day - cannot say which
+//! entry `remove (list, key-value)` is to take, and refuses the press when two hold the key. The
+//! press itself stands in exactly one entry, so the path to it names the entry whatever its
+//! neighbours hold.
 
 use crate::common::serial;
 use overseer::server::DocumentRoot;
 
-const DOCUMENT: &str = r#"tab f (label="Food", mutable=true) {
+const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
     div (hidden=true) {
-        div Part {
+        div Row (layout="vertical") {
+            string food = ""
+            int n = 0
+            div (layout="horizontal") {
+                button del (label="Remove") {
+                    on click {
+                        remove (path="..")
+                        set (path="/t/last") = $(../food)
+                    }
+                }
+            }
+        }
+        div Part (layout="horizontal") {
             string name = ""
-            button del (label="x") {
+            button del (label="Remove") {
                 on click {
                     remove (path="..")
                 }
             }
         }
-        div Meal {
-            string food = ""
-            int n = 0
-            div (layout="horizontal") {
-                button del (label="x") {
-                    on click {
-                        remove (path="..")
-                        set (path="/f/last") = $(../food)
-                    }
-                }
+        div Dish (layout="vertical") {
+            string title = ""
+            list parts (entry=<Part>) {
             }
-            button self (label="?") {
+        }
+        div Mistaken (layout="vertical") {
+            string food = ""
+            button here (label="Here") {
                 on click {
                     remove (path=".")
                 }
             }
-            button both (label="!") {
+            button both (label="Both") {
                 on click {
-                    remove (path="..", list="/f/log", key-value="apple")
+                    remove (path="..", list="/t/log", key-field="food", key-value="apple")
                 }
-            }
-            list parts (entry=<Part>) {
             }
         }
     }
     string last = ""
-    list log (entry=<Meal>) {
+    list log (entry=<Row>) {
         - {
             - food = "apple"
             - n = 1
@@ -56,102 +62,121 @@ const DOCUMENT: &str = r#"tab f (label="Food", mutable=true) {
         - {
             - food = "soup"
             - n = 2
-            - parts {
+        }
+    }
+    list dishes (entry=<Dish>) {
+        - {
+            - title = "stew"
+            list parts {
+                - {
+                    - name = "beef"
+                }
                 - {
                     - name = "carrot"
                 }
-                - {
-                    - name = "leek"
-                }
             }
+        }
+    }
+    list oops (entry=<Mistaken>) {
+        - {
+            - food = "apple"
         }
     }
 }
 "#;
 
-/// Presses `button` of the `at`th entry of the log - or, with `part`, of that entry's part - in a
-/// copy of the document; gives back what the press answered, the file it left, and the file after
-/// one undo.
-fn press(at: usize, part: Option<usize>, button: &str) -> (Result<(), String>, String, String) {
-    let _guard = serial();
-    let root = std::env::temp_dir().join(format!(
-        "overseer_remove_here_{}_{:?}_{}_{}",
-        at,
-        part,
-        button,
-        std::process::id()
-    ));
+struct Press {
+    outcome: Result<(), String>,
+    before: String,
+    after: String,
+    root: std::path::PathBuf,
+    service: DocumentRoot,
+}
+
+/// Presses `button` of the entry of `list` at `at`, in a copy of the document.
+fn press(list: &str, at: usize, button: &str) -> Press {
+    let root = std::env::temp_dir().join(format!("overseer_button_removes_{}_{}_{}_{}", list.replace('/', "_"), at, button, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("d.os"), DOCUMENT).unwrap();
     overseer::app_api::forget_baseline();
     let service = DocumentRoot::new(&root).unwrap();
-    let mut entry = service.read_at("d.os", "f/log").unwrap().child_addresses[at].clone();
-    if let Some(part) = part {
-        entry = service.read_at("d.os", &format!("{}/parts", entry)).unwrap().child_addresses[part].clone();
-    }
+    let entry = service.read_at("d.os", &format!("t/{}", list)).unwrap().child_addresses[at].clone();
     let outcome = service
         .run_event("d.os", &format!("{}/{}", entry, button), "click")
         .map(|_| ())
         .map_err(|e| format!("{:?}", e));
     let after = std::fs::read_to_string(root.join("d.os")).unwrap();
-    let undone = if outcome.is_ok() {
-        service.undo("d.os").unwrap();
-        std::fs::read_to_string(root.join("d.os")).unwrap()
-    } else {
-        after.clone()
-    };
-    let _ = std::fs::remove_dir_all(&root);
-    (outcome, after, undone)
+    Press { outcome, before: DOCUMENT.to_string(), after, root, service }
 }
 
-fn held(text: &str, line: &str) -> usize {
-    text.matches(line).count()
+impl Drop for Press {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
 }
 
-#[test]
-fn the_second_of_two_identical_entries_leaves_and_the_first_stays() {
-    let (outcome, after, _) = press(1, None, "del");
-    assert!(outcome.is_ok(), "the press was refused: {:?}", outcome.err());
-    assert_eq!(held(&after, "- food = \"apple\""), 1, "not exactly one apple left:\n{}", after);
-    assert_eq!(held(&after, "- food = \"soup\""), 1, "another entry went with it:\n{}", after);
+fn lines_of(text: &str) -> Vec<&str> {
+    text.lines().collect()
 }
 
 #[test]
-fn the_press_goes_on_reading_the_entry_it_removed() {
-    let (outcome, after, _) = press(2, None, "del");
-    assert!(outcome.is_ok(), "the press was refused: {:?}", outcome.err());
-    assert_eq!(held(&after, "- food = \"soup\""), 0, "the entry is still there:\n{}", after);
-    assert_eq!(held(&after, "- food = \"apple\""), 2, "another entry went with it:\n{}", after);
-    assert!(after.contains("string last = \"soup\""), "the press read another entry:\n{}", after);
+fn a_button_takes_away_its_own_entry_though_a_neighbour_holds_the_same_values() {
+    let _guard = serial();
+    let pressed = press("log", 1, "del");
+    pressed.outcome.as_ref().expect("the press was refused");
+    // One in the log, one in `oops`.
+    assert_eq!(pressed.after.matches("- food = \"apple\"").count(), 2, "{}", pressed.after);
+    assert_eq!(pressed.after.matches("- food = \"soup\"").count(), 1, "{}", pressed.after);
+    // The file lost the second entry's four lines and gained none: `last` was already a line.
+    let before = lines_of(&pressed.before);
+    let after = lines_of(&pressed.after);
+    assert_eq!(before.len() - after.len(), 4, "an entry is `- {{`, two fields and `}}`");
 }
 
 #[test]
-fn an_entry_of_a_list_inside_an_entry_leaves_its_own_list_only() {
-    let (outcome, after, _) = press(2, Some(0), "del");
-    assert!(outcome.is_ok(), "the press was refused: {:?}", outcome.err());
-    assert_eq!(held(&after, "- name = \"carrot\""), 0, "the part is still there:\n{}", after);
-    assert_eq!(held(&after, "- name = \"leek\""), 1, "the other part went with it:\n{}", after);
-    assert_eq!(held(&after, "- food = \"soup\""), 1, "the dish went with its part:\n{}", after);
+fn a_press_goes_on_reading_the_entry_it_took_away() {
+    let _guard = serial();
+    let pressed = press("log", 2, "del");
+    pressed.outcome.as_ref().expect("the press was refused");
+    assert!(pressed.after.contains("string last = \"soup\""), "{}", pressed.after);
+    assert!(!pressed.after.contains("- food = \"soup\""), "{}", pressed.after);
 }
 
 #[test]
-fn one_undo_brings_the_entry_back() {
-    let (outcome, _, undone) = press(1, None, "del");
-    assert!(outcome.is_ok(), "the press was refused: {:?}", outcome.err());
-    assert_eq!(undone, DOCUMENT, "the undo did not give the document back as it was");
+fn a_button_of_an_entry_nested_in_an_entry_takes_away_that_inner_entry_only() {
+    let _guard = serial();
+    let pressed = press("dishes/Dish__1/parts", 0, "del");
+    pressed.outcome.as_ref().expect("the press was refused");
+    assert!(!pressed.after.contains("beef"), "{}", pressed.after);
+    assert!(pressed.after.contains("carrot"), "{}", pressed.after);
+    assert!(pressed.after.contains("stew"), "{}", pressed.after);
 }
 
 #[test]
-fn a_path_naming_no_entry_of_a_list_refuses_the_press() {
-    let (outcome, after, _) = press(0, None, "self");
-    assert!(outcome.is_err(), "a button took itself away:\n{}", after);
-    assert_eq!(after, DOCUMENT, "a refused press wrote something");
+fn one_undo_gives_the_entry_back_in_its_place() {
+    let _guard = serial();
+    let pressed = press("log", 0, "del");
+    pressed.outcome.as_ref().expect("the press was refused");
+    assert_ne!(pressed.after, pressed.before);
+    pressed.service.undo("d.os").expect("undo");
+    let back = std::fs::read_to_string(pressed.root.join("d.os")).unwrap();
+    assert_eq!(back, pressed.before);
 }
 
 #[test]
-fn a_path_with_a_key_beside_it_refuses_the_press() {
-    let (outcome, after, _) = press(0, None, "both");
-    assert!(outcome.is_err(), "a remove with a path and a key was taken:\n{}", after);
-    assert_eq!(after, DOCUMENT, "a refused press wrote something");
+fn a_path_naming_no_entry_of_a_list_refuses_the_press_and_writes_nothing() {
+    let _guard = serial();
+    let pressed = press("oops", 0, "here");
+    assert!(pressed.outcome.is_err(), "the press was not refused");
+    assert_eq!(pressed.after, pressed.before);
+}
+
+#[test]
+fn a_path_given_with_a_key_refuses_the_press_and_writes_nothing() {
+    let _guard = serial();
+    let pressed = press("oops", 0, "both");
+    let refusal = pressed.outcome.clone().expect_err("the press was not refused");
+    assert!(refusal.contains("either a path or a list"), "{}", refusal);
+    assert_eq!(pressed.after, pressed.before);
 }
