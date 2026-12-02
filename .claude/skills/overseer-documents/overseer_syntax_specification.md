@@ -367,7 +367,8 @@ string first_open = $(Items.filter(|x| x/stage != "done").map(|x| x/title).first
 
 Actions that change a list name their entry by a key field and value instead -
 `remove (list="/project/Items", key-field="handle", key-value=$(../handle))` - see "Actions and
-Events".
+Events". A button inside an entry can also name the entry it stands in by a path,
+`remove (path="..")`, which needs no key.
 
 A list keyed by a date or a timestamp can say `key-precision="day"`: then two moments on the same
 UTC day are one key, so an action that finds an entry by `key-value=$(now())` finds the day's
@@ -1141,6 +1142,27 @@ calendar Steps (entry=int, period="month") {
   A view's own `entry=`, a template made from the days' and adding no fields, styles the days in
   that view alone: only the parameters it sets differently are read, worked out at each day as
   the day's own are. Without it, a view draws the days as the calendar does.
+
+  It may declare contexts as well, drawn on the days of that view alone: worked out at each day
+  as though the day declared them, so a formula in one reads the day's fields. A heatmap's square
+  can so carry an icon of its own, as a backdrop layer:
+
+  ```overseer
+  <Day> Meatless (background-color=$(meat ? "" : "#30a14e")) {
+      context theme {
+          - backdrop (base=none) {
+              - leaf {
+                  - kind = "icon"
+                  - source = $(meat ? "" : "leaf")
+                  - size = "80%"
+              }
+          }
+      }
+  }
+  ```
+
+  The calendar and the other views draw the same day without them, and a lookup from the day
+  meets only its own contexts.
 
   A day is worked out as it is drawn. One in the calendar's own range, or in the range of a
   view drawing it as an agenda, a day, a week or a month, is worked out in full. One that only a
@@ -2028,6 +2050,7 @@ value is written after the action, `= value`, and can be a formula.
 | `ensure_in_list (list, key-field, key-value, template, position)` | the entry holding that key, made from the list's template (or `template=`) if there is none - at the end, or the front with `position="first"` |
 | `set_in_list (list, key-field, key-value, field) = value` | writes one field of the entry holding that key |
 | `remove (list, key-field, key-value)` | takes away the entry holding that key |
+| `remove (path)` | takes away the entry of a list the path names, found as `set`'s is: `remove (path="..")` in a button of an entry takes away that entry, whether its list has a key or not and whatever its neighbours hold. A path that names no entry of a list refuses the press, and so does a `path` given with `list` or a key |
 | `move (from, key-field, key-value, to, at)` | moves the entry to another list, or to place `at` in its own - counted from 0 at the front, or from the end when negative as `[-1]` is, `at=-1` the last place; a place past either end is that end. `to` and `at` can be formulas |
 | `sort (list, by, order, stable)` | puts the entries in the order `by` gives - a field's name, `by="title"`, or a lambda, `by=$(\|x\| x/title)` - `asc` or `desc`, and writes that order |
 | `clear_list (list)` | takes away every entry |

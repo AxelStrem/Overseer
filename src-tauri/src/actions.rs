@@ -2268,8 +2268,29 @@ impl ActionExecutor {
         Self::ensure_in_list(nodes, owner_path, &list_path, &template_name, &key_field, key_value, goes).map(|_| ())
     }
 
-    /// remove (list, key-field?, key-value) - see `remove_from_list`.
+    /// remove (list, key-field?, key-value) - see `remove_from_list` - or remove (path), the entry
+    /// the path names - see `remove_at`.
     fn run_remove(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        if let Some(path) = action.parameters.get("path") {
+            let keyed = crate::spellings::param(&action.parameters, "list", &["from"]).is_some()
+                || crate::spellings::param(&action.parameters, "key-value", &["keyValue"]).is_some()
+                || crate::spellings::param(&action.parameters, "key-field", &["keyField"]).is_some();
+            if keyed {
+                return Err(OverseerError::ValidationError(
+                    "remove takes either a path or a list and a key, not both; nothing was changed".to_string(),
+                ));
+            }
+            let path = match Self::evaluate_in_context(path, owner_path, nodes)? {
+                OverseerValue::String(s) => s,
+                other => {
+                    return Err(OverseerError::ValidationError(format!(
+                        "remove.path must name an entry of a list, not {:?}",
+                        other
+                    )))
+                }
+            };
+            return Self::remove_at(nodes, owner_path, &path);
+        }
         let list_path = match crate::spellings::param(&action.parameters, "list", &["from"]) {
             Some(OverseerValue::String(s)) => s.clone(),
             _ => return Err(OverseerError::ValidationError("remove.list required".to_string())),
@@ -4367,11 +4388,48 @@ impl ActionExecutor {
         let pos = Self::the_entry_holding(list_node, &effective_key_field, key_value, list_path, "remove", |v| {
             Self::value_equals_with_key_precision(list_node, v, key_value)
         })?;
+        refuse_a_given_entry(&list_node.children[pos], "be removed")?;
+        Self::take_out(nodes, owner_path, &indices, pos, list_address, list_path)
+    }
+
+    /// remove (path) - takes away the entry the path names, found from the action's owner as
+    /// `set`'s path is. A button in an entry writes `remove (path="..")` to take its own entry
+    /// away: the press stands in that entry, so a list with no key, or with entries that look
+    /// alike, is no obstacle - which is what the keyed form cannot do.
+    fn remove_at(nodes: &mut Vec<OverseerNode>, owner_path: &[String], path: &str) -> Result<(), OverseerError> {
+        let (entry, _) = Self::found_at(nodes, owner_path, path, "Nothing to remove at")?;
+        let not_an_entry = || {
+            OverseerError::ValidationError(format!(
+                "{} names no entry of a list, so there is nothing to remove; nothing was changed",
+                path
+            ))
+        };
+        let (&pos, list_indices) = entry.split_last().ok_or_else(not_an_entry)?;
+        let list_indices = list_indices.to_vec();
+        let list_node = Self::get_node_ref_by_indices(nodes, &list_indices).ok_or_else(not_an_entry)?;
+        if list_node.node_type != "list" || pos >= list_node.children.len() {
+            return Err(not_an_entry());
+        }
+        refuse_a_given_entry(&list_node.children[pos], "be removed")?;
+        // As the graph names the list - see `Shape`.
+        let list_address = Self::build_disambiguated_path(nodes, &list_indices).join("/");
+        Self::take_out(nodes, owner_path, &list_indices, pos, list_address, path)
+    }
+
+    /// Takes the entry at `pos` out of the list at `indices`, once a remove has found it and
+    /// it may go.
+    fn take_out(
+        nodes: &mut Vec<OverseerNode>,
+        owner_path: &[String],
+        indices: &[usize],
+        pos: usize,
+        list_address: String,
+        list_path: &str,
+    ) -> Result<(), OverseerError> {
         {
-            refuse_a_given_entry(&list_node.children[pos], "be removed")?;
             let entry: Vec<usize> = indices.iter().copied().chain([pos]).collect();
             Self::keep_if_pressed(nodes, owner_path, &entry);
-            let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
+            let list_node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| {
                 Self::not_found("List", list_path)
             })?;
             let gone = list_node.children.remove(pos);
@@ -4385,7 +4443,7 @@ impl ActionExecutor {
             // the new entry has no source to replay and gives the list away.
             list_node.set_source_fingerprint(None);
             // Mark this list field as explicitly overridden so mutations persist on template instances
-            Self::mark_field_explicit_override(nodes, &indices);
+            Self::mark_field_explicit_override(nodes, indices);
         }
         Ok(())
     }
