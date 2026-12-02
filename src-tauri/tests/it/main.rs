@@ -141,6 +141,7 @@ mod a_path_after_at_ends_in_a_list_method;
 mod a_path_can_start_from_its_own_node;
 mod a_person_finds_their_own_drawer;
 mod a_press_can_narrow_a_list;
+mod a_button_removes_the_entry_it_stands_in;
 mod a_press_goes_on_after_its_entry_is_removed;
 mod a_press_is_the_save;
 mod a_press_on_a_new_day_is_one_step;

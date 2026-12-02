@@ -2268,8 +2268,24 @@ impl ActionExecutor {
         Self::ensure_in_list(nodes, owner_path, &list_path, &template_name, &key_field, key_value, goes).map(|_| ())
     }
 
-    /// remove (list, key-field?, key-value) - see `remove_from_list`.
+    /// remove (list, key-field?, key-value) - see `remove_from_list` - or remove (path) - see
+    /// `remove_at`.
     fn run_remove(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+        let names_a_key = ["list", "from", "key-field", "keyField", "key-value", "keyValue"]
+            .iter()
+            .any(|name| action.parameters.contains_key(*name));
+        if let Some(path) = action.parameters.get("path") {
+            if names_a_key {
+                return Err(OverseerError::ValidationError(
+                    "remove takes either a path or a list and key, not both".to_string(),
+                ));
+            }
+            // Worked out where the press is, as `move`'s `to` is.
+            return match Self::evaluate_in_context(path, owner_path, nodes)? {
+                OverseerValue::String(path) => Self::remove_at(nodes, owner_path, &path),
+                other => Err(OverseerError::ValidationError(format!("remove.path must name an entry, not {:?}", other))),
+            };
+        }
         let list_path = match crate::spellings::param(&action.parameters, "list", &["from"]) {
             Some(OverseerValue::String(s)) => s.clone(),
             _ => return Err(OverseerError::ValidationError("remove.list required".to_string())),
@@ -4367,26 +4383,54 @@ impl ActionExecutor {
         let pos = Self::the_entry_holding(list_node, &effective_key_field, key_value, list_path, "remove", |v| {
             Self::value_equals_with_key_precision(list_node, v, key_value)
         })?;
-        {
-            refuse_a_given_entry(&list_node.children[pos], "be removed")?;
-            let entry: Vec<usize> = indices.iter().copied().chain([pos]).collect();
-            Self::keep_if_pressed(nodes, owner_path, &entry);
-            let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
-                Self::not_found("List", list_path)
-            })?;
-            let gone = list_node.children.remove(pos);
-            // Shape, not value - and only when something was taken out.
-            note_shape(Shape::Removed { list: list_address, entry: gone.name });
-            // The list no longer matches the text it was read from. Saying so is what
-            // makes the removal stick: the serializer replays a node from its source
-            // snapshot while the fingerprint still matches, and every remaining entry
-            // does match - so the list would be written back exactly as it was, with
-            // the removed entry among them. An append needs no such marking, because
-            // the new entry has no source to replay and gives the list away.
-            list_node.set_source_fingerprint(None);
-            // Mark this list field as explicitly overridden so mutations persist on template instances
-            Self::mark_field_explicit_override(nodes, &indices);
+        Self::take_out(nodes, owner_path, &indices, pos, list_address, list_path)
+    }
+
+    /// Takes away the entry a path names, which stands in a list whether or not the list has a
+    /// key - `..` from a button in an entry is that entry. Refused when the path names no entry
+    /// of a list.
+    fn remove_at(nodes: &mut Vec<OverseerNode>, owner_path: &[String], path: &str) -> Result<(), OverseerError> {
+        let (entry, _) = Self::found_at(nodes, owner_path, path, "Target not found")?;
+        let Some((&pos, list)) = entry.split_last() else {
+            return Err(OverseerError::ValidationError(format!("remove: {} names no entry of a list", path)));
+        };
+        let in_a_list = Self::node_by_indices(nodes, list).is_some_and(|parent| parent.node_type == "list");
+        if !in_a_list {
+            return Err(OverseerError::ValidationError(format!(
+                "remove: {} is not an entry of a list, so there is nothing to remove it from",
+                path
+            )));
         }
+        let list_address = Self::build_disambiguated_path(nodes, list).join("/");
+        Self::take_out(nodes, owner_path, list, pos, list_address, path)
+    }
+
+    /// Takes the entry at `pos` out of the list at `indices`, once it is known which one it is.
+    fn take_out(
+        nodes: &mut Vec<OverseerNode>,
+        owner_path: &[String],
+        indices: &[usize],
+        pos: usize,
+        list_address: String,
+        named: &str,
+    ) -> Result<(), OverseerError> {
+        let list_node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("List", named))?;
+        refuse_a_given_entry(&list_node.children[pos], "be removed")?;
+        let entry: Vec<usize> = indices.iter().copied().chain([pos]).collect();
+        Self::keep_if_pressed(nodes, owner_path, &entry);
+        let list_node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("List", named))?;
+        let gone = list_node.children.remove(pos);
+        // Shape, not value - and only when something was taken out.
+        note_shape(Shape::Removed { list: list_address, entry: gone.name });
+        // The list no longer matches the text it was read from. Saying so is what
+        // makes the removal stick: the serializer replays a node from its source
+        // snapshot while the fingerprint still matches, and every remaining entry
+        // does match - so the list would be written back exactly as it was, with
+        // the removed entry among them. An append needs no such marking, because
+        // the new entry has no source to replay and gives the list away.
+        list_node.set_source_fingerprint(None);
+        // Mark this list field as explicitly overridden so mutations persist on template instances
+        Self::mark_field_explicit_override(nodes, indices);
         Ok(())
     }
 

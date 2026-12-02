@@ -105,6 +105,7 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `ensure_in_list (list, key-field, key-value, template, position)` | the entry with that key, made from the list's template (or `template=`) if missing |
 | `set_in_list (list, key-field, key-value, field) = v` | write one field of a keyed entry |
 | `remove (list, key-field, key-value)` | take an entry away |
+| `remove (path)` | take away the entry the path names; `remove (path="..")` in a button of an entry takes away that entry, no key needed |
 | `move (from, key-field, key-value, to, at)` | to another list, or to place `at` |
 | `sort (list, by, order, stable)` | reorder and write the order: `by="title"` or `by=$(\|x\| x/title)`, `order="desc"` |
 | `clear_list (list)` | empty a list |
