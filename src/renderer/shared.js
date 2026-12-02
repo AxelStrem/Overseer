@@ -40,6 +40,27 @@ function refusalIn(e) {
     return null
 }
 
+// What a press that failed for any other reason may say to whoever pressed: the backend's own
+// sentence - `remove.list required`, from a server older than the document - without the name of
+// its kind of error in front. The desktop app hands the error over as serde writes it,
+// `{ ValidationError: "..." }`, and the browser's bridge as an Error with the server's sentence.
+// A sentence that names a file, an address on the web or something like a token is not for the
+// page, and nothing is said of the error but that there was one.
+const ERROR_KINDS = /^(?:Parse|IO|Serialization|Formula|Validation) error: /
+const NOT_FOR_THE_PAGE = /:\/\/|[A-Za-z]:[\\/]|(?:^|\s)\/(?:home|Users|root|tmp|var|etc|srv|mnt|data)\/|\.os\b|token|key=|bearer/i
+function failureIn(e) {
+    let said = null
+    if (typeof e === 'string') said = e
+    else if (e instanceof Error) said = e.message
+    else if (e && typeof e === 'object') {
+        const values = Object.values(e).filter((v) => typeof v === 'string')
+        if (values.length === 1) said = values[0]
+    }
+    said = typeof said === 'string' ? said.replace(ERROR_KINDS, '').trim() : ''
+    if (!said || said.length > 240 || NOT_FOR_THE_PAGE.test(said)) return ''
+    return said
+}
+
 /**
  * Markdown, and never markup of its own.
  *
@@ -1258,7 +1279,7 @@ const nameHtml = (name) =>
 const NAME_MARKUP = /[*_~`\\]|<(?:color|motion)=/
 
 export {
-    DEBUG_MODE, refusalIn, floatOf, escapeHtml, COLOR_VALUE, ICON_IN_TEXT, CHIP_IN_TEXT,
+    DEBUG_MODE, refusalIn, failureIn, floatOf, escapeHtml, COLOR_VALUE, ICON_IN_TEXT, CHIP_IN_TEXT,
     CHIP_IN_HTML, MAY_HOLD_A_CHIP, PICKER_FINDS_FROM, PICKER_SHOWS, raiseToTopLayer, CANVAS_MIN_SIZE,
     gridColumnLetters, gridCellPlace, gridPlaceIn, DAY_MS, calendarDay, calendarWeekday, packLanes,
     WEEKDAY_NAMES, WEEK_DAYS, MONTH_NAMES, CALENDAR_LAYOUTS, BUTTON_HOVERS, BACKDROP_MOTIONS,

@@ -354,6 +354,12 @@ export class FieldMethods {
         element.insertAdjacentElement('afterend', note)
     }
 
+    /// Say beside what was pressed that its press could not be done, and why when the backend
+    /// gave a sentence a person may read. Shown and taken away as a refusal is.
+    sayFailed(element, why) {
+        this.sayRefused(element, why ? `This could not be done: ${why}` : 'This could not be done.')
+    }
+
     createTextElement(node) {
         const container = document.createElement('div')
         container.className = 'overseer-field text-field'

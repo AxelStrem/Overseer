@@ -132,13 +132,13 @@ describe('a press that is let through', () => {
     expect(said()).toEqual([])
   })
 
-  it('says nothing when it fails for another reason', async () => {
+  it('says it could not be done when it fails for another reason', async () => {
     render()
     invoke.mockImplementation(async (cmd) => {
       if (cmd === 'run_overseer_event') throw { Failed: 'could not run the event' }
       return null
     })
     await pressAdd().catch(() => {})
-    expect(said()).toEqual([])
+    expect(said()).toEqual(['This could not be done: could not run the event'])
   })
 })

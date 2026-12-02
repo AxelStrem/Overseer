@@ -596,6 +596,22 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     opacity: 0.12;
 }
 
+/* A press still under way, after a moment: what was pressed breathes until it is answered, so a
+   slow write does not read as a press that never registered. */
+.is-working {
+    cursor: progress;
+    animation: ov-working 1.2s ease-in-out infinite;
+}
+
+@keyframes ov-working {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .is-working { animation: none; opacity: 0.6; }
+}
+
 /* Something that says `on hold` is held down on a phone, which would otherwise select its text
    and bring up the phone's own menu under the finger. */
 [data-holds="1"] {

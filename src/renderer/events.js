@@ -1,4 +1,7 @@
-import { DEBUG_MODE, refusalIn } from './shared.js'
+import { DEBUG_MODE, refusalIn, failureIn } from './shared.js'
+
+/// How long a press runs before what was pressed is marked as working.
+const WORKING_AFTER_MS = 300
 
 // Events sent to the server for a node, one at a time.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -192,6 +195,7 @@ export class EventMethods {
     async _runEventExclusively(node, element, eventName, path, anchor, busy, withValue) {
         let release
         this._eventInFlight = new Promise((resolve) => { release = resolve })
+        const working = this._showWorking(element)
         try {
             if (busy) {
                 try { await busy } catch (_) { /* its failure is not this event's business */ }
@@ -206,8 +210,34 @@ export class EventMethods {
             }
             return await this._emitEventNow(node, element, eventName, path, withValue)
         } finally {
+            working()
             this._eventInFlight = null
             release()
+        }
+    }
+
+    /// Mark what was pressed as working while its press is under way, and give back what takes
+    /// the mark away. A press on a large document can take seconds, and a button that looks as it
+    /// did before it was pressed reads as one that did nothing. Only once the press has taken a
+    /// moment, so a quick one does not flicker; a press waiting behind another is under way too.
+    _showWorking(element) {
+        if (!element || !element.classList) return () => {}
+        // Counted, since the same button pressed twice has two presses under way, and the first
+        // to be answered must not take the mark off the second.
+        let marked = false
+        const timer = setTimeout(() => {
+            marked = true
+            element._ovWorking = (element._ovWorking || 0) + 1
+            element.classList.add('is-working')
+            element.setAttribute('aria-busy', 'true')
+        }, WORKING_AFTER_MS)
+        return () => {
+            clearTimeout(timer)
+            if (!marked) return
+            element._ovWorking -= 1
+            if (element._ovWorking > 0) return
+            element.classList.remove('is-working')
+            element.removeAttribute('aria-busy')
         }
     }
 
@@ -279,6 +309,9 @@ export class EventMethods {
         // And the operations it asked the host for, run once the answer is on screen.
         let toCall = []
         let updated = null
+        // The first thing the backend said no with, for the person if the press comes to nothing:
+        // the long way, tried after it, fails the same way and says less.
+        let failed = null
         try {
             // Send the document's text rather than the document, which is never sent.
             //
@@ -327,6 +360,7 @@ export class EventMethods {
                             // long way would only ask it again.
                             if (refusalIn(e) !== null) throw e
                             if (DEBUG_MODE) console.warn('[Overseer] the press was refused', e)
+                            failed = failed ?? e
                             return null
                         })
                     } finally {
@@ -339,7 +373,10 @@ export class EventMethods {
                         nodePath: path,
                         event_name: eventName,
                         eventName
-                    }).catch(() => null)
+                    }).catch((e) => {
+                        failed = failed ?? e
+                        return null
+                    })
                 }
                 if (asAnInstruction && update) {
                     // Written as part of running it, so nothing is waiting to be saved - and
@@ -406,6 +443,7 @@ export class EventMethods {
                 }).catch((e) => {
                     if (refusalIn(e) !== null) throw e
                     if (DEBUG_MODE) console.warn('[Overseer] text-driven event failed', e)
+                    failed = failed ?? e
                     return null
                 })
                 if (answer && Array.isArray(answer.nodes)) {
@@ -427,7 +465,9 @@ export class EventMethods {
                 this.sayRefused(element, said)
                 return
             }
-            try { console.warn('[Overseer] the press failed', err, { eventName, path }) } catch(_) {}
+            try { console.warn('[Overseer] the press failed', failed ?? err, { eventName, path }) } catch(_) {}
+            // Said beside it as a refusal is, or the press looks as though it never registered.
+            this.sayFailed(element, failureIn(failed ?? err))
             throw err
         }
         // Only replace the document when the backend actually returned a document structure.
