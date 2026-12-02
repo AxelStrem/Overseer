@@ -421,7 +421,7 @@ pub struct Changed {
 /// desktop has no accounts, the browser opens no files from the disk.
 pub const OPERATIONS: &[&str] = &[
     "open", "undo", "look", "save_profile", "change_password", "make_key", "drop_key", "invite",
-    "reset_password", "sharing", "sharing_reach", "sign_out", "copy", "fold_drawer", "open_file", "new_file", "describe",
+    "reset_password", "sharing", "sharing_reach", "sign_out", "copy", "fold_drawer", "open_file", "new_file", "new_document", "describe",
 ];
 
 /// One operation asked of the host: which, with what, and the guarded field, by address, that

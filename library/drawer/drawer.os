@@ -235,6 +235,11 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
                     toggle_fold (path="../Adding")
                 }
             }
+            button making (label="+ New…", hover-text="Make a new document", hidden=$(host/kind != "browser"), font-color=$(theme/muted), font-size=13px) {
+                on click {
+                    toggle_fold (path="../Making")
+                }
+            }
         }
         div Adding (layout="vertical", alignment="near", mutable="guarded", foldable=true, folded=true,
                     spacing=2, padding="2px 8px 6px", margin=0, border-style="none", shadow="none") {
@@ -262,6 +267,19 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
                     fold (path="..")
                 }
             }
+        }
+        div Making (layout="vertical", alignment="near", mutable="guarded", foldable=true, folded=true,
+                    spacing=2, padding="2px 8px 6px", margin=0, border-style="none", shadow="none") {
+            textbox path (placeholder="projects/notes.os", width=100%) = ""
+            button make (label="Make") {
+                on click {
+                    set (path="../said") = ""
+                    call (name="new_document", into="../said") {
+                        - path = $(../path)
+                    }
+                }
+            }
+            string said (hidden=$(said == ""), font-size=12px, font-color=$(theme/muted)) = ""
         }
     }
 

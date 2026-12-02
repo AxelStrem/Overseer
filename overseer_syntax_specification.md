@@ -2653,6 +2653,7 @@ the desktop, a file from the disk in a browser - answers that it is not availabl
 | `copy` | `text`: put on the clipboard; or `link`, an address in the document, as the API writes it - the clipboard gets a link to the document as the page shows it, by its full name, opening at that node (see API.md); an empty one links the document itself. A link is browser only | `Copied.` | both |
 | `fold_drawer` | `folded`, turned over if left out | | both |
 | `describe` | `path`, a document as `open` names it | what it is called, as `host/open/label` says of an open one; nothing for one the viewer may not read, or one with no label | both |
+| `new_document` | `path`, the new document as `open` names it - `.os` is added when it has no extension; a person's own folder unless it names a folder shared with them to `edit_source` | the document is made, one empty tab, and opened; never over one already there | browser |
 | `open_file`, `new_file` | | | desktop |
 
 A secret textbox (see "A form that fills an entry") is handed to an operation by naming it,

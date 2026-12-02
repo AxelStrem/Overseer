@@ -500,3 +500,33 @@ fn a_put_answers_as_http_says() {
     assert_eq!(source(port, "ap31/projects/t.os", &[token.clone()]).json()["text"].as_str().unwrap(), other);
     assert_eq!(ask(port, "PUT", path, &[], text).status, 401, "a stranger is asked to sign in");
 }
+
+/// The page's "+ New…": a signed-in person's browser, with its session and no key, makes a
+/// document by a short name in their own folder, and is refused one of a name already there.
+#[test]
+fn a_person_signed_in_makes_a_document_of_their_own() {
+    let _shared = shared();
+    let server = start(4896, "browser");
+    let port = server.port;
+    let ap31 = form(
+        port,
+        "/join",
+        &format!("invite={}&name=Dmitrii&password=a+good+password", invite_token(&server.bootstrap)),
+    )
+    .session()
+    .expect("ap31 joins");
+    let path = "/v1/source?document=notes%2Fnew.os";
+    let text = Some(("text/plain; charset=utf-8", "tab main (label=\"new\", mutable=true) {\n}\n"));
+    let headers = [cookie(&ap31), "If-None-Match: *".to_string()];
+
+    let made = ask(port, "PUT", path, &headers, text);
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(made.json()["document"], "ap31/notes/new.os");
+    let opened = source(port, "notes/new.os", &[cookie(&ap31)]);
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    assert_eq!(opened.json()["text"], "tab main (label=\"new\", mutable=true) {
+}
+");
+
+    assert_eq!(ask(port, "PUT", path, &headers, text).status, 412, "there already");
+}

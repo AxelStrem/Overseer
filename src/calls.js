@@ -150,8 +150,46 @@ export const OPERATIONS = {
         if (!place) return ''
         return text(await invoke('document_label', { path: place }))
     },
+    // A new document wherever the viewer may write a document's text - their own folder, or one
+    // shared with them with `edit_source` - and then opened.
+    new_document: browser(async ({ path }) => {
+        navigate(docAddress(await makeDocument(path)))
+    }),
     open_file: desktop(async (_, app) => { await app.openFile() }),
     new_file: desktop(async (_, app) => { await app.newFile() }),
+}
+
+/// The name a new document is made under: as written, with `.os` added when it names no
+/// extension of its own.
+export function newDocumentName(path) {
+    const name = text(path).trim().replace(/^\/+/, '')
+    if (!name || name.endsWith('/')) throw new Error('Name the new document.')
+    const file = name.split('/').pop()
+    return file.includes('.') ? name : name + '.os'
+}
+
+/// What a new document starts as: one empty tab, labelled with its file's name, that its owner
+/// may change in the page.
+export function newDocumentText(name) {
+    // A quote or a backslash would have to be escaped in the label; a label goes without them.
+    const label = name.split('/').pop().replace(/\.[^.]*$/, '').replace(/["\\]/g, '')
+    return `tab main (label="${label}", mutable=true) {\n}\n`
+}
+
+/// Make a document through `PUT /v1/source`, never over one already there, and answer its full
+/// name as the server gives it. The server decides whether the viewer may write there, as it
+/// does for a program with a key.
+export async function makeDocument(path) {
+    const name = newDocumentName(path)
+    const response = await fetch('/v1/source?document=' + encodeURIComponent(name), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'If-None-Match': '*' },
+        body: newDocumentText(name),
+    })
+    const answer = await response.json().catch(() => null)
+    if (response.status === 412) throw new Error('There is a document of that name already.')
+    if (!response.ok) throw new Error((answer && answer.error) || `failed (${response.status})`)
+    return (answer && answer.document) || name
 }
 
 /// A link to the document being shown, at a node of it when `address` names one: its address as
