@@ -181,7 +181,7 @@ impl Serialize for OverseerNode {
         let child_original_index = self.child_original_index().filter(|_| !page);
         let source_id = if page { None } else { self.source_id() };
         let source_fingerprint = self.source_fingerprint().filter(|_| !page);
-        let children = !no_children_or_a_square(&self.children);
+        let children = !no_children_or_a_square(&self.children) || leads_with_copies(&self.children);
         let param_order = !self.param_order.is_empty() && !page;
         let authored_dash = self.authored_dash && !page;
         let leading_blank_lines = self.leading_blank_lines != 0 && !page;
@@ -1042,6 +1042,13 @@ fn no_children_or_a_square(children: &Vec<OverseerNode>) -> bool {
     children.is_empty() || WRITING_A_SQUARE.with(|on| on.get())
 }
 
+/// Whether a square has copies of contexts to send all the same: they come first among its
+/// children, so the page holds them at the places the server does, and they paint the square - a
+/// backdrop a heatmap's own `entry=` declares - see `contexts`.
+fn leads_with_copies(children: &[OverseerNode]) -> bool {
+    children.first().is_some_and(crate::contexts::is_copy)
+}
+
 /// A node's children, each marked as a square or not while it is written. The mark is on the
 /// child, and what decides whether its children are written is the child's own field, so the
 /// parent says which it is writing; nothing is written under a square to reach the mark after it.
@@ -1049,6 +1056,11 @@ fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, serializer: 
     if !writing_for_the_page() {
         return children.serialize(serializer);
     }
+    let sent = if WRITING_A_SQUARE.with(|on| on.get()) {
+        children.iter().take_while(|c| crate::contexts::is_copy(c)).count()
+    } else {
+        children.len()
+    };
     struct Child<'a>(&'a OverseerNode);
     impl Serialize for Child<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
@@ -1063,7 +1075,7 @@ fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, serializer: 
             self.0.serialize(serializer)
         }
     }
-    serializer.collect_seq(children.iter().map(Child))
+    serializer.collect_seq(children[..sent].iter().map(Child))
 }
 
 /// A value written for the page, without what only writing the document back needs.

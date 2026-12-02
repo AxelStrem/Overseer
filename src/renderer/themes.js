@@ -320,6 +320,17 @@ export class ThemeMethods {
         }
     }
 
+    /// Takes off an element what `applyContexts` wrote on it, for it to be written again from
+    /// contexts that changed - a view's day, restyled where it stands - see `restyleCalendarViews`.
+    forgetContexts(element) {
+        if (!element || !element.style) return
+        for (const name of Array.from(element.style)) {
+            if (name.startsWith('--ov-')) element.style.removeProperty(name)
+        }
+        element.classList.remove('ov-themed', 'ov-themed-backdrop', 'ov-themed-background')
+        delete element.dataset.ovMode
+    }
+
     isContextCopy(node) {
         const marked = node?.parameters?._context_copy
         return marked === true || (marked && typeof marked === 'object' && marked.Boolean === true)

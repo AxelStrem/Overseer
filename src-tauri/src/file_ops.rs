@@ -1731,9 +1731,22 @@ impl FileOperations {
 
     /// Whether the walk goes through a node: an unnamed one, or one the address does not name.
     /// The resolver's `walk_paths` answers the same question.
+    ///
+    /// Never a field: it holds a value, not nodes to walk to. A field named after its type - a
+    /// request's `text text` - looks unnamed, and walked through, a value set on it was not
+    /// written at all.
     fn walked_through(node: &OverseerNode) -> bool {
         node.node_type != "list"
+            && !Self::holds_a_value(node)
             && (node.is_hierarchy_transparent || node.name.is_empty() || node.name == node.node_type)
+    }
+
+    fn holds_a_value(node: &OverseerNode) -> bool {
+        const FIELDS: [&str; 13] = [
+            "string", "text", "textbox", "int", "float", "bool", "checkbox", "date", "timestamp", "tags",
+            "enum", "image", "audio",
+        ];
+        FIELDS.contains(&node.node_type.as_str())
     }
 
     /// What was set on a node the template gave, rather than inherited with it: a value written

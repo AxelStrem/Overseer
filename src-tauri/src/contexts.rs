@@ -41,6 +41,14 @@
 //! some other container's context. Nothing else counts a context among a container's contents:
 //! not a method chain over it, not the page, not the file.
 //!
+//! A view of a calendar - a calendar with `of=` - draws the calendar's own days, and its `entry=`
+//! template may declare contexts for the days it draws: a heatmap's squares with a backdrop of their
+//! own. Those are worked out on each day the view shows, as though the day declared them, and held
+//! in a copy of their own after the day's own copies - a `context` copy named `_view_context@<n>`,
+//! marked with the view's address (`VIEW_CONTEXT`), holding the copies. Nothing looks into it but
+//! the page drawing the day in that view: a lookup from the day meets the day's own copies, and the
+//! calendar draws the day as though the view's were not there.
+//!
 //! Above a document's top is the environment - the user's theme and mode, see `environment` - which
 //! is seen there as though declared before anything the document declares. Its names are the
 //! document's only until the document uses one for something else: a field named `mode` hides the
@@ -449,7 +457,7 @@ pub fn resolve_contexts(nodes: &mut Vec<OverseerNode>) {
     let mut work = Work::default();
     let at_the_top = !seen.is_empty();
     let mut way = Way { given: Some(&given), ..Way::default() };
-    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut way, Taken::default());
+    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut way, Taken::default(), Views::None);
 
     for (at, why) in work.refused {
         if let Some(node) = node_at_mut(nodes, &at) {
@@ -508,7 +516,7 @@ pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
     let mut work = Work { only: Some(at.to_vec()), ..Work::default() };
     let at_the_top = !seen.is_empty();
     let mut way = Way { given: Some(&given), ..Way::default() };
-    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut way, Taken::default());
+    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut way, Taken::default(), Views::None);
     let within = |place: &Vec<usize>| place.starts_with(at);
     for (place, why) in work.refused.into_iter().filter(|(place, _)| within(place)) {
         if let Some(node) = node_at_mut(nodes, &place) {
@@ -844,6 +852,92 @@ impl Between<'_> {
     }
 }
 
+/// The contexts a view's own `entry=` declares for the days it shows, with the view's address.
+type ViewContexts = (String, Vec<OverseerNode>);
+
+/// The views a container's walk is to know of: those of a calendar, whose children are its days,
+/// or those showing one day, each with its place among the calendar's - see the top of this file.
+enum Views<'v> {
+    None,
+    OfCalendar(&'v [ViewContexts]),
+    OfDay(Vec<(usize, &'v ViewContexts)>),
+}
+
+/// What each view showing this calendar declares in its own `entry=` beyond what the days'
+/// template does, for the views that declare anything. The views are read off a day's marks,
+/// `_in_view@<view>`, which every day of a calendar with views carries for each.
+fn view_contexts_of(root: &[OverseerNode], calendar: &OverseerNode) -> Vec<ViewContexts> {
+    if calendar.node_type != "calendar" || calendar.parameters.contains_key("of") {
+        return Vec::new();
+    }
+    let Some(day) = calendar.children.iter().find(|day| crate::addressing::date_of(&day.name).is_some()) else {
+        return Vec::new();
+    };
+    let mut views: Vec<&str> = day
+        .parameters
+        .keys()
+        .filter_map(|key| key.strip_prefix(marks::IN_VIEW_OF))
+        .collect();
+    views.sort_unstable();
+    let mut out = Vec::new();
+    for at in views {
+        let Some(view) = crate::addressing::find(root, at) else { continue };
+        let Ok(Some((own, days))) = crate::resolver::view_template(view, calendar, root) else { continue };
+        let theirs: Vec<&OverseerNode> = days.children.iter().filter(|c| is_declaration(c)).collect();
+        let declared: Vec<OverseerNode> = own
+            .children
+            .iter()
+            .filter(|c| is_declaration(c) && !theirs.iter().any(|t| same_text(t, c)))
+            .cloned()
+            .collect();
+        if !declared.is_empty() {
+            out.push((at.to_string(), declared));
+        }
+    }
+    out
+}
+
+/// The copy a day holds of what one view declares for it - see the top of this file. `here` is
+/// what the day sees itself, and `names` the names on the day's own level.
+fn view_copy(
+    root: &[OverseerNode],
+    place: usize,
+    view_at: &str,
+    declarations: &[OverseerNode],
+    here: &Visible,
+    names: &[Vec<&str>],
+) -> OverseerNode {
+    let declared: Vec<&OverseerNode> = declarations.iter().collect();
+    let mut viewed = here.clone();
+    for declaration in &declared {
+        let worked_out = override_with(root, visible(&viewed, &declaration.name), declaration);
+        set_visible(&mut viewed, &declaration.name, worked_out, true);
+    }
+    let carried = changed_here(&viewed, &declared);
+    let changed: Vec<&str> = viewed
+        .iter()
+        .zip(&carried)
+        .filter(|(_, &carry)| carry)
+        .map(|(seen, _)| seen.name.as_str())
+        .collect();
+    let between = Between(names);
+    let mut holder = OverseerNode::new_with_type(CONTEXT.to_string(), Some(format!("{}@{}", marks::VIEW_CONTEXT, place)));
+    holder.children = viewed
+        .iter()
+        .zip(&carried)
+        .filter(|(_, &carry)| carry)
+        .map(|(seen_here, _)| copy_of(seen_here, &declared, &changed, &viewed, here, &between))
+        .collect();
+    holder.parameters.insert(CONTEXT_COPY.to_string(), OverseerValue::Boolean(true));
+    holder.parameters.insert(marks::VIEW_CONTEXT.to_string(), OverseerValue::String(view_at.to_string()));
+    holder
+}
+
+/// Whether a node is the copy a calendar's day holds of what a view declares for it.
+pub fn is_view_copy(node: &OverseerNode) -> bool {
+    is_copy(node) && node.parameters.contains_key(marks::VIEW_CONTEXT)
+}
+
 /// One container: `children` are its children, `at` where it is.
 #[allow(clippy::too_many_arguments)]
 fn walk_scope<'a>(
@@ -855,6 +949,7 @@ fn walk_scope<'a>(
     work: &mut Work,
     way: &mut Way<'a>,
     taken: Taken<'a>,
+    views: Views<'_>,
 ) {
     let mut level = Vec::new();
     level_of(children, at, &mut level);
@@ -910,6 +1005,19 @@ fn walk_scope<'a>(
         // nothing - nothing shares its name, and it goes last, where it moves no node's place.
         work.copies.push((at.clone(), copies, declared.is_empty()));
     }
+    // After the day's own copies, which are put in front of everything after this - see
+    // `resolve_contexts` - and so before everything else among its children.
+    if let Views::OfDay(shown) = &views {
+        let copies = shown
+            .iter()
+            .map(|(place, (view_at, declarations))| {
+                view_copy(root, *place, view_at, declarations, &here, &way.levels[depth..])
+            })
+            .collect::<Vec<_>>();
+        if !copies.is_empty() {
+            work.copies.push((at.clone(), copies, false));
+        }
+    }
 
     for (place, node) in &level {
         if is_context(node) {
@@ -947,13 +1055,29 @@ fn walk_scope<'a>(
                 .map_or(&[], Vec::as_slice),
             mount,
         };
+        let calendar_views = view_contexts_of(root, node);
+        let inner_views = match &views {
+            Views::OfCalendar(all) if crate::addressing::date_of(&node.name).is_some() => Views::OfDay(
+                all.iter()
+                    .enumerate()
+                    .filter(|(_, (view_at, _))| {
+                        matches!(
+                            node.parameters.get(format!("{}{}", marks::IN_VIEW_OF, view_at).as_str()),
+                            Some(OverseerValue::Boolean(true))
+                        )
+                    })
+                    .collect(),
+            ),
+            _ if !calendar_views.is_empty() => Views::OfCalendar(&calendar_views),
+            _ => Views::None,
+        };
         match hides {
             Some(found) => {
                 let mut inside = here.clone();
                 inside.remove(found);
-                walk_scope(root, &node.children, place, &mut inside, false, work, way, inner);
+                walk_scope(root, &node.children, place, &mut inside, false, work, way, inner, inner_views);
             }
-            None => walk_scope(root, &node.children, place, &mut here, false, work, way, inner),
+            None => walk_scope(root, &node.children, place, &mut here, false, work, way, inner, inner_views),
         }
     }
     way.levels.pop();

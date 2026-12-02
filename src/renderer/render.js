@@ -337,10 +337,13 @@ export class RenderMethods {
 
         // A day only a year draws, as a square of its style: the server worked out nothing under
         // it, so nothing under it is drawn - see `_drawn_by_style`. Its hover gives its date, and
-        // a field's value.
+        // a field's value. Only its contexts are kept, which paint it and are never drawn: a
+        // backdrop a heatmap's own `entry=` declares - see `dayAsViewed`.
         if (Array.isArray(node.children) && node.children.length && node.parameters && '_drawn_by_style' in node.parameters) {
             const square = this.getParameterValue(node, '_drawn_by_style')
-            if (square === true || String(square).toLowerCase() === 'true') node = { ...node, children: [] }
+            if (square === true || String(square).toLowerCase() === 'true') {
+                node = { ...node, children: node.children.filter(c => (c?.node_type || c?.type) === 'context') }
+            }
         }
 
         // The children of an entry of a tree are drawn as rows of the tree - see `treeOf`.

@@ -193,6 +193,15 @@ export class RepaintMethods {
         if (at < 0) return false
         const context = at < chain.length ? chain[at] : node
         if (!this.isContextCopy(context)) return false
+        // What a view declares for a day is drawn in the view alone, which lays it over the day
+        // where it shows it - see `dayAsViewed`.
+        if (this.viewCopyFor(context) !== null) {
+            if (!restyled.has('calendar views')) {
+                restyled.add('calendar views')
+                this.restyleCalendarViews(doc)
+            }
+            return true
+        }
         const key = at < chain.length ? (chain[at + 1] || node) : null
         if (context.name === 'theme' && (!key || key.name === 'motion' || key.name === 'fonts')) return false
         const owner = at > 0 ? chain[at - 1] : null

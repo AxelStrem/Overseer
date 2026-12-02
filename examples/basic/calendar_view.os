@@ -6,7 +6,18 @@ tab food (label="Food", mutable=true) {
             int kcal (label="Calories") = 0
             string note (label="Note") = ""
         }
-        <Day> HeatDay (background-color=$(kcal == 0 ? "" : kcal > ../../target ? "#e5534b" : "#30a14e")) { }
+        <Day> HeatDay (background-color=$(kcal == 0 ? "" : kcal > ../../target ? "#e5534b" : "#30a14e")) {
+            context theme {
+                - backdrop (base=none) {
+                    - mark {
+                        - kind = "icon"
+                        - source = $(note != "" ? "star" : "")
+                        - color = "#ffffff"
+                        - size = "80%"
+                    }
+                }
+            }
+        }
     }
 
     date selected (label="Day", mutable="guarded") = $(today())

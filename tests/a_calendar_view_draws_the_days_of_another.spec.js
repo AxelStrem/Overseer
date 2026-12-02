@@ -35,6 +35,18 @@ const documentWithViews = () => {
   return doc
 }
 
+const key = (name, value) => ({ name, node_type: '-', children: [], parameters: { value: { String: value }, _computed_value: { String: value } } })
+const block = (name, children, parameters = {}) => ({ name, node_type: '-', children, parameters })
+const copy = (name, children, parameters = {}) => ({
+  name, node_type: 'context', children, parameters: { _context_copy: { Boolean: true }, ...parameters },
+})
+
+// What a view's own `entry=` declares for a day, worked out at it on the server: a theme whose
+// backdrop writes `words` on the day, in a copy marked with the view's address.
+const viewCopy = (at, words) => copy('_view_context@0', [
+  copy('theme', [block('backdrop', [block('mark', [key('kind', 'text'), key('text', words)])])]),
+], { _view_context: { String: at } })
+
 const render = (doc) => {
   const app = new OverseerApp()
   app.currentDocument = doc
@@ -79,6 +91,46 @@ describe('a calendar view', () => {
     render(doc)
     const cell = document.querySelector(`[data-calendar-view="t/Heat"] > [data-path='${JSON.stringify(['t', 'Days', '2026-11-03'])}']`)
     expect(cell.style.borderRadius).toBe('0 50%')
+  })
+
+  it('lays the contexts its own entry declares over the days it shows, and nowhere else', () => {
+    const doc = documentWithViews()
+    const days = doc[0].children[0].children
+    for (const day of days) day.children = [viewCopy('t/Heat', day.name === '2026-11-03' ? 'leaf' : ''), viewCopy('t/Other', 'star'), ...day.children]
+    // Only the heatmap draws it: a square, sent with its copies and nothing else under it.
+    const square = days.find(d => d.name === '2026-11-03')
+    square.parameters._drawn_by_style = { Boolean: true }
+    square.children = square.children.filter(c => c.node_type === 'context')
+    const app = render(doc)
+    const viewed = app.renderer.dayAsViewed(doc[0].children[2], days.find(d => d.name === '2026-11-03'))
+    const contexts = viewed.children.filter(c => c.node_type === 'context')
+    expect(contexts.map(c => c.name)).toEqual(['theme'])
+    expect(contexts[0].children[0].children[0].children[1].parameters._computed_value).toEqual({ String: 'leaf' })
+    const cell = (selector, day) => document.querySelector(`${selector} > [data-path='${JSON.stringify(['t', 'Days', day])}']`)
+    expect(cell('[data-calendar-view="t/Heat"]', '2026-11-03').classList.contains('ov-themed-backdrop')).toBe(true)
+    expect(cell('[data-calendar-view="t/Heat"]', '2026-11-03').style.getPropertyValue('--ov-backdrop')).toContain('leaf')
+    expect(cell('[data-calendar-view="t/Heat"]', '2026-11-04').style.getPropertyValue('--ov-backdrop')).not.toContain('star')
+    expect(cell('[data-calendar-view="t/Recent"]', '2026-11-05').classList.contains('ov-themed')).toBe(false)
+    expect(cell('.overseer-calendar:not([data-calendar-view])', '2026-11-06').classList.contains('ov-themed')).toBe(false)
+  })
+
+  it('draws a context its own entry declares again from the document as it is now', () => {
+    const doc = documentWithViews()
+    for (const day of doc[0].children[0].children) day.children = [viewCopy('t/Heat', ''), ...day.children]
+    const app = render(doc)
+    const square = () => document.querySelector(`[data-calendar-view="t/Heat"] > [data-path='${JSON.stringify(['t', 'Days', '2026-11-04'])}']`)
+    expect(square().style.getPropertyValue('--ov-backdrop')).not.toContain('leaf')
+    const after = documentWithViews()
+    for (const day of after[0].children[0].children) day.children = [viewCopy('t/Heat', day.name === '2026-11-04' ? 'leaf' : ''), ...day.children]
+    app.currentDocument = after
+    // As a change to the words inside the copy reaches the page: restyled, nothing drawn again.
+    const drawn = square()
+    const words = after[0].children[0].children.find(d => d.name === '2026-11-04').children[0].children[0].children[0].children[0].children[1]
+    const chain = app.renderer.ancestorsOf(after, words)
+    expect(app.renderer.restyleContext(after, words, chain, new Set())).toBe(true)
+    expect(square()).toBe(drawn)
+    expect(square().style.getPropertyValue('--ov-backdrop')).toContain('leaf')
+    expect(square().style.backgroundColor).toBe('')
   })
 
   it('takes a colour the document now gives a day, once updated', () => {

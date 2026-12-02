@@ -287,6 +287,13 @@ pub const IN_VIEW_OF: &str = "_in_view@";
 /// the cell's own - see `view_parameters`.
 pub const VIEW_PARAMETER: &str = "_view@";
 
+/// On a context copy among a calendar's cell's children, followed by nothing: the address of the
+/// view whose own `entry=` declares the contexts it holds - each a copy worked out at the cell,
+/// which the view draws in place of the cell's own and nothing else draws. Named
+/// `_view_context@<n>`, the view's place among those showing the calendar, so that no lookup of
+/// the cell's own contexts meets it - see `contexts`.
+pub const VIEW_CONTEXT: &str = "_view_context";
+
 // Spellings - the names the notes give are `spellings`'s.
 
 /// Where the page and the preview find what `report` found on a node.

@@ -147,14 +147,18 @@ export class ContainerMethods {
     }
 
     /// A day as a view draws it: with what the view's own `entry=` gives it over its own
-    /// parameters - `_view@<view>@background-color`, worked out at the day on the server. The day
-    /// itself when the view gives nothing.
+    /// parameters - `_view@<view>@background-color`, worked out at the day on the server - and the
+    /// contexts it declares, which the server works out at the day too and holds in a copy marked
+    /// with the view's address (`_view_context`): their copies go after the day's own, and are
+    /// laid over them. The day itself when the view gives nothing.
     dayAsViewed(view, day) {
         const at = this.getParameterValue(view, '_view_at')
         const prefix = `_view@${at}@`
         const own = day?.parameters || {}
         const given = Object.keys(own).filter(key => key.startsWith(prefix))
-        if (!at || !given.length) return day
+        const children = Array.isArray(day?.children) ? day.children : []
+        const held = at ? children.find(c => this.viewCopyFor(c) === at) : null
+        if (!at || (!given.length && !held)) return day
         const parameters = { ...own }
         for (const key of given) {
             const name = key.slice(prefix.length)
@@ -162,7 +166,20 @@ export class ContainerMethods {
             if (own[`_computed_${key}`] !== undefined) parameters[`_computed_${name}`] = own[`_computed_${key}`]
             else delete parameters[`_computed_${name}`]
         }
-        return { ...day, parameters }
+        if (!held) return { ...day, parameters }
+        const others = children.filter(c => this.viewCopyFor(c) === null)
+        const copies = others.filter(c => (c?.node_type || c?.type) === 'context' && this.isContextCopy(c))
+        const rest = others.filter(c => !copies.includes(c))
+        return { ...day, parameters, children: [...copies, ...(held.children || []), ...rest] }
+    }
+
+    /// The address of the view whose contexts a copy among a day's children holds, or null for
+    /// any other child - see `dayAsViewed`. The calendar draws its own days without them: the
+    /// copy holding them is named for no context the page reads.
+    viewCopyFor(child) {
+        if ((child?.node_type || child?.type) !== 'context' || !this.isContextCopy(child)) return null
+        const at = this.getParameterValue(child, '_view_context')
+        return typeof at === 'string' && at ? at : null
     }
 
     /// Draws again the days a view shows of what was just drawn at `pathArray` elsewhere: every
@@ -205,8 +222,11 @@ export class ContainerMethods {
                 try { day = this.findNodeByPath(documentArray, JSON.parse(cell.dataset.path)) } catch (_) { day = null }
                 const viewed = day && this.dayAsViewed(view, day)
                 if (!viewed || viewed === day) continue
+                const themed = viewed.children !== day.children
+                if (themed) this.forgetContexts(cell)
                 cell.style.backgroundColor = ''
                 this.applyNodeStyles(cell, viewed)
+                if (themed) this.applyContexts(cell, viewed.children)
             }
         }
     }

@@ -4040,13 +4040,35 @@ fn calendar_said(node: &OverseerNode, address: &str, path: &[String], root: &[Ov
 /// calendar's days are made from: the view's `entry=` is a template made from that one, and only
 /// what it sets differently is read - `<Day> HeatDay (background-color=$(...))` colours the days
 /// of one view alone. Nothing for a view that names no `entry=`. A template not made from the
-/// calendar's, or one adding fields of its own, is said as a problem on the view.
+/// calendar's, or one adding fields of its own, is said as a problem on the view. The contexts it
+/// declares are no fields: they are drawn on the days of that view alone - see `contexts`.
 fn view_parameters(
     view: &OverseerNode,
     target: &OverseerNode,
     root: &[OverseerNode],
 ) -> Result<Vec<(crate::types::Name, OverseerValue)>, String> {
-    let Some(entry) = view.parameters.get("entry") else { return Ok(Vec::new()) };
+    let Some((own, days)) = view_template(view, target, root)? else { return Ok(Vec::new()) };
+    let mut given: Vec<(crate::types::Name, OverseerValue)> = own
+        .parameters
+        .iter()
+        .filter(|(key, value)| {
+            !key.starts_with('_') && key.as_str() != "value" && days.parameters.get(key.as_str()) != Some(*value)
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    given.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(given)
+}
+
+/// A view's own `entry=` template and the one the days of the calendar it shows are made from,
+/// for what the view gives its days over theirs - see `view_parameters`. Nothing for a view that
+/// names no `entry=`, or names the days' own.
+pub fn view_template(
+    view: &OverseerNode,
+    target: &OverseerNode,
+    root: &[OverseerNode],
+) -> Result<Option<(OverseerNode, OverseerNode)>, String> {
+    let Some(entry) = view.parameters.get("entry") else { return Ok(None) };
     let not_made_from = || {
         format!(
             "calendar '{}': its entry= is to be a template made from the entry= of '{}'",
@@ -4058,9 +4080,9 @@ fn view_parameters(
     };
     let days_name = crate::bases::reference(days_path).name;
     if crate::bases::short(own_path) == crate::bases::short(days_path) {
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    let own =crate::bases::find_or_why(root, own_path)?.ok_or_else(not_made_from)?;
+    let own = crate::bases::find_or_why(root, own_path)?.ok_or_else(not_made_from)?;
     let days = crate::bases::find_or_why(root, days_path)?.ok_or_else(not_made_from)?;
     // Up its chain of templates, as written or as made: a template made from another names it,
     // and once copied is typed by it.
@@ -4088,6 +4110,7 @@ fn view_parameters(
     let added: Vec<&str> = own
         .children
         .iter()
+        .filter(|c| !crate::contexts::is_context(c))
         .map(|c| c.name.as_str())
         .filter(|name| !name.is_empty() && !fields.contains(name))
         .collect();
@@ -4099,16 +4122,7 @@ fn view_parameters(
             added.join(", ")
         ));
     }
-    let mut given: Vec<(crate::types::Name, OverseerValue)> = own
-        .parameters
-        .iter()
-        .filter(|(key, value)| {
-            !key.starts_with('_') && key.as_str() != "value" && days.parameters.get(key.as_str()) != Some(*value)
-        })
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    given.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(given)
+    Ok(Some((own, days)))
 }
 
 /// Settles a view - a calendar with `of=` - which holds no cells: the calendar it shows makes
@@ -6596,14 +6610,16 @@ unsafe fn recursively_evaluate_node_formulas_selective(
     }
 
     // A day a year draws as a square: its own formulas, its style among them, and nothing under
-    // it - see `DRAWN_BY_STYLE`.
-    if drawn_by_style(&*node_ptr) {
-        return subtree_changed;
-    }
+    // it but the copies of its contexts, which come first and paint it - a heatmap's backdrop -
+    // see `DRAWN_BY_STYLE`.
+    let child_len = if drawn_by_style(&*node_ptr) {
+        (*node_ptr).children.iter().take_while(|c| crate::contexts::is_copy(c)).count()
+    } else {
+        (*node_ptr).children.len()
+    };
 
     // Into the children, to find the ones on a target's path. A wrapper is no step of the path - its
     // children are named as its parent's, see `addressing::Level`.
-    let child_len = (*node_ptr).children.len();
     for idx in 0..child_len {
         let child_ptr: *mut OverseerNode = (*node_ptr).children.as_mut_ptr().add(idx);
         let wrapper = crate::addressing::is_wrapper(&*child_ptr);
