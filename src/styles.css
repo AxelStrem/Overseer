@@ -4708,6 +4708,35 @@ body.source-open #main > #content-area {
     color: var(--ov-muted);
     border-right: 1px solid var(--ov-line);
 }
+.source-body .cm-foldGutter .cm-gutterElement {
+    padding: 0 4px;
+    cursor: pointer;
+}
+.source-body .source-fold-marker {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    vertical-align: middle;
+}
+.source-body .source-fold-open {
+    transform: translateY(-2px) rotate(45deg);
+}
+.source-body .source-fold-closed {
+    transform: rotate(-45deg);
+}
+.source-body .cm-foldGutter .cm-gutterElement:hover {
+    color: var(--ov-accent);
+}
+.source-body .cm-foldPlaceholder {
+    background: color-mix(in srgb, var(--ov-accent) 12%, transparent);
+    border: 1px solid var(--ov-line);
+    color: var(--ov-muted);
+    border-radius: 3px;
+    padding: 0 4px;
+    margin: 0 2px;
+}
 .source-body .cm-activeLine {
     background: color-mix(in srgb, var(--ov-text) 5%, transparent);
 }
