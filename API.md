@@ -120,7 +120,10 @@ shared, whatever it says.
 The text accesses guard the API's text routes only. The page itself is handed a document's text
 to draw it, and saves what is changed in it as a whole text, under `read` and `edit`: someone who
 may read a document in the page can see its text there with a browser's tools. `read_source` is
-for keeping programs that read documents as text to the documents meant for them.
+for keeping programs that read documents as text to the documents meant for them. The page's source
+editor, which shows a document's text under it to edit as text (Ctrl+U), is guarded by them as
+the text routes are: it opens only for whoever has `read_source`, and saves only for whoever has
+`edit_source`, onto the version it read.
 
 One entry can cover more than one of each. `document` may name several documents, separated by
 commas, or a folder, ending in `/`: `projects/` covers every document under it, in folders within

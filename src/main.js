@@ -446,8 +446,19 @@ export class OverseerApp {
         const typing = document.activeElement
         if (typing && ['INPUT', 'TEXTAREA'].includes(typing.tagName)) return
         if (typing && typing.isContentEditable) return
+        // The source editor's own history, even while it is read-only and its content is not
+        // contenteditable.
+        if (typing && typing.closest && typing.closest('.cm-editor')) return
         event.preventDefault()
         this.undoLastChange()
+    })
+    // Ctrl+U, the browser's "view source": the document's source under it, when the viewer may
+    // read its text - see `toggleSource`.
+    document.addEventListener('keydown', (event) => {
+        if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || String(event.key).toLowerCase() !== 'u') return
+        if (!this.sourceAccess()) return
+        event.preventDefault()
+        this.toggleSource()
     })
     // A hidden page does not catch up - see `catchUpSoon` - so it does once it is shown, once for
     // however many writes it heard meanwhile.
@@ -592,6 +603,7 @@ export class OverseerApp {
             // an opening, and does not run it.
             if (this.runsOnLoad(this.currentDocument)) await this.runOnLoad()
             this.startTheClock()
+            this.fileMovedForTheSource(this.fileVersion())
 
             // Final status update handled by updateTitle()
             if (DEBUG_MODE) this.setStatus('File loaded successfully - DEBUG VERSION')
@@ -1149,6 +1161,7 @@ tab Main {
             this._originalText = null
             this._originalVersion = update.version
         }
+        this.fileMovedForTheSource(this.fileVersion())
     }
 
     /// Take on the text an answer describes the document by: in hand, or named by its version.
@@ -1209,6 +1222,7 @@ tab Main {
     heardTheFile(version) {
         if (!this.currentFile || typeof version !== 'string' || !version) return
         this._fileHeardAt = version
+        this.fileMovedForTheSource(version)
         if (!this.behindTheFile()) return
         this.catchUpSoon()
     }
@@ -1603,6 +1617,45 @@ tab Main {
                 })
                 .finally(() => { this._saving = false })
         }, atOnce ? 0 : 400)
+    }
+
+    /// What the viewer may do with the open document's text: `"edit"`, `"read"`, or null. A
+    /// browser is told by the server - the text accesses, not editing in the page; on the desktop
+    /// the person owns the disk, and any file they opened is theirs.
+    sourceAccess() {
+        if (!this.currentFile) return null
+        const account = this.account
+        if (account && account.inBrowser) return account.source || null
+        return 'edit'
+    }
+
+    /// Open the source editor under the document, or close it; `open` says which, else it turns.
+    /// See `source_editor.js`, loaded the first time it opens.
+    async toggleSource(open) {
+        const editor = this._sourceEditor
+        const shown = !!(editor && editor.isOpen())
+        const want = open === undefined || open === null ? !shown : !!open
+        if (!want) {
+            if (editor) editor.close()
+            return
+        }
+        const access = this.sourceAccess()
+        if (!access) {
+            this.setStatus('The source of this document is not yours to read', '', 'warning')
+            return
+        }
+        if (!this._sourceEditor) {
+            const { SourceEditor } = await import('./source_editor.js')
+            this._sourceEditor = this._sourceEditor || new SourceEditor(this, access)
+        }
+        this._sourceEditor.allow(access)
+        await this._sourceEditor.open()
+    }
+
+    /// The file is now `version`: the source editor, if open, reads it again or says it moved on.
+    fileMovedForTheSource(version) {
+        const editor = this._sourceEditor
+        if (editor && editor.isOpen()) editor.fileIs(version)
     }
 
     /// Take back the last change to this document, and say what happened.

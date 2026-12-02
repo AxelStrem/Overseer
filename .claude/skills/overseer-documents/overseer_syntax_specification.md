@@ -1939,7 +1939,10 @@ document is shown in:
   own, `bob/notes.os` for one of Bob's - as a drawer keeps it, `name` the file's name without
   its extension, `label` what it is called - the label of the tab it is wrapped in, as a
   tracker's is, and its `name` where it has none or whoever is looking may not read it - `can` what whoever is looking may do with it - `"edit"`, `"read"`, or empty where
-  they may not open it - and `undoable` whether undo would take a write to it back. It is said by
+  they may not open it - `source` what they may do with its text, under the text accesses of
+  sharing - `read_source`, `edit_source`, see [API.md](API.md) - rather than `can`: `"edit"`,
+  `"read"`, or empty - and `undoable` whether undo would
+  take a write to it back. It is said by
   the page with each request, and is empty and false where nothing is open beside the document;
   a document that reads it is worked out again whenever it says something else.
 
@@ -2652,6 +2655,7 @@ the desktop, a file from the disk in a browser - answers that it is not availabl
 | `sign_out` | | | browser |
 | `copy` | `text`: put on the clipboard; or `link`, an address in the document, as the API writes it - the clipboard gets a link to the document as the page shows it, by its full name, opening at that node (see API.md); an empty one links the document itself. A link is browser only | `Copied.` | both |
 | `fold_drawer` | `folded`, turned over if left out | | both |
+| `source` | `open`, turned over if left out | the document's source is shown under it, to edit as text, or taken away; nothing where the viewer may not read its text (`host/open/source`) | both |
 | `describe` | `path`, a document as `open` names it | what it is called, as `host/open/label` says of an open one; nothing for one the viewer may not read, or one with no label | both |
 | `new_document` | `path`, the new document as `open` names it - `.os` is added when it has no extension; a person's own folder unless it names a folder shared with them to `edit_source` | the document is made, one empty tab, and opened; never over one already there | browser |
 | `open_file`, `new_file` | | | desktop |

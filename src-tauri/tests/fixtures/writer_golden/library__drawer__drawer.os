@@ -298,6 +298,11 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
                     call (name="undo")
                 }
             }
+            button source (label="Source", hover-text="Show or hide the document's source (Ctrl+U)", hidden=$(host/open/source == "")) {
+                on click {
+                    call (name="source")
+                }
+            }
             button open_file (label="Open…", hover-text="Open a file", hidden=$(host/kind != "desktop")) {
                 on click {
                     call (name="open_file")

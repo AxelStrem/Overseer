@@ -337,6 +337,8 @@ mod the_host_tells_a_document_what_is_open_beside_it;
 mod the_icon_names_are_a_vocabulary;
 mod the_last_entry_of_a_list_can_be_removed;
 mod the_page_can_add_and_remove_entries;
+#[cfg(feature = "server")]
+mod the_page_edits_a_documents_text_as_its_text_accesses_allow;
 mod the_page_sends_an_instruction;
 mod the_viewers_day_stays_out_of_the_file;
 mod the_writer_rebuilds_every_example_the_same_way;

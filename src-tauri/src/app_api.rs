@@ -3125,6 +3125,29 @@ pub fn refuse_if_moved_on(
     ))
 }
 
+/// What the parser would pass over in `text`, one sentence for each - see `parser::unread_at`.
+pub fn unreadable(text: &str) -> Vec<String> {
+    fn gather(nodes: &[OverseerNode], out: &mut Vec<String>) {
+        for node in nodes {
+            if let Some(OverseerValue::String(said)) = node.parameters.get(crate::parser::PARSE_ERROR) {
+                out.extend(said.lines().map(str::to_string));
+            }
+            gather(&node.children, out);
+        }
+    }
+    match crate::parser::parse_document(text) {
+        Ok((rest, nodes)) => {
+            let mut out = Vec::new();
+            gather(&nodes, &mut out);
+            if !rest.trim().is_empty() {
+                out.push(format!("could not read from: {}", rest.lines().next().unwrap_or_default().trim()));
+            }
+            out
+        }
+        Err(e) => vec![format!("the text could not be read: {}", e)],
+    }
+}
+
 /// A text named in a few bytes.
 ///
 /// FNV-1a rather than the standard library's hasher, whose output may change from one build to
@@ -3254,6 +3277,8 @@ pub fn open_beside(path: &str) -> crate::environment::Open {
         name,
         label,
         can: can.to_string(),
+        // The person owns the disk: whatever file they open, its text is theirs to change.
+        source: can.to_string(),
         undoable,
     }
 }

@@ -116,7 +116,7 @@ A path can go on after a method: `Items.find("parser")/points`.
 | `start_editing (path)` | open a field for typing |
 | `fold`, `unfold`, `toggle_fold (path)` | fold a div |
 | `narrow (path) = v` | fill or empty a box that narrows a list |
-| `call (name, into) { - arg = v }` | ask the host: `open`, `open_file`, `new_file`, `new_document`, `undo`, `copy`, `look`, `describe`, `fold_drawer`, `save_profile`, `sign_out` and the account ones ("Asking the host for an operation") |
+| `call (name, into) { - arg = v }` | ask the host: `open`, `open_file`, `new_file`, `new_document`, `undo`, `copy`, `look`, `describe`, `fold_drawer`, `source`, `save_profile`, `sign_out` and the account ones ("Asking the host for an operation") |
 | `load_mount`, `unload_mount (path)` | bring a mount in, or let it go |
 
 `key-field` defaults to the list's own `key`. Paths in actions start from the node carrying the

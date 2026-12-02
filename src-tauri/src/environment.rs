@@ -69,6 +69,9 @@ pub struct Open {
     pub label: String,
     /// `"edit"`, `"read"`, or empty where the asker may not open it at all.
     pub can: String,
+    /// What may be done with its text: `"edit"`, `"read"`, or empty where neither - for the
+    /// page's source editor.
+    pub source: String,
     /// Whether there is a write to it that undo would take back.
     pub undoable: bool,
 }
@@ -608,11 +611,12 @@ fn host(settings: Option<&[OverseerNode]>) -> OverseerNode {
     }
     text.push_str("    }\n");
     text.push_str(&format!(
-        "    div open {{\n        string path = {}\n        string name = {}\n        string label = {}\n        string can = {}\n        bool undoable = {}\n    }}\n}}\n",
+        "    div open {{\n        string path = {}\n        string name = {}\n        string label = {}\n        string can = {}\n        string source = {}\n        bool undoable = {}\n    }}\n}}\n",
         quoted(&open.path),
         quoted(&open.name),
         quoted(&open.label),
         quoted(&open.can),
+        quoted(&open.source),
         open.undoable
     ));
     crate::parser::parse_document(&text)
@@ -666,8 +670,8 @@ pub fn key() -> String {
     let open = SCOPED_OPEN.with(|held| held.borrow().clone());
     let host = match open {
         Some(open) if !LEFT_OUT.with(Cell::get) => format!(
-            ";open={}|{}|{}|{}|{}",
-            open.path, open.name, open.label, open.can, open.undoable
+            ";open={}|{}|{}|{}|{}|{}",
+            open.path, open.name, open.label, open.can, open.source, open.undoable
         ),
         _ => String::new(),
     };

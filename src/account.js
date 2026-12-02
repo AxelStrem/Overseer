@@ -22,6 +22,7 @@ export class Account {
         this.asker = 'anyone'
         this.person = null
         this.can = null
+        this.source = null
         // What loading a document waits for, so that one shared only to be read is never drawn
         // editable first.
         this.ready = Promise.resolve()
@@ -50,6 +51,8 @@ export class Account {
         this.asker = (answer && answer.asker) || 'anyone'
         this.person = (answer && answer.person) || null
         this.can = (answer && answer.can) || null
+        // What may be done with its text - the source editor's to read, see `sourceAccess`.
+        this.source = (answer && answer.source) || null
         this.document = (answer && answer.document) || null
         this.showFullName()
         if (this.app && this.app.renderer) {

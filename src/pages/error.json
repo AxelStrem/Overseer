@@ -1468,6 +1468,15 @@
               }
             },
             {
+              "name": "source",
+              "node_type": "string",
+              "parameters": {
+                "value": {
+                  "String": ""
+                }
+              }
+            },
+            {
               "name": "undoable",
               "node_type": "bool",
               "parameters": {
@@ -2959,6 +2968,15 @@
             },
             {
               "name": "can",
+              "node_type": "string",
+              "parameters": {
+                "value": {
+                  "String": ""
+                }
+              }
+            },
+            {
+              "name": "source",
               "node_type": "string",
               "parameters": {
                 "value": {

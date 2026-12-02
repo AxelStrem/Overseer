@@ -365,6 +365,30 @@ async fn execute_overseer_event_update(request: tauri::ipc::Request<'_>) -> Resu
     on_the_text(&request, page_commands::text_event_update)
 }
 
+/// A document's text and its version, for the page's source editor. The person owns the disk,
+/// so any file they opened is theirs to read.
+#[command]
+async fn read_overseer_source(path: String) -> Result<serde_json::Value> {
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| OverseerError::IoError(format!("Failed to read file: {}", e)))?;
+    Ok(serde_json::json!({ "version": app_api::version_of(&text), "text": text }))
+}
+
+/// And its text written back as given, onto the version it was read at, with one undo step - as
+/// the server's `write_overseer_source` does. Text the parser would pass over is refused, with
+/// the lines it could not read, rather than written.
+#[command]
+async fn write_overseer_source(path: String, text: String, version: String) -> Result<serde_json::Value> {
+    let unread = app_api::unreadable(&text);
+    if !unread.is_empty() {
+        return Err(OverseerError::ValidationError(format!("nothing was written: {}", unread.join("; "))));
+    }
+    refuse_if_moved_on(&path, None, Some(&version))?;
+    app_api::write_file_keeping_a_step_back(&path, &text)
+        .map_err(|e| OverseerError::IoError(format!("Failed to save file: {}", e)))?;
+    Ok(serde_json::json!({ "version": app_api::version_of(&text) }))
+}
+
 /// Put the document back the way it was before the last write.
 #[command]
 async fn undo_overseer_file(path: String) -> Result<serde_json::Value> {
@@ -450,6 +474,8 @@ fn main() {
             parse_overseer_content_selective_with_text,
             parse_overseer_content_selective_update,
             undo_overseer_file,
+            read_overseer_source,
+            write_overseer_source,
             execute_overseer_event_with_text,
             execute_overseer_event_update,
             write_overseer_values,

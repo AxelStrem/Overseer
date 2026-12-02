@@ -251,7 +251,20 @@ impl DocumentRoot {
             name: stem,
             label,
             can: can.to_string(),
+            source: self.source_access(name).unwrap_or_default().to_string(),
             undoable,
+        }
+    }
+
+    /// What whoever is asking may do with a document's text - `"edit"`, `"read"`, or nothing -
+    /// for the page's source editor, which the text accesses guard rather than `edit`.
+    pub fn source_access(&self, name: &str) -> Option<&'static str> {
+        match self.resolve_for(name, crate::access::Need::EditSource) {
+            Ok(_) => Some("edit"),
+            Err(RequestError::ReadOnly(_)) => {
+                self.resolve_for(name, crate::access::Need::ReadSource).ok().map(|_| "read")
+            }
+            Err(_) => None,
         }
     }
 
@@ -1011,7 +1024,30 @@ impl DocumentRoot {
                 // the address its owner copies is the one whoever it is shared with can open.
                 // Only of a document the asker may open; already in full - see `answer`.
                 let full = document.filter(|_| can.is_some());
-                raw(serde_json::json!({ "asker": asker, "can": can, "document": full }))
+                let source = document.and_then(|name| self.source_access(name));
+                raw(serde_json::json!({ "asker": asker, "can": can, "source": source, "document": full }))
+            }
+            // The page's source editor: a document's text and its version, for whoever may read
+            // its text - the text accesses guard it, not `edit`.
+            "read_overseer_source" => {
+                let name = arg_str(args, &["path"])
+                    .or_else(|| document.map(|d| d.to_string()))
+                    .ok_or_else(|| RequestError::Rejected("'path' is required".into()))?;
+                let source = self.source(&name)?;
+                raw(serde_json::json!({ "text": source.text, "version": source.version }))
+            }
+            // And its text written back, onto the version it was read at - as `PUT /v1/source`
+            // writes it, with one undo step, and refused where the text would not read.
+            "write_overseer_source" => {
+                let name = arg_str(args, &["path"])
+                    .or_else(|| document.map(|d| d.to_string()))
+                    .ok_or_else(|| RequestError::Rejected("'path' is required".into()))?;
+                let text = arg_str(args, &["text"])
+                    .ok_or_else(|| RequestError::Rejected("'text' is required".into()))?;
+                let version = arg_str(args, &["version"])
+                    .ok_or_else(|| RequestError::Rejected("'version' is required".into()))?;
+                let put = self.put_source(&name, &text, Expect::Version(vec![version]))?;
+                raw(serde_json::json!({ "version": put.version }))
             }
             // What a document calls itself - its first tab's label - for a drawer naming an entry
             // it is given only the path of. Only a document the asker may read tells them; any
@@ -1507,28 +1543,6 @@ pub struct Put {
     pub created: bool,
 }
 
-/// What the parser would pass over in `text`, one sentence for each - see `parser::unread_at`.
-fn unreadable(text: &str) -> Vec<String> {
-    fn gather(nodes: &[OverseerNode], out: &mut Vec<String>) {
-        for node in nodes {
-            if let Some(OverseerValue::String(said)) = node.parameters.get(crate::parser::PARSE_ERROR) {
-                out.extend(said.lines().map(str::to_string));
-            }
-            gather(&node.children, out);
-        }
-    }
-    match crate::parser::parse_document(text) {
-        Ok((rest, nodes)) => {
-            let mut out = Vec::new();
-            gather(&nodes, &mut out);
-            if !rest.trim().is_empty() {
-                out.push(format!("could not read from: {}", rest.lines().next().unwrap_or_default().trim()));
-            }
-            out
-        }
-        Err(e) => vec![format!("the text could not be read: {}", e)],
-    }
-}
 
 /// A node, with the addresses of what is under it.
 #[derive(serde::Serialize)]
@@ -1980,7 +1994,7 @@ impl DocumentRoot {
         if name.starts_with(LIBRARY) || name == crate::drawer::LIBRARY_NAME {
             return Err(RequestError::ReadOnly(crate::access::READ_ONLY.into()));
         }
-        let unread = unreadable(text);
+        let unread = app_api::unreadable(text);
         if !unread.is_empty() {
             return Err(RequestError::Rejected(format!("nothing was written: {}", unread.join("; "))));
         }
