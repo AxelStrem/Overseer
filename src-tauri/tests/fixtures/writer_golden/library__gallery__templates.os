@@ -64,6 +64,14 @@ tab gallery (label="Templates") {
             - said = " (golden)"
         }
         - {
+            - title = "Tasks (golden)"
+            - about = "What there is to do, most urgent first, with priorities that climb each day a task waits, rules that bring recurring tasks due, and a history of what was done and what was not. (golden)"
+            - base = "tasks/tasks_template.os/tasks (golden)"
+            - root = "tasks (golden)"
+            - path = "tasks.os"
+            - said = " (golden)"
+        }
+        - {
             - title = "golden"
         }
     }

@@ -69,5 +69,12 @@ tab gallery (label="Templates") {
             - root = "notes"
             - path = "notes.os"
         }
+        - {
+            - title = "Tasks"
+            - about = "What there is to do, most urgent first, with priorities that climb each day a task waits, rules that bring recurring tasks due, and a history of what was done and what was not."
+            - base = "tasks/tasks_template.os/tasks"
+            - root = "tasks"
+            - path = "tasks.os"
+        }
     }
 }

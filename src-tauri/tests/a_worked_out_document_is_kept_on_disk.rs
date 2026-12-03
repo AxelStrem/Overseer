@@ -53,6 +53,7 @@ const SIDE: &str = r#"tab s (label="S", mutable=true) {
 "#;
 
 const TASKS: &str = "../examples/tasks/tasks.os";
+const TASKS_TEMPLATE: &str = "../library/tasks/tasks_template.os";
 
 /// The budgets, the cache and the registry are all process-wide.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -315,11 +316,15 @@ const KIND: &str = r#"div (hidden=true) {
 }
 "#;
 
-/// A library holding the base `INHERITS` names, its `origin` set to this.
+/// A library holding the base `INHERITS` names, its `origin` set to this, and the tasks template:
+/// the tasks example is made from it, and the copies that push the others out of memory are
+/// looked for in whichever library the test has put in place.
 fn library(sandbox: &Sandbox, name: &str, origin: &str) -> PathBuf {
     let library = sandbox.root.join(name);
     std::fs::create_dir_all(library.join("kinds")).unwrap();
     std::fs::write(library.join("kinds/kind.os"), KIND.replace("first", origin)).unwrap();
+    std::fs::create_dir_all(library.join("tasks")).unwrap();
+    std::fs::copy(TASKS_TEMPLATE, library.join("tasks/tasks_template.os")).unwrap();
     library.canonicalize().unwrap()
 }
 

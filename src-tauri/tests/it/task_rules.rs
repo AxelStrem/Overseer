@@ -53,22 +53,15 @@ fn rules_at(instant: &str, handle: &str, overrides: &[(&str, &str)]) -> Vec<Over
     nodes
 }
 
-/// The document text with `records` put inside its empty `History` list.
+/// The document text with `records` put in its `History`.
 ///
-/// Found by the `{ }` that ends the declaration rather than by the whole line: the list carries
-/// parameters - a sort, now - and matching the declaration verbatim meant that adding one made
-/// two fixtures here quietly stop finding anywhere to put anything.
+/// The example holds only its data, on the template's lists, and keeps no history: the records
+/// go in a `- History { }` added at the end of the root's block. One already there means the
+/// example has gained a history, and these fixtures would need to say how theirs join it.
 fn filled_history(text: &str, records: &str) -> String {
-    let at = text.find("list History (entry=<Record>").expect("no History list");
-    let empty = text[at..]
-        .find(") { }")
-        .expect("the History list is not empty, so there is nowhere to put these")
-        + at;
-    format!(
-        "{}) {{\n{records}    }}{}",
-        &text[..empty],
-        &text[empty + ") { }".len()..]
-    )
+    assert!(!text.contains("\n    - History {"), "the example has a History of its own already");
+    let end = text.trim_end().strip_suffix('}').expect("the document does not end its root's block");
+    format!("{end}    - History {{\n{records}    }}\n}}\n")
 }
 
 /// The document with an extra record in `History`, at a given instant.
