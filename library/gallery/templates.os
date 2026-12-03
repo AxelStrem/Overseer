@@ -75,6 +75,13 @@ tab gallery (label="Templates") {
 
     list Templates (entry=<Template>, key="title", layout="vertical") {
         - {
+            - title = "Blood pressure"
+            - about = "Measurements taken a few at a sitting, grouped into readings that average them and rate them by the usual categories, on a chart over time."
+            - base = "blood_pressure/blood_pressure_template.os/blood_pressure"
+            - root = "blood_pressure"
+            - path = "blood_pressure.os"
+        }
+        - {
             - title = "Bucket list"
             - about = "Things to do, see, read and play some day, on a board, with a tab that ranks the done ones two at a time."
             - base = "bucket_lists/bucket_list_template.os/bucket"

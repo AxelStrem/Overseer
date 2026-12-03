@@ -75,6 +75,14 @@ tab gallery (label="Templates") {
 
     list Templates (entry=<Template>, key="title", layout="vertical") {
         - {
+            - title = "Bucket list (golden)"
+            - about = "Things to do, see, read and play some day, on a board, with a tab that ranks the done ones two at a time. (golden)"
+            - base = "bucket_lists/bucket_list_template.os/bucket (golden)"
+            - root = "bucket (golden)"
+            - path = "bucket_list.os"
+            - said = " (golden)"
+        }
+        - {
             - title = "Notes (golden)"
             - about = "Small thoughts, ideas and links kept for later, on shelves, with an old one brought back to the top once a day. (golden)"
             - base = "notes/notes.os/notes (golden)"
