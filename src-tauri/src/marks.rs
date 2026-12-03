@@ -70,6 +70,10 @@ pub const EXPLICIT_CHILD_OVERRIDE: &str = "_explicit_child_override";
 
 pub const EXPLICIT_OVERRIDES: &str = "_explicit_overrides";
 
+/// On a template inside an instance of another file's node that the instance's block wrote onto:
+/// what the base's lists inside the instance make their entries from - see `resolver::BroughtIn`.
+pub const OVERRIDDEN_TEMPLATE: &str = "_overridden_template";
+
 pub const WRITTEN_AT: &str = "_written_at";
 
 pub const WRITTEN_UP: &str = "_written_up";

@@ -16,6 +16,7 @@ mod common;
 mod a_bar_or_pie_plot_over_a_list_draws_one_figure_per_entry;
 mod a_base_can_come_from_a_users_library;
 mod a_bracket_inside_a_formulas_string_is_part_of_the_string;
+mod a_documents_override_of_a_bases_template_reaches_its_lists;
 mod a_value_is_written_the_way_it_is_read;
 mod a_field_named_after_its_type_is_written;
 mod a_button_in_an_unnamed_instance_beside_its_template_appends;

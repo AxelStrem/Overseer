@@ -3221,18 +3221,28 @@ impl ActionExecutor {
     pub(crate) fn template_for(document: &[OverseerNode], indices: &[usize], name: &str) -> Option<OverseerNode> {
         let mut level: &[OverseerNode] = document;
         let mut mounted_from = None;
+        let mut overridden = None;
         for &at in indices {
             let Some(node) = level.get(at) else { break };
             if node.node_type == "mount" {
                 if let Some(OverseerValue::String(file)) = node.parameters.get(MOUNT_FILE) {
                     mounted_from = Some(file.clone());
+                    overridden = None;
                 }
+            }
+            // The innermost instance of another file's node that wrote onto the template, as the
+            // resolver made the list's entries from - see `resolver::BroughtIn`.
+            if let Some(found) = crate::resolver::overridden_in(node, name) {
+                overridden = Some(found);
             }
             level = &node.children;
         }
         let worked_out = |found: OverseerNode, within: &[OverseerNode]| {
             crate::resolver::as_a_template(found, name, within, &mut Vec::new())
         };
+        if let Some(found) = overridden {
+            return Some(worked_out(found, document));
+        }
         mounted_from
             .and_then(|file| Self::load_mounted_document(&file).ok())
             .and_then(|theirs| crate::bases::find(&theirs, name).map(|found| worked_out(found, &theirs)))

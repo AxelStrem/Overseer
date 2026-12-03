@@ -1487,6 +1487,12 @@ the instance or anywhere after it - so a file names the base once, at the top:
 }
 ```
 
+What the instance's block writes onto such a template is what everything inside the instance is
+made from: `- Card { +string extra = "" }` gives `extra` to each entry of the base's
+`list Items (entry=<Card>)`, to the entries an action of the base appends there, and to what a
+bare `<Card>` names. Another instance of the same base that does not write onto `Card` keeps the
+base's.
+
 What the base keeps outside the node the instance names is not brought in.
 
 A file that is not next to the document is looked for in libraries: first the user's own, then

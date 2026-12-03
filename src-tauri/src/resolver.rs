@@ -41,6 +41,7 @@ fn resolve_templates_multipass(nodes: &mut Vec<OverseerNode>) {
 
         // Try to resolve templates in this pass
         WALKED.with(|w| *w.borrow_mut() = (Vec::new(), vec![crate::addressing::Level::default()]));
+        BROUGHT_IN.with(|stack| stack.borrow_mut().clear());
         for node in nodes.iter_mut() {
             let stepped = step_into(node);
             if resolve_node_templates(node, &nodes_snapshot, &mut missed) {
@@ -2625,6 +2626,168 @@ thread_local! {
     static INSTANTIATING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The templates `as_a_template` is working out, innermost last.
     static WORKING_OUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The templates the blocks of the instances `resolve_node_templates` is inside of wrote
+    /// onto, innermost last - see `BroughtIn`.
+    static BROUGHT_IN: std::cell::RefCell<Vec<BroughtIn>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The templates an instance of another file's node holds that its block wrote onto, as merged,
+/// and the file it was made from.
+///
+/// The base's own references were settled to its file when it was read - see `bases::settle` -
+/// so a list of the base, `entry=<Card>`, names `<base.os/Card>`, and finding that in the file
+/// gave the base's `Card` as written: what the instance's `- Card { +string extra }` wrote reached
+/// `Card` and none of its entries. A template inside the node an instance brings in is the
+/// document's own, so while the walk is inside the instance, a reference to one of these finds the
+/// merged one. Each pass works from a copy taken before it, where the instance is not made yet, so
+/// it is kept here rather than looked for there. Only templates the block wrote onto are kept,
+/// which a document that overrides none pays nothing for.
+#[derive(Clone)]
+struct BroughtIn {
+    file: String,
+    templates: Vec<OverseerNode>,
+}
+
+/// The template the block of an instance the walk is inside of wrote onto, which a reference
+/// names - by the base's file and its name, as the base's own references are settled, or by its
+/// name alone, as the document names it.
+fn brought_in(path: &str) -> Option<OverseerNode> {
+    let found = crate::bases::reference(path);
+    if found.entry.is_some() {
+        return None;
+    }
+    BROUGHT_IN.with(|stack| {
+        let stack = stack.borrow();
+        stack.iter().rev().find_map(|instance| {
+            let template = instance.templates.iter().find(|t| t.name == found.name)?;
+            match &found.file {
+                None => Some(template.clone()),
+                Some(file) if *file == instance.file || crate::bases::path_of(file) == instance.file => {
+                    Some(template.clone())
+                }
+                Some(_) => None,
+            }
+        })
+    })
+}
+
+/// As `bases::find_or_why`, finding first a template an instance the walk is inside of wrote
+/// onto - see `BroughtIn`.
+fn find_template_or_why(all_nodes: &[OverseerNode], path: &str) -> Result<Option<OverseerNode>, String> {
+    match brought_in(path) {
+        Some(found) => Ok(Some(found)),
+        None => crate::bases::find_or_why(all_nodes, path),
+    }
+}
+
+/// What an instance of another file's node, just made, keeps for the walk inside it: the
+/// templates of the base its block wrote onto, as merged - see `BroughtIn`. Each is marked
+/// `OVERRIDDEN_TEMPLATE` where it stands, so that an action appending to a list of the instance
+/// finds it there - see `ActionExecutor::template_for`.
+fn overridden_templates(
+    made: &mut OverseerNode,
+    base: &OverseerNode,
+    written: &[OverseerNode],
+    file: &str,
+) -> Option<BroughtIn> {
+    fn referenced(node: &OverseerNode, file: &str, names: &mut Vec<String>) {
+        let mut note = |path: &str| {
+            for one in crate::bases::references(path) {
+                let found = crate::bases::reference(&one);
+                if found.entry.is_none() && found.file.as_deref() == Some(file) && !names.contains(&found.name) {
+                    names.push(found.name);
+                }
+            }
+        };
+        if let Some(path) = node.template() {
+            note(path);
+        }
+        for value in node.parameters.values() {
+            if let OverseerValue::Template(path) = value {
+                note(path);
+            }
+        }
+        for child in &node.children {
+            referenced(child, file, names);
+        }
+    }
+    fn written_names(nodes: &[OverseerNode], names: &mut std::collections::HashSet<String>) {
+        for node in nodes {
+            if !node.name.is_empty() {
+                names.insert(node.name.clone());
+            }
+            written_names(&node.children, names);
+        }
+    }
+    fn mark<'a>(nodes: &'a mut [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
+        for node in nodes.iter_mut() {
+            if node.name == name && node.node_type != "-" {
+                node.parameters
+                    .insert(marks::OVERRIDDEN_TEMPLATE.to_string(), OverseerValue::Boolean(true));
+                return Some(node);
+            }
+            if let Some(found) = mark(&mut node.children, name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    let mut names = Vec::new();
+    referenced(base, file, &mut names);
+    if names.is_empty() {
+        return None;
+    }
+    let mut touched = std::collections::HashSet::new();
+    written_names(written, &mut touched);
+    let templates: Vec<OverseerNode> = names
+        .iter()
+        .filter(|name| touched.contains(*name))
+        .filter_map(|name| mark(&mut made.children, name).map(|found| plain_template(found.clone())))
+        .collect();
+    (!templates.is_empty()).then(|| BroughtIn { file: file.to_string(), templates })
+}
+
+/// The template a reference names that `instance`, made from another file's node, holds and its
+/// block wrote onto, as it stands in the worked-out document - see `BroughtIn`. Nothing for any
+/// other node.
+pub(crate) fn overridden_in(instance: &OverseerNode, path: &str) -> Option<OverseerNode> {
+    let Some(OverseerValue::String(from)) = instance.parameters.get(crate::bases::FROM) else {
+        return None;
+    };
+    let found = crate::bases::reference(path);
+    let same_file = match &found.file {
+        None => true,
+        Some(file) => file == from || crate::bases::path_of(file) == *from,
+    };
+    if found.entry.is_some() || !same_file {
+        return None;
+    }
+    fn marked<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
+        nodes.iter().find_map(|node| {
+            if node.name == name && node.parameters.contains_key(marks::OVERRIDDEN_TEMPLATE) {
+                return Some(node);
+            }
+            marked(&node.children, name)
+        })
+    }
+    marked(&instance.children, &found.name).map(|node| plain_template(node.clone()))
+}
+
+/// A node of a made instance as a template to make others from: without the marks that say it was
+/// made, as `as_a_template` leaves one.
+fn plain_template(mut node: OverseerNode) -> OverseerNode {
+    if let Some(OverseerValue::String(original)) = node.parameters.get(marks::ORIGINAL_TYPE) {
+        if node.parameters.contains_key(marks::FROM_TEMPLATE) {
+            node.node_type = crate::types::Name::new(original);
+        }
+    }
+    node.parameters.retain(|key, _| {
+        !matches!(
+            key.as_str(),
+            marks::OVERRIDDEN_TEMPLATE | marks::FROM_TEMPLATE | marks::EXPLICIT_OVERRIDES | crate::bases::FROM
+        )
+    });
+    node
 }
 
 /// A template as what is made from it should get it: when it is itself an instance - `<Thing>
@@ -2664,6 +2827,7 @@ pub(crate) fn as_a_template(
                 marks::ORIGINAL_TYPE
                     | marks::FROM_TEMPLATE
                     | marks::EXPLICIT_OVERRIDES
+                    | marks::OVERRIDDEN_TEMPLATE
                     | crate::bases::FROM
             )
     });
@@ -2877,7 +3041,7 @@ fn what_is_stacked(
             file,
         }));
     }
-    let Some(template) = crate::bases::find_or_why(all_nodes, &reference)? else {
+    let Some(template) = find_template_or_why(all_nodes, &reference)? else {
         return Ok(None);
     };
     let template = as_a_template(template, &reference, all_nodes, missed);
@@ -3039,7 +3203,8 @@ fn resolve_node_templates(
     if node.node_type == "calendar" && make_calendar_cells(node, all_nodes, missed) {
         local_progress = true;
     }
-    let instantiating = make_instance(node, all_nodes, missed);
+    let mut brought_in = None;
+    let instantiating = make_instance(node, all_nodes, missed, &mut brought_in);
     if instantiating.is_some() {
         local_progress = true;
     }
@@ -3047,6 +3212,10 @@ fn resolve_node_templates(
     // Recursively process children
     if let Some(key) = &instantiating {
         INSTANTIATING.with(|above| above.borrow_mut().push(key.clone()));
+    }
+    let bringing_in = brought_in.is_some();
+    if let Some(brought_in) = brought_in {
+        BROUGHT_IN.with(|stack| stack.borrow_mut().push(brought_in));
     }
     for child in node.children.iter_mut() {
         let stepped = step_into(child);
@@ -3058,6 +3227,11 @@ fn resolve_node_templates(
     if instantiating.is_some() {
         INSTANTIATING.with(|above| {
             above.borrow_mut().pop();
+        });
+    }
+    if bringing_in {
+        BROUGHT_IN.with(|stack| {
+            stack.borrow_mut().pop();
         });
     }
 
@@ -3104,7 +3278,7 @@ fn make_list_entries(
             _ => None,
         };
         if let Some(path) = template_path {
-            if let Some(template_node) = crate::bases::find(all_nodes, &path) {
+            if let Some(template_node) = find_template_or_why(all_nodes, &path).ok().flatten() {
                 let template_node = as_a_template(template_node, &path, all_nodes, missed);
                 let columns = table_columns(&template_node);
                 node.parameters
@@ -3132,7 +3306,7 @@ fn make_entries_from_template(
     missed: &mut Vec<String>,
 ) -> bool {
     let reference = crate::bases::reference(template_path);
-    let found = crate::bases::find_or_why(all_nodes, template_path);
+    let found = find_template_or_why(all_nodes, template_path);
     if let Err(why) = &found {
         node.parameters.insert(
             crate::bases::ERROR.to_string(),
@@ -3406,6 +3580,7 @@ fn make_instance(
     node: &mut OverseerNode,
     all_nodes: &[OverseerNode],
     missed: &mut Vec<String>,
+    brought_in: &mut Option<BroughtIn>,
 ) -> Option<String> {
     let template_path = node.template()?.to_string();
     let template_path = &template_path;
@@ -3421,7 +3596,7 @@ fn make_instance(
     {
         Err(format!("'{}' holds an instance of itself", template_name))
     } else {
-        crate::bases::find_or_why(all_nodes, template_path)
+        find_template_or_why(all_nodes, template_path)
     };
     if let Err(why) = &found {
         node.parameters.insert(
@@ -3479,6 +3654,10 @@ fn make_instance(
                 });
             }
             merge_node(node, &instance_children, all_nodes);
+            if let Some(file) = &reference.file {
+                let file = crate::bases::path_of(file);
+                *brought_in = overridden_templates(node, &template_node, &instance_children, &file);
+            }
         }
 
         infer_dash_types_from_template(node, &template_node);
@@ -3632,7 +3811,7 @@ fn cell_of_entry(
     missed: &mut Vec<String>,
 ) -> Result<Option<OverseerNode>, String> {
     match node.parameters.get("entry").cloned() {
-        Some(OverseerValue::Template(path)) => match crate::bases::find_or_why(all_nodes, &path)? {
+        Some(OverseerValue::Template(path)) => match find_template_or_why(all_nodes, &path)? {
             None => {
                 if crate::bases::reference(&path).file.is_none() {
                     missed.push(crate::bases::reference(&path).name.clone());

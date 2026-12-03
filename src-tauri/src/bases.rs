@@ -467,9 +467,11 @@ fn by_reference<'a>(nodes: &'a [OverseerNode], written: &str, found: &Reference)
     by_place(nodes, &found.path)
 }
 
+/// An element of an instance's block, `- Card { ... }`, is no template: it is what the block writes
+/// onto the one the instance brings in, and before the instance is made it is all there is of it.
 fn by_name<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
     for node in nodes {
-        if node.name == name {
+        if node.name == name && node.node_type != "-" {
             return Some(node);
         }
         if let Some(found) = by_name(&node.children, name) {
