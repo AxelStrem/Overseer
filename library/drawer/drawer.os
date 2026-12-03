@@ -240,6 +240,14 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
                     toggle_fold (path="../Making")
                 }
             }
+            button templates (label="+ From a template…", hover-text="Make a document of your own from one that ships with Overseer", hidden=$(host/kind != "browser"),
+                              font-color=$(theme/muted), font-size=13px) {
+                on click {
+                    call (name="open") {
+                        - path = "library:gallery/templates.os"
+                    }
+                }
+            }
         }
         div Adding (layout="vertical", alignment="near", mutable="guarded", foldable=true, folded=true,
                     spacing=2, padding="2px 8px 6px", margin=0, border-style="none", shadow="none") {

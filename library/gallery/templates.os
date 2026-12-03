@@ -1,0 +1,73 @@
+div (hidden=true) {
+    div Template (layout="vertical", spacing=4) {
+        string title (label="", font-size=18px, font-weight="bold", padding=0, margin=0) = ""
+        text about (label="", font-size=14px, padding=0, margin=0) = ""
+        string base (hidden=true) = ""
+        string root (hidden=true) = ""
+        div (layout="horizontal", alignment="center", mutable="guarded") {
+            textbox path (placeholder="where it goes in my folder", width=100%) = ""
+            button make (label="Make my own") {
+                on click {
+                    set (path="../said") = ""
+                    call (name="new_document", into="../said") {
+                        - path = $(../path)
+                        - text = $("<" + ../base + "> " + ../root + " {\n}\n")
+                    }
+                }
+            }
+        }
+        string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = ""
+    }
+}
+
+tab gallery (label="Templates") {
+    text (label="", font-size=14px) = "Each of these makes a document of your own from a template that ships with Overseer. Yours holds only what you write into it; the rest comes from the template, and changes when the template does."
+
+    div tracker (layout="vertical", spacing=4) {
+        string title (label="", font-size=18px, font-weight="bold", padding=0, margin=0) = "Project tracker"
+        text about (label="", font-size=14px, padding=0, margin=0) = "The items of a project's work, its discussion, features and history, and a definition beside it: what the project is, its repositories and how its work is checked. Both are made in `projects/` in your folder. To have AgentLoop work it, share both with the loop's account afterwards."
+        div (layout="vertical", mutable="guarded", spacing=2) {
+            textbox name (placeholder="the project's name", width=100%) = ""
+            textbox file (placeholder=$(name != "" ? "file name: " + name : "file name"), width=100%) = ""
+        }
+        div (layout="horizontal") {
+            button make (label="Make my own") {
+                on click {
+                    if (cond=$(../name == "")) {
+                        refuse = "Name the project."
+                    }
+                    set (path="../made") = ""
+                    set (path="../said") = ""
+                    call (name="new_document", into="../made") {
+                        - path = $("projects/" + (../file != "" ? ../file : ../name) + ".project.os")
+                        - text = "<projects/project_definition.os/definition> definition {\n}\n"
+                        - open = false
+                    }
+                    call (name="new_document", into="../said") {
+                        - path = $("projects/" + (../file != "" ? ../file : ../name) + ".os")
+                        - text = $("<projects/project_template.os/project> project {\n    - definition (source=" + quoted((../file != "" ? ../file : ../name) + ".project.os/definition") + ", lazy=false)\n    - name = " + quoted(../name) + "\n    mount people (source=\"../../people.os/People\", hidden=true, lazy=false, mutable=false) { }\n}\n")
+                    }
+                }
+            }
+        }
+        string made (label="Definition:", mutable="guarded", hidden=$(made == ""), font-size=12px) = ""
+        string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = ""
+    }
+
+    list Templates (entry=<Template>, key="title", layout="vertical") {
+        - {
+            - title = "Bucket list"
+            - about = "Things to do, see, read and play some day, on a board, with a tab that ranks the done ones two at a time."
+            - base = "bucket_lists/bucket_list_template.os/bucket"
+            - root = "bucket"
+            - path = "bucket_list.os"
+        }
+        - {
+            - title = "Notes"
+            - about = "Small thoughts, ideas and links kept for later, on shelves, with an old one brought back to the top once a day."
+            - base = "notes/notes.os/notes"
+            - root = "notes"
+            - path = "notes.os"
+        }
+    }
+}
