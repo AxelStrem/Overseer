@@ -44,8 +44,8 @@ tab shopping (label="Shopping", mutable=true) {
         }
 
         // Hidden unless the selected shop sells it: the list is long and standing, and what is
-        // wanted in a shop is the part of it that shop can answer.
-        div Item (layout="horizontal", margin=0, alignment="center", hidden=$(available_here == 0), border-radius=0, shadow="soft") {
+        // wanted in a shop is the part of it that shop can answer. With no shop picked, all of it.
+        div Item (layout="horizontal", margin=0, alignment="center", hidden=$(available_here == 0 && /shopping/Selected/selected_shop != ""), border-radius=0, shadow="soft") {
 
             // The key, so it is written once and left alone.
             timestamp added (hidden=true) = "2026-01-01T00:00:00Z"
@@ -95,19 +95,69 @@ tab shopping (label="Shopping", mutable=true) {
     // written back to it.
     div Selected (layout="horizontal", margin=0, alignment="center") {
         string selected_shop (label="Showing", mutable="guarded", font-size=18px, width=30%) = ""
+        button all (label="all", margin=0, width=15%) {
+            on click {
+                set (path="../selected_shop") = ""
+            }
+        }
     }
 
     div (layout="horizontal", margin=0) {
         list Shops (entry=<Shop>, key="tag", layout="flow", min-width=260px) { }
     }
 
+    div NewShop (layout="horizontal", margin=0, spacing=6, alignment="center") {
+        textbox name (label="", placeholder="a shop", width=40%) = ""
+        button add (label="+ shop", margin=0, width=15%) {
+            on click {
+                if (cond=$(../name == "")) {
+                    refuse = "say the shop's name"
+                }
+                append (list="/shopping/Shops", from="..") {
+                    - tag = $(fresh_key(/shopping/Shops, /shopping/Types))
+                }
+            }
+        }
+    }
+
     list List (entry=<Item>, key="added", layout="vertical") { }
+
+    div NewItem (layout="horizontal", margin=0, spacing=6, alignment="center") {
+        textbox handle (label="", placeholder="what", vocabulary="/shopping/Types", limit=1, width=30%) = ""
+        textbox amount (label="", placeholder="qty", width=18%) = ""
+        textbox commentary (label="", placeholder="note", width=34%) = ""
+        button add (label="+ buy", margin=0, width=12%) {
+            on click {
+                if (cond=$(../handle == "")) {
+                    refuse = "pick what to buy"
+                }
+                append (list="/shopping/List", from="..") {
+                    - added = $(now())
+                }
+            }
+        }
+    }
 
     text types_header = "## Types"
 
     // A handle is what an entry stores; everything else about the thing is here, so renaming it
     // or adding a shop reaches every entry at once.
     list Types (entry=<ItemType>, key="handle", layout="vertical") { }
+
+    div NewType (layout="horizontal", margin=0, spacing=6, alignment="center") {
+        textbox name (label="", placeholder="a kind of thing", width=35%) = ""
+        textbox shops (label="", placeholder="sold at", vocabulary="/shopping/Shops", width=40%) = ""
+        button add (label="+ type", margin=0, width=15%) {
+            on click {
+                if (cond=$(../name == "")) {
+                    refuse = "say what it is"
+                }
+                append (list="/shopping/Types", from="..") {
+                    - handle = $(fresh_key(/shopping/Shops, /shopping/Types))
+                }
+            }
+        }
+    }
 
     text history_header = "## Bought"
 
