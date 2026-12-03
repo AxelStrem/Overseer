@@ -440,6 +440,24 @@ const setDrawingFor = (app) => { drawingFor = app }
 const appDrawing = () => drawingFor || (typeof window !== 'undefined' ? window.app : null)
 const askFor = (app, ...command) => (app && typeof app.ask === 'function' ? app.ask(...command) : invoke(...command))
 
+// What a page reads as for `view="preview"`: its title and its picture's address, or null for a
+// page the server could not read (or will not read for this viewer). Asked once an address for
+// the page's life, so a list drawn again, or a card scrolled past twice, asks no more - see
+// `link_preview.rs`, which keeps what it read for everyone.
+const linkPreviews = new Map()
+export const linkPreview = (url) => {
+    const address = String(url ?? '').trim()
+    if (!/^https?:\/\/[^\s]+$/i.test(address)) return Promise.resolve(null)
+    if (!linkPreviews.has(address)) {
+        linkPreviews.set(address, Promise.resolve()
+            .then(() => askFor(appDrawing(), 'link_preview', { url: address }))
+            .then((answer) => (answer && (answer.title || answer.image) ? answer : null))
+            .catch(() => null))
+    }
+    return linkPreviews.get(address)
+}
+export const forgetLinkPreviews = () => linkPreviews.clear()
+
 // A document's own icons, by the document and the path it gives: the address the page draws
 // them from once they have come, or the promise of one while they are on their way. An icon's
 // text never becomes part of the page - it is drawn as an image or a mask, where an SVG's

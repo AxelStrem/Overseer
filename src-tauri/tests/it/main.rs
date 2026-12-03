@@ -104,6 +104,7 @@ mod a_key_acts_as_its_account;
 mod a_key_two_entries_share_is_refused;
 mod a_large_derived_document_saves_only_its_edits;
 mod a_link_is_sent_worked_out;
+mod a_link_to_a_page_is_previewed_by_its_picture_and_title;
 mod a_link_to_an_entry_out_of_view_reaches_it;
 mod a_list_can_start_over_from_its_templates_entries;
 mod a_list_entry_can_be_made_from_another_lists_entry;

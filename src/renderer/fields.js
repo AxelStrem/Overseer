@@ -1,7 +1,7 @@
 import {
     DEBUG_MODE, ICON_IN_TEXT, CHIP_IN_TEXT, MAY_HOLD_A_CHIP, textWithoutIcons, imageBeside,
     audioBeside, documentImageAddress, showDocumentImage, documentAudioAddress, audioPlayerHtml,
-    iconAttributes, nameHtml, NAME_MARKUP
+    iconAttributes, nameHtml, NAME_MARKUP, linkPreview
 } from './shared.js'
 
 // A `create*Element` for each kind of field.
@@ -68,6 +68,10 @@ export class FieldMethods {
             row.appendChild(this.colourSwatch(node, value))
             row.appendChild(value)
             container.appendChild(row)
+        } else if (this.showsAPreview(node)) {
+            container.classList.add('link-preview-field')
+            container.appendChild(this.linkPreviewCard(node, value))
+            container.appendChild(value)
         } else {
             container.appendChild(value)
         }
@@ -89,6 +93,88 @@ export class FieldMethods {
     /// A string or a textbox saying `view="color"`: what it holds is a colour, written `#rrggbb`.
     holdsAColour(node) {
         return String(this.shownAs(node) ?? '').trim().toLowerCase() === 'color'
+    }
+
+    /// A string saying `view="preview"`: what it holds is a link to a page, drawn as the page's
+    /// picture and title.
+    showsAPreview(node) {
+        return String(this.shownAs(node) ?? '').trim().toLowerCase() === 'preview'
+    }
+
+    /**
+     * The card a link to a page is drawn as: the page's picture and its title, which open the
+     * page. The server reads the page - see `link_preview.rs` - and only once the field comes into
+     * view, so a long list asks for the cards it shows. Until the answer comes, and for a page that
+     * cannot be read, the field is its plain address. The address stays under the card where the
+     * field may be changed, to be edited as any string is; a field that may not be shows the card
+     * alone.
+     */
+    linkPreviewCard(node, value) {
+        const card = document.createElement('a')
+        card.className = 'link-preview'
+        card.target = '_blank'
+        card.rel = 'noopener noreferrer'
+        card.referrerPolicy = 'no-referrer'
+        card.hidden = true
+        let shown = null
+        const draw = async () => {
+            const address = (value.textContent || '').trim()
+            if (address === shown) return
+            shown = address
+            const answer = await linkPreview(address)
+            // Changed while it was being read: the newer address draws its own.
+            if (shown !== address) return
+            card.replaceChildren()
+            const field = value.parentElement
+            if (!answer) {
+                card.hidden = true
+                if (field) field.classList.remove('link-previewed')
+                return
+            }
+            card.href = address
+            card.title = address
+            if (answer.image) {
+                const picture = document.createElement('img')
+                picture.className = 'link-preview-image'
+                picture.src = answer.image
+                picture.alt = ''
+                picture.referrerPolicy = 'no-referrer'
+                picture.loading = 'lazy'
+                picture.addEventListener('error', () => picture.remove())
+                card.appendChild(picture)
+            }
+            const words = document.createElement('span')
+            words.className = 'link-preview-words'
+            const title = document.createElement('span')
+            title.className = 'link-preview-title'
+            title.textContent = answer.title || address
+            const host = document.createElement('span')
+            host.className = 'link-preview-host'
+            try { host.textContent = new URL(address).hostname.replace(/^www\./, '') } catch (_) {}
+            words.append(title, host)
+            card.appendChild(words)
+            card.hidden = false
+            if (field) {
+                field.classList.add('link-previewed')
+                field.classList.toggle('link-preview-fixed', this.getEffectiveMutableMode(node, value) === 'false')
+            }
+        }
+        // The value is painted again in place when it changes; the card follows it.
+        try {
+            new MutationObserver(() => { if (shown !== null) draw() })
+                .observe(value, { childList: true, characterData: true, subtree: true })
+        } catch (_) {}
+        if (typeof IntersectionObserver === 'function') {
+            const seen = new IntersectionObserver((entries) => {
+                if (!entries.some(e => e.isIntersecting)) return
+                seen.disconnect()
+                draw()
+            }, { rootMargin: '200px' })
+            seen.observe(value)
+        } else {
+            queueMicrotask(draw)
+        }
+        return card
     }
 
     /// The colour a code names, as the browser's picker spells it, or null for anything else.

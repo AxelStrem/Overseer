@@ -103,6 +103,7 @@ fn the_server_offers() -> BTreeSet<String> {
                 || name.starts_with("settings_")
                 || name.starts_with("document_")
                 || name == "report_color_scheme"
+                || name == "link_preview"
             {
                 found.insert(name.to_string());
             }

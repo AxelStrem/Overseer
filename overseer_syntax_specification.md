@@ -2222,6 +2222,17 @@ textbox becomes the picker itself, and holds what is picked like anything typed.
 string color (label="", view="color", width=30%) = "#6b7280"
 ```
 
+A string saying `view="preview"` holds a link to a page, and is drawn as a small card of the
+page's picture and title, the way a chat app draws a link; pressing the card opens the page. The
+server reads the page - its `og:image` and `og:title`, else `twitter:image` and `<title>` - and the
+reader's browser loads only the picture, without saying where from. Until the page is read, and
+for one that cannot be, the field is its plain address. Where the field may be changed the address
+stays under the card, small, to be edited with a double tap as any string is.
+
+```overseer
+string imdb (label="IMDb", view="preview") = "https://www.imdb.com/title/tt0118799/"
+```
+
 A textbox saying `view="secret"` holds a password. It is drawn masked, and what is typed into it
 goes with no press: a formula reading it sees only what the file says it starts with. Its one use
 is to be handed to an operation by a `call` that names it (see "Asking the host for an
@@ -3646,7 +3657,9 @@ does not know.
 Markdown is the only markup a text field has. HTML written in one is shown as the text it is, never
 drawn - a field may hold what an agent quoted from a page, and the page holds the server's token. A
 link or an image goes only to an `http`, `https` or `mailto` address or to a path on the document's
-own server; one to anything else is drawn as its words.
+own server; one to anything else is drawn as its words. A link in markdown is always its words; a link to be
+drawn as its page's picture and title is a string saying `view="preview"` (see "A form that fills
+an entry").
 
 An image whose path has no scheme and no leading `/`, `![plate](images/plate.jpg)`, is one beside
 the document, found and refused exactly as an `image` node's is (see "Images"). An image from an

@@ -54,6 +54,13 @@ async fn document_label(path: String) -> Result<String> {
     Ok(overseer::menu::label_in(std::path::Path::new(&path)).unwrap_or_default())
 }
 
+/// What a link to a page is drawn as with `view="preview"` - see `overseer::link_preview`. The
+/// desktop keeps no accounts, so whoever has the document open may have its links read.
+#[command]
+async fn link_preview(url: String) -> Result<Option<overseer::link_preview::Preview>> {
+    Ok(overseer::link_preview::preview(&url).await)
+}
+
 #[command]
 async fn settings_read(app: tauri::AppHandle) -> Result<app_api::Settings> {
     Ok(app_api::settings_in(&settings_file(&app)?))
@@ -491,6 +498,7 @@ fn main() {
             ensure_overseer_entry,
             drawer_location,
             document_label,
+            link_preview,
             settings_read,
             settings_choose,
             report_color_scheme

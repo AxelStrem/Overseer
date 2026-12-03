@@ -4756,3 +4756,68 @@ body.source-open #main > #content-area {
 .source-body .cm-activeLine {
     background: color-mix(in srgb, var(--ov-text) 5%, transparent);
 }
+
+/* A link to a page, drawn as the page's picture and title - see linkPreviewCard. The address stays
+   under it, small, where the field may be changed; alone where it may not. */
+.link-preview {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    max-width: 420px;
+    padding: 6px;
+    border: 1px solid var(--ov-line);
+    border-radius: 8px;
+    color: inherit;
+    text-decoration: none;
+    overflow: hidden;
+}
+
+.link-preview[hidden] {
+    display: none;
+}
+
+.link-preview:hover {
+    border-color: var(--ov-accent, currentColor);
+}
+
+.link-preview-image {
+    flex: 0 0 auto;
+    width: 72px;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 4px;
+}
+
+.link-preview-words {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+}
+
+.link-preview-title {
+    font-weight: 600;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.link-preview-host {
+    font-size: 0.8em;
+    opacity: 0.7;
+}
+
+/* The renderer writes the value's font size inline; this is the one place it is meant smaller. */
+.link-previewed > .field-value {
+    font-size: 0.8em !important;
+    opacity: 0.6;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.link-previewed.link-preview-fixed > .field-value {
+    display: none;
+}

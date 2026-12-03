@@ -250,6 +250,25 @@ Render's free tier - is a setting of the host, not of Overseer, and it is safe t
 documents are on the volume, and the first request after a wake-up reads its documents back
 from the disk cache if that is on the volume too, or works them out again if not.
 
+## Pages the server reads
+
+A string saying `view="preview"` is drawn as the picture and title of the page it links to, and
+the server is what reads that page: the only time it reaches out to an address a document names.
+Anyone who can write a document could name an address only the server can reach - the network it
+sits in, the router, the machine itself - so it reads only `http` and `https`, looks the name up
+itself and connects only to a public address (never loopback, private, link-local, unique-local,
+carrier-grade NAT or set-aside ranges), and checks each of up to five redirects the same way. It
+uses no proxy from its environment, waits 5 seconds at most and reads at most 1 MB. It reads only
+for someone signed in, or anyone on a server without accounts; a visitor to the examples, or a
+stranger reading what is shared with everyone, sees the plain link. Only the picture's address is
+kept: the reader's browser loads the picture, without a referrer.
+
+What it read is kept by address for 30 days, and a page it could not read for a day, in
+`link-previews/previews.json` under `OVERSEER_DISK_CACHE` - outside the documents folder, so the
+sync never carries it - and in memory only when that is turned off. `OVERSEER_LINK_PREVIEWS=off`
+stops it reading pages at all, and every preview is drawn as its plain link. The desktop app reads
+pages the same way.
+
 ## Every setting
 
 A flag wins over its variable.
@@ -272,6 +291,7 @@ A flag wins over its variable.
 | | `OVERSEER_IDLE_MINUTES` | `30` | see above |
 | | `OVERSEER_MEMORY_LOG` | `15` | minutes between the `memory` lines in the log; `0` for none |
 | | `OVERSEER_MEMORY_GROWTH_MB` | `200` | how far a request grows the heap to have a `memory` line printed after it; `0` for every request |
+| | `OVERSEER_LINK_PREVIEWS` | on | `off` stops the server reading pages for links drawn as previews; see below |
 | | `OVERSEER_DEPENDENCY_GRAPH` | on | `0` stops recording what each value was worked out from: a first open is a little quicker, every later one much slower |
 | | `TZ` | `UTC` | the time zone a document's dates are read in |
 | | `PUID`, `PGID` | the image's own user | in the image: the user and group the server runs as, and its folders are given to; never `0` |

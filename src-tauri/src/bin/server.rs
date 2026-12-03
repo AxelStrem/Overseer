@@ -138,6 +138,18 @@ async fn command(
     Path(cmd): Path<String>,
     Json(body): Json<CommandBody>,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
+    // A page read for a link's preview: network, not documents, so it is waited for here rather
+    // than on a blocking thread. Only for someone the server knows - a stranger or a visitor to
+    // the examples could otherwise have it read any page they liked - and anyone else is answered
+    // nothing, and sees the plain link.
+    if cmd == "link_preview" {
+        let url = body.args.get("url").and_then(|v| v.as_str()).unwrap_or("");
+        let preview = match caller {
+            Caller::Service | Caller::Person(_) => overseer::link_preview::preview(url).await,
+            Caller::Stranger | Caller::Visitor => None,
+        };
+        return json_bytes(&json!({ "result": preview }));
+    }
     let documents = service.documents.clone();
     let person = match &caller {
         Caller::Person(user) => Some(user.clone()),

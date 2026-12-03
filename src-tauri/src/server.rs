@@ -1057,6 +1057,11 @@ impl DocumentRoot {
                     .ok_or_else(|| RequestError::Rejected("'path' is required".into()))?;
                 as_json(self.resolve(&name).ok().as_deref().and_then(crate::menu::label_in).unwrap_or_default())
             }
+            // A page read for a link's preview is network, not documents: the server binary
+            // answers it before this, waiting on the page without holding a blocking thread. What
+            // still comes here - a caller of this without that binary - is answered nothing, and
+            // sees the plain link.
+            "link_preview" => as_json(Option::<crate::link_preview::Preview>::None),
             // The drawer whoever is asking draws - see `drawer`: a person's own beside their
             // settings, the server's at its root, and for anyone with neither the base itself.
             "drawer_location" => match self.menu_file() {
