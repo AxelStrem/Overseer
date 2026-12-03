@@ -18,10 +18,29 @@ div (hidden=true) {
         }
         string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = ""
     }
+
+    div Example (layout="vertical", spacing=4) {
+        string title (label="", font-size=18px, font-weight="bold", padding=0, margin=0) = ""
+        text about (label="", font-size=14px, padding=0, margin=0) = ""
+        string source (hidden=true) = ""
+        div (layout="horizontal", alignment="center", mutable="guarded") {
+            textbox path (placeholder="where it goes in my folder", width=100%) = ""
+            button copy (label="Make a copy") {
+                on click {
+                    set (path="../said") = ""
+                    call (name="new_document", into="../said") {
+                        - path = $(../path)
+                        - from = $("library:" + ../source)
+                    }
+                }
+            }
+        }
+        string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = ""
+    }
 }
 
 tab gallery (label="Templates") {
-    text (label="", font-size=14px) = "Each of these makes a document of your own from a template that ships with Overseer. Yours holds only what you write into it; the rest comes from the template, and changes when the template does. (golden)"
+    text (label="", font-size=14px) = "Examples are copied whole: the copy is yours to play and change, and the example stays as it was. (golden)"
 
     div tracker (layout="vertical", spacing=4) {
         string title (label="", font-size=18px, font-weight="bold", padding=0, margin=0) = "Project tracker (golden)"
@@ -69,6 +88,21 @@ tab gallery (label="Templates") {
             - base = "tasks/tasks_template.os/tasks (golden)"
             - root = "tasks (golden)"
             - path = "tasks.os"
+            - said = " (golden)"
+        }
+        - {
+            - title = "golden"
+        }
+    }
+
+    text (label="", font-size=14px) = "Examples are copied whole: the copy is yours to play and change, and the example stays as it was."
+
+    list Examples (entry=<Example>, key="title", layout="vertical") {
+        - {
+            - title = "Minesweeper (golden)"
+            - about = "Clear a field of ten hidden mines, flagging where you think they are. (golden)"
+            - source = "examples/games/minesweeper.os (golden)"
+            - path = "examples/minesweeper.os"
             - said = " (golden)"
         }
         - {

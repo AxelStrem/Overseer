@@ -46,6 +46,8 @@ COPY --from=frontend /src/dist /app/frontend
 # The templates that ship with Overseer, which a document can inherit from wherever it is. The
 # server finds them by this variable, since nothing about where its binary is says where they are.
 COPY library /app/library
+# The games the gallery makes copies of, read from the library as `library:examples/games/...`.
+COPY examples/games /app/library/examples/games
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 # Stripped of carriage returns: a checkout on Windows can give the script CRLF endings, and a
 # shebang ending in "\r" fails as a missing interpreter that looks like a broken image.

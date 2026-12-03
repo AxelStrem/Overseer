@@ -18,6 +18,25 @@ div (hidden=true) {
         }
         string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = ""
     }
+
+    div Example (layout="vertical", spacing=4) {
+        string title (label="", font-size=18px, font-weight="bold", padding=0, margin=0) = ""
+        text about (label="", font-size=14px, padding=0, margin=0) = ""
+        string source (hidden=true) = ""
+        div (layout="horizontal", alignment="center", mutable="guarded") {
+            textbox path (placeholder="where it goes in my folder", width=100%) = ""
+            button copy (label="Make a copy") {
+                on click {
+                    set (path="../said") = ""
+                    call (name="new_document", into="../said") {
+                        - path = $(../path)
+                        - from = $("library:" + ../source)
+                    }
+                }
+            }
+        }
+        string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = ""
+    }
 }
 
 tab gallery (label="Templates") {
@@ -75,6 +94,23 @@ tab gallery (label="Templates") {
             - base = "tasks/tasks_template.os/tasks"
             - root = "tasks"
             - path = "tasks.os"
+        }
+    }
+
+    text (label="", font-size=14px) = "Examples are copied whole: the copy is yours to play and change, and the example stays as it was."
+
+    list Examples (entry=<Example>, key="title", layout="vertical") {
+        - {
+            - title = "Life"
+            - about = "Conway's Game of Life: draw cells on a board and watch them grow, die and travel."
+            - source = "examples/games/life.os"
+            - path = "examples/life.os"
+        }
+        - {
+            - title = "Minesweeper"
+            - about = "Clear a field of ten hidden mines, flagging where you think they are."
+            - source = "examples/games/minesweeper.os"
+            - path = "examples/minesweeper.os"
         }
     }
 }
