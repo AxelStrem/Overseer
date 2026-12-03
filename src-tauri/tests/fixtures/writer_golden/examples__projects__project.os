@@ -4,7 +4,7 @@
     - labels_header = "### <icon=tags> Tags (golden)"
     - name = "Editor (golden)"
     - description = " (golden)"
-    list Inbox {
+    - Inbox {
         - {
             - added = "golden"
         }

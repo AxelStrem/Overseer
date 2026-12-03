@@ -33,19 +33,19 @@
         }
     }
     - shelves_header = "### <icon=library> Shelves (golden)"
-    list Shelves {
+    - Shelves {
         - {
             - tag = "golden"
         }
     }
     - kinds_header = "### <icon=shapes> Kinds (golden)"
-    list Kinds {
+    - Kinds {
         - {
             - tag = "golden"
         }
     }
     - tags_header = "### <icon=tags> Tags (golden)"
-    list Labels {
+    - Labels {
         - {
             - tag = "golden"
         }

@@ -5596,8 +5596,21 @@ impl ActionExecutor {
         if indices.is_empty() {
             return;
         }
+        // A list a base gave an instance, which the instance never named, is written as its
+        // override, `- History { ... }`, the way it would be had the document named it - not as
+        // a bare `list History`, without the parameters the base gives it. Inside an entry a list
+        // keeps the form it has always been written in, `list Comments { ... }`.
+        let in_an_entry = (1..indices.len()).any(|depth| {
+            Self::get_node_ref_by_indices(nodes, &indices[..depth]).is_some_and(|n| n.node_type == "list")
+        });
         let Some(child) = Self::get_node_mut_by_indices(nodes, indices) else { return };
         Self::record_written(child, "value", Written::Holds);
+        if !in_an_entry
+            && child.node_type == "list"
+            && matches!(child.parameters.get(marks::TEMPLATE_NODE), Some(OverseerValue::Boolean(true)))
+        {
+            child.authored_dash = true;
+        }
         let name = child.name.clone();
         if indices.len() >= 2 {
             if let Some(parent) = Self::get_node_mut_by_indices(nodes, &indices[..indices.len() - 1]) {
@@ -5677,11 +5690,18 @@ impl ActionExecutor {
                 // Merge parameters (evaluate any Formula)
                 let child = target.children.get_mut(idx).unwrap();
                 // Prune equal-to-template overrides for simple value equality
-                // If override sets only 'value' and equals the template's current child value, skip marking override
-                let only_value_override =
-                    ov.parameters.len() == 1 && ov.parameters.contains_key("value");
+                // If override sets only 'value' and equals the template's current child value, skip marking override.
+                // The engine's own marks, which start with `_`, are no parameters the line wrote:
+                // counted, every line of a block held one beside its value (`_label_layout`), and
+                // a line restating the template's value was always written.
+                let only_value_override = ov.parameters.contains_key("value")
+                    && ov.parameters.keys().filter(|k| !k.starts_with('_')).count() == 1;
                 let mut applied_any = false;
                 for (k, v) in ov.parameters.iter() {
+                    // What the resolver marked on the action's own line is not written onto the field.
+                    if k.starts_with('_') {
+                        continue;
+                    }
                     // Special case: list-to-list copy without explicit loops, e.g. "- intake = $(../intake)"
                     // If the target field is a list and the override provides a formula path, resolve it to a source list
                     // and deep-copy its children into the target list.

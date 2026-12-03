@@ -31,7 +31,7 @@
         }
     }
     - uses_header = "## Uses (golden)"
-    list Uses {
+    - Uses {
         - {
             - name = "golden"
         }

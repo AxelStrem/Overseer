@@ -68,7 +68,7 @@
         }
     }
     - history_header = "## Bought (golden)"
-    list History {
+    - History {
         - { }
     }
 }

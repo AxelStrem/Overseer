@@ -121,11 +121,11 @@
         }
     }
     - history_header = "## Done (golden)"
-    list History {
+    - History {
         - { }
     }
     - labels_header = "## Tags (golden)"
-    list Labels {
+    - Labels {
         - {
             - tag = "golden"
         }
