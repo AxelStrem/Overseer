@@ -2204,6 +2204,18 @@ impl FormulaEvaluator {
                 })
             }
             // days_since(ts): returns whole days between now() and the given timestamp/date/string
+            // quoted(x): `x` as a string literal, escaped as the writer escapes a value - for a
+            // document that composes a document's text, or any text a host is to read back.
+            "quoted" => {
+                if args.len() != 1 {
+                    return Err(OverseerError::FormulaError(
+                        "quoted(x) takes exactly 1 argument".to_string(),
+                    ));
+                }
+                let val = Self::evaluate_expression(&args[0], context)?;
+                let escaped = crate::file_ops::FileOperations::escape_string(&Self::value_to_string(&val));
+                Ok(OverseerValue::String(format!("\"{}\"", escaped)))
+            }
             "days_since" => {
                 if args.len() != 1 {
                     return Err(OverseerError::FormulaError(

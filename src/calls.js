@@ -156,9 +156,12 @@ export const OPERATIONS = {
         return text(await invoke('document_label', { path: place }))
     },
     // A new document wherever the viewer may write a document's text - their own folder, or one
-    // shared with them with `edit_source` - and then opened.
-    new_document: browser(async ({ path }) => {
-        navigate(docAddress(await makeDocument(path)))
+    // shared with them with `edit_source` - and then opened. Left closed with `open=false`, it
+    // answers its full name instead, so that one press can make a second document naming it.
+    new_document: browser(async ({ path, text: start, from, open }) => {
+        const made = await makeDocument(path, { text: start, from })
+        if (open === false || open === 'false') return made
+        navigate(docAddress(made))
     }),
     open_file: desktop(async (_, app) => { await app.openFile() }),
     new_file: desktop(async (_, app) => { await app.newFile() }),
@@ -181,15 +184,31 @@ export function newDocumentText(name) {
     return `tab main (label="${label}", mutable=true) {\n}\n`
 }
 
+/// The text of a document the viewer may read, as `GET /v1/source` gives it - a library's
+/// (`library:examples/games/life.os`) as well as a person's.
+async function sourceOf(document) {
+    const response = await fetch('/v1/source?document=' + encodeURIComponent(document))
+    const answer = await response.json().catch(() => null)
+    if (!response.ok || !answer || typeof answer.text !== 'string') {
+        throw new Error((answer && answer.error) || `Could not read "${document}".`)
+    }
+    return answer.text
+}
+
 /// Make a document through `PUT /v1/source`, never over one already there, and answer its full
 /// name as the server gives it. The server decides whether the viewer may write there, as it
-/// does for a program with a key.
-export async function makeDocument(path) {
+/// does for a program with a key, and refuses a text it cannot read. It starts as `text` when
+/// given, as a copy of the document `from` names when that is, and otherwise as one empty tab.
+export async function makeDocument(path, { text: start, from } = {}) {
     const name = newDocumentName(path)
+    const given = text(start)
+    const source = text(from).trim()
+    if (given && source) throw new Error('Give the new document a text or a source, not both.')
+    const body = given || (source ? await sourceOf(source) : newDocumentText(name))
     const response = await fetch('/v1/source?document=' + encodeURIComponent(name), {
         method: 'PUT',
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'If-None-Match': '*' },
-        body: newDocumentText(name),
+        body,
     })
     const answer = await response.json().catch(() => null)
     if (response.status === 412) throw new Error('There is a document of that name already.')

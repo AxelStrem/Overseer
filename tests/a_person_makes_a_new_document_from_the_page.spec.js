@@ -68,6 +68,66 @@ describe('a new document', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('starts as the text the call gives it', async () => {
+    window.__OVERSEER_HOST__ = 'browser'
+    answering(201, { document: 'ap31/plans.os' })
+    const assign = vi.fn()
+    const location = window.location
+    delete window.location
+    window.location = { ...location, assign }
+    try {
+      await runCall({ name: 'new_document', args: { path: 'plans', text: 'tab plans (label="Plans") {\n}\n' } }, {})
+      expect(sent[0].options.body).toBe('tab plans (label="Plans") {\n}\n')
+      expect(assign).toHaveBeenCalledTimes(1)
+    } finally {
+      window.location = location
+    }
+  })
+
+  it('is a copy of the document it is made from', async () => {
+    sent = []
+    globalThis.fetch = vi.fn(async (url, options) => {
+      sent.push({ url, options })
+      const reading = !options || !options.method
+      return reading
+        ? { ok: true, status: 200, json: async () => ({ document: 'library:examples/games/life.os', text: 'tab life {\n}\n' }) }
+        : { ok: true, status: 201, json: async () => ({ document: 'ap31/life.os' }) }
+    })
+    expect(await makeDocument('life', { from: 'library:examples/games/life.os' })).toBe('ap31/life.os')
+    expect(sent[0].url).toBe('/v1/source?document=library%3Aexamples%2Fgames%2Flife.os')
+    expect(sent[1].options.method).toBe('PUT')
+    expect(sent[1].options.headers['If-None-Match']).toBe('*')
+    expect(sent[1].options.body).toBe('tab life {\n}\n')
+  })
+
+  it('is not made when the document to copy cannot be read', async () => {
+    answering(404, { error: 'no such document' })
+    await expect(makeDocument('life', { from: 'library:missing.os' })).rejects.toThrow('no such document')
+    expect(sent).toHaveLength(1)
+  })
+
+  it('takes a text or a source, not both', async () => {
+    answering(201, {})
+    await expect(makeDocument('life', { text: 'tab t {\n}\n', from: 'library:x.os' })).rejects.toThrow('not both')
+    expect(sent).toHaveLength(0)
+  })
+
+  it('stays closed with open=false and answers its full name', async () => {
+    window.__OVERSEER_HOST__ = 'browser'
+    answering(201, { document: 'ap31/projects/game.os' })
+    const assign = vi.fn()
+    const location = window.location
+    delete window.location
+    window.location = { ...location, assign }
+    try {
+      const done = await runCall({ name: 'new_document', args: { path: 'projects/game', open: false } }, {})
+      expect(done).toEqual({ answer: 'ap31/projects/game.os', failed: false })
+      expect(assign).not.toHaveBeenCalled()
+    } finally {
+      window.location = location
+    }
+  })
+
   it('is not available on the desktop', async () => {
     const done = await runCall({ name: 'new_document', args: { path: 'notes' } }, {})
     expect(done).toEqual({ answer: '"new_document" is not available here', failed: true })

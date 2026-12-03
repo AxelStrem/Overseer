@@ -3003,7 +3003,7 @@ impl FileOperations {
     /// parses rather than as anything to do with the text that was written.
     ///
     /// Escaped rather than rejected: a diary is prose, and prose has quotation marks in it.
-    fn escape_string(s: &str) -> String {
+    pub(crate) fn escape_string(s: &str) -> String {
         let mut out = String::with_capacity(s.len() + 2);
         for c in s.chars() {
             match c {

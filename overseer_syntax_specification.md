@@ -296,6 +296,7 @@ taken as UTC, and a bare date as its midnight.
 | `millis_since_epoch(x)` | the moment as a number, for sorting by it |
 | `depth()` | how deep the entry the formula is in stands in its tree, 0 at the top - see "Drawing a list as a tree" |
 | `fresh_key(list, ...)` | a key no entry of the keyed lists given holds - see "A form that fills an entry" |
+| `quoted(x)` | `x` as a string literal, in quotes, with its quotes, backslashes, line breaks and tabs escaped as a save writes them - for text that composes a document: `$("tab main (label=" + quoted(../title) + ") {}")` |
 | `random(seed, ..., n)` | a whole number from 0 to `n - 1`, fixed by its seed: every argument but the last. The same seed gives the same number on every pass and every machine, so it stays put until the seed changes - `random(today(), Quotes.count())` is a quote of the day; for a fresh draw on demand, seed it with a timestamp an action sets |
 
 ### 5. Path References
@@ -2674,7 +2675,7 @@ the desktop, a file from the disk in a browser - answers that it is not availabl
 | `fold_drawer` | `folded`, turned over if left out | | both |
 | `source` | `open`, turned over if left out | the document's source is shown under it, to edit as text, or taken away; nothing where the viewer may not read its text (`host/open/source`) | both |
 | `describe` | `path`, a document as `open` names it | what it is called, as `host/open/label` says of an open one; nothing for one the viewer may not read, or one with no label | both |
-| `new_document` | `path`, the new document as `open` names it - `.os` is added when it has no extension; a person's own folder unless it names a folder shared with them to `edit_source` | the document is made, one empty tab, and opened; never over one already there | browser |
+| `new_document` | `path`, the new document as `open` names it - `.os` is added when it has no extension; a person's own folder unless it names a folder shared with them to `edit_source`. `text`, what it starts as, or `from`, a document the viewer may read whose text it starts as a copy of (`library:examples/games/life.os`); one empty tab when neither is given. `open`, `false` to stay where the press was | the document is made and opened, never over one already there, and refused when the server cannot read its text; with `open=false`, its full name, so that one press can make a second document naming it | browser |
 | `open_file`, `new_file` | | | desktop |
 
 A secret textbox (see "A form that fills an entry") is handed to an operation by naming it,

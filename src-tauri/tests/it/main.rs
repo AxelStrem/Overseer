@@ -92,6 +92,7 @@ mod a_form_fills_an_entry;
 mod a_form_fills_an_entry_of_a_template_made_from_another;
 mod a_formula_joins_strings_with_plus;
 mod a_formula_over_nothing_gives_nothing;
+mod quoted_writes_text_that_reads_back_as_itself;
 mod a_formula_reading_a_cells_formula_through_at_sees_the_change;
 mod a_graph_answers_by_name_whatever_it_holds;
 mod a_graphs_size_is_kept_with_it;
