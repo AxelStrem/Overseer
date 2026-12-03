@@ -64,7 +64,7 @@ const buttonsInARow = (...buttons) => ({
 })
 
 // History holds 2026-08-04 only; the selected date is a day with nothing logged.
-function buildDoc(nested = false) {
+function buildDoc(nested = false, dayTemplate = 'DayRecord') {
   return [{
     name: 'tracker_v2', node_type: 'tab', parameters: {}, is_hierarchy_transparent: false, children: [
       {
@@ -96,7 +96,7 @@ function buildDoc(nested = false) {
       },
       {
         name: 'History', node_type: 'list',
-        parameters: { entry: { Template: 'DayRecord' }, key: { String: 'date' }, keyPrecision: { String: 'day' } },
+        parameters: { entry: { Template: dayTemplate }, key: { String: 'date' }, keyPrecision: { String: 'day' } },
         is_hierarchy_transparent: false, children: [
           {
             name: 'DayRecord__1', node_type: 'div',
@@ -205,5 +205,23 @@ describe('logging food on a day with nothing tracked', () => {
     // Which is how the tracker has them. An unnamed wrapper is looked through by an address and
     // not by an action path, so a path built for one scheme does not answer in the other.
     await pressAddOnAMissingDay(true)
+  })
+
+  it('draws the day from its template when the history is inherited from a base', () => {
+    // A document made from a base resolves its list's entry template to where the base declares
+    // it, a path into the base's file; the template itself is in the resolved tree by its name.
+    const app = new OverseerApp()
+    app.currentFile = '/documents/test.os'
+    app.currentDocument = buildDoc(true, '/library/calories/calories_template.os/DayRecord')
+    app.renderer.renderDocument(app.currentDocument)
+
+    const linkEl = Array.from(document.querySelectorAll('[data-path]')).find(el => {
+      try { return JSON.parse(el.dataset.path || '[]').join('/') === 'tracker_v2/Selected/SelectedDay' } catch { return false }
+    })
+    expect(linkEl.hasAttribute('data-link-phantom')).toBe(true)
+    const btn = Array.from(linkEl.querySelectorAll('[data-path]')).find(el => {
+      try { return JSON.parse(el.dataset.path || '[]').slice(-1)[0] === 'add_by_portions' } catch { return false }
+    })
+    expect(btn, 'the empty day was drawn without its template').toBeTruthy()
   })
 })

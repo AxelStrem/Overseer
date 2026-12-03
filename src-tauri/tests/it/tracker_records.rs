@@ -34,13 +34,15 @@ fn source() -> String {
 /// which day is on screen, so the window is opened rather than the tests being re-pinned to
 /// whichever days happen to be newest - a pin that would come loose every time the bot logs a meal.
 fn source_with_everything_in_view() -> String {
+    // The window is the template's, `library/calories/calories_template.os`; the document's own
+    // `- History` can say a wider one, as any instance can give a parameter of its template's node.
     let text = source();
-    let windowed = "key=\"date\", key-precision=\"day\", window=3,";
+    let history = "\n    - History {\n";
     assert!(
-        text.contains(windowed),
-        "tracker_v2.os no longer windows its history the way this expected; if the window is gone          this helper can go with it"
+        text.contains(history),
+        "tracker_v2.os no longer writes its history as an override of the template's list"
     );
-    text.replace(windowed, "key=\"date\", key-precision=\"day\",")
+    text.replacen(history, "\n    - History (window=1000) {\n", 1)
 }
 
 /// Mirrors opening the document in the app: the document's directory is registered, then
@@ -370,10 +372,12 @@ fn opening_acting_and_saving_leaves_the_document_intact() {
 
         let saved = FileOperations::serialize_nodes(&nodes).expect("save");
 
-        // None of the mounted catalog may appear in the tracker.
+        // None of the mounted catalog may appear in the tracker. The catalogue is made from a
+        // template too, so what the mount holds is a document's overrides, and those once came
+        // out here as `- FOODS { - Catalog { ... } }`.
         for marker in [
-            "Food catalog: the single source",
-            "list Catalog",
+            "FOODS",
+            "Catalog",
             "- handle = \"potato_salad\"",
             "div per_100g",
         ] {
@@ -385,37 +389,33 @@ fn opening_acting_and_saving_leaves_the_document_intact() {
             );
         }
 
-        // The tracker's own structure and comments must survive.
+        // The tracker is its template's instance and its days, and stays that.
         assert!(
-            saved.contains("tab tracker_v2 (label=\"Calories\", mutable=true) {"),
+            saved.starts_with("<calories/calories_template.os/tracker_v2> tracker_v2 {\n"),
             "the tracker's root node was lost:\n{}",
             saved
         );
         assert!(
-            saved.contains("// Calorie tracker, handle-based records."),
-            "the tracker's own leading comment was lost"
-        );
-        assert!(
-            saved.contains("// The catalogued weight of one portion of this food"),
-            "an interior comment was lost"
-        );
-        // Compare against the authored line rather than a literal, so the assertion tracks
-        // the document instead of a remembered parameter order.
-        let mount_line = |text: &str| {
-            text.lines()
-                .find(|l| l.contains("mount FOODS"))
-                .map(|l| l.to_string())
-                .expect("mount declaration")
-        };
-        assert_eq!(
-            mount_line(&saved),
-            mount_line(&original),
-            "the mount declaration was rewritten"
+            !saved.contains("list History") && !saved.contains("div MealRecord"),
+            "the template's structure was written into the tracker:\n{}",
+            saved
         );
 
         // The only intended change is the logged record, so the document should differ from
         // its original by an added meal and nothing else.
-        let added_lines = saved.lines().count() as i64 - original.lines().count() as i64;
+        // Prev and Next set the selected date, which is guarded: the server keeps it for the
+        // viewer and writes nothing, while the executor called directly, as here, holds it as an
+        // edit, which the instance writes as `div Selected { - selected_date = ... }`. Before the
+        // tracker was made from a template that edit rewrote a line in place, which a line count
+        // cannot see; it is left out of the count for the same reason.
+        let saved_days = match saved.find("    div Selected {\n") {
+            Some(at) => {
+                let end = at + saved[at..].find("\n    }\n").expect("the block ends") + "\n    }\n".len();
+                format!("{}{}", &saved[..at], &saved[end..])
+            }
+            None => saved.clone(),
+        };
+        let added_lines = saved_days.lines().count() as i64 - original.lines().count() as i64;
         assert!(
             (0..=6).contains(&added_lines),
             "expected only a logged record to be added, line count moved by {}:\n{}",

@@ -1817,6 +1817,13 @@ impl FileOperations {
                 }
                 continue;
             }
+            // What a mount brought in is the mounted file's. When that file is made from a base
+            // it holds overrides of its own, which read here as edits, and the whole of it was
+            // written into the document as `- FOODS { ... }`. A mount this block wrote is taken
+            // above, by its mark, and its declaration alone is written.
+            if child.node_type == "mount" {
+                continue;
+            }
             let given = Self::is_template_derived(child) || mark.is_some();
             // An instance of another template is its own block, written from what was set in it -
             // unless it has no name: then it is layout only, as an unnamed div is, no step of any
@@ -1894,7 +1901,7 @@ impl FileOperations {
     /// through the nodes the address does not name.
     fn gather_marked<'a>(children: &'a [OverseerNode], pieces: &mut Vec<BlockPiece<'a>>) {
         for child in children {
-            if !Self::holds_a_marked_edit(child) {
+            if !Self::holds_a_marked_edit(child) || child.node_type == "mount" {
                 continue;
             }
             if Self::walked_through(child) {

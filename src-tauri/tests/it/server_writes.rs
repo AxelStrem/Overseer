@@ -296,6 +296,19 @@ fn writing_does_not_disturb_the_rest_of_the_document() {
     // unchanged - comments above all, since they carry the reasoning and cannot be recomputed.
     let (sandbox, documents) = sandbox("fidelity");
     let path = sandbox.root.join("tracker_v2.os");
+    // The example holds only its data, and its comments are its template's; two of its own are
+    // put in, at the top and among the days, where a write passes by them.
+    let given = std::fs::read_to_string(&path).unwrap();
+    let days = "    - History {\n";
+    assert!(given.contains(days), "the tracker no longer writes its days as `- History`");
+    std::fs::write(
+        &path,
+        format!(
+            "// Calorie tracker, handle-based records.\n{}",
+            given.replacen(days, &format!("{days}        // The oldest day first.\n"), 1)
+        ),
+    )
+    .unwrap();
     let before = std::fs::read_to_string(&path).unwrap();
     let comments = |text: &str| {
         text.lines()

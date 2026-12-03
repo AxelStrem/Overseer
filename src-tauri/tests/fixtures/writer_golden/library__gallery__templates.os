@@ -73,6 +73,31 @@ tab gallery (label="Templates") {
         string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = " (golden)"
     }
 
+    div calories (layout="vertical", spacing=4) {
+        string title (label="", font-size=18px, font-weight="bold", padding=0, margin=0) = "Calories (golden)"
+        text about (label="", font-size=14px, padding=0, margin=0) = "Meals recorded as a food and how much of it, with everything else looked up in a food catalogue of your own: each day's totals, its Nutri-Score, and how much of the day's limits went. Two documents are made in one folder, the tracker and its `foods.os`. (golden)"
+        div (layout="horizontal", alignment="center", mutable="guarded") {
+            textbox folder (placeholder="folder in my folder: calories", width=100%) = ""
+            button make (label="Make my own") {
+                on click {
+                    set (path="../made") = ""
+                    set (path="../said") = ""
+                    call (name="new_document", into="../made") {
+                        - path = $((../folder != "" ? ../folder : "calories") + "/foods.os")
+                        - text = "<calories/foods_template.os/food_catalog> food_catalog {\n}\n"
+                        - open = false
+                    }
+                    call (name="new_document", into="../said") {
+                        - path = $((../folder != "" ? ../folder : "calories") + "/calories.os")
+                        - text = "<calories/calories_template.os/tracker_v2> tracker_v2 {\n}\n"
+                    }
+                }
+            }
+        }
+        string made (label="Catalogue:", mutable="guarded", hidden=$(made == ""), font-size=12px) = " (golden)"
+        string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = " (golden)"
+    }
+
     list Templates (entry=<Template>, key="title", layout="vertical") {
         - {
             - title = "Bucket list (golden)"

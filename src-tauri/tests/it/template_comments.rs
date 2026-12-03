@@ -69,15 +69,19 @@ fn nor_does_the_tenth_food() {
 }
 
 #[test]
-fn the_template_keeps_its_own_comment() {
+fn an_entry_keeps_the_comment_it_was_written_with() {
     let _shared = shared();
-    // The point is not to delete the commentary - it explains the document.
+    // The point is not to delete the commentary - it explains the document. The catalogue's
+    // template is in the library, which a write here leaves alone; the banana entry was written
+    // with the same remark above its figures, and that one is the document's own.
     let (root, documents) = sandbox("kept");
+    let before = std::fs::read_to_string(root.join("foods.os")).unwrap();
+    assert!(before.contains(COMMENT), "the example no longer has an entry carrying the comment");
     add_food(&documents, "kiwi");
     let after = std::fs::read_to_string(root.join("foods.os")).unwrap();
     assert!(
         after.contains(COMMENT),
-        "the template lost the comment that explains it"
+        "the entry lost the comment it was written with"
     );
     let _ = std::fs::remove_dir_all(&root);
 }

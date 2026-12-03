@@ -33,7 +33,7 @@ fn comment_block_split_by_blank_line_survives_round_trip() {
 /// The blank lines between the blocks are part of the trivia's own text. The count of them was
 /// emitted in front of it as well, which is that spacing said twice. Two blocks round-trip
 /// either way, which is why `comment_block_split_by_blank_line_...` above never caught it, and
-/// why `examples/weight_tracker/foods.os` had to be written as one contiguous block.
+/// why `library/calories/foods_template.os` had to be written as one contiguous block.
 #[test]
 fn several_leading_comment_blocks_survive_round_trip() {
     let _serial = serial();

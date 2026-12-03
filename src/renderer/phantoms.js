@@ -22,6 +22,11 @@ export class PhantomMethods {
                     return null
                 }
                 tmpl = findByName(roots, templateName) || null
+                // A list a document inherits names its entry template where the base declares
+                // it, `/.../calories_template.os/DayRecord`, and the base's nodes are part of the
+                // resolved tree under their own name.
+                const last = templateName.split('/').pop()
+                if (!tmpl && last && last !== templateName) tmpl = findByName(roots, last) || null
             }
             // If no template found, create a minimal generic container
             const preview = tmpl ? JSON.parse(JSON.stringify(tmpl)) : { name: templateName || 'Item', node_type: 'div', parameters: {}, children: [] }
