@@ -42,6 +42,23 @@ It binds to loopback unless told otherwise. Reachable from outside, it refuses t
 `Dockerfile`, lists every setting, and says how to run a sync or a bot beside the server without
 making it part of Overseer.
 
+## Agents
+
+The server is an MCP server too, at `/mcp`, so an agent in Claude Code, VS Code, Cursor or any
+other MCP client can make, read and change documents on it. Tell the client once where the server
+is and which key to use — a key of your account, made in the page under the account drawer's Keys:
+
+```bash
+claude mcp add --scope user --transport http home https://my.server/mcp \
+    --header "Authorization: Bearer osk_..."
+```
+
+After that a prompt such as "make a reading list on my home server" is enough: the agent reads the
+language guide from the server, writes the document and makes it in your folder, with your key's
+access and nothing more. For several servers, add one entry each — `home`, `friend` — with its own
+key, and name the server in the prompt. [API.md](API.md#agents-mcp) has the setup for VS Code and
+Cursor, clients that take only local servers, and what each tool does.
+
 ## The language
 
 Nodes are typed and nest. Containers are `tab`, `div` and `list`; values are `string`, `int`,
@@ -92,7 +109,7 @@ reformats itself on the first button press is a diff nobody can review.
 - [.claude/skills/overseer-new-server](.claude/skills/overseer-new-server) — a Claude skill that stands up a server for people and AgentLoop, and checks one already running
 - [overseer_syntax_specification.md](overseer_syntax_specification.md) — the DSL, node by node
 - [technical_architecture.md](technical_architecture.md) — how a document becomes a screen
-- [API.md](API.md) — reading and writing documents over the server
+- [API.md](API.md) — reading and writing documents over the server, and agents working it over MCP
 - [DEPLOYING.md](DEPLOYING.md) — the desktop app, a home server, a hosted one, workloads beside the server, and their settings
 - [DEVELOPMENT.md](DEVELOPMENT.md) — toolchain, debug builds, WebView2
 - [product_description.md](product_description.md) — what this is for, written before it existed
