@@ -244,6 +244,12 @@ pub const NOT_WORKED_OUT: &str = "_not_worked_out";
 /// `set_lists_aside`.
 pub const BROUGHT_IN_WITH: &str = "_brought_in_with";
 
+/// On a worked-out entry whose reads from outside are noted - a calendar's day worked out in full,
+/// an entry out of a list's window worked out because a working out held it: the list it is in.
+/// What reached it is what the next working out of the document guesses it will reach - see
+/// `resolver::Guessing`.
+pub const READS_NOTED: &str = "_reads_noted";
+
 /// How many of a list's entries were left out of view.
 pub const LEFT_OUT_OF_VIEW: &str = "_left_out_of_view";
 

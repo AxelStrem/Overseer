@@ -232,6 +232,15 @@ knowing about because each has a cost:
   day; only what the page is sent leaves out what is under it (`ForThePage`, whose writing of a
   node's children skips a marked child's own), since the page draws the square and reads nothing
   more. A change reported under such a day finds no node in the page and is passed over.
+  Finding out what the formulas reach takes a working out, so a document that reaches past a
+  window was worked out twice every time - a grid of five weeks beside a calendar showing one
+  day, each open, step of the day and meal added. What a working out reached is kept per
+  document, by the names at its top, and the next one holds it from the start (`Guessing` in
+  `resolver.rs`). A day worked out in full, or an entry held, carries `_reads_noted`, and a read
+  of it from a formula outside it is noted; the reader is the value being worked out, so a day's
+  own totals reading its meals say nothing. The guess holds when nothing it held is read
+  unworked out and each entry only it worked out was read; otherwise the document is worked out
+  again from the start, holding what was read, so a day that left the grid is held no longer.
 - **An equality index** for `filter`, built per pass and keyed by the field compared, or by a
   function of the entry's own fields through functions that read nothing else, such as
   `day(x/finished_at) == ../day_key`; `same_day(x/at, ..)` is read as the comparison of two

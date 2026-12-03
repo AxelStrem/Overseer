@@ -234,6 +234,20 @@ fn an_entry_a_mounted_window_leaves_out_is_worked_out_in_its_own_document_when_r
     assert_eq!(number_at(&host, "weight/last"), Some(60.0));
 }
 
+#[test]
+fn worked_out_again_an_entry_a_mounted_window_leaves_out_is_still_worked_out_in_its_own_document() {
+    let _serial = serial();
+    overseer::resolver::forget_guesses();
+    let (_first, documents) = sandbox("window_first", &[("host.os", WINDOWED_HOST), ("side.os", WINDOWED_SIDE)]);
+    documents.open("host.os").expect("open");
+    // The same document in another folder, which nothing kept holds: worked out with what the
+    // first working out reached held from the start.
+    let (_again, documents) = sandbox("window_again", &[("host.os", WINDOWED_HOST), ("side.os", WINDOWED_SIDE)]);
+    let host = documents.open("host.os").expect("open again");
+    assert_eq!(number_at(&host, "weight/first"), Some(20.0));
+    assert_eq!(number_at(&host, "weight/last"), Some(60.0));
+}
+
 const REACHING_HOST: &str = r#"tab weight (label="Weight") {
     mount CAL (lazy=false, mutable=false, hidden=true, source="side.os/s/History") { }
     float further = $(CAL/History.find(CAL/History.find("2026-01-02")/next)/kcal)

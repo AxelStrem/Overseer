@@ -702,6 +702,7 @@ fn narrow(
         for at in entries {
             node.children[at].parameters.remove(OUT_OF_VIEW);
             node.children[at].parameters.remove(NOT_WORKED_OUT);
+            node.children[at].parameters.remove(READS_NOTED);
         }
         node.parameters.remove(LEFT_OUT);
         return;
@@ -778,6 +779,7 @@ fn narrow(
         if in_view {
             node.children[at].parameters.remove(OUT_OF_VIEW);
             node.children[at].parameters.remove(NOT_WORKED_OUT);
+            node.children[at].parameters.remove(READS_NOTED);
             continue;
         }
         let entry = &mut node.children[at];
@@ -788,9 +790,14 @@ fn narrow(
             left_out += 1;
         }
         // Not drawn, and worked out all the same when something reaches it - see `note_reached`.
-        if work_out_all || is_held(&list, &entry.name) {
+        if work_out_all {
             entry.parameters.remove(NOT_WORKED_OUT);
+            entry.parameters.remove(READS_NOTED);
+        } else if is_held(&list, &entry.name) {
+            entry.parameters.remove(NOT_WORKED_OUT);
+            note_reads_of(entry, &list, true);
         } else {
+            entry.parameters.remove(READS_NOTED);
             entry
                 .parameters
                 .insert(NOT_WORKED_OUT.to_string(), OverseerValue::String(list.clone()));
@@ -1150,7 +1157,8 @@ thread_local! {
     static HELD: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Note that a read went into this node, if it is an entry nothing has worked out.
+/// Note that a read went into this node, if it is an entry nothing has worked out - or one whose
+/// reads from outside are noted, for the next working out's guess - see `Guessing`.
 pub fn note_reached(node: &OverseerNode) {
     if !REACHING.with(std::cell::Cell::get) || COLLECTING.with(std::cell::Cell::get) == 0 {
         return;
@@ -1160,10 +1168,231 @@ pub fn note_reached(node: &OverseerNode) {
             Some(OverseerValue::String(entry)) => entry.clone(),
             _ => node.name.clone(),
         };
+        // Held and still not worked out: nothing made it, so nothing reads it as a fresh open
+        // would - see `Guessing`.
+        if GUESSING.with(std::cell::Cell::get) && is_held(list, &entry) {
+            STUCK.with(|stuck| {
+                stuck.borrow_mut().insert((list.clone(), entry.clone()));
+            });
+        }
         REACHED.with(|reached| {
             reached.borrow_mut().insert((list.clone(), entry));
         });
+    } else if let Some(OverseerValue::String(list)) = node.parameters.get(READS_NOTED) {
+        if GUESSING.with(std::cell::Cell::get) && !read_from_inside(&node.name) {
+            READ_FROM_OUTSIDE.with(|read| {
+                let mut read = read.borrow_mut();
+                if !read.get(list.as_str()).is_some_and(|entries| entries.contains(&node.name)) {
+                    read.entry(list.clone()).or_default().insert(node.name.clone());
+                }
+            });
+        }
     }
+}
+
+/// Note what reads this entry from outside, and whether holding it is all that worked it out -
+/// see `READS_NOTED` and `Guessing`.
+fn note_reads_of(entry: &mut OverseerNode, list: &str, only_held: bool) {
+    entry
+        .parameters
+        .insert(READS_NOTED.to_string(), OverseerValue::String(list.to_string()));
+    if only_held && GUESSING.with(std::cell::Cell::get) {
+        WOKEN.with(|woken| {
+            woken.borrow_mut().insert((list.to_string(), entry.name.clone()));
+        });
+    }
+}
+
+pub use crate::marks::READS_NOTED;
+
+// Guessing what a working out will reach.
+//
+// A document whose formulas reach past a window is worked out once to find out what they reach,
+// and again with that held - see `resolve_document`. The food tracker's grid of five weeks reads
+// thirty-one days its calendar's window leaves out, so every open, every step of the day shown and
+// every meal added worked the whole document out twice, and the first time only to learn the same
+// thirty-one days the last time had. So what a document's last working out reached is kept, and
+// the next one holds it from the start: when it is right, one round is enough.
+//
+// A guess is right when every entry it holds is read from outside itself, as it would have been
+// reached held or not, and none of them is read without being worked out. Then the working out is
+// the one a fresh open ends with. Otherwise it is worked out again from the start, holding what
+// was read: a day that left the grid is held no longer, and a fresh open's answer comes out.
+//
+// A guess two entries hold up between them - each read only by the other - would pass, where a
+// fresh open would reach neither. Nothing is worse for it than two entries worked out that need
+// not have been.
+thread_local! {
+    static GUESSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STUCK: std::cell::RefCell<std::collections::HashSet<(String, String)>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+    static READ_FROM_OUTSIDE: std::cell::RefCell<std::collections::HashMap<String, std::collections::HashSet<String>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static READERS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static WOKEN: std::cell::RefCell<std::collections::HashSet<(String, String)>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// What each document's last working out reached, by `guess_key`. Shared between threads: the
+/// server works a document out on whichever thread takes the request.
+static GUESSES: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<(String, String)>>>> =
+    std::sync::Mutex::new(None);
+
+/// How many documents' guesses are kept; past it they are forgotten and made again.
+const GUESSES_KEPT: usize = 256;
+
+/// What a document is known by among the guesses: the names at its top. Not its file, which a
+/// write works it out without: two documents of the same names share a guess, and each one that
+/// takes the other's only takes a guess that fails.
+fn guess_key(nodes: &[OverseerNode]) -> String {
+    // Not the contexts a working out puts beside the top, which the text it starts from lacks.
+    let top: Vec<&str> = nodes
+        .iter()
+        .filter(|n| !crate::contexts::is_context(n))
+        .map(|n| n.name.as_str())
+        .collect();
+    top.join(",")
+}
+
+fn guess_for(key: &str) -> Vec<(String, String)> {
+    GUESSES
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|g| g.get(key).cloned()))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(list, entry)| !is_held(list, entry))
+        .collect()
+}
+
+fn keep_guess(key: String, guess: Vec<(String, String)>) {
+    if let Ok(mut guesses) = GUESSES.lock() {
+        let guesses = guesses.get_or_insert_with(std::collections::HashMap::new);
+        if guesses.len() >= GUESSES_KEPT && !guesses.contains_key(&key) {
+            guesses.clear();
+        }
+        if guess.is_empty() {
+            guesses.remove(&key);
+        } else {
+            guesses.insert(key, guess);
+        }
+    }
+}
+
+/// Forget every guess - for a test that wants a fresh open's working out, guesses and all.
+pub fn forget_guesses() {
+    if let Ok(mut guesses) = GUESSES.lock() {
+        *guesses = None;
+    }
+}
+
+/// Reads noted while this lives say whether a guess held - see the comment above `GUESSING`.
+struct Guessing {
+    was: bool,
+    stuck: std::collections::HashSet<(String, String)>,
+    read: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    woken: std::collections::HashSet<(String, String)>,
+}
+
+impl Guessing {
+    fn start() -> Self {
+        Guessing {
+            was: GUESSING.with(|g| g.replace(true)),
+            stuck: STUCK.with(|s| std::mem::take(&mut *s.borrow_mut())),
+            read: READ_FROM_OUTSIDE.with(|r| std::mem::take(&mut *r.borrow_mut())),
+            woken: WOKEN.with(|w| std::mem::take(&mut *w.borrow_mut())),
+        }
+    }
+
+    /// Start over, for another working out.
+    fn clear(&self) {
+        STUCK.with(|s| s.borrow_mut().clear());
+        READ_FROM_OUTSIDE.with(|r| r.borrow_mut().clear());
+        WOKEN.with(|w| w.borrow_mut().clear());
+    }
+
+    /// Whether this guess held: nothing it held was read without being worked out, and each entry
+    /// it alone worked out was read from outside - see the comment above `GUESSING`.
+    fn held(&self, guess: &[(String, String)]) -> bool {
+        if STUCK.with(|stuck| {
+            let stuck = stuck.borrow();
+            guess.iter().any(|pair| stuck.contains(pair))
+        }) {
+            return false;
+        }
+        WOKEN.with(|woken| {
+            let woken = woken.borrow();
+            READ_FROM_OUTSIDE.with(|read| {
+                let read = read.borrow();
+                guess.iter().all(|pair| {
+                    !woken.contains(pair) || read.get(&pair.0).is_some_and(|entries| entries.contains(&pair.1))
+                })
+            })
+        })
+    }
+
+    /// The entries read from outside among those whose reads are noted, in order: the next guess.
+    fn read(&self) -> Vec<(String, String)> {
+        let mut read: Vec<(String, String)> = READ_FROM_OUTSIDE.with(|r| {
+            r.borrow()
+                .iter()
+                .flat_map(|(list, entries)| entries.iter().map(move |e| (list.clone(), e.clone())))
+                .collect()
+        });
+        read.sort();
+        read
+    }
+}
+
+impl Drop for Guessing {
+    fn drop(&mut self) {
+        GUESSING.with(|g| g.set(self.was));
+        let stuck = std::mem::take(&mut self.stuck);
+        STUCK.with(|s| *s.borrow_mut() = stuck);
+        let read = std::mem::take(&mut self.read);
+        READ_FROM_OUTSIDE.with(|r| *r.borrow_mut() = read);
+        let woken = std::mem::take(&mut self.woken);
+        WOKEN.with(|w| *w.borrow_mut() = woken);
+    }
+}
+
+/// While this lives, what is read is read by the value at `path` - see `read_from_inside`. Only
+/// while a document with a window is worked out: it costs a string for every value worked out.
+pub fn reading_as(path: impl FnOnce() -> String) -> ReadingAs {
+    if !GUESSING.with(std::cell::Cell::get) {
+        return ReadingAs(false);
+    }
+    READERS.with(|r| r.borrow_mut().push(path()));
+    ReadingAs(true)
+}
+
+pub struct ReadingAs(bool);
+
+impl Drop for ReadingAs {
+    fn drop(&mut self) {
+        if self.0 {
+            READERS.with(|r| {
+                r.borrow_mut().pop();
+            });
+        }
+    }
+}
+
+/// Whether the value being worked out is inside the entry `entry` - a day's total reading its own
+/// meals - which says nothing about whether anything outside reaches the day. Asked of every read
+/// a day's own formulas make through it, so by its name among the reader's steps alone, without
+/// its list's: a reader in a same-named entry of another list is taken to be inside, and a guess
+/// it alone held up fails, which costs a working out and nothing else.
+fn read_from_inside(entry: &str) -> bool {
+    READERS.with(|r| {
+        let readers = r.borrow();
+        let Some(reader) = readers.last() else { return false };
+        let bytes = reader.as_bytes();
+        reader.match_indices(entry).any(|(at, _)| {
+            let end = at + entry.len();
+            (at == 0 || bytes[at - 1] == b'/') && (end == bytes.len() || bytes[end] == b'/')
+        })
+    })
 }
 
 /// Note what this work reaches past a window - see `note_reached`.
@@ -1567,12 +1796,56 @@ pub fn resolve_values(nodes: &mut Vec<OverseerNode>) {
 pub fn resolve_document(nodes: &mut Vec<OverseerNode>) {
     // One reading of the clock for all of it - see `FormulaEvaluator::pin_the_clock`.
     let _clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
-    // What the formulas reach past a window is worked out too, and found out by working them out:
-    // so a document that reaches past one is worked out again, from what it was before, with what
-    // they reached held - see `note_reached`. Again from the start rather than bringing the entries
-    // in afterwards, which would work out a second time what the first time already had - the
-    // template's own `$(today())` over a day's written date among them, see `keeping_in_view`.
-    let before = has_a_window(nodes).then(|| nodes.clone());
+    let Some(before) = has_a_window(nodes).then(|| nodes.clone()) else {
+        resolve_document_once(nodes);
+        // A calendar's range worked out while its template was copied can read what only the
+        // formulas after that work out, and then it is made again with what they gave.
+        if calendars_moved(nodes) {
+            resolve_document_once(nodes);
+        }
+        return;
+    };
+    // Held from the start, what the last working out of this document reached - see `Guessing`.
+    let key = guess_key(nodes);
+    let guessing = Guessing::start();
+    let mut guess = guess_for(&key);
+    if profile_enabled() {
+        eprintln!("[GUESS]   {} held from the start for {}", guess.len(), key);
+    }
+    // A guess that fails is followed by one made of what was read, which holds unless what left
+    // the guess was all that reached something else; past two, the working out is a fresh one.
+    for tries in 0..3 {
+        if tries > 0 {
+            *nodes = before.clone();
+            guessing.clear();
+        }
+        let fresh = guess.is_empty() || tries == 2;
+        if fresh {
+            guess.clear();
+        }
+        let _guess = holding(guess.clone());
+        work_out_in_rounds(nodes, &before);
+        if fresh || guessing.held(&guess) {
+            // Not an entry of a list a mount brought in: one is worked out in its own file, which
+            // is read again for it only when a round reaches it - see `work_out_in_rounds`.
+            let read = crate::formula_evaluator::FormulaEvaluator::outside_mounts(nodes, guessing.read());
+            keep_guess(key, read);
+            return;
+        }
+        if profile_enabled() {
+            eprintln!("[GUESS]   {} held, and not all of them read: worked out again", guess.len());
+        }
+        guess = crate::formula_evaluator::FormulaEvaluator::outside_mounts(nodes, guessing.read());
+    }
+}
+
+/// Work the document out, and again from `before` for as long as its formulas reach past a window
+/// what nothing holds yet, with that held.
+///
+/// Again from the start rather than bringing the entries in afterwards, which would work out a
+/// second time what the first time already had - the template's own `$(today())` over a day's
+/// written date among them, see `keeping_in_view`. `nodes` starts as a copy of `before`.
+fn work_out_in_rounds(nodes: &mut Vec<OverseerNode>, before: &[OverseerNode]) {
     let reaching = Reaching::start();
     resolve_document_once(nodes);
     // A calendar's range worked out while its template was copied can read what only the
@@ -1580,10 +1853,9 @@ pub fn resolve_document(nodes: &mut Vec<OverseerNode>) {
     if calendars_moved(nodes) {
         resolve_document_once(nodes);
     }
-    let Some(mut before) = before else {
-        return;
-    };
     let mut held = Vec::new();
+    // `before` with its mounts read again, once a round has had to.
+    let mut read_again: Option<Vec<OverseerNode>> = None;
     // Each round brings more in, and only what the round before brought in can reach further: a
     // day read for a total whose own formulas read an older one. A few rounds settle any document,
     // and a document that keeps reaching further than that has its entries worked out as they are.
@@ -1596,27 +1868,29 @@ pub fn resolve_document(nodes: &mut Vec<OverseerNode>) {
             let said: Vec<String> = reached.iter().take(8).map(|(list, entry)| format!("{}/{}", list, entry)).collect();
             eprintln!("[REACHED] {} past a window, worked out again: {}", reached.len(), said.join(", "));
         }
+        let base: &[OverseerNode] = read_again.as_deref().unwrap_or(before);
         // An entry of a list a mount brought in is worked out in the file it came from, so that
         // file is read again holding it too, at its place there - see `formula_evaluator`'s
         // `Boundary`.
-        let (theirs, files) = crate::formula_evaluator::FormulaEvaluator::reached_in_mounts(&before, &reached);
+        let (theirs, files) = crate::formula_evaluator::FormulaEvaluator::reached_in_mounts(base, &reached);
         let mut reached = reached;
         reached.extend(theirs);
         held.push(holding(reached));
         let t = std::time::Instant::now();
         if !files.is_empty() {
-            crate::actions::ActionExecutor::read_mounts_again(&mut before, &files);
+            let base = read_again.get_or_insert_with(|| before.to_vec());
+            crate::actions::ActionExecutor::read_mounts_again(base, &files);
         }
-        let read_again = t.elapsed();
+        let read_again_took = t.elapsed();
         let t = std::time::Instant::now();
-        *nodes = before.clone();
+        *nodes = read_again.as_deref().unwrap_or(before).to_vec();
         let copied = t.elapsed();
         let t = std::time::Instant::now();
         resolve_document_once(nodes);
         if profile_enabled() {
             eprintln!(
                 "[ROUND]   mounts read again {:.1} ms, copied {:.1} ms, worked out {:.1} ms",
-                read_again.as_secs_f64() * 1000.0,
+                read_again_took.as_secs_f64() * 1000.0,
                 copied.as_secs_f64() * 1000.0,
                 t.elapsed().as_secs_f64() * 1000.0
             );
@@ -4570,13 +4844,25 @@ fn make_calendar_cells(
                     }
                 }
             }
-            if as_square && !in_full && !asked_for.contains(&day) && !is_held(&address, &child.name) {
+            let held = is_held(&address, &child.name);
+            if as_square && !in_full && !asked_for.contains(&day) && !held {
                 child.parameters.insert(DRAWN_BY_STYLE.to_string(), OverseerValue::Boolean(true));
                 let name = child.name.clone();
                 set_lists_aside(&mut child.children, Some((&address, &name)));
+                child.parameters.remove(READS_NOTED);
             } else {
                 child.parameters.remove(DRAWN_BY_STYLE);
                 set_lists_aside(&mut child.children, None);
+                // A day worked out in full, in view or not: what reads it from outside is what
+                // the next working out guesses it will reach - the day shown now among the
+                // grid's after a step to another. Worked out only because it is held, it is one
+                // the guess woke - see `Guessing`.
+                if not_worked_out(child) {
+                    child.parameters.remove(READS_NOTED);
+                } else {
+                    let only_held = held && !in_full && !asked_for.contains(&day);
+                    note_reads_of(child, &address, only_held);
+                }
             }
         }
     }
@@ -6591,6 +6877,8 @@ unsafe fn recursively_evaluate_node_formulas_selective(
     // Worked out when its path, as it is or with its empty steps left out, is a target or begins
     // one - the target and everything above it, nothing below.
     let current_path_str = current_path.join("/");
+    // What its formulas read, they read from here - see `read_from_inside`.
+    let _reader = reading_as(|| current_path_str.clone());
     let normalized_no_empty: String = if current_path.iter().any(|s| s.is_empty()) {
         current_path
             .iter()

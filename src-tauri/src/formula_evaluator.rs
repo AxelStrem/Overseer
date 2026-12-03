@@ -751,7 +751,10 @@ impl FormulaEvaluator {
             Self::doubt_about(|| format!("circle at {}#{}", key.0, key.1));
             return None;
         }
+        // What it reads, it reads from where it is - see `resolver::read_from_inside`.
+        let reader = crate::resolver::reading_as(|| key.0.clone());
         let outcome = work();
+        drop(reader);
         IN_FLIGHT.with(|f| f.borrow_mut().remove(&key));
         Some(outcome.unwrap_or_else(|_| OverseerValue::String("invalid formula error".to_string())))
     }
@@ -1054,6 +1057,23 @@ impl FormulaEvaluator {
             }
             _ => true,
         })
+    }
+
+    /// These entries, leaving out those of lists a mount brought in - what `reached_in_mounts`
+    /// would find a file to read again for.
+    pub fn outside_mounts(nodes: &[OverseerNode], entries: Vec<(String, String)>) -> Vec<(String, String)> {
+        if entries.is_empty() {
+            return entries;
+        }
+        let boundaries = Self::boundaries_in(nodes);
+        let within = |steps: &[String], at: &[String]| steps.len() >= at.len() && steps[..at.len()] == at[..];
+        entries
+            .into_iter()
+            .filter(|(list, _)| {
+                let steps: Vec<String> = list.split('/').map(str::to_string).collect();
+                !boundaries.iter().any(|b| within(&steps, &b.at) || within(&steps, &b.source))
+            })
+            .collect()
     }
 
     /// Of the entries a document's reads reached past a window, those of lists mounts brought in:
