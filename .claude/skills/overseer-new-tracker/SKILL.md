@@ -31,6 +31,20 @@ refuse it as an old template version.
 
 ## 1. What to ask
 
+**First, is the server one of your MCP servers?** The server speaks MCP at `/mcp` (API.md,
+"Agents: `/mcp`"), and a client that has it set up lists its tools as `mcp__<name>__whoami`,
+`mcp__<name>__create_document` and so on, `<name>` being the entry's name in the client.
+- **If the server the person means has such tools, use them throughout.** They carry the key the
+  client holds, so there is no key file, no `curl`, and nothing to ask for but the name. Each step
+  below says what the tool is; the `curl` lines are for the other case.
+- **With several such servers**, the person's prompt says which ("on my friend's server"). If it
+  does not, or no entry is clearly the one, ask which; never pick one.
+- **If there is none** - the tools are not there, or the person means a server that is not set up
+  - use `curl`, below. Do not set up an MCP entry for them in the middle of this: the
+  `overseer-new-server` skill and API.md say how.
+
+For `curl`, ask for:
+
 - **The server's address**, e.g. `https://overseer.example.org` or `http://tower:4747`. Ask; never
   guess. Different repositories may use different servers.
 - **The key file.** Default `~/.overseer/key`; ask whether to use another. It holds one line, a key
@@ -38,9 +52,12 @@ refuse it as an old template version.
   is not there, tell the person to make the key and write the file themselves
   (`chmod 600` it), and wait. **Never ask for the key in the chat, never print it, never write it
   anywhere**, and never use the server's master token in its place.
+
+Either way, ask for:
+
 - **The name**, default the repository folder's name in lowercase. It names both files.
 
-Every request below sends the key from the file, so it never appears in a command:
+Every `curl` request below sends the key from the file, so it never appears in a command:
 
 ```bash
 B=https://overseer.example.org          # the server, no trailing slash
@@ -49,15 +66,19 @@ A="Authorization: Bearer $(cat ~/.overseer/key)"
 
 ## 2. Check before writing anything
 
+Over MCP: `whoami` answers whose folder this lands in, and `read_source` with
+`document=projects/<name>.os` must be refused as not found. Over `curl`:
+
 ```bash
 curl -sS -H "$A" $B/account/me                          # 200: whose folder this lands in
 curl -sS -o /dev/null -w '%{http_code}\n' -H "$A" -G $B/v1/source \
      --data-urlencode document=projects/<name>.os        # 404 is what we want
 ```
 
-- `401` on the first: the key is wrong or revoked. Stop and say so.
-- `200` on the second (or for `<name>.project.os`): a tracker of that name is there. Stop, say
-  so, and ask for another name. This skill only starts trackers; it never changes one.
+- `401` on the first (over MCP, `whoami` refused): the key is wrong or revoked. Stop and say so.
+- `200` on the second (over MCP, `read_source` returning text), or for `<name>.project.os`: a
+  tracker of that name is there. Stop, say so, and ask for another name. This skill only starts
+  trackers; it never changes one.
 
 ## 3. Read the repository
 
@@ -178,8 +199,16 @@ Strings are double-quoted; inside them `\"`, `\\` and `\n` are the escapes. Inde
 
 ## 6. Push
 
-The definition first, since the tracker mounts it. `If-None-Match: *` makes the server refuse
-rather than overwrite, should either name have been taken since step 2:
+The definition first, since the tracker mounts it.
+
+**Over MCP**, `create_document` with `document=projects/<name>.project.os` and the file's text as
+`source`, then the same for `projects/<name>.os`. It never writes over a document that is there,
+so a name taken since step 2 is refused, and a refusal for text that cannot be read names its
+lines: fix them and make that document again. Never fall back to `replace_source` to get past a
+refusal. No scratch files are needed.
+
+**With `curl`**, `If-None-Match: *` makes the server refuse rather than overwrite, should either
+name have been taken since step 2:
 
 ```bash
 curl -sS -X PUT -H "$A" -H 'If-None-Match: *' --data-binary @<name>.project.os \
@@ -195,6 +224,9 @@ needs updating.
 
 ## 7. Check, then hand over
 
+Over MCP, `read_node` with `document=projects/<name>.os` and each of the three addresses below.
+Over `curl`:
+
 ```bash
 curl -sS -H "$A" -G $B/v1/node --data-urlencode document=projects/<name>.os \
      --data-urlencode address=project/definition/definition     # the definition, through the mount
@@ -204,7 +236,7 @@ curl -sS -H "$A" -G $B/v1/node --data-urlencode document=projects/<name>.os \
      --data-urlencode address=project/people/People             # child_addresses: one per account
 ```
 
-All three must answer `200`.
+All three must answer `200` (over MCP, none may come back as a refusal).
 - `Items` must have as many entries as were carried over.
 - `People` must list at least the person, on a server with accounts.
 - The text as pushed must hold the lines `- Items {` (or `- Items { }`), `- Labels { }` and

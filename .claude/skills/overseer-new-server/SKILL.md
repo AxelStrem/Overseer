@@ -154,6 +154,42 @@ curl -sS -H "Authorization: Bearer $(cat ~/.overseer/agents.key)" $B/documents
 
 `shared` must list each tracker and its definition.
 
+### Agents over MCP
+
+The server is an MCP server at `/mcp` (API.md, "Agents: `/mcp`"), so an agent in Claude Code, VS
+Code or Cursor can read, make and change documents without being taught the routes. It takes a
+key and acts as that account. It refuses the server's token.
+
+1. **A key for each agent, and for each machine** it runs on, made while signed in as the agents'
+   account, under "Keys". Name each key for its machine, so one can be revoked alone. The person
+   makes it and puts it into the client; never ask for it in the chat or write it into a file of a
+   repository.
+2. **Add the server to the agent's client**, once, under a name the prompts will use. For Claude
+   Code, run by the person with their key:
+
+   ```bash
+   claude mcp add --scope user --transport http <name> https://<server>/mcp \
+       --header "Authorization: Bearer osk_..."
+   ```
+
+   API.md has the entries for VS Code and Cursor, a client with no header for a remote server, and
+   several servers (each its own entry and key, its tools under the entry's name:
+   `mcp__<name>__create_document`).
+3. **What it reaches** is what `sharing.os` shares with that account, as through the routes. The
+   shares of step 5.4 are all it needs.
+
+Check it:
+- `claude mcp list` shows `<name>` connected.
+- The tool `whoami` names the agents' account, and says it is a bot.
+- `list_documents` lists what `GET /documents` does above.
+- Behind a reverse proxy, `/mcp` must be reachable at the public address, and the proxy must not
+  rewrite `Origin` to something other than the server's own address: every call is `403`
+  otherwise. A page of another site cannot reach `/mcp` by design.
+
+Where a check below reads a document's text with `GET /v1/source` and a person's or agents' key,
+the tool `read_source` does the same over MCP. Two things have no tool and stay `curl`: reading
+`people.os` with the server's token (step 3), and `/account/sharing` and `/account/invite`.
+
 ## 6. Trackers
 
 Start each one with the `overseer-new-tracker` skill. It makes the tracker and its definition
@@ -168,7 +204,8 @@ folder. Putting a copy of a template in the documents does harm (section 8, item
 Tell the person:
 - the page's address, and that new people join by invites the admin makes;
 - where the token is, and that it's for emergencies;
-- the agents' account and its key file, and what is shared with it;
+- the agents' account and its key file, what is shared with it, and the `claude mcp add` line for
+  each machine an agent runs on;
 - that `people.os`, `drawer.os` and the cache look after themselves.
 
 ## 8. A server already running: what goes missing
@@ -283,6 +320,14 @@ Each item says how to check it and how to fix it.
       `could not replace '<document>': ...`, or an account change fails with
       `the accounts could not be written: permission denied`.
     - Fix: give the folders to that user on the host, or set `PUID`/`PGID` to the folders' owner.
+17. **Agents reach `/mcp`.**
+    - Check: with the agents' key in a client, `claude mcp list` shows the server connected, and
+      `whoami` names the agents' account (`bot`). Without a client, `POST /mcp` with a JSON-RPC
+      `initialize` and the key answers `200`.
+    - Symptom: `401` is a wrong or revoked key, or the server's token, which `/mcp` refuses; `403`
+      is an `Origin` that is not the server's own address, which a proxy that rewrites it causes;
+      `404` is a server older than `/mcp` (step 1's release check).
+    - Fix: the key or the proxy's headers; update the server.
 
 Say what you found item by item. Don't fix anything that writes to someone's documents without
 asking, and never write `people.os`.
