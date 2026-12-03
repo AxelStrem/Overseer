@@ -1442,7 +1442,13 @@ async fn document(
     struct Opened<T> {
         nodes: T,
     }
-    json_bytes(&Opened { nodes: overseer::types::ForThePage(resolved) })
+    let since = std::time::Instant::now();
+    let bytes = serde_json::to_vec(&Opened { nodes: overseer::types::ForThePage(resolved) })
+        .map_err(|e| respond(RequestError::Failed(format!("could not encode the answer: {}", e))))?;
+    if overseer::resolver::profile_enabled() {
+        eprintln!("[PHASE] open serialised {:.1} ms, {} bytes", since.elapsed().as_secs_f64() * 1000.0, bytes.len());
+    }
+    Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response())
 }
 
 /// Hand back to the operating system the memory a request stopped needing.

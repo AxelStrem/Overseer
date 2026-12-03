@@ -177,8 +177,10 @@ these are the settings to turn:
   A container's temporary folder starts empty every time it starts, so on a host with a volume
   put it there, outside the documents folder - `/data/overseer-cache` beside `/data/documents`.
   A restart, or a wake-up from sleep, then reads back what it had instead of working it out
-  again. Its files are only ever `.json`. They are named by the build of the server, so a deploy
-  of a new one finds none it can use, and the old ones go as the folder is trimmed to its budget.
+  again. Its files are only ever `.json`. The documents worked out are named by the build of the
+  server, so a deploy of a new one finds none of them it can use, and the old ones go as the folder
+  is trimmed to its budget. The summaries in `sums/` are named by how they are made, which a
+  release seldom changes, so a deploy keeps them and reads no old part.
   On Linux the server tells the kernel not to keep these files in its file cache once they are
   written or read, so the folder adds nothing to the container's `file` memory. That does not
   work on a folder held in memory (tmpfs): its files show as `shmem` and stay there.
@@ -296,5 +298,7 @@ A flag wins over its variable.
 | | `TZ` | `UTC` | the time zone a document's dates are read in |
 | | `PUID`, `PGID` | the image's own user | in the image: the user and group the server runs as, and its folders are given to; never `0` |
 
-For diagnosis only: `OVERSEER_PROFILE` prints what formulas cost, and `OVERSEER_DEBUG_SNAPSHOTS`
+For diagnosis only: `OVERSEER_PROFILE` prints what formulas cost, how long each phase of an open
+or a write took, and how many parts of lists it parsed and summaries it read from `sums/` or
+made; and `OVERSEER_DEBUG_SNAPSHOTS`
 reports each node that a save is about to reformat.

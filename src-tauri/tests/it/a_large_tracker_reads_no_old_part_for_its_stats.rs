@@ -2,8 +2,9 @@
 //! parts, answers every figure of its Stats tab as it would with its History read whole - and,
 //! once the parts are summarised, opens without parsing a part its window does not draw: not
 //! again on the same server, not on one that has just started with the summaries on disk, and
-//! not after an item is finished into this week. A part changed on disk is summarised again
-//! alone.
+//! not after an item is finished into this week, nor for an item moved or commented on. A part
+//! changed on disk is summarised again alone, and the summaries on disk outlive a release that
+//! leaves the summariser as it was.
 
 use crate::common::serial;
 use overseer::formula_evaluator::FormulaEvaluator;
@@ -16,6 +17,8 @@ const WEEKS: i64 = 30;
 const PER_WEEK: i64 = 20;
 const NOW: &str = "2026-11-18T12:00:00Z";
 const TRACKER: &str = "ann/projects/p.os";
+
+const DEFINITION: &str = "<projects/project_definition.os/definition> definition {\n    - description = \"What P is.\"\n    - Repos {\n        - {\n            - name = \"p\"\n        }\n    }\n}\n";
 
 const PEOPLE: &str = "div (hidden=true) {\n    div Person (layout=\"horizontal\") {\n        string tag = \"\"\n        string name = \"\"\n        string colour = \"#888888\"\n    }\n}\n\nlist People (entry=<Person>, key=\"tag\") {\n    - {\n        - tag = \"ann\"\n        - name = \"Ann\"\n    }\n    - {\n        - tag = \"bob\"\n        - name = \"Bob\"\n    }\n}\n";
 
@@ -86,6 +89,7 @@ fn tracker(history: &str) -> String {
     format!(
         "<projects/project_template.os/project> project (label=\"P\") {{
     - name = \"P\"
+    - definition (source=\"p.project.os/definition\", lazy=false)
     mount people (source=\"../../people.os/People\", hidden=true, lazy=false, mutable=false) {{ }}
     - Labels {{
         - {{
@@ -138,6 +142,8 @@ impl Drop for Sandbox {
         let _ = std::fs::remove_dir_all(&self.0);
         FormulaEvaluator::set_time_override(None);
         overseer::document_disk::set_override(None);
+        overseer::document_disk::pretend_build(None);
+        overseer::partsums::pretend_version(None);
     }
 }
 
@@ -160,6 +166,7 @@ fn sandbox(tag: &str, parted: bool) -> Sandbox {
     let documents = sandbox.documents();
     std::fs::create_dir_all(documents.join("ann/projects/p.parts/History")).unwrap();
     std::fs::write(documents.join("people.os"), PEOPLE).unwrap();
+    std::fs::write(documents.join("ann/projects/p.project.os"), DEFINITION).unwrap();
     if parted {
         std::fs::write(documents.join(TRACKER), tracker("")).unwrap();
         for week in 0..WEEKS {
@@ -378,4 +385,69 @@ fn an_old_part_changed_on_disk_is_the_only_one_summarised_again() {
     assert_eq!(overseer::partsums::summaries_made() - made, one, "after a restart too, that part alone");
     assert!(overseer::parts::parts_parsed() - parsed <= 3, "{}", overseer::parts::parts_parsed() - parsed);
     assert_ne!(value(&nodes, "project/points_finished"), value(&after, "project/points_finished"));
+}
+
+#[test]
+fn an_item_moved_or_commented_on_after_a_restart_parses_no_part() {
+    let _serial = serial();
+    let sandbox = sandbox("press", true);
+    reopen(&sandbox, true);
+    let (documents, nodes) = reopen(&sandbox, true);
+    assert_eq!(
+        value(&nodes, "project/definition/definition/description"),
+        Some(OverseerValue::String("What P is.".into())),
+        "the tracker reads its definition"
+    );
+    let points = value(&nodes, "project/points_finished");
+
+    let made = overseer::partsums::summaries_made();
+    let parsed = overseer::parts::parts_parsed();
+    documents
+        .set_at(TRACKER, "project/Items/[brace]/stage", OverseerValue::String("planning".into()))
+        .expect("move");
+    let comment: HashMap<String, OverseerValue> = [
+        ("author", OverseerValue::String("ann".into())),
+        ("body", OverseerValue::String("Looked at it.".into())),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    documents.append_at(TRACKER, "project/Items/[brace]/Talk/Comments", &comment).expect("comment");
+    let after = documents.open(TRACKER).expect("open after the writes");
+    assert_eq!(overseer::parts::parts_parsed(), parsed, "no part is parsed for a move or a comment");
+    assert_eq!(overseer::partsums::summaries_made(), made, "nor summarised");
+    assert_eq!(value(&after, "project/Items/[brace]/stage"), Some(OverseerValue::String("planning".into())));
+    assert_eq!(value(&after, "project/points_finished"), points);
+}
+
+#[test]
+fn the_summaries_on_disk_outlive_a_release_of_the_same_summariser() {
+    let _serial = serial();
+    let sandbox = sandbox("release", true);
+    overseer::document_disk::pretend_build(Some("one release"));
+    let (_documents, nodes) = reopen(&sandbox, true);
+    let first = worked_out(&nodes);
+
+    overseer::document_disk::pretend_build(Some("the next release"));
+    let made = overseer::partsums::summaries_made();
+    let parsed = overseer::parts::parts_parsed();
+    let from_disk = overseer::partsums::summaries_from_disk();
+    let (_documents, nodes) = reopen(&sandbox, true);
+    assert!(overseer::partsums::summaries_from_disk() > from_disk, "the summaries come from disk");
+    assert_eq!(overseer::partsums::summaries_made(), made, "and none is made again");
+    assert!(
+        overseer::parts::parts_parsed() - parsed <= 2,
+        "only the parts the window draws are parsed: {}",
+        overseer::parts::parts_parsed() - parsed
+    );
+    assert_eq!(worked_out(&nodes), first);
+
+    overseer::partsums::pretend_version(Some(overseer::partsums::SUMMARY_VERSION + 1));
+    let made = overseer::partsums::summaries_made();
+    let (_documents, nodes) = reopen(&sandbox, true);
+    assert!(
+        overseer::partsums::summaries_made() > made,
+        "a summariser of another version reads none of them, and makes its own"
+    );
+    assert_eq!(worked_out(&nodes), first);
 }

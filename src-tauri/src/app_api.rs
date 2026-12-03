@@ -1260,21 +1260,73 @@ fn run_for_the_viewer_at(
 
 /// Where the time a change takes goes, with OVERSEER_PROFILE=1: each mark prints how long since
 /// the last, under the door's own label.
+///
+/// A phase that read the parts of a list says so too - see `PartsRead`.
 pub(crate) struct Phases {
     label: &'static str,
     since: std::time::Instant,
+    parts: PartsRead,
 }
 
 impl Phases {
     pub(crate) fn new(label: &'static str) -> Self {
-        Phases { label, since: std::time::Instant::now() }
+        Phases { label, since: std::time::Instant::now(), parts: PartsRead::now() }
     }
 
     pub(crate) fn mark(&mut self, what: &str) {
         if resolver::profile_enabled() {
-            eprintln!("[PHASE] {} {} {:.1} ms", self.label, what, self.since.elapsed().as_secs_f64() * 1000.0);
+            let parts = PartsRead::now();
+            eprintln!(
+                "[PHASE] {} {} {:.1} ms{}",
+                self.label,
+                what,
+                self.since.elapsed().as_secs_f64() * 1000.0,
+                parts.since(&self.parts)
+            );
+            self.parts = parts;
         }
         self.since = std::time::Instant::now();
+    }
+}
+
+/// What has been read of the parts of lists so far: the parts parsed, those of them parsed only
+/// to be summarised, and the summaries read from disk and made. Told apart under
+/// `OVERSEER_PROFILE`, since an open that reads a tracker's History whole and one that reads
+/// none of it can take the same formulas and differ by seconds.
+///
+/// Counted across the process: what two requests at once read is told of both.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PartsRead {
+    parsed: usize,
+    to_summarise: usize,
+    from_disk: usize,
+    made: usize,
+}
+
+impl PartsRead {
+    pub(crate) fn now() -> Self {
+        PartsRead {
+            parsed: crate::parts::parts_parsed(),
+            to_summarise: crate::parts::parts_parsed_to_summarise(),
+            from_disk: crate::partsums::summaries_from_disk(),
+            made: crate::partsums::summaries_made(),
+        }
+    }
+
+    /// What was read since `before`, as a clause to follow a phase's time; nothing when nothing was.
+    pub(crate) fn since(&self, before: &PartsRead) -> String {
+        if self == before {
+            return String::new();
+        }
+        let to_summarise = self.to_summarise - before.to_summarise;
+        format!(
+            ", parts parsed {} ({} to draw or write, {} only to summarise), summaries {} from disk, {} made",
+            self.parsed - before.parsed,
+            (self.parsed - before.parsed).saturating_sub(to_summarise),
+            to_summarise,
+            self.from_disk - before.from_disk,
+            self.made - before.made
+        )
     }
 }
 
@@ -2382,6 +2434,13 @@ pub(crate) fn keep_worked_out(
 /// *that* and the display jumped. What they are looking at has to be applied on the way in as
 /// well as on the way out.
 pub fn load_document_for(content: String, document: &str, session: &str) -> Result<Vec<OverseerNode>> {
+    let mut phase = Phases::new("open");
+    let opened = load_document_as_seen(content, document, session);
+    phase.mark(document);
+    opened
+}
+
+fn load_document_as_seen(content: String, document: &str, session: &str) -> Result<Vec<OverseerNode>> {
     let _more = crate::viewstate::reading_more(session, document);
     let looking_at = crate::viewstate::overlay(session, document);
     if looking_at.is_empty() {

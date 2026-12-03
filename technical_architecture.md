@@ -199,9 +199,12 @@ knowing about because each has a cost:
   sent what changed rather than the whole document.
   The summaries a total over a list with parts reads of the parts it has not read go in its
   `sums/` folder, an eighth of the budget, one file for each part, named by the part's text and
-  the build and holding every chain's summary of it by the chain with its entries' template, so a
-  server that has just started reads no part a summary was kept for, and one file for each part
-  rather than one for each chain. Summaries made meanwhile are added to their part's file in the
+  the summariser's version and holding every chain's summary of it by the chain with its entries'
+  template, so a server that has just started reads no part a summary was kept for, and one file
+  for each part rather than one for each chain. Kept by the summariser's version, which a change
+  to how summaries are made raises, rather than by the build as the documents are: a deploy of a
+  new server reads the summaries the old one wrote, where it used to read every part of every
+  tracker's history again on its first open. Summaries made meanwhile are added to their part's file in the
   background, which keeps the 64 chains written last.
   A document as one viewer sees it, with their guarded values in, is held under the text it
   serializes to, which the file never holds; the viewer's state remembers that text with the

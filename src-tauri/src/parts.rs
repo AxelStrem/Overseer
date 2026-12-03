@@ -141,6 +141,14 @@ pub fn parts_parsed() -> usize {
     PARSED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static PARSED_TO_SUMMARISE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many of `parts_parsed` were parsed only to be summarised - a part with no summary on
+/// disk, or none that this summariser wrote. The rest were parsed to be drawn or written.
+pub fn parts_parsed_to_summarise() -> usize {
+    PARSED_TO_SUMMARISE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The text of a part and its nodes, parsed. `None` when it is not there, or does not parse as
 /// a whole: the parser passes over what it cannot read and the document's writer keeps that text,
 /// but a part is written from its entries, and what was passed over would be lost.
@@ -193,6 +201,7 @@ pub fn summary_read(file: &Path) -> Option<Arc<SummaryRead>> {
             }
         }
     }
+    PARSED_TO_SUMMARISE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (text, nodes) = parse(file)?;
     let bytes = text.len() + crate::document_cache::footprint(&nodes);
     let read = Arc::new(SummaryRead { text, nodes });

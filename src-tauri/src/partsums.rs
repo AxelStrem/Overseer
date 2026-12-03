@@ -126,6 +126,48 @@ pub fn summaries_made() -> usize {
     MADE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How many summaries were found on disk rather than made: what an open after a restart reads in
+/// place of the parts.
+static FROM_DISK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn summaries_from_disk() -> usize {
+    FROM_DISK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What a summary on disk is, and how one is made: raised whenever a summary made from the same
+/// entries by the same chain could come out different from one made before.
+///
+/// That is: a change to what `Summary` holds or means; to how `FormulaEvaluator::summarised`
+/// splits a chain into what is made of each entry and what is done with all of them, or to what
+/// it lets be summarised; to how the chain or its template is written into the key; or to what a
+/// function or method a chain may call over an entry returns - `day`, `week`, a comparison, a
+/// field read through its template. A file of another version is never read, and is trimmed away
+/// as the folder fills.
+///
+/// Summaries are kept by this rather than by the build, as the documents worked out on disk are -
+/// see `document_disk::build`. A document worked out is the whole resolver's work, which changes
+/// with nearly every release; a summary is the one step of a chain over one entry's own fields,
+/// checked as it is read against the part's text, the chain's text, its template and the time
+/// zone. Kept by the build, every release threw all of them away, and the first open of each
+/// tracker after a deploy parsed every part of its History again - seconds on a small server.
+pub const SUMMARY_VERSION: u32 = 1;
+
+static PRETENDED_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Write and read summaries as this version of the summariser would, or as this one again with
+/// `None`. For tests: a release that changes the summariser must not read the old ones.
+#[doc(hidden)]
+pub fn pretend_version(version: Option<u32>) {
+    PRETENDED_VERSION.store(version.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn version() -> u32 {
+    match PRETENDED_VERSION.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => SUMMARY_VERSION,
+        pretended => pretended,
+    }
+}
+
 /// The summary of a part for a chain, made by `make` from the part's entries the first time.
 ///
 /// `chain` names the chain and the template together, `file` and `stamp` the part as it stood when
@@ -151,7 +193,10 @@ pub fn summary(
             let text = on_disk::text_of(file, stamp)?;
             let key = on_disk::Key::new(folder, file, chain, text);
             match key.read() {
-                Some(found) => found,
+                Some(found) => {
+                    FROM_DISK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    found
+                }
                 None => {
                     // From the parse the part's other chains share: parsing it for each chain
                     // made a fresh server's first open a third slower than one keeping nothing.
@@ -203,11 +248,12 @@ pub fn forget_in_memory() {
 /// Summaries kept on disk, beside the documents `document_disk` keeps, so that a server that has
 /// just started - a deploy, a restart - does not read every part of a history again to make them.
 ///
-/// A part has one file, named by the build, the time zone, and the part's text, holding every
+/// A part has one file, named by the summariser's version - `SUMMARY_VERSION`, which a release
+/// keeps unless it changes how summaries are made - the time zone, and the part's text, holding every
 /// chain's summary of that text by the chain with its template - all of them checked as it is
 /// read. Nothing else goes into a summary: the chain reads only its entry, through functions that
 /// read no clock, though the days and weeks they count are local ones. A part edited or a server
-/// rebuilt is another file, and the old one is never read; a template or a chain changed is
+/// whose summariser changed is another file, and the old one is never read; a template or a chain changed is
 /// another chain in the file. One file for every chain over the part, rather than one for each,
 /// is what lets a tracker's first open on a server just started read a dozen files instead of a
 /// few hundred. A file is read without being taken, unlike a document's, since every open of every
@@ -235,14 +281,13 @@ mod on_disk {
     pub struct Folder {
         path: PathBuf,
         budget: usize,
-        build: &'static str,
+        version: String,
     }
 
     /// Where summaries go, or nothing when the disk cache is off.
     pub fn folder() -> Option<Folder> {
         let (folder, budget) = crate::document_disk::setting()?;
-        let build = crate::document_disk::build()?;
-        Some(Folder { path: folder.join("sums"), budget: budget / SHARE, build })
+        Some(Folder { path: folder.join("sums"), budget: budget / SHARE, version: format!("summaries {}", super::version()) })
     }
 
     /// The part's text, as two hashes and its length.
@@ -270,7 +315,7 @@ mod on_disk {
 
     #[derive(Deserialize)]
     struct Stored {
-        build: String,
+        version: String,
         zone: String,
         text: Text,
         chains: HashMap<String, StoredChain>,
@@ -285,7 +330,7 @@ mod on_disk {
     /// without being read into summaries.
     #[derive(Serialize, Deserialize)]
     struct Merging {
-        build: String,
+        version: String,
         zone: String,
         text: Text,
         chains: BTreeMap<String, serde_json::Value>,
@@ -324,7 +369,7 @@ mod on_disk {
         pub fn new(folder: Folder, part: &str, chain: &str, text: Text) -> Key {
             let zone = zone();
             let said = format!("{:016x}{:016x}{}", text.0, text.1, text.2);
-            let name = hash(0, &[folder.build, &zone, &said]);
+            let name = hash(0, &[&folder.version, &zone, &said]);
             let file = folder.path.join(format!("{:016x}.json", name));
             Key { folder, part: part.to_string(), chain: chain.to_string(), zone, text, file }
         }
@@ -345,11 +390,11 @@ mod on_disk {
             chains.get(&self.chain).cloned()
         }
 
-        /// Every chain the part's file holds, when it holds this part's text for this build.
+        /// Every chain the part's file holds, when it holds this part's text for this summariser.
         fn load(&self) -> Option<HashMap<String, Arc<Summary>>> {
             let bytes = crate::document_disk::read_once(&self.file).ok()?;
             let stored: Stored = serde_json::from_slice(&bytes).ok()?;
-            if stored.build != self.folder.build || stored.zone != self.zone || stored.text != self.text {
+            if stored.version != self.folder.version || stored.zone != self.zone || stored.text != self.text {
                 return None;
             }
             touch_later(self.file.clone());
@@ -399,9 +444,9 @@ mod on_disk {
         let mut merging = std::fs::read(&file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Merging>(&bytes).ok())
-            .filter(|was| was.build == folder.build && was.zone == first.zone && was.text == first.text)
+            .filter(|was| was.version == folder.version && was.zone == first.zone && was.text == first.text)
             .unwrap_or_else(|| Merging {
-                build: folder.build.to_string(),
+                version: folder.version.clone(),
                 zone: first.zone.clone(),
                 text: first.text,
                 chains: BTreeMap::new(),

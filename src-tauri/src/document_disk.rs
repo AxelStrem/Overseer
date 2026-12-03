@@ -92,7 +92,14 @@ pub(crate) fn setting() -> Option<(PathBuf, usize)> {
 /// changes - the one way a stored document could go on being handed out wrong without anybody
 /// noticing is a change nobody thought to raise it for. Every build is a new program, and a new
 /// program finds no files to read.
+///
+/// The summaries of the parts of a list are kept otherwise, by `partsums::SUMMARY_VERSION`: they
+/// are a far smaller piece of work, checked as they are read, and keeping them by the build made
+/// every release read every tracker's History whole on its first open.
 pub(crate) fn build() -> Option<&'static str> {
+    if let Some(pretended) = *PRETENDED_BUILD.lock().unwrap_or_else(|e| e.into_inner()) {
+        return Some(pretended);
+    }
     static BUILD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     BUILD
         .get_or_init(|| {
@@ -107,6 +114,15 @@ pub(crate) fn build() -> Option<&'static str> {
             Some(format!("{}:{}:{}", env!("CARGO_PKG_VERSION"), about.len(), written))
         })
         .as_deref()
+}
+
+static PRETENDED_BUILD: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Run as this build would, or as the program itself with `None`. For tests of what a release
+/// keeps: a new program finds no document worked out by the old one.
+#[doc(hidden)]
+pub fn pretend_build(build: Option<&'static str>) {
+    *PRETENDED_BUILD.lock().unwrap_or_else(|e| e.into_inner()) = build;
 }
 
 /// The file a document worked out from this text in this folder goes in.
