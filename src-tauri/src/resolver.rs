@@ -5122,10 +5122,19 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
                     .insert("entry".to_string(), entry.clone());
             }
         } else if let Some(entry) = override_field.parameters.get("entry") {
-            // If override specifies entry, use it
+            // The override's template is its own, to be written back, unless a template gave the
+            // override too - the same rule as every other parameter above. Left marked as the
+            // template's, it was dropped on the first save and the list read from the template's
+            // entry again.
             template_field
                 .parameters
                 .insert("entry".to_string(), entry.clone());
+            let marker = marks::template_of("entry");
+            if given("entry", entry) {
+                template_field.parameters.insert(marker, entry.clone());
+            } else {
+                template_field.parameters.remove(&marker);
+            }
         }
         // A list's entries inherit as a div's children do: the template's stay, marked as given
         // (see `GIVEN_ENTRY`), and the instance's come after them. The walk does not go into

@@ -224,6 +224,7 @@ mod an_edit_agrees_with_a_full_resolve;
 mod an_edit_inside_a_nested_instance_is_saved;
 mod an_edited_instance_keeps_what_it_wrote;
 mod an_entry_made_is_laid_out_where_it_is;
+mod an_entry_template_a_document_gives_a_bases_list_is_saved;
 mod an_entry_an_action_adds_is_worked_out_as_an_open_would;
 mod an_entry_appears_at_its_key;
 mod an_entry_can_say_it_stays;
