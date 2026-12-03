@@ -89,6 +89,13 @@ tab gallery (label="Templates") {
             - path = "notes.os"
         }
         - {
+            - title = "Shopping"
+            - about = "A standing list of what to buy, narrowed to the shop you are in, with the shops each thing is sold at and a history of what was bought. A tap on a thing buys it."
+            - base = "shopping/shopping_template.os/shopping"
+            - root = "shopping"
+            - path = "shopping.os"
+        }
+        - {
             - title = "Tasks"
             - about = "What there is to do, most urgent first, with priorities that climb each day a task waits, rules that bring recurring tasks due, and a history of what was done and what was not."
             - base = "tasks/tasks_template.os/tasks"

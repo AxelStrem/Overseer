@@ -83,6 +83,14 @@ tab gallery (label="Templates") {
             - said = " (golden)"
         }
         - {
+            - title = "Shopping (golden)"
+            - about = "A standing list of what to buy, narrowed to the shop you are in, with the shops each thing is sold at and a history of what was bought. A tap on a thing buys it. (golden)"
+            - base = "shopping/shopping_template.os/shopping (golden)"
+            - root = "shopping (golden)"
+            - path = "shopping.os"
+            - said = " (golden)"
+        }
+        - {
             - title = "Tasks (golden)"
             - about = "What there is to do, most urgent first, with priorities that climb each day a task waits, rules that bring recurring tasks due, and a history of what was done and what was not. (golden)"
             - base = "tasks/tasks_template.os/tasks (golden)"
