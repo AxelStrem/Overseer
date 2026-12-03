@@ -1434,7 +1434,7 @@ impl FormulaEvaluator {
             // Built only when it will be used: this runs for every formula in the document on
             // every pass, and joining a path and a formula into a string each time made opening
             // the food tracker six times slower than resolving it.
-            || format!("{}${}", context.node_path.join("/"), formula),
+            || crate::dependencies::formula_key(&context.node_path.join("/"), formula),
             || Self::evaluate_formula_uncached(formula, context),
         );
         // Not kept when a circle was cut on the way: that answer is what the formula says with

@@ -403,8 +403,8 @@ pub fn replay_reads(reads: &[String]) {
 /// The step a path takes below `list`, and the rest of it: `list/Task__3/title#_computed_value` is
 /// `Task__3` and `/title#_computed_value`. Nothing when the path is not under `list`.
 ///
-/// A step ends where the next one starts, where a worked-out value is named, or where a formula's
-/// text begins - that text can hold slashes of its own. An entry's name holds none of these.
+/// A step ends where the next one starts, where a worked-out value is named, or where a formula is
+/// named - see `formula_key`. An entry's name holds none of these.
 pub fn entry_step<'a>(path: &'a str, list: &str) -> Option<(&'a str, &'a str)> {
     let below = path.strip_prefix(list)?.strip_prefix('/')?;
     let end = below.find(['/', '#', '$']).unwrap_or(below.len());
@@ -427,6 +427,17 @@ struct Paths {
     spans: Vec<(u32, u32)>,
     /// Every path's number, found by its text.
     ids: hashbrown::HashTable<u32>,
+}
+
+/// The name a formula is recorded under: its node's path, a `$`, and a digest of its text.
+///
+/// It was the text itself, and a formula's text is repeated on every node made from the template
+/// that has it: on the food tracker each meal recorded its Nutri-Score grade under two keys of a
+/// kilobyte each, and the text after the `$` came to 15% of the whole graph. Nothing reads the
+/// text back out of a key - a key only has to tell one formula of a node from another, and the
+/// node is what is before the `$` - so sixteen hex digits do.
+pub fn formula_key(path: &str, formula: &str) -> String {
+    format!("{}${:016x}", path, hash_text(formula))
 }
 
 fn hash_text(text: &str) -> u64 {
@@ -561,7 +572,24 @@ impl Graph {
             }
         }
         self.find_reads_of_every_entry();
+        self.shrink();
         self.bytes = self.measured();
+    }
+
+    /// Give back the room the graph's growth left over. A recording grows its path text and its
+    /// lists by doubling, so up to half of each was room nothing would use: on the food tracker
+    /// a graph of 6 MB of paths and edges held 10, and the cache decides what to keep by the 10.
+    fn shrink(&mut self) {
+        self.paths.text.shrink_to_fit();
+        self.paths.spans.shrink_to_fit();
+        let Paths { text, spans, ids } = &mut self.paths;
+        ids.shrink_to_fit(|&id| hash_text(text_of(text, spans, id)));
+        for list in self.reads.iter_mut().chain(self.read_by.iter_mut()) {
+            list.shrink_to_fit();
+        }
+        self.reads.shrink_to_fit();
+        self.read_by.shrink_to_fit();
+        self.is_value.shrink_to_fit();
     }
 
     /// The graph as it is stored: what each value read, and nothing else, since the other
@@ -727,8 +755,8 @@ impl Graph {
     /// thing and leaves the right thing stale. The parameter is always last and always begins
     /// `_computed`.
     ///
-    /// A formula is recorded as well, under its node and its text - `path$text` - and belongs to
-    /// the node its path names. No path holds a `$`, and a formula's text can hold anything.
+    /// A formula is recorded as well, under its node and a digest of its text - `path$digest`, see
+    /// `formula_key` - and belongs to the node its path names. No path holds a `$`.
     pub fn node_of(key: &str) -> &str {
         let key = match key.find('$') {
             Some(at) => &key[..at],

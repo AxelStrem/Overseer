@@ -462,6 +462,39 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
         mb(largest_repeats),
         100.0 * largest_repeats as f64 / t.max(1) as f64
     );
+    report_places(nodes, t);
+}
+
+/// Where in the document the tree's bytes sit: each part holding a twentieth of it or more, opened
+/// down to the parts that do, and a list's entries by how many and what one holds - so a mounted
+/// catalogue, the days of a calendar or the meals in them can each be told from the rest.
+fn report_places(nodes: &[OverseerNode], total: usize) {
+    fn bytes(node: &OverseerNode) -> (usize, usize) {
+        node.children.iter().fold((1, own_bytes(node)), |(n, b), c| {
+            let (cn, cb) = bytes(c);
+            (n + cn, b + cb)
+        })
+    }
+    fn open(nodes: &[OverseerNode], at: &str, total: usize, depth: usize) {
+        let floor = total / 20;
+        for node in nodes {
+            let (n, b) = bytes(node);
+            if b < floor || depth > 6 {
+                continue;
+            }
+            let here = if node.name.is_empty() { format!("{}/({})", at, node.node_type) } else { format!("{}/{}", at, node.name) };
+            let entries = if node.node_type.as_str() == "list" || node.node_type.as_str() == "calendar" {
+                let k = node.children.len().max(1);
+                format!(", {} entries of {} nodes, {} each", node.children.len(), n / k, mb(b / k))
+            } else {
+                String::new()
+            };
+            println!("    {:<52} {:>7} nodes {:>9} {:>4.0}%{}", here, n, mb(b), 100.0 * b as f64 / total.max(1) as f64, entries);
+            open(&node.children, &here, total, depth + 1);
+        }
+    }
+    println!("  where the tree's bytes sit (parts with a twentieth or more):");
+    open(nodes, "", total, 0);
 }
 
 fn report_graph(graph: &Graph, measured: usize) {
@@ -483,6 +516,34 @@ fn report_graph(graph: &Graph, measured: usize) {
         paths.distinct.len(),
         mb(paths.all.bytes * 2),
         mb(measured)
+    );
+    // The values by where they are, an entry of a list standing for all of them, so the part of the
+    // document the graph is spent on can be told: a mounted catalogue, the days, the rest.
+    let mut places: HashMap<String, (usize, usize)> = HashMap::new();
+    for (value, read) in &reads {
+        let place: Vec<&str> = value
+            .split('/')
+            .take(6)
+            .map(|step| if step.starts_with('[') || step.contains("__") { "[*]" } else { step })
+            .collect();
+        let slot = places.entry(place.join("/")).or_default();
+        slot.0 += 1;
+        slot.1 += read.len();
+    }
+    let mut places: Vec<_> = places.into_iter().collect();
+    places.sort_by(|a, b| (b.1 .0 + b.1 .1).cmp(&(a.1 .0 + a.1 .1)));
+    println!("  where its values are (values, edges they read):");
+    for (place, (values, edges)) in places.iter().take(14) {
+        println!("    {:<52} {:>7} {:>8}", place, values, edges);
+    }
+    // A formula is recorded under its node's path and its text, `path$text`: the text is the
+    // formula's, repeated for every node that has it.
+    let formula_text: usize = paths.distinct.keys().filter_map(|p| p.find('$').map(|at| p.len() - at)).sum();
+    let formula_keys = paths.distinct.keys().filter(|p| p.contains('$')).count();
+    println!(
+        "  of the path text, {} is formulas' text after `$`, in {} keys",
+        mb(formula_text),
+        formula_keys
     );
     let mut longest: Vec<_> = paths.distinct.keys().map(|s| s.len()).collect();
     longest.sort();

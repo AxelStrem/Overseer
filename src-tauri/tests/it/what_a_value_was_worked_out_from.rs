@@ -181,3 +181,25 @@ fn the_food_tracker_records_what_its_days_are_made_of() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_formula_is_recorded_under_its_node_and_a_short_key_whatever_its_length() {
+    let _shared = shared();
+    // A template's formula is on every node made from it, and its text in every key it was
+    // recorded under was most of what a long formula cost the graph. The key tells it from the
+    // node's other formulas; what it read is recorded as before, and a change still reaches it.
+    let graph = graph_of(DOC);
+    let keys: Vec<String> = graph.clone().into_reads().into_keys().filter(|k| k.contains('$')).collect();
+    assert!(!keys.is_empty(), "no formula was recorded at all");
+    for key in &keys {
+        let (node, digest) = key.split_once('$').unwrap();
+        assert!(!node.is_empty() && digest.len() == 16, "{key}");
+        assert!(!digest.contains([' ', '*', '(']), "the formula's text is in its key: {key}");
+    }
+    let taxed: Vec<&String> = keys.iter().filter(|k| k.starts_with("shop/Lines/Line__1/taxed$")).collect();
+    assert_eq!(taxed.len(), 1, "{keys:?}");
+    assert!(depends_on(&graph, taxed[0], "shop/vat#_computed_value") || depends_on(&graph, taxed[0], "shop/vat"),
+        "{:?}", graph.reads(taxed[0]));
+    let cascade = graph.cascade(&["shop/vat#_computed_value".to_string()]);
+    assert!(cascade.iter().any(|c| c == "shop/total#_computed_value"), "{cascade:?}");
+}

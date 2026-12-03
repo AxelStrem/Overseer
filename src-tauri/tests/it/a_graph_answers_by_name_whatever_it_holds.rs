@@ -83,3 +83,18 @@ fn what_read_every_entry_is_reached_from_one_and_moves_with_it() {
     assert_eq!(reached(&g, "t/meals/M__3/parts/P__1/kcal"), vec!["t/sum"]);
     assert!(reached(&g, "t/meals/M__4/parts/P__1/kcal").is_empty());
 }
+
+#[test]
+fn a_graph_holds_no_room_its_growth_left_over() {
+    // The cache keeps what fits its budget by the graph's footprint, and a graph grown by doubling
+    // held up to twice what it uses. Paths of a megabyte and a little more grow the text to two.
+    let paths: Vec<String> = (0..5000).map(|i| format!("t/{:0>210}", i)).collect();
+    let values: Vec<String> = (0..5000).map(|i| format!("t/v{}", i)).collect();
+    let reads: Vec<(&str, Vec<&str>)> = values.iter().zip(&paths).map(|(v, p)| (v.as_str(), vec![p.as_str()])).collect();
+    let reads: Vec<(&str, &[&str])> = reads.iter().map(|(v, p)| (*v, &p[..])).collect();
+    let g = graph(&reads);
+    let text: usize = paths.iter().chain(&values).map(String::len).sum();
+    // The text, a span and a slot in the table for each path, and an edge each way.
+    let used = text + 10_000 * (8 + 5 * 2) + 5000 * 2 * (24 + 4) + 10_000 * (24 + 1);
+    assert!(g.footprint() <= used + used / 10, "{} held for {} used", g.footprint(), used);
+}
