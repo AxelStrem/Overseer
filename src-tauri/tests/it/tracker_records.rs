@@ -23,7 +23,10 @@ fn examples_dir() -> std::path::PathBuf {
 
 fn source() -> String {
     let p = examples_dir().join("tracker_v2.os");
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("failed to read {:?}: {}", p, e))
+    // A checkout with CRLF endings would hide the `\n`-separated text the tests look for.
+    std::fs::read_to_string(&p)
+        .unwrap_or_else(|e| panic!("failed to read {:?}: {}", p, e))
+        .replace("\r\n", "\n")
 }
 
 /// The same document with its whole history in view.

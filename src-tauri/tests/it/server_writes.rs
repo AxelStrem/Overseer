@@ -298,7 +298,7 @@ fn writing_does_not_disturb_the_rest_of_the_document() {
     let path = sandbox.root.join("tracker_v2.os");
     // The example holds only its data, and its comments are its template's; two of its own are
     // put in, at the top and among the days, where a write passes by them.
-    let given = std::fs::read_to_string(&path).unwrap();
+    let given = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
     let days = "    - History {\n";
     assert!(given.contains(days), "the tracker no longer writes its days as `- History`");
     std::fs::write(
