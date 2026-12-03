@@ -3891,6 +3891,10 @@ definition in `tools/p.project/`, read and written over the server's `/v1/file` 
 [API.md](API.md)). A tool marked `setup` is the script that installs what the project's sessions
 need on the systems it is for, at most one for each system; a definition without one asks for no
 setup.
+`Uses` names the projects this one builds on, keyed by `name`, each a tracker beside this one,
+with an `about` saying what is particular to this project. `summary` is what a project is to the
+projects that use it - what it offers, where its documents are, what to file into it - and is
+what AgentLoop gives their sessions, beside their own `description`.
 
 A lazy mount brings in what it names once something asks for it; `load_mount` brings it in from a
 press and `unload_mount` lets it go again (see "Actions and Events").

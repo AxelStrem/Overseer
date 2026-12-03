@@ -31,6 +31,7 @@
             - sha256 = "3c8e1f4a7b2d5e9c0f6a3b8d1e4f7a2c5b9e0d3f6a1c4b7e2d5f8a9c0b3e6d1f"
         }
     }
+    - summary = "The parser is a library other projects read documents with: `editor/src/parse.rs`, documented in `editor/docs/parser.md`. A document it reads wrongly is filed here."
     - systems = "windows, linux"
     - settings = "{\"effort\": \"medium\"}"
 }

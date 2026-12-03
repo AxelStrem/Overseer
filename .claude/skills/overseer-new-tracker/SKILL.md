@@ -91,6 +91,13 @@ URL without any credentials in it; an SSH remote stays as it is.
 - `Places` (entries of `name` and `about`): folders outside the repositories the work reads or
   writes. Leave the list out when there are none.
 - `systems`: what it is built and run on, out of `windows`, `macos`, `linux`, comma-separated.
+- `Uses` (entries of `name` and `about`): the projects this one builds on, each named as its
+  tracker is in the same folder - `- { - name = "brocessor" }` - with `about` only for what is
+  particular here, such as a pinned branch. Their own `summary` reaches this project's sessions,
+  so what they are is not written into this `description` again. Leave the list out when there
+  are none.
+- `summary`: only when other projects build on this one - what it offers them, where its documents
+  and skills are (as paths in its repositories), and what to file into it. Leave it out otherwise.
 - Leave `Tools` and `settings` out. Tools are files kept on the server beside the definition, which
   the person adds through AgentLoop.
 

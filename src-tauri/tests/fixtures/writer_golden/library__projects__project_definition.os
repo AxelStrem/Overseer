@@ -10,6 +10,8 @@ div definition (layout="vertical", mutable=true) {
             string branch (label="", font-size=11px, width=100px, hover-text="The branch to clone; empty for the default") = ""
         }
 
+        <Place> Use { }
+
         div System {
             string tag = ""
             string name = ""
@@ -60,6 +62,16 @@ div definition (layout="vertical", mutable=true) {
             - file = "golden"
         }
     }
+
+    text uses_header = "## Uses (golden)"
+    list Uses (entry=<Use>, key="name", layout="vertical", spacing=2, hover-text="The projects this one builds on, each named as its tracker is, beside this one") {
+        - {
+            - name = "golden"
+        }
+    }
+
+    text summary_header = "## To the projects that use it (golden)"
+    text summary (hover-text="What this project offers the projects built on it, where its documents and skills are, and what to file here; given to their sessions") = " (golden)"
 
     tags systems (label="Runs on", vocabulary="/definition/Systems", hover-text="Every system, when none is picked") = ""
     text settings (label="Settings") = " (golden)"

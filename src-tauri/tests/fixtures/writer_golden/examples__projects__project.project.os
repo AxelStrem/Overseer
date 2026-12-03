@@ -30,6 +30,14 @@
             - file = "golden"
         }
     }
+    - uses_header = "## Uses (golden)"
+    list Uses {
+        - {
+            - name = "golden"
+        }
+    }
+    - summary_header = "## To the projects that use it (golden)"
+    - summary = "The parser is a library other projects read documents with: `editor/src/parse.rs`, documented in `editor/docs/parser.md`. A document it reads wrongly is filed here. (golden)"
     - systems = ""
     - settings = "{\"effort\": \"medium\"} (golden)"
 }
