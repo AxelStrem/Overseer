@@ -4818,6 +4818,7 @@ body.source-open #main > #content-area {
     white-space: nowrap;
 }
 
+/* The renderer writes the value's display inline too, which only !important outranks. */
 .link-previewed.link-preview-fixed > .field-value {
-    display: none;
+    display: none !important;
 }

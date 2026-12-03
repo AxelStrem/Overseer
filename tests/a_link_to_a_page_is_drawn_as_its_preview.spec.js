@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 
 // A string saying `view="preview"` holds a link to a page, drawn as the page's picture and title,
 // which the server reads - `link_preview`. Until it answers, and for a page it cannot read, the
@@ -113,5 +114,16 @@ describe('a link drawn as its preview', () => {
     render({ mutable: false })
     await settle()
     expect(field('movie').classList.contains('link-preview-fixed')).toBe(true)
+  })
+
+  it('hides the address of a read-only field though the renderer writes its display inline', async () => {
+    render({ mutable: false })
+    await settle()
+    expect(field('movie').classList.contains('link-preview-fixed')).toBe(true)
+    expect(field('movie').querySelector('.field-value').style.display).not.toBe('')
+    // jsdom lets an inline style win over `!important`, so the rule is read as written; a browser
+    // gives it the last word.
+    const css = readFileSync('src/styles.css', 'utf8')
+    expect(css).toMatch(/\.link-previewed\.link-preview-fixed > \.field-value \{\s*display: none !important;/)
   })
 })
