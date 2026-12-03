@@ -3,7 +3,7 @@
 //! The parser found the end of `$( ... )` by counting brackets with no notion of strings, so
 //! `$("a)" + "b")` ended at the `)` inside `"a)"`: the formula read `"a`, and the rest of the line
 //! was left over. A link's `$(...)` was counted the same way. Both now skip strings as the
-//! formula's own lexer reads them - from `"` to the next `"`.
+//! formula's own lexer reads them - from `"` to the next `"` not escaped with `\`.
 
 use crate::common::shared;
 use overseer::app_api;

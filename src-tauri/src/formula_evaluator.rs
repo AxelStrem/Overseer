@@ -3,7 +3,7 @@ use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use chrono::{DateTime, Local, Utc};
 use nom::{
     branch::alt,
-    bytes::complete::{tag, take_while, take_while1},
+    bytes::complete::{tag, take_while1},
     character::complete::{char, multispace0},
     combinator::{map, opt, peek},
     multi::many0,
@@ -3385,13 +3385,18 @@ fn method_call(input: &str) -> IResult<&str, MethodCall> {
 
 /// Where the formula whose text follows `$(` ends: the index of the `)` that closes it, or None
 /// when nothing does. A bracket inside a quoted string is part of the string, and a string runs
-/// from `"` to the next `"` with no escapes, as `string_literal` reads it - so what the parser
-/// takes for a formula is what the evaluator reads, and `$("a)" + "b")` is one formula.
+/// from `"` to the next `"` not escaped with `\`, as `string_literal` reads it - so what the
+/// parser takes for a formula is what the evaluator reads, and `$("a)" + "b")` and
+/// `$("\")" + "b")` are one formula each.
 pub(crate) fn formula_end(after_open: &str) -> Option<usize> {
     let mut depth = 1;
     let mut in_string = false;
-    for (i, c) in after_open.char_indices() {
+    let mut chars = after_open.char_indices();
+    while let Some((i, c)) = chars.next() {
         match c {
+            '\\' if in_string => {
+                chars.next();
+            }
             '"' => in_string = !in_string,
             '(' if !in_string => depth += 1,
             ')' if !in_string => {
@@ -3409,10 +3414,12 @@ pub(crate) fn formula_end(after_open: &str) -> Option<usize> {
 /// Parse string literals: quoted strings or #HEX-like values used for colors
 fn string_literal(input: &str) -> IResult<&str, FormulaExpression> {
     // Quoted string
-    let quoted = map(
-        delimited(char('"'), take_while(|c| c != '"'), char('"')),
-        |s: &str| FormulaExpression::StringLiteral(s.to_string()),
-    );
+    // Read as a document's strings are, escapes and all, so `"a\nb"` holds a line break.
+    let quoted = |input| {
+        let (rest, value) = crate::parser::parse_quoted_string_value(input)?;
+        let OverseerValue::String(s) = value else { unreachable!("a quoted string reads as a string") };
+        Ok((rest, FormulaExpression::StringLiteral(s)))
+    };
     // #hex literal (letters/numbers)
     let hexish = map(
         preceded(char('#'), take_while1(|c: char| c.is_ascii_hexdigit())),

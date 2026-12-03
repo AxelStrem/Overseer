@@ -1323,8 +1323,9 @@ fn parse_formula_value(input: &str) -> IResult<&str, OverseerValue> {
 ///
 /// An escape nobody defined keeps both of its characters, so a path someone typed by hand as
 /// "C:\Users\me" still says that. It comes back out written "C:\\Users\\me", which reads as
-/// the same string: the file changes once, the value never does.
-fn parse_quoted_string_value(input: &str) -> IResult<&str, OverseerValue> {
+/// the same string: the file changes once, the value never does. A formula's strings are read
+/// by this same function, so the two take the same escapes.
+pub(crate) fn parse_quoted_string_value(input: &str) -> IResult<&str, OverseerValue> {
     let mut chars = input.char_indices();
     if !matches!(chars.next(), Some((_, '"'))) {
         return Err(nom::Err::Error(nom::error::Error::new(

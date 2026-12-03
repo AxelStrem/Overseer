@@ -298,8 +298,7 @@ tab bucket (label="Bucket list", mutable=true) {
                         }
                     }
                 }
-                text ranking (label="", margin=0, padding=0, mutable=false) = $(/bucket/Done.reduce("", |acc, x| acc + "1. " + x/name + "
-"))
+                text ranking (label="", margin=0, padding=0, mutable=false) = $(/bucket/Done.reduce("", |acc, x| acc + "1. " + x/name + "\n"))
             }
         }
     }

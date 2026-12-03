@@ -262,8 +262,10 @@ float Average = $(../Tasks/Data.average(Priority))
 A formula can stand wherever a value can - a field's value, a parameter, an action's argument -
 and is worked out again whenever what it reads changes.
 
-Text in a formula is quoted, from `"` to the next `"`, and a bracket inside it is part of the
-text: `$("a)" + "b")` is one formula, `"a)b"`.
+Text in a formula is quoted, and a bracket inside it is part of the text: `$("a)" + "b")` is one
+formula, `"a)b"`. It takes the escapes a document's strings do (see "Data Types"): `\"`, `\\`,
+`\n`, `\t` and `\r`, so `$(acc + "\n")` adds a line break and `$("say \"hi\"")` holds quotes. An
+escape nobody defined keeps both of its characters, so `"C:\Users"` says what it shows.
 
 #### Operators:
 - Arithmetic: `+`, `-`, `*`, `/`, `%`; a `-` before a value negates it (`-day_of_month(showing)`, `-(a + b)`, `-Items.count()`), and an empty value stays empty

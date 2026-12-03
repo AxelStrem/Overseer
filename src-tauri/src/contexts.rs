@@ -251,10 +251,10 @@ fn formula_reads(text: &str, out: &mut Reads) {
     while i < chars.len() {
         let c = chars[i];
         if c == '"' {
-            // A string runs to the next quote, with no escapes, as the formula parser reads it.
+            // A string runs to the next quote not escaped with `\`, as the formula parser reads it.
             i += 1;
             while i < chars.len() && chars[i] != '"' {
-                i += 1;
+                i += if chars[i] == '\\' { 2 } else { 1 };
             }
             i += 1;
             continue;
