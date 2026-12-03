@@ -42,6 +42,10 @@ use serde_json::json;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+// Under a folder of its own: a file beside this one would be taken for a binary of its own.
+#[path = "server/mcp.rs"]
+mod mcp;
+
 #[derive(Clone)]
 struct Service {
     documents: Arc<DocumentRoot>,
@@ -1839,6 +1843,14 @@ async fn serve() {
                 .put(keep_file)
                 .delete(drop_file)
                 .layer(axum::extract::DefaultBodyLimit::max(overseer::app_api::FILE_MOST_BYTES as usize)),
+        )
+        // The same, for agents, as an MCP server: see `mcp`. Its body carries a document's text,
+        // or a file's bytes in base64, inside JSON, so it takes what both routes take and more.
+        .route(
+            "/mcp",
+            post(mcp::serve).get(mcp::no_stream).layer(axum::extract::DefaultBodyLimit::max(
+                2 * overseer::app_api::DOCUMENT_MOST_BYTES.max(overseer::app_api::FILE_MOST_BYTES) as usize,
+            )),
         )
         .route("/account/me", get(me).post(change_me))
         .route("/account/invite", post(invite))

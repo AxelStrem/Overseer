@@ -231,6 +231,10 @@ unless sent `If-Match` with the version read. A document and an address go in th
 Pressing a button through the API runs its actions, the document's own rules included, so that
 is usually better than writing the fields yourself.
 
+When the server is one of your MCP servers, use its tools (`create_document`, `read_source`,
+`set_value`, `press` and the rest) rather than building requests: they are the same routes, with
+the key already set. `API.md`'s "Agents: `/mcp`" says how a server is added to a client.
+
 ## Following existing documents
 
 Before writing something new, find a document that already does something like it and follow its

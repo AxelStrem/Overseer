@@ -105,6 +105,10 @@ specification's "Entries of a list" says which form each tool takes.
   be made from (`<projects/project_template.os/project>`).
 - [API.md](API.md) - reading and writing documents over the server: addresses, values, appending,
   pressing buttons, undo.
+- The server is an MCP server too, at `/mcp`: set up once in an agent's client with a server's
+  address and a key, it lets the agent list, make, read and change documents there, and hands
+  out this guide. [API.md](API.md#agents-mcp) says how to set it up for Claude Code, VS Code and
+  Cursor, and for several servers.
 - [`.claude/skills/overseer-documents`](.claude/skills/overseer-documents) - the same ground as a
   Claude skill, with the mistakes agents make and a one-page reference of every function, method,
   action and address form, and copies of the specification and API. Claude Code picks it up in

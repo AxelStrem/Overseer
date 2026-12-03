@@ -16,6 +16,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libs
 COPY src-tauri/Cargo.toml src-tauri/Cargo.lock ./src-tauri/
 COPY src-tauri/build.rs ./src-tauri/
 COPY src-tauri/src ./src-tauri/src
+# The guides `/mcp` hands to agents are built into the server, so it always serves its own.
+COPY AGENTS.md API.md overseer_syntax_specification.md ./
+COPY .claude/skills/overseer-documents/reference.md ./.claude/skills/overseer-documents/
 WORKDIR /src/src-tauri
 # The `server` feature without `desktop` leaves Tauri out entirely - no webview, no GTK - which
 # is what makes this build possible on a slim image and the result small.

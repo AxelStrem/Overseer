@@ -552,6 +552,79 @@ The page sends a document whole to open it, in a command body the server limits 
 a document past that is still read and written here but not opened in the page, which says how large
 it is and what the server takes.
 
+## Agents: `/mcp`
+
+The server is an MCP server too, at `/mcp`, so an agent in any MCP client - Claude Code, VS Code,
+Cursor and the rest - can work with documents on it without being taught the API. It needs to be
+told where the server is and which key to use, once, in its client's settings. After that a
+prompt such as "make a reading list on my server" is enough: the agent reads the language guide
+from the server, writes the document, and makes it with the person's key.
+
+It takes a key of an account (see "Keys" above), as `Authorization: Bearer osk_...`, and acts as
+that person: it reaches what they may, and `sharing.os` restricts it as it restricts them. The
+server's token is refused there, because it stands for no one and is not for handing to an agent. A
+server that keeps no accounts takes whoever reaches it, as its other routes do.
+
+Setting up a server named `home`, user-wide:
+
+```bash
+# Claude Code
+claude mcp add --scope user --transport http home https://my.server/mcp \
+    --header "Authorization: Bearer osk_..."
+```
+
+```jsonc
+// VS Code, in the user's mcp.json: the key is asked for once and kept by VS Code, not in the file
+{
+  "inputs": [{ "type": "promptString", "id": "home-key", "description": "Overseer key", "password": true }],
+  "servers": {
+    "home": { "type": "http", "url": "https://my.server/mcp",
+              "headers": { "Authorization": "Bearer ${input:home-key}" } }
+  }
+}
+```
+
+```jsonc
+// Cursor, ~/.cursor/mcp.json, the key from an environment variable
+{
+  "mcpServers": {
+    "home": { "url": "https://my.server/mcp",
+              "headers": { "Authorization": "Bearer ${env:OVERSEER_HOME_KEY}" } }
+  }
+}
+```
+
+A client that takes only local (stdio) servers, or offers no header for a remote one, can reach the
+server through `npx mcp-remote https://my.server/mcp --header "Authorization: Bearer ..."`.
+
+**Several servers.** Each server is an entry of its own, under a name of its own, with its own key:
+`home` and `friend`, say. A client keeps each entry's tools under the entry's name
+(`mcp__friend__create_document` in Claude Code), so the prompt picks the server by naming it -
+"make it on my friend's server" - and each request carries the key of that server.
+
+**What it offers.** On `initialize` the server tells the agent what Overseer is and to read the
+guide first. The tools are the routes above, under the key's account:
+
+| tool | does |
+| --- | --- |
+| `guide` | the language: `guide` (AGENTS.md), `reference` (every function, method, action and address form), `syntax` (the specification), `api` (this file) - the copies built into this server |
+| `whoami` | the key's account, as `/account/me` |
+| `list_documents` | as `GET /documents` |
+| `read_source` | as `GET /v1/source`: a JSON line with the document and its version, then the text as it is |
+| `create_document` | as `PUT /v1/source` with `If-None-Match: *`: makes the document, never over one that is there, and refuses text that cannot be read, naming the lines |
+| `replace_source` | as `PUT /v1/source` with `If-Match`: the version read is required |
+| `read_node`, `set_value`, `append`, `remove`, `press`, `undo` | as `/v1/node`, `/v1/append`, `/v1/remove`, `/v1/event`, `/v1/undo` |
+| `put_file` | as `PUT /v1/file`, the file given as `text` or `base64` |
+
+Values go with their type, as everywhere here. A refusal comes back as the tool's result with
+`isError` set, worded as the routes word it.
+
+The transport is MCP's Streamable HTTP at its simplest. Each message is a `POST` with one JSON-RPC
+request, and it is answered with one JSON body. There are no sessions and no event stream:
+`GET /mcp` is `405`, and a notification is `202`. A request carrying an `Origin` other than the
+server's own address is `403`, which keeps a web page from reaching a server on the browser's own
+machine.
+
 ## Errors
 
 An error is a JSON body `{"error": "<sentence>"}` that names what was wrong and never a path on
@@ -561,7 +634,7 @@ disk:
 | --- | --- |
 | 400 | the request cannot be done as asked: a missing or ill-typed value, an unknown field, a duplicate key, a removal that does not match, a document name that leaves the root |
 | 401 | no token, or the wrong one, and no session - with accounts, `sign in`, for anything not shared with everyone |
-| 403 | not allowed to whoever is asking: an invite by someone who is no admin, `X-Overseer-As` naming no account, a write to a document shared to be read or to an example, which says why in `refused` too |
+| 403 | not allowed to whoever is asking: `/mcp` from another site or with the server's token, an invite by someone who is no admin, `X-Overseer-As` naming no account, a write to a document shared to be read or to an example, which says why in `refused` too |
 | 404 | no such document, or one not shared with whoever is asking, or nothing at that address |
 | 412 | a `PUT /v1/source` found the document otherwise than it said: there when it should not be, or at another version |
 | 413 | a file kept beside a document over its cap |
