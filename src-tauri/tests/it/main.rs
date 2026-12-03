@@ -86,6 +86,7 @@ mod a_documents_text_is_read_and_written_as_given;
 mod a_documents_text_is_shared_apart_from_the_document;
 mod a_double_click_runs_its_own_actions;
 mod a_field_holds_one_of_a_list;
+mod a_catalogue_is_looked_up_by_its_key_through_its_index;
 mod a_filter_finds_the_same_rows;
 mod a_float_can_be_written_the_usual_ways;
 mod a_food_says_what_it_is;

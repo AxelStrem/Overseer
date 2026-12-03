@@ -105,6 +105,8 @@ thread_local! {
     static CIRCLES_CUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// See `FormulaEvaluator::doubts`.
     static DOUBTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// See `FormulaEvaluator::index_answers`.
+    static INDEX_ANSWERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DOUBTS_SAID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// See `FormulaEvaluator::keep_the_pressed_entry`: where the entry stood, and the entry.
     static PRESSED_TAKEN: RefCell<Option<(Vec<String>, Box<OverseerNode>)>> = const { RefCell::new(None) };
@@ -774,6 +776,13 @@ impl FormulaEvaluator {
     /// costs the pass it would have cost anyway.
     pub fn doubts() -> u64 {
         DOUBTS.with(|d| d.get())
+    }
+
+    /// How many lookups in a list this thread has answered from an equality index rather than
+    /// by walking the list - see `positions_holding`. Counted, so a caller can tell whether its
+    /// own lookups were, by comparing before and after.
+    pub fn index_answers() -> u64 {
+        INDEX_ANSWERS.with(|n| n.get())
     }
 
     fn doubt() {
@@ -3971,9 +3980,22 @@ impl FormulaEvaluator {
                             "find() base must be a node (list/container)".to_string(),
                         ));
                     };
+                    // The first entry holding the key, from the index of it a filter on the key
+                    // would use - see `positions_holding` - while the list is still the one the
+                    // index was built from. A catalogue is looked up by its key constantly: a
+                    // meal held up against its food reads seven of the food's fields, each
+                    // through `find`, and walked the catalogue for every one.
+                    let indexed: Option<Option<usize>> = came_from
+                        .filter(|_| position == 0)
+                        .and_then(|base| {
+                            Self::positions_holding(base, &key_field, &target_key_value, || {
+                                Self::index_of_items(&list, &key_field)
+                            })
+                        })
+                        .map(|at| at.first().copied());
+                    let mut found: Option<ListItem> = indexed.flatten().and_then(|i| list.get(i).cloned());
                     // Scan list for the first item whose child named key_field has value == target_key_value
-                    let mut found: Option<ListItem> = None;
-                    for item in list.into_iter() {
+                    for item in list.into_iter().filter(|_| indexed.is_none()) {
                         match &item {
                             ListItem::Node(n) => {
                                 if let Some(child) = Self::key_of(n, &key_field)
@@ -4777,8 +4799,14 @@ impl FormulaEvaluator {
                 }
                 // Resolve base container node
                 let base_node = Self::eval_expr_to_node(base, context)?;
-                // Start from base's accessible children
-                let mut nodes: Vec<&OverseerNode> = base_node.get_accessible_children();
+                // Start from base's accessible children, without its contexts, as `items_of` gives
+                // them to a chain that produces a value: an index of the list is shared by both,
+                // by position, so both must count its entries the same way.
+                let mut nodes: Vec<&OverseerNode> = base_node
+                    .get_accessible_children()
+                    .into_iter()
+                    .filter(|child| !crate::contexts::is_context(child))
+                    .collect();
                 let mut current_container = base_node;
                 // Which node this list is the children of. Only the first call can be answered
                 // from an index; after that the list has been narrowed and no longer matches
@@ -4807,9 +4835,19 @@ impl FormulaEvaluator {
                             } else {
                                 return None;
                             };
+                            // From the key's index while the list is the one it describes, as
+                            // in the chain that produces a value above.
+                            let indexed: Option<Option<usize>> = Some(came_from)
+                                .filter(|_| position == 0)
+                                .and_then(|base| {
+                                    Self::positions_holding(base, key_field, &target, || {
+                                        Self::index_of_nodes(&nodes, key_field)
+                                    })
+                                })
+                                .map(|at| at.first().copied());
+                            let mut found: Option<&OverseerNode> = indexed.flatten().and_then(|i| nodes.get(i).copied());
                             // Find first child whose key_field child value == target
-                            let mut found: Option<&OverseerNode> = None;
-                            for n in nodes.into_iter() {
+                            for n in nodes.into_iter().filter(|_| indexed.is_none()) {
                                 if let Some(ch) = Self::key_of(n, &key_field)
                                 {
                                     if let Some(v) = Self::value_of_node(ch).as_ref()
@@ -5232,12 +5270,16 @@ impl FormulaEvaluator {
                 }
             });
         }
-        Self::with_index_cache(|slot| {
+        let answer = Self::with_index_cache(|slot| {
             slot.as_ref()?
                 .get(&key)?
                 .as_ref()
                 .and_then(|index| index.positions(wanted))
-        })
+        });
+        if answer.is_some() {
+            INDEX_ANSWERS.with(|n| n.set(n.get() + 1));
+        }
+        answer
     }
 
     /// Group nodes by the value held in one of their fields.
