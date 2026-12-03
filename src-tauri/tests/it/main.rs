@@ -11,6 +11,7 @@
 //! they count what the caches hold, set environment variables the crate reads on every call, or
 //! change the working directory.
 
+mod an_edited_entry_out_of_view_keeps_its_place_in_an_inherited_list;
 mod common;
 
 mod a_bar_or_pie_plot_over_a_list_draws_one_figure_per_entry;

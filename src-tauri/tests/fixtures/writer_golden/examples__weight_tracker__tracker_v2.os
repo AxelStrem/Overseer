@@ -16,7 +16,7 @@
         - limit_caffeine = 400.5
     }
     - History {
-        - DayRecord__2 {
+        - {
             - date = "2026-08-04"
             list intake {
                 - {
@@ -45,7 +45,7 @@
                 }
             }
         }
-        - DayRecord__3 {
+        - {
             - date = "2026-08-05"
             list intake {
             }

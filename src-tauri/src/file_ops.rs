@@ -922,7 +922,7 @@ impl FileOperations {
                 let rewritten = if unchanged {
                     Some(None)
                 } else {
-                    Self::rewrite_written(node, &indent, fallback_indent_unit)?
+                    Self::rewrite_written(node, &indent, fallback_indent_unit, in_list_body)?
                 };
                 if let Some(rewritten) = rewritten {
                     // An entry dragged here from another depth of a tree is given back at the
@@ -1991,10 +1991,17 @@ impl FileOperations {
 
     /// The text of a node a block wrote, with what changed in it since written in, or nothing
     /// when it reads the same. `None` from the outer option means it cannot be said by splicing.
+    ///
+    /// `entry` says the node is an entry of the list whose body is being rebuilt, and is rebuilt
+    /// as one, `- { ... }`. An entry the list's window left out of view is held as it was read -
+    /// typed `-`, with no template behind it, under the name its place gives it - and rebuilt as
+    /// any other node, it came out as `- Day__2 { ... }`: an override of an entry of that name,
+    /// which no list has, in place of the entry it was.
     fn rewrite_written(
         node: &OverseerNode,
         indent: &str,
         unit: &str,
+        entry: bool,
     ) -> Result<Option<Option<String>>> {
         let Some(snap) = Self::snapshot_for(node) else {
             return Ok(None);
@@ -2037,7 +2044,16 @@ impl FileOperations {
             }
             let mut text = String::from("\n");
             let level = indent.len() / unit.len().max(1);
-            Self::serialize_node_context(node, &mut text, At::level(level, unit))?;
+            let at = if entry {
+                At {
+                    in_list_body: true,
+                    list_indent_hint: Some(indent),
+                    ..At::level(level, unit)
+                }
+            } else {
+                At::level(level, unit)
+            };
+            Self::serialize_node_context(node, &mut text, at)?;
             // The trivia around the node stays where it is in the block's text; only the node's
             // own text is replaced.
             let mut text = text.trim().to_string();
@@ -2095,7 +2111,7 @@ impl FileOperations {
             // block's, and stays where it is whatever replaces the node.
             let e = s + full[s..e].trim_end().len();
             ends.insert(*at, e);
-            match Self::rewrite_written(child, &inner_indent, unit)? {
+            match Self::rewrite_written(child, &inner_indent, unit, false)? {
                 None => return Ok(None),
                 Some(None) => {}
                 Some(Some(text)) => replacements.push(Self::replacing(&full, s, e, &text)),
@@ -2341,7 +2357,7 @@ impl FileOperations {
         // written as any entry is.
         let entry_text = |child: &OverseerNode, span: Option<(usize, usize)>| -> Result<Option<String>> {
             match span {
-                Some((s, e)) => Ok(match Self::rewrite_written(child, &entry_indent, unit)? {
+                Some((s, e)) => Ok(match Self::rewrite_written(child, &entry_indent, unit, true)? {
                     None => None,
                     Some(None) => Some(Self::at_indent(full[s..e].trim_end(), &entry_indent)),
                     Some(Some(text)) => Some(Self::at_indent(text.trim_end(), &entry_indent)),
@@ -2402,7 +2418,7 @@ impl FileOperations {
                     if let Some(removed) = closing_gap(previous_end, s) {
                         replacements.push(removed);
                     }
-                    match Self::rewrite_written(child, &entry_indent, unit)? {
+                    match Self::rewrite_written(child, &entry_indent, unit, true)? {
                         None => return Ok(None),
                         Some(None) => {}
                         Some(Some(text)) => replacements.push(Self::replacing(&full, s, e, &text)),
