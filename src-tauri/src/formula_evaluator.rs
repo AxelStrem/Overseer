@@ -2444,6 +2444,59 @@ impl FormulaEvaluator {
                 z ^= z >> 31;
                 Ok(OverseerValue::Integer((z % n as u64) as i64))
             }
+            // pow(x, y), exp(x), ln(x): the maths a rating or a decay needs. A result that is no
+            // real number is refused here, with what went wrong, rather than passed on as NaN or
+            // an infinity that every comparison and sum after it would quietly get wrong.
+            "pow" | "exp" | "ln" => {
+                let (usage, count) = match name {
+                    "pow" => ("pow(x, y) takes two numbers", 2),
+                    "exp" => ("exp(x) takes one number", 1),
+                    _ => ("ln(x) takes one number", 1),
+                };
+                if args.len() != count {
+                    return Err(OverseerError::FormulaError(usage.to_string()));
+                }
+                let mut nums = Vec::with_capacity(count);
+                for arg in args {
+                    match Self::evaluate_expression(arg, context)? {
+                        OverseerValue::Integer(i) => nums.push(i as f64),
+                        OverseerValue::Float(f) => nums.push(f),
+                        _ => return Err(OverseerError::FormulaError(usage.to_string())),
+                    }
+                }
+                let result = match name {
+                    "pow" => {
+                        let (x, y) = (nums[0], nums[1]);
+                        if x < 0.0 && y.fract() != 0.0 {
+                            return Err(OverseerError::FormulaError(
+                                "pow(x, y): a negative x has no real power y that is not whole"
+                                    .to_string(),
+                            ));
+                        }
+                        if x == 0.0 && y < 0.0 {
+                            return Err(OverseerError::FormulaError(
+                                "pow(x, y): 0 has no negative power".to_string(),
+                            ));
+                        }
+                        x.powf(y)
+                    }
+                    "exp" => nums[0].exp(),
+                    _ => {
+                        if nums[0] <= 0.0 {
+                            return Err(OverseerError::FormulaError(
+                                "ln(x): x must be above 0".to_string(),
+                            ));
+                        }
+                        nums[0].ln()
+                    }
+                };
+                if !result.is_finite() {
+                    return Err(OverseerError::FormulaError(format!(
+                        "{name}: the result is too large"
+                    )));
+                }
+                Ok(Self::normalize_number(result))
+            }
             // column() and row(): the place of the grid cell the formula is in, from 0, as `at()`
             // takes it - so a cell made from a template can reach its neighbours. A cell's name is
             // its place, and it is a step of every path under it; the nearest cell wins.

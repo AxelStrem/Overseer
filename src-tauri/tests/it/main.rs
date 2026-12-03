@@ -299,6 +299,7 @@ mod on_load_sets_what_is_the_viewers_and_never_writes;
 mod one_sharing_entry_covers_documents_folders_and_groups;
 #[cfg(feature = "server")]
 mod people_sign_in_with_accounts_they_were_invited_to;
+mod pow_exp_and_ln_are_formulas;
 mod pressing_nothing;
 mod project_rollup;
 mod prose_values;

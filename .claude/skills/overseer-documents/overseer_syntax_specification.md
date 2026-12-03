@@ -298,6 +298,7 @@ taken as UTC, and a bare date as its midnight.
 | `fresh_key(list, ...)` | a key no entry of the keyed lists given holds - see "A form that fills an entry" |
 | `quoted(x)` | `x` as a string literal, in quotes, with its quotes, backslashes, line breaks and tabs escaped as a save writes them - for text that composes a document: `$("tab main (label=" + quoted(../title) + ") {}")` |
 | `random(seed, ..., n)` | a whole number from 0 to `n - 1`, fixed by its seed: every argument but the last. The same seed gives the same number on every pass and every machine, so it stays put until the seed changes - `random(today(), Quotes.count())` is a quote of the day; for a fresh draw on demand, seed it with a timestamp an action sets |
+| `pow(x, y)`, `exp(x)`, `ln(x)` | `x` to the power `y`, `e` to the power `x`, and the natural logarithm of `x`. A whole result is a whole number, as arithmetic gives: `pow(10, 2)` is `100`. What has no real result is a formula error that says why - `ln(0)`, a negative `x` to a power that is not whole, a result too large to hold. `1 / (1 + pow(10, (b - a) / 400))` is the chance a rating `a` beats a rating `b` |
 
 ### 5. Path References
 
