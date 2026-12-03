@@ -39,6 +39,29 @@
             - priority = 4
             - labels = "anime"
             - description = "Watched twice."
+            - rating = 1016
+        }
+        - {
+            - added = "2026-10-15T09:05:00Z"
+            - name = "In the Mood for Love"
+            - labels = "classic"
+        }
+        - {
+            - added = "2026-10-15T09:06:00Z"
+            - name = "Amélie"
+        }
+        - {
+            - added = "2026-10-15T09:07:00Z"
+            - name = "Arrival"
+            - labels = "friends"
+            - rating = 984
+        }
+    }
+    - Votes {
+        - {
+            - winner = "2026-10-15T09:04:00Z"
+            - loser = "2026-10-15T09:07:00Z"
+            - at = "2026-10-20T19:30:00Z"
         }
     }
     - Labels {

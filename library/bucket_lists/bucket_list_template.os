@@ -94,6 +94,7 @@ tab bucket (label="Bucket list", mutable=true) {
                 }
             }
             timestamp added (hidden=true) = "2026-01-01T00:00:00Z"
+            float rating (hidden=true) = 1000
 
             div (layout="horizontal", margin=0, spacing=2, alignment="center") {
                 text name (label="", font-weight="bold", font-size=16px, width=70%, padding=0) = ""
@@ -139,61 +140,148 @@ tab bucket (label="Bucket list", mutable=true) {
 
         div Column (layout="vertical", min-width=300px, spacing=4, padding=12, border-radius=18px,
                     background-color=$(theme/surface + "66"), shadow="soft") { }
+
+        div Side (layout="vertical", width=48%, spacing=6, padding=16, border-radius=18px,
+                  background-color=$(theme/surface + "cc"), shadow="lifted") {
+            timestamp me (hidden=true) = ""
+            timestamp other (hidden=true) = ""
+            text name (label="", font-weight="bold", font-size=20px, margin=0, padding=0,
+                       mutable=false) = $(/bucket/Done.filter(|x| x/added == ../me).first("")/name)
+            text description (label="", font-size=13px, font-color=$(theme/muted), margin=0, padding=0,
+                              hidden=$(description == ""),
+                              mutable=false) = $(/bucket/Done.filter(|x| x/added == ../me).first("")/description)
+            button better (icon="thumbs-up", label="This one is better", margin=0) {
+                on click {
+                    append (list="/bucket/Votes") {
+                        - winner = $(../me)
+                        - loser = $(../other)
+                        - at = $(now())
+                    }
+                    set (path="/bucket/step") = $(32 / (1 + pow(10, (/bucket/Done.filter(|x| x/added == ../me).first("")/rating - /bucket/Done.filter(|x| x/added == ../other).first("")/rating) / 400)))
+                    each (in=$(/bucket/Done.filter(|x| x/added == ../me)), as="w") {
+                        set (path="w/rating") = $(w/rating + /bucket/step)
+                    }
+                    each (in=$(/bucket/Done.filter(|x| x/added == ../other)), as="l") {
+                        set (path="l/rating") = $(l/rating - /bucket/step)
+                    }
+                    set (path="/bucket/drawn") = $(now())
+                    sort (list="/bucket/Done", by=$(|x| x/rating), order="desc")
+                }
+            }
+        }
+
+        div Vote {
+            timestamp winner = ""
+            timestamp loser = ""
+            timestamp at = ""
+        }
     }
 
-    div (layout="vertical", spacing=12, padding=0) {
-        div NewThing (layout="horizontal", spacing=8, alignment="center", padding=12, border-radius=18px,
-                      background-color=$(theme/surface + "99"), shadow="soft") {
-            textbox name (label="", placeholder="what", width=25%) = ""
-            textbox description (label="", placeholder="why, where, who recommended it", width=45%) = ""
-            textbox labels (label="", placeholder="tags", vocabulary="/bucket/Labels", width=20%) = ""
-            button add (icon="plus", label="Add", margin=0) {
-                on click {
-                    if (cond=$(../name == "")) {
-                        refuse = "say what it is"
-                    }
-                    prepend (list="/bucket/All", from="..") {
-                        - added = $(now())
-                    }
-                }
-            }
-        }
-        div (layout="flow", min-width=300px, spacing=12, padding=0) {
-            <Column> {
-                text all_header (font-weight="bold", font-size=20px, margin=0, padding=0,
-                                 mutable=false) = $("All · " + /bucket/All.count())
-                list All (entry=<Thing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) { }
-            }
-            <Column> {
-                text planned_header (font-weight="bold", font-size=20px, margin=0, padding=0,
-                                     mutable=false) = $("Planned · " + /bucket/Planned.count())
-                list Planned (entry=<PlannedThing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) { }
-            }
-            <Column> {
-                text done_header (font-weight="bold", font-size=20px, margin=0, padding=0,
-                                  mutable=false) = $("Done · " + /bucket/Done.count())
-                list Done (entry=<DoneThing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) { }
-            }
-        }
-        <Column> {
-            text tags_header (font-weight="bold", font-size=20px, margin=0, padding=0) = "Tags"
-            list Labels (entry=<Label>, key="tag", layout="flow", min-width=260px, spacing=6,
-                         border-style=none, padding=0) { }
-            div NewTag (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none, padding=0) {
-                textbox tag (label="", placeholder="tag", width=120px) = ""
-                textbox name (label="", placeholder="shown as", width=200px) = ""
-                textbox color (label="", view="color", width=56px) = "#6b7280"
-                button add (icon="plus", label="tag", margin=0) {
+    tab (label="Board", hover-text="Everything on the list, planned and done") {
+        div (layout="vertical", spacing=12, padding=0) {
+            div NewThing (layout="horizontal", spacing=8, alignment="center", padding=12, border-radius=18px,
+                          background-color=$(theme/surface + "99"), shadow="soft") {
+                textbox name (label="", placeholder="what", width=25%) = ""
+                textbox description (label="", placeholder="why, where, who recommended it", width=45%) = ""
+                textbox labels (label="", placeholder="tags", vocabulary="/bucket/Labels", width=20%) = ""
+                button add (icon="plus", label="Add", margin=0) {
                     on click {
-                        if (cond=$(../tag == "")) {
-                            refuse = "say a tag"
+                        if (cond=$(../name == "")) {
+                            refuse = "say what it is"
                         }
-                        if (cond=$(/bucket/Labels.filter(|x| x/tag == ../tag).count() > 0)) {
-                            refuse = "this tag is there already"
+                        prepend (list="/bucket/All", from="..") {
+                            - added = $(now())
                         }
-                        append (list="/bucket/Labels", from="..")
                     }
                 }
+            }
+            div (layout="flow", min-width=300px, spacing=12, padding=0) {
+                <Column> {
+                    text all_header (font-weight="bold", font-size=20px, margin=0, padding=0,
+                                     mutable=false) = $("All · " + /bucket/All.count())
+                    list All (entry=<Thing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) { }
+                }
+                <Column> {
+                    text planned_header (font-weight="bold", font-size=20px, margin=0, padding=0,
+                                         mutable=false) = $("Planned · " + /bucket/Planned.count())
+                    list Planned (entry=<PlannedThing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) { }
+                }
+                <Column> {
+                    text done_header (font-weight="bold", font-size=20px, margin=0, padding=0,
+                                      mutable=false) = $("Done · " + /bucket/Done.count())
+                    list Done (entry=<DoneThing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) { }
+                }
+            }
+            <Column> {
+                text tags_header (font-weight="bold", font-size=20px, margin=0, padding=0) = "Tags"
+                list Labels (entry=<Label>, key="tag", layout="flow", min-width=260px, spacing=6,
+                             border-style=none, padding=0) { }
+                div NewTag (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none, padding=0) {
+                    textbox tag (label="", placeholder="tag", width=120px) = ""
+                    textbox name (label="", placeholder="shown as", width=200px) = ""
+                    textbox color (label="", view="color", width=56px) = "#6b7280"
+                    button add (icon="plus", label="tag", margin=0) {
+                        on click {
+                            if (cond=$(../tag == "")) {
+                                refuse = "say a tag"
+                            }
+                            if (cond=$(/bucket/Labels.filter(|x| x/tag == ../tag).count() > 0)) {
+                                refuse = "this tag is there already"
+                            }
+                            append (list="/bucket/Labels", from="..")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    tab (label="Rank", hover-text="Two done things at a time: say which is better, and the Done column follows") {
+        timestamp drawn (hidden=true) = "2026-01-01T00:00:00Z"
+        float step (hidden=true, mutable="guarded") = 0
+        int a_score (hidden=true) = $(/bucket/Done.map(|x| random(/bucket/drawn, "a", x/added, 1000000000)).min())
+        timestamp a_key (hidden=true) = $(/bucket/Done.filter(|x| random(/bucket/drawn, "a", x/added, 1000000000) == /bucket/a_score).first("")/added)
+        int b_score (hidden=true) = $(/bucket/Done.filter(|x| x/added != /bucket/a_key).map(|x| random(/bucket/drawn, "b", x/added, 1000000000)).min())
+        timestamp b_key (hidden=true) = $(/bucket/Done.filter(|x| x/added != /bucket/a_key && random(/bucket/drawn, "b", x/added, 1000000000) == /bucket/b_score).first("")/added)
+        list Votes (entry=<Vote>, hidden=true) { }
+
+        div (layout="vertical", spacing=12, padding=0) {
+            text too_few (label="", font-color=$(theme/muted), hidden=$(/bucket/Done.count() > 1),
+                          mutable=false) = "Two done things are needed to compare."
+            div (layout="horizontal", spacing=12, padding=0, hidden=$(/bucket/Done.count() < 2)) {
+                <Side> a {
+                    - me = $(/bucket/a_key)
+                    - other = $(/bucket/b_key)
+                }
+                <Side> b {
+                    - me = $(/bucket/b_key)
+                    - other = $(/bucket/a_key)
+                }
+            }
+            <Column> {
+                div (layout="horizontal", margin=0, spacing=8, alignment="center", padding=0) {
+                    text ranking_header (font-weight="bold", font-size=20px, margin=0, padding=0, width=60%,
+                                         mutable=false) = $("Best first · " + /bucket/Votes.count() + " answers")
+                    button refine (icon="refresh-cw", label="Refine", margin=0,
+                                   hover-text="Go over every answer again, a little, and reorder") {
+                        on click {
+                            each (in=$(/bucket/Votes), as="v") {
+                                if (cond=$(/bucket/Done.filter(|x| x/added == v/winner || x/added == v/loser).count() == 2)) {
+                                    set (path="/bucket/step") = $(4 / (1 + pow(10, (/bucket/Done.filter(|x| x/added == v/winner).first("")/rating - /bucket/Done.filter(|x| x/added == v/loser).first("")/rating) / 400)))
+                                    each (in=$(/bucket/Done.filter(|x| x/added == v/winner)), as="w") {
+                                        set (path="w/rating") = $(w/rating + /bucket/step)
+                                    }
+                                    each (in=$(/bucket/Done.filter(|x| x/added == v/loser)), as="l") {
+                                        set (path="l/rating") = $(l/rating - /bucket/step)
+                                    }
+                                }
+                            }
+                            sort (list="/bucket/Done", by=$(|x| x/rating), order="desc")
+                        }
+                    }
+                }
+                text ranking (label="", margin=0, padding=0, mutable=false) = $(/bucket/Done.reduce("", |acc, x| acc + "1. " + x/name + "
+"))
             }
         }
     }
