@@ -834,6 +834,51 @@ impl Graph {
             .collect()
     }
 
+    /// The nodes outside every one of these paths that read something at or under one of them, in
+    /// one look over the graph: what reads the days a calendar holds, from outside each day.
+    pub fn read_from_outside_of(&self, ats: &[String]) -> Vec<String> {
+        if ats.is_empty() {
+            return Vec::new();
+        }
+        let ats: HashSet<&str> = ats.iter().map(String::as_str).collect();
+        let within = |key: &str| {
+            let node = Self::node_of(key);
+            ats.contains(node) || node.match_indices('/').any(|(at, _)| ats.contains(&node[..at]))
+        };
+        // Asked once a path rather than once an edge.
+        let mut seen: Vec<Option<bool>> = vec![None; self.paths.len()];
+        let mut within_id = |id: u32| *seen[id as usize].get_or_insert_with(|| within(self.paths.get(id)));
+        let mut found: Vec<String> = Vec::new();
+        let mut named: HashSet<&str> = HashSet::new();
+        for value in 0..self.reads.len() as u32 {
+            if !self.is_value[value as usize] || within_id(value) {
+                continue;
+            }
+            if self.reads[value as usize].iter().any(|&source| within_id(source)) {
+                let node = Self::node_of(self.paths.get(value));
+                if named.insert(node) {
+                    found.push(node.to_string());
+                }
+            }
+        }
+        found
+    }
+
+    /// What `read_under` gives for each of these, in one look over the graph: asked of every day
+    /// a calendar holds, one look each was most of what following a step of it cost.
+    pub fn read_under_any(&self, ats: &[String]) -> Vec<String> {
+        if ats.is_empty() {
+            return Vec::new();
+        }
+        let ats: HashSet<&str> = ats.iter().map(String::as_str).collect();
+        (0..self.read_by.len() as u32)
+            .filter(|&id| !self.read_by[id as usize].is_empty())
+            .map(|id| self.paths.get(id))
+            .filter(|path| path.match_indices('/').any(|(at, _)| ats.contains(&path[..at])))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// Carry what the graph knows about a list's entries to where they are now.
     ///
     /// The entries in `gone` were taken out: what they worked out goes with them, and so does every

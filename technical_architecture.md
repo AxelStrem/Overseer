@@ -241,6 +241,17 @@ knowing about because each has a cost:
   own totals reading its meals say nothing. The guess holds when nothing it held is read
   unworked out and each entry only it worked out was read; otherwise the document is worked out
   again from the start, holding what was read, so a day that left the grid is held no longer.
+  A change that moves a calendar's range - a step of the day shown, the clock turning a day over -
+  is followed rather than worked out whole, where the caller lends the graph
+  (`following_calendars_by`). The calendar is made again where it stands, holding what the guess
+  holds (`calendars_again`); each day that came into view is made from the template on its own,
+  its contexts and layout given within it. What is worked out then is: every node of a day made
+  or shown otherwise; each day's own parameters, since making the calendar takes off what its
+  views' styles came to; what the graph says reads the calendar or any day that came, went or
+  changed; and what reads a held day from outside it, so that the guess is checked as a working
+  out checks it. The document is worked out whole instead when this cannot say - a calendar a
+  mount brought in, a day holding a mount, a template not found, no graph - and when what was
+  worked out reaches past a window, leaves a held day unread, or moves a range again.
 - **An equality index** for `filter`, built per pass and keyed by the field compared, or by a
   function of the entry's own fields through functions that read nothing else, such as
   `day(x/finished_at) == ../day_key`; `same_day(x/at, ..)` is read as the comparison of two

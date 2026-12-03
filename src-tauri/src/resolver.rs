@@ -2075,6 +2075,41 @@ pub fn resolve_specific_fields(
     // 2. Re-compute charts that depend on those fields
     // 3. Skip template resolution and layout (those don't change)
 
+    // A calendar whose range the write moved holds other days now. Made again first, where a
+    // caller lent what reads what, so that what reads the days shown reads the new ones - see
+    // `calendars_again`. Otherwise it is found below, and the document worked out whole.
+    //
+    // The days the last working out reached past the range are held again, as a working out holds
+    // them, and the guess is checked the same way: each day only it kept worked out is to be read
+    // from outside, or the document is worked out whole - see `Guessing`.
+    let mut with_the_calendars: Option<std::collections::HashSet<String>> = None;
+    let mut guessed: Option<(Guessing, Holding, Vec<(String, String)>)> = None;
+    let following =
+        CALENDAR_READERS.with(|r| r.borrow().is_some()) && !CALENDARS_WHOLE.with(std::cell::Cell::get);
+    if following && calendars_moved(nodes) {
+        let guess = guess_for(&guess_key(nodes));
+        let guessing = Guessing::start();
+        let held = holding(guess.clone());
+        match calendars_again(nodes, &guess) {
+            Some(more) => {
+                let mut all = field_paths.clone();
+                all.extend(more);
+                with_the_calendars = Some(all);
+                guessed = Some((guessing, held, guess));
+            }
+            None => {
+                drop(held);
+                drop(guessing);
+                if profile_enabled() {
+                    eprintln!("[PHASE]   calendars could not be made again in place: worked out whole");
+                }
+                resolve_document(nodes);
+                return;
+            }
+        }
+    }
+    let field_paths = with_the_calendars.as_ref().unwrap_or(field_paths);
+
     // Only evaluate formulas for the specific field paths
     let reaching = Reaching::start();
     reads_reach(|| evaluate_formulas_for_specific_fields(nodes, field_paths));
@@ -2087,13 +2122,29 @@ pub fn resolve_specific_fields(
     // another day. The entry it reached has never been worked out, and nothing short of working
     // the document out again with it held will do - see `resolve_document`.
     let reached = reaching.take_new();
+    let guess_held = guessed.as_ref().map_or(true, |(guessing, _, guess)| guessing.held(guess));
+    drop(guessed);
     if !reached.is_empty() {
+        if profile_enabled() {
+            let said: Vec<String> = reached.iter().take(8).map(|(list, entry)| format!("{}/{}", list, entry)).collect();
+            eprintln!("[PHASE]   selective reached {} past a window, worked out whole: {}", reached.len(), said.join(", "));
+        }
         let _held = holding(reached);
+        resolve_document(nodes);
+        return;
+    }
+    if !guess_held {
+        if profile_enabled() {
+            eprintln!("[PHASE]   calendars made again held days nothing reads now: worked out whole");
+        }
         resolve_document(nodes);
         return;
     }
     // A calendar whose range the write moved holds other days now - see `calendars_moved`.
     if calendars_moved(nodes) {
+        if profile_enabled() {
+            eprintln!("[PHASE]   selective moved a calendar's range, worked out whole");
+        }
         resolve_document(nodes);
         return;
     }
@@ -4454,7 +4505,9 @@ fn views_of<'a>(target: &str, root: &'a [OverseerNode]) -> Vec<(String, &'a Over
         return Vec::new();
     }
     let mut views = Vec::new();
-    crate::addressing::walk(root, &mut |address, node| {
+    // Into only what holds a view: asked of a calendar every time a write is settled, and naming
+    // every node of a food tracker to find its three views was a third of a second.
+    crate::addressing::walk_into(root, &|_, node| holds_a_view(&node.children), &mut |address, node| {
         if node.node_type == "calendar"
             && node.parameters.contains_key("of")
             && !not_worked_out(node)
@@ -4957,21 +5010,32 @@ pub fn add_calendar_day(calendar: &mut OverseerNode, one: OverseerNode) -> bool 
 /// view. Writing a value is otherwise no change of shape, and the paths that work out only what
 /// a write reached ask this.
 pub fn calendars_moved(nodes: &[OverseerNode]) -> bool {
+    !moved_calendars(nodes, true).is_empty()
+}
+
+/// The address of each calendar whose range has moved since its cells were made - see
+/// `calendars_moved` - or of the first one only, for a caller that only asks whether there is one.
+fn moved_calendars(nodes: &[OverseerNode], first_only: bool) -> Vec<String> {
     // Asked after every write, so a document without a calendar is told so by a walk that builds
     // no paths.
     fn holds_one(children: &[OverseerNode]) -> bool {
         children.iter().any(|c| c.node_type == "calendar" || holds_one(&c.children))
     }
     if !holds_one(nodes) {
-        return false;
+        return Vec::new();
     }
     fn walk(
         children: &[OverseerNode],
         root: &[OverseerNode],
         trail: &mut Vec<String>,
         level: &mut crate::addressing::Level,
-    ) -> bool {
+        first_only: bool,
+        moved: &mut Vec<String>,
+    ) {
         for node in children {
+            if first_only && !moved.is_empty() {
+                return;
+            }
             if not_worked_out(node) {
                 continue;
             }
@@ -4979,28 +5043,247 @@ pub fn calendars_moved(nodes: &[OverseerNode]) -> bool {
             if !wrapper {
                 trail.push(level.segment(&node.name));
             }
-            let moved = if node.node_type == "calendar" {
+            if node.node_type == "calendar" {
                 let address = trail.join("/");
                 let path = crate::addressing::name_path(root, &address)
                     .unwrap_or_else(|| trail.clone());
                 let said = calendar_said(node, &address, &path, root);
-                !matches!(node.parameters.get(CALENDAR_RANGE), Some(OverseerValue::String(s)) if *s == said)
+                if !matches!(node.parameters.get(CALENDAR_RANGE), Some(OverseerValue::String(s)) if *s == said)
                     || wakes_a_day(node, &address)
+                {
+                    moved.push(address);
+                }
             } else if wrapper {
-                walk(&node.children, root, trail, level)
+                walk(&node.children, root, trail, level, first_only, moved);
             } else {
-                walk(&node.children, root, trail, &mut crate::addressing::Level::default())
-            };
+                walk(&node.children, root, trail, &mut crate::addressing::Level::default(), first_only, moved);
+            }
             if !wrapper {
                 trail.pop();
             }
-            if moved {
-                return true;
+        }
+    }
+    let mut moved = Vec::new();
+    walk(nodes, nodes, &mut Vec::new(), &mut crate::addressing::Level::default(), first_only, &mut moved);
+    moved
+}
+
+// Following a calendar whose range moved, rather than working the document out whole.
+//
+// A step of the day shown moves a calendar's range, and the days in view are others. Working the
+// whole document out again for that cost a food tracker as much as opening it: every meal of
+// every day held, for the two days that changed. So the calendar is made again where it is, as a
+// working out would make it, the days that came into view are made from its template, and only
+// what reads the calendar or those days is worked out - which the dependency graph says, and only
+// the caller holds it. A caller that has it lends it here for as long as it works out a change.
+thread_local! {
+    static CALENDAR_READERS: std::cell::RefCell<Option<Box<CalendarReaders>>> =
+        const { std::cell::RefCell::new(None) };
+    static CALENDARS_WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A question for the dependency graph: which paths to work out.
+pub type AskTheGraph = dyn Fn(&crate::dependencies::Graph) -> Vec<String>;
+
+/// The graph lent by a caller, asked a question - see `following_calendars_by`. `None` when there
+/// is no graph to ask.
+pub type CalendarReaders = dyn Fn(&AskTheGraph) -> Option<Vec<String>>;
+
+/// Work out a change with the graph `readers` lends to ask, should a calendar's range move - see
+/// `resolve_specific_fields`. Without it a moved calendar is worked out whole, as it always was.
+pub fn following_calendars_by<T>(
+    readers: impl Fn(&AskTheGraph) -> Option<Vec<String>> + 'static,
+    work: impl FnOnce() -> T,
+) -> T {
+    let was = CALENDAR_READERS.with(|r| r.borrow_mut().replace(Box::new(readers)));
+    let done = work();
+    CALENDAR_READERS.with(|r| *r.borrow_mut() = was);
+    done
+}
+
+/// Work a moved calendar out whole while this runs, whatever a caller lends - for a test that
+/// compares following it with what working the document out whole gives.
+pub fn working_calendars_out_whole<T>(work: impl FnOnce() -> T) -> T {
+    let was = CALENDARS_WHOLE.with(|w| w.replace(true));
+    let done = work();
+    CALENDARS_WHOLE.with(|w| w.set(was));
+    done
+}
+
+/// Whether a day is worked out in full: neither kept as written nor drawn by its style alone.
+fn in_full(day: &OverseerNode) -> bool {
+    !not_worked_out(day) && !drawn_by_style(day)
+}
+
+/// The marks making a calendar puts on a day for what shows it, which a day's contexts and the
+/// readers of the calendar may go by. Not what a view's parameters worked out to, which making it
+/// takes off every day - see `calendars_again`.
+fn view_marks(day: &OverseerNode) -> Vec<(String, OverseerValue)> {
+    let mut marks: Vec<(String, OverseerValue)> = day
+        .parameters
+        .iter()
+        .filter(|(key, _)| {
+            let key: &str = key.as_ref();
+            key == IN_VIEW
+                || key == DRAWN_BY_STYLE
+                || key == NOT_WORKED_OUT
+                || key.starts_with(IN_VIEW_OF)
+                || key.starts_with(VIEW_PARAMETER)
+        })
+        .map(|(key, value)| (key.to_string(), value.clone()))
+        .collect();
+    marks.sort_by(|a, b| a.0.cmp(&b.0));
+    marks
+}
+
+/// Make every calendar whose range moved again where it is, and the days that came into view from
+/// its template, as a working out would, with the days `guess` holds held. Gives the paths to work
+/// out: every node of a day made or shown differently, and what the graph says reads the calendar,
+/// any of its days that changed, or any the guess holds.
+/// `None` for what this cannot decide - a calendar a mount brought in, a day holding a mount, a
+/// template that could not be found, no graph to ask - and the document is then worked out whole,
+/// which starts from what was made here and makes nothing of it differently.
+fn calendars_again(
+    nodes: &mut Vec<OverseerNode>,
+    guess: &[(String, String)],
+) -> Option<std::collections::HashSet<String>> {
+    let moved = moved_calendars(nodes, false);
+    // A calendar a mount brought in is made in its own file - see `FormulaEvaluator::outside_mounts`.
+    let not_mounted = crate::formula_evaluator::FormulaEvaluator::outside_mounts(
+        nodes,
+        moved.iter().map(|at| (at.clone(), String::new())).collect(),
+    );
+    if not_mounted.len() != moved.len() {
+        return None;
+    }
+    let mut changed: Vec<String> = Vec::new();
+    let mut under: Vec<String> = Vec::new();
+    let mut targets: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for address in &moved {
+        let at = crate::addressing::indices_at_path(nodes, address)?;
+        let segments: Vec<String> = address.split('/').map(str::to_string).collect();
+        // Its days taken out while it is made, so the rest of the document is read where it is,
+        // without a copy of the whole - as `window_again` does.
+        let mut calendar = {
+            let slot = crate::addressing::node_at_indices_mut(nodes, &at)?;
+            let days = std::mem::take(&mut slot.children);
+            let mut calendar = slot.clone();
+            calendar.children = days;
+            calendar
+        };
+        let before: std::collections::HashMap<String, (bool, Vec<(String, OverseerValue)>)> = calendar
+            .children
+            .iter()
+            .map(|day| (day.name.clone(), (in_full(day), view_marks(day))))
+            .collect();
+        let walked = WALKED.with(|w| {
+            std::mem::replace(&mut *w.borrow_mut(), (segments.clone(), vec![crate::addressing::Level::default()]))
+        });
+        let mut missed = Vec::new();
+        make_calendar_cells(&mut calendar, nodes, &mut missed);
+        // The days that came into view, made from the template as the working out's walk makes
+        // them once their calendar has made them its cells.
+        let mut made = Vec::new();
+        for day in calendar.children.iter_mut() {
+            if !in_full(day) || before.get(&day.name).is_some_and(|(full, _)| *full) {
+                continue;
+            }
+            let mut trail = segments.clone();
+            trail.push(day.name.clone());
+            WALKED.with(|w| *w.borrow_mut() = (trail, vec![crate::addressing::Level::default()]));
+            for _ in 0..10 {
+                if !resolve_node_templates(day, nodes, &mut missed) {
+                    break;
+                }
+            }
+            let one = std::slice::from_mut(day);
+            hold_numbers_as_declared(one);
+            crate::spellings::report(one);
+            crate::entry_picker::report(one);
+            made.push(day.name.clone());
+        }
+        WALKED.with(|w| *w.borrow_mut() = walked);
+        let holds_a_mount = calendar.children.iter().any(|day| made.contains(&day.name) && holds_mount(day));
+        if let Some(slot) = crate::addressing::node_at_indices_mut(nodes, &at) {
+            *slot = calendar;
+        }
+        if !missed.is_empty() || holds_a_mount {
+            return None;
+        }
+        changed.push(address.clone());
+        let calendar = crate::addressing::node_at_path(nodes, address)?;
+        let mut shown_otherwise = Vec::new();
+        for day in &calendar.children {
+            let path = format!("{}/{}", address, day.name);
+            let full = in_full(day);
+            // What a view's parameters come to on the day - the colour of its square - is taken
+            // off every day the calendar is made again with, and worked out with the day's own
+            // formulas.
+            if !not_worked_out(day) && day.parameters.iter().any(|(key, _)| key.starts_with(VIEW_PARAMETER)) {
+                targets.insert(path.clone());
+            }
+            match before.get(&day.name) {
+                // Made just now, or shown otherwise than it was: every node of it is worked out,
+                // and what reads it.
+                _ if made.contains(&day.name) => shown_otherwise.push(path),
+                Some((was_full, marks)) if full && (!was_full || *marks != view_marks(day)) => {
+                    shown_otherwise.push(path)
+                }
+                // Out of view now, and kept: what reads it reads it as it is kept.
+                Some((true, _)) if !full => {
+                    changed.push(path.clone());
+                    under.push(path.clone());
+                    targets.extend(paths_within(day, &path));
+                }
+                _ => {}
             }
         }
-        false
+        // Let go of: what read it reads nothing there now.
+        for (name, (was_full, _)) in &before {
+            if *was_full && !calendar.children.iter().any(|day| &day.name == name) {
+                let path = format!("{}/{}", address, name);
+                changed.push(path.clone());
+                under.push(path);
+            }
+        }
+        for path in shown_otherwise {
+            let at = crate::addressing::indices_at_path(nodes, &path)?;
+            crate::contexts::resolve_contexts_within(nodes, &at);
+            lay_out_within(nodes, &at);
+            targets.extend(paths_within(crate::addressing::node_at_path(nodes, &path)?, &path));
+            changed.push(path.clone());
+            under.push(path);
+        }
     }
-    walk(nodes, nodes, &mut Vec::new(), &mut crate::addressing::Level::default())
+    // And what reads a day the guess holds from outside it, read again for the guess to be checked
+    // - see `resolve_specific_fields`. Not what reads it from inside, a day's totals reading its
+    // meals: nothing in it changed.
+    let held: Vec<String> = guess
+        .iter()
+        .filter(|(list, _)| moved.contains(list))
+        .map(|(list, day)| format!("{}/{}", list, day))
+        .collect();
+    let ask = move |graph: &crate::dependencies::Graph| {
+        let mut reached = changed.clone();
+        reached.extend(graph.read_under_any(&under));
+        let mut paths = graph.nodes_to_work_out_again(&reached);
+        paths.extend(graph.read_from_outside_of(&held));
+        paths
+    };
+    targets.extend(CALENDAR_READERS.with(|r| r.borrow().as_ref().map(|readers| readers(&ask)))??);
+    if profile_enabled() {
+        eprintln!(
+            "[PHASE]   calendars made again in place: {} moved, {} path(s) to work out",
+            moved.len(),
+            targets.len()
+        );
+    }
+    Some(targets)
+}
+
+/// Whether a mount is anywhere in this node - read only when the whole document is worked out.
+fn holds_mount(node: &OverseerNode) -> bool {
+    node.node_type == "mount" || node.children.iter().any(holds_mount)
 }
 
 /// Recursively infer '-' typed override children using the corresponding template node structure.

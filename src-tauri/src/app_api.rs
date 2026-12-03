@@ -358,6 +358,16 @@ fn already_worked_out(content: &str) -> Option<Vec<OverseerNode>> {
     Some(copy)
 }
 
+/// The graph held for this text, lent for a calendar whose range a change moves - see
+/// `resolver::following_calendars_by`. Looked up in the cache when it is asked, so the graph is
+/// never copied, nor held while anything else is worked out.
+fn readers_held_for(text: &str) -> impl Fn(&resolver::AskTheGraph) -> Option<Vec<String>> + 'static {
+    let text = text.to_string();
+    move |ask: &resolver::AskTheGraph| {
+        crate::document_cache::with_graph(&text, |graph| (!graph.is_empty()).then(|| ask(graph))).flatten()
+    }
+}
+
 /// Work out again whatever reads the clock, in a document held from when it was last worked out.
 /// `None` when there is no graph to say what that is, and the document cannot be trusted as held.
 ///
@@ -399,7 +409,9 @@ pub(crate) fn catch_up_with_the_clock(
     }
     let targets: std::collections::HashSet<String> = stale.into_iter().collect();
     crate::dependencies::start_recording();
-    resolver::resolve_specific_fields(nodes, &targets);
+    resolver::following_calendars_by(readers_held_for(content), || {
+        resolver::resolve_specific_fields(nodes, &targets)
+    });
     // Charts outright, for the reason given where an edit does the same: a series hangs on a plot
     // child while the reads are recorded against the chart.
     resolver::compute_chart_series(nodes);
@@ -961,7 +973,9 @@ pub fn execute_event_update(
             // somewhere new. See `Graph::merge`.
             let phase = std::time::Instant::now();
             crate::dependencies::start_recording();
-            resolver::resolve_specific_fields(&mut nodes, &to_redo.into_iter().collect());
+            resolver::following_calendars_by(readers_held_for(&was), || {
+                resolver::resolve_specific_fields(&mut nodes, &to_redo.into_iter().collect())
+            });
             if resolver::profile_enabled() {
                 eprintln!("[PHASE] press resolve {:.1} ms", phase.elapsed().as_secs_f64() * 1000.0);
             }
@@ -1971,7 +1985,9 @@ pub(crate) fn settle_after_change(
                 return None;
             }
             crate::dependencies::start_recording();
-            crate::resolver::resolve_specific_fields(nodes, &to_redo.into_iter().collect());
+            resolver::following_calendars_by(readers_held_for(as_it_stood), || {
+                resolver::resolve_specific_fields(nodes, &to_redo.into_iter().collect())
+            });
             // A series hangs on a plot child while the reads are recorded against the chart, so
             // the cascade does not reach it. The other two paths say the same.
             crate::resolver::compute_chart_series(nodes);
@@ -4038,7 +4054,9 @@ pub fn resolve_selective(
                         // an edit that sends a lookup somewhere else leaves the graph describing
                         // where it goes now.
                         crate::dependencies::start_recording();
-                        resolver::resolve_specific_fields(&mut nodes, &targets);
+                        resolver::following_calendars_by(readers_held_for(&content), || {
+                            resolver::resolve_specific_fields(&mut nodes, &targets)
+                        });
                         // Charts outright, not by the cascade: a series hangs on a plot child
                         // while the reads are recorded against the chart, so the names do not
                         // line up. Cheap enough that deciding is not worth the risk of a graph

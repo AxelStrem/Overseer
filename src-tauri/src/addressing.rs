@@ -400,17 +400,29 @@ pub fn child_segments(parent: &OverseerNode) -> Vec<String> {
 
 /// Visit every node with its address, outermost first.
 pub fn walk<'a, F: FnMut(&str, &'a OverseerNode)>(nodes: &'a [OverseerNode], visit: &mut F) {
-    walk_with(nodes, false, visit)
+    walk_with(nodes, false, None, visit)
 }
 
 /// The same, through everything the page holds: the copies of contexts too, at `(name)`.
 pub fn walk_drawn<'a, F: FnMut(&str, &'a OverseerNode)>(nodes: &'a [OverseerNode], visit: &mut F) {
-    walk_with(nodes, true, visit)
+    walk_with(nodes, true, None, visit)
+}
+
+/// The same as `walk`, but into a node only when `enter`, given its address, says what is looked
+/// for may be under it. A search for a few nodes need not name every other: naming the entries of
+/// a large document is most of what a walk of it costs.
+pub fn walk_into<'a, F: FnMut(&str, &'a OverseerNode)>(
+    nodes: &'a [OverseerNode],
+    enter: &dyn Fn(&str, &OverseerNode) -> bool,
+    visit: &mut F,
+) {
+    walk_with(nodes, false, Some(enter), visit)
 }
 
 fn walk_with<'a, F: FnMut(&str, &'a OverseerNode)>(
     nodes: &'a [OverseerNode],
     copies: bool,
+    enter: Option<&dyn Fn(&str, &OverseerNode) -> bool>,
     visit: &mut F,
 ) {
     fn go<'a, F: FnMut(&str, &'a OverseerNode)>(
@@ -418,6 +430,7 @@ fn walk_with<'a, F: FnMut(&str, &'a OverseerNode)>(
         children: &[(Vec<usize>, &'a OverseerNode)],
         prefix: &str,
         copies: bool,
+        enter: Option<&dyn Fn(&str, &OverseerNode) -> bool>,
         visit: &mut F,
     ) {
         let segments = segments_for(parent, children);
@@ -428,14 +441,17 @@ fn walk_with<'a, F: FnMut(&str, &'a OverseerNode)>(
                 format!("{}/{}", prefix, segment)
             };
             visit(&address, node);
+            if enter.is_some_and(|enter| !enter(&address, node)) {
+                continue;
+            }
             let mut inside = Vec::new();
             collect(&node.children, &[], copies, &mut inside);
-            go(Some(node), &inside, &address, copies, visit);
+            go(Some(node), &inside, &address, copies, enter, visit);
         }
     }
     let mut roots = Vec::new();
     collect(nodes, &[], copies, &mut roots);
-    go(None, &roots, "", copies, visit);
+    go(None, &roots, "", copies, enter, visit);
 }
 
 /// Every address in the document, in document order.
@@ -464,7 +480,11 @@ pub fn parent_address(address: &str) -> Option<&str> {
 /// The node at an address, if the document still has one there.
 pub fn find<'a>(nodes: &'a [OverseerNode], address: &str) -> Option<&'a OverseerNode> {
     let mut found = None;
-    walk(nodes, &mut |candidate, node| {
+    // Only into the nodes on the way: a node's address begins with each of its ancestors'.
+    let on_the_way = |candidate: &str, _: &OverseerNode| {
+        address.strip_prefix(candidate).is_some_and(|rest| rest.starts_with('/'))
+    };
+    walk_into(nodes, &on_the_way, &mut |candidate, node| {
         if found.is_none() && candidate == address {
             found = Some(node);
         }

@@ -494,6 +494,11 @@ pub fn resolve_contexts(nodes: &mut Vec<OverseerNode>) {
 /// sent changes two places along: a project item's Talk button drew as one labelled "moved".
 /// Only the way down to the container is walked, for what it sees from above.
 pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
+    // A calendar's day is drawn with the contexts of the views showing it as well, which the walk
+    // below gives it from the calendar - see `view_contexts_of`.
+    let a_day = at
+        .split_last()
+        .is_some_and(|(_, above)| !above.is_empty() && node_at_mut(nodes, above).is_some_and(|n| n.node_type == "calendar"));
     let Some(container) = node_at_mut(nodes, at) else {
         return;
     };
@@ -503,7 +508,7 @@ pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
         return;
     };
     // An entry whose declarations are all its template's holds none of them by now.
-    if !declares_any(&container.children) && given.values().all(Vec::is_empty) {
+    if !a_day && !declares_any(&container.children) && given.values().all(Vec::is_empty) {
         return;
     }
     let mut environment = crate::environment::declarations();
