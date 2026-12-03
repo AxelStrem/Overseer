@@ -251,3 +251,85 @@ fn a_step_reading_days_nothing_worked_out_is_worked_out_with_them() {
     same(&after, &stepped_whole("2026-07-17", &["Back"], "week_whole"), "week");
     reads_as_fresh(&after, &fresh("2026-07-10", "2026-06-29", "week_fresh"));
 }
+
+/// The document as `someone` sees it after the presses `stepped` makes, and as they see it when
+/// they open it afresh straight after: worked out from its text, nothing it worked out before kept,
+/// with the dates they stepped to - their own, which the text does not hold.
+fn stepped_and_opened_again(start: &str, buttons: &[&str], tag: &str) -> (Vec<OverseerNode>, Vec<OverseerNode>) {
+    forget_everything();
+    let service = root_with(&doc(start, "2026-07-06"), tag);
+    service.open_for("someone", "d.os").expect("open");
+    let nodes = service.open_for("someone", "d.os").expect("open again");
+    for button in buttons {
+        let path = overseer::addressing::name_path(&nodes, &format!("t/{button}")).expect("the button");
+        service
+            .command_for("someone", Some("d.os"), "run_overseer_event", &json!({ "node_path": path, "event_name": "click" }))
+            .expect("the press was refused");
+    }
+    let after = service.open_for("someone", "d.os").expect("open after");
+    overseer::app_api::forget_baseline();
+    resolver::forget_guesses();
+    (after, service.open_for("someone", "d.os").expect("open afresh"))
+}
+
+/// The stepped document is what a fresh open of it gives, mark for mark - not only in what its
+/// formulas read.
+fn as_fresh(after: &[OverseerNode], fresh: &[OverseerNode], tag: &str) {
+    as_fresh_but(after, fresh, tag, |_| {});
+}
+
+/// The same, but for what `leave_out` takes out of both.
+fn as_fresh_but(after: &[OverseerNode], fresh: &[OverseerNode], tag: &str, leave_out: impl Fn(&mut serde_json::Value)) {
+    let (mut after, mut fresh) = (as_json(after), as_json(fresh));
+    leave_out(&mut after);
+    leave_out(&mut fresh);
+    if after != fresh {
+        if let Ok(dir) = std::env::var("AGENT_SCRATCH") {
+            let _ = std::fs::write(format!("{dir}/{tag}_stepped.json"), serde_json::to_string_pretty(&after).unwrap());
+            let _ = std::fs::write(format!("{dir}/{tag}_fresh.json"), serde_json::to_string_pretty(&fresh).unwrap());
+        }
+        panic!("the stepped document is not what a fresh open of it gives");
+    }
+}
+
+#[test]
+fn a_step_back_gives_what_a_fresh_open_gives() {
+    let _serial = serial();
+    let (after, fresh) = stepped_and_opened_again("2026-07-10", &["Prev"], "prev_as_fresh");
+    as_fresh(&after, &fresh, "prev_as_fresh");
+}
+
+#[test]
+fn a_step_onto_a_day_nobody_wrote_gives_what_a_fresh_open_gives() {
+    let _serial = serial();
+    let (after, fresh) = stepped_and_opened_again("2026-07-20", &["Next", "Next"], "unwritten_as_fresh");
+    as_fresh(&after, &fresh, "unwritten_as_fresh");
+}
+
+#[test]
+fn a_step_bringing_written_days_into_view_gives_what_a_fresh_open_gives() {
+    let _serial = serial();
+    let (after, fresh) = stepped_and_opened_again("2026-07-17", &["Back"], "week_as_fresh");
+    // A day the row read before the step and the summer draws as a square after it keeps the
+    // meals made in its lists, set aside now, where a fresh open keeps them as written - see
+    // the item calsquares in the project's tracker. Nothing reads or draws them either way.
+    as_fresh_but(&after, &fresh, "week_as_fresh", without_entries_set_aside);
+}
+
+/// The entries of every list a day drawn as a square sets aside.
+fn without_entries_set_aside(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            let aside = map
+                .get("parameters")
+                .and_then(|p| p.as_object())
+                .is_some_and(|p| p.contains_key("_brought_in_with") && p.contains_key("_not_worked_out"));
+            if aside {
+                map.remove("children");
+            }
+            map.values_mut().for_each(without_entries_set_aside);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(without_entries_set_aside),
+        _ => {}
+    }
+}

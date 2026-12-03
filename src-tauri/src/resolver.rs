@@ -3853,6 +3853,13 @@ fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
     let written = std::mem::take(&mut made.parameters);
     let mut parameters = crate::types::Params::new();
     for (key, value) in &template.parameters {
+        // What laying the template out put on it is laying out's to work out for the made node,
+        // where it sits. Copied, a template laid out before the node was made - one a step of a
+        // calendar makes a day's meals from, or the second working out of an open - left its own
+        // layout on the node as the template's, where one made before layout has none.
+        if is_layout_mark(key) {
+            continue;
+        }
         parameters.insert(key.clone(), value.clone());
         // After the parameter, so the mark is a bit beside it rather than a copy of its value.
         if marked {
@@ -3860,6 +3867,11 @@ fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
         }
     }
     for (key, value) in &written {
+        // Nor what laying it out as written put on it: an entry of a day kept as written, or of a
+        // list a square sets aside, is laid out as a dash, a field with a label beside it.
+        if is_layout_mark(key) {
+            continue;
+        }
         parameters.remove(&marks::template_of(key));
         parameters.insert(key.clone(), value.clone());
     }
@@ -4949,6 +4961,11 @@ fn make_calendar_cells(
     node.parameters
         .insert(CALENDAR_RANGE.to_string(), OverseerValue::String(said));
     true
+}
+
+/// Whether this is a mark laying a document out puts on a node - see `resolve_layout_parameters`.
+fn is_layout_mark(key: &str) -> bool {
+    key == marks::EFFECTIVE_LAYOUT || key == marks::LABEL_LAYOUT || key == marks::EFFECTIVE_ALIGNMENT
 }
 
 /// Whether a calendar's cell, or anything in it, was written in the block or set since it was made
