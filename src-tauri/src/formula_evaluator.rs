@@ -4610,8 +4610,7 @@ impl FormulaEvaluator {
                     },
                     Err(e) => return Some(Err(e)),
                 };
-                let name = crate::addressing::date_name(day);
-                if let Some(cell) = calendar.children.iter().find(|c| c.name == name) {
+                if let Some(cell) = Self::calendar_day(calendar, day) {
                     // A written day out of every range is kept as written until reached - see
                     // `resolver::make_calendar_cells`.
                     crate::resolver::note_reached(cell);
@@ -4625,6 +4624,27 @@ impl FormulaEvaluator {
             }
             _ => None,
         }
+    }
+
+    /// A calendar's own cell for a day, if it has one. Its days are kept in date order, with
+    /// anything that is no day after them (see `resolver::make_calendar_cells`, and
+    /// `resolver::add_calendar_day` for a day put in later), so the day is found by halving
+    /// rather than by reading every cell: a chart over a year of days reads thousands of them.
+    fn calendar_day(calendar: &OverseerNode, day: chrono::NaiveDate) -> Option<&OverseerNode> {
+        let found = calendar
+            .children
+            .binary_search_by(|c| match crate::addressing::date_of(&c.name) {
+                Some(other) => other.cmp(&day),
+                None => std::cmp::Ordering::Greater,
+            })
+            .ok()
+            .map(|at| &calendar.children[at]);
+        debug_assert!(
+            found.is_some() || !calendar.children.iter().any(|c| crate::addressing::date_of(&c.name) == Some(day)),
+            "the days of calendar '{}' are out of date order",
+            calendar.name
+        );
+        found
     }
 
     /// What `Days.at(date)` reads as for a day with no cell, in a calendar of a field type: the
@@ -4773,7 +4793,7 @@ impl FormulaEvaluator {
                     return None;
                 };
                 for seg in segments {
-                    cur = cur.get_accessible_children().into_iter().find_step(seg)?;
+                    cur = Self::accessible_step(cur, seg)?;
                 }
                 let walked = Self::path_in_pass(cur).map(|(_, real)| real).unwrap_or_default();
                 Some((walked, cur))
@@ -5056,9 +5076,7 @@ impl FormulaEvaluator {
         if first == "/" {
             let (name, _) = rest.split_first()?;
             let anchored = Self::in_scope(&context.node_path, Some(context.current_node), root, |node, at| {
-                node.get_accessible_children()
-                    .into_iter()
-                    .find_step(name)
+                Self::accessible_step(node, name)
                     .is_some()
                     .then(|| Self::steps_from(node, at, rest, anywhere))
             });
@@ -5130,9 +5148,59 @@ impl FormulaEvaluator {
             }
             None => from.len(),
         };
-        (1..=nearest)
-            .rev()
-            .find_map(|end| look(Self::resolve_path_to_node(&from[..end], root)?, &from[..end]))
+        // The ancestors found in one walk down from the root, each step taken as
+        // `resolve_path_to_node` takes it. Resolving each again from the root made a read deep in
+        // a document cost its depth squared, and a chart reads thousands. A step not found ends
+        // the walk: no longer path can be found either.
+        let mut ancestors: Vec<&'a OverseerNode> = Vec::with_capacity(nearest);
+        if nearest > 0 {
+            let first = if from[0] == PRESSED_ENTRY {
+                Self::the_pressed_entry()
+            } else {
+                crate::addressing::step_among(root, &from[0])
+                    .or_else(|| crate::addressing::step_among(Self::copies_beside(root), &from[0]))
+            };
+            if let Some(mut current) = first {
+                ancestors.push(current);
+                for seg in &from[1..nearest] {
+                    match crate::addressing::step_among(&current.children, seg) {
+                        Some(next) => current = next,
+                        None => break,
+                    }
+                    ancestors.push(current);
+                }
+            }
+        }
+        (1..=ancestors.len()).rev().find_map(|end| look(ancestors[end - 1], &from[..end]))
+    }
+
+    /// The child a step names among the children `get_accessible_children` gives, without
+    /// making the list of them. Every node that call would note as reached is noted here too,
+    /// the whole of it and not only up to the child found, so what a read reaches is the same.
+    fn accessible_step<'n>(node: &'n OverseerNode, segment: &str) -> Option<&'n OverseerNode> {
+        fn walk<'n>(
+            node: &'n OverseerNode,
+            name: &str,
+            which: usize,
+            met: &mut usize,
+            found: &mut Option<&'n OverseerNode>,
+        ) {
+            crate::resolver::note_reached(node);
+            for child in &node.children {
+                if child.is_hierarchy_transparent {
+                    walk(child, name, which, met, found);
+                } else if found.is_none() && child.name == name {
+                    if *met == which {
+                        *found = Some(child);
+                    }
+                    *met += 1;
+                }
+            }
+        }
+        let (name, which) = crate::addressing::split_step(segment);
+        let mut found = None;
+        walk(node, name, which, &mut 0, &mut found);
+        found
     }
 
     /// What a first step names at the top of the document, which is no ancestor's child: a
@@ -5189,7 +5257,7 @@ impl FormulaEvaluator {
         let mut direct = true;
         let mut taken = 0;
         for step in steps {
-            let Some(next) = node.get_accessible_children().into_iter().find_step(step) else {
+            let Some(next) = Self::accessible_step(node, step) else {
                 break;
             };
             direct &= node.children.iter().any(|c| std::ptr::eq(c, next));
@@ -5222,7 +5290,7 @@ impl FormulaEvaluator {
             } else {
                 path.push(step_name(step));
             }
-            match node.get_accessible_children().into_iter().find_step(step) {
+            match Self::accessible_step(node, step) {
                 Some(next) => node = next,
                 None => return,
             }
