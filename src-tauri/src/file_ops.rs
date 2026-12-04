@@ -2010,6 +2010,18 @@ impl FileOperations {
             return Ok(None);
         }
         let unchanged_self = node.source_fingerprint() == Some(snap.fingerprint);
+        // What a mount holds is the mounted file's, never this block's text: a mount the block
+        // wrote is as it was read while its header says what it said. Its children read as
+        // pieces added to a block the mount never wrote, `- FOOD (source=...)` with no braces, so
+        // the block could not be spliced, and neither could any block around it: the document
+        // was written again from what it resolved to, and lost its root's name and the mount.
+        if node.node_type == "mount" {
+            if let Some(header) = snap.header.parameters.as_ref() {
+                if Self::params_said(&header.text) == Self::params_now(node) {
+                    return Ok(Some(None));
+                }
+            }
+        }
         // An override whose value has been taken back - a viewer's day, kept out of the file -
         // says nothing any more, and goes.
         if !unchanged_self

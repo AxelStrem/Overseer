@@ -1894,6 +1894,11 @@ fn work_out_in_rounds(nodes: &mut Vec<OverseerNode>, before: &[OverseerNode]) {
         let copied = t.elapsed();
         let t = std::time::Instant::now();
         resolve_document_once(nodes);
+        // As after the first working out: a round starts again from `before`, so a calendar a
+        // base gives, whose range reads what the base's copy brings, is made without it once more.
+        if calendars_moved(nodes) {
+            resolve_document_once(nodes);
+        }
         if profile_enabled() {
             eprintln!(
                 "[ROUND]   mounts read again {:.1} ms, copied {:.1} ms, worked out {:.1} ms",
@@ -3998,8 +4003,14 @@ fn make_instance(
             if let Some(key) = &instantiating {
                 INSTANTIATING.with(|above| above.borrow_mut().push(key.clone()));
             }
-            // Progress is claimed whatever this expands, as the instance itself is made.
+            // Progress is claimed whatever this expands, as the instance itself is made. The walk
+            // is put back as it was afterwards, as `write_entry_block` does: what the expansion
+            // stepped into it met at this level, and the walk into the children that follows met
+            // each of them a second time, as `Days#1` - a calendar in an unnamed card of a base
+            // worked its range out at an address that is not there.
+            let walked = WALKED.with(|w| w.borrow().clone());
             expand_unnamed_instances(node, all_nodes, missed);
+            WALKED.with(|w| *w.borrow_mut() = walked);
             if instantiating.is_some() {
                 INSTANTIATING.with(|above| {
                     above.borrow_mut().pop();
@@ -4985,6 +4996,25 @@ fn is_layout_mark(key: &str) -> bool {
 
 /// Whether a calendar's cell, or anything in it, was written in the block or set since it was made
 /// - what a calendar keeps of a day that has left its range - see `make_calendar_cells`.
+/// Lets a calendar a base gave go back to unmade, before a document's block writes days into it.
+///
+/// The base's calendar arrives made, its days copies of the template for the range the base
+/// worked out - none, when the range is a formula of the base's that did not work out there. The
+/// days the block wrote then had no cell to be merged into and were added bare, and the calendar,
+/// made already, was not made again: a written day held only what it wrote. Unmade, the calendar
+/// is made with the block's days as one the document wrote itself.
+fn unmake_calendar(calendar: &mut OverseerNode) {
+    if calendar.parameters.remove(GRID_MADE).is_none() {
+        return;
+    }
+    calendar.parameters.remove(CALENDAR_RANGE);
+    calendar.parameters.remove(marks::FROM_TEMPLATE);
+    calendar.parameters.remove(marks::EXPLICIT_OVERRIDES);
+    calendar
+        .children
+        .retain(|day| crate::addressing::date_of(&day.name).is_none() || set_or_written(day));
+}
+
 fn set_or_written(cell: &OverseerNode) -> bool {
     [marks::WRITTEN_AT, marks::FREEZE_PENDING, marks::EXPLICIT_OVERRIDES, marks::EXPLICIT_CHILD_OVERRIDE]
         .iter()
@@ -5943,6 +5973,9 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
             template_field.authored_dash = true;
         }
     } else if !override_field.children.is_empty() {
+        if template_field.node_type == "calendar" {
+            unmake_calendar(template_field);
+        }
         // For non-list container nodes, deep-merge override children rather than replacing the
         // entire children array. This preserves defaults for siblings that are not overridden.
         // Mark the container as having explicit child overrides

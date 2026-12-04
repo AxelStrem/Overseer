@@ -107,6 +107,13 @@ tab gallery (label="Templates") {
             - path = "blood_pressure.os"
         }
         - {
+            - title = "Body weight"
+            - about = "One weigh-in a day on a month's calendar, with a trend that sees past the day's water and how far it has moved. Pointed at a calorie tracker, it reads the day's food too: the water salt and carbs hold, maintenance calories, and the next morning's weight."
+            - base = "body_weight/body_weight_template.os/body_weight"
+            - root = "body_weight"
+            - path = "body_weight.os"
+        }
+        - {
             - title = "Bucket list"
             - about = "Things to do, see, read and play some day, on a board, with a tab that ranks the done ones two at a time."
             - base = "bucket_lists/bucket_list_template.os/bucket"
