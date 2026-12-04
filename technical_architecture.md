@@ -216,7 +216,10 @@ knowing about because each has a cost:
   serializes to, which the file never holds; the viewer's state remembers that text with the
   file's version and the values it was worked out with. A press, a tick or an open of theirs,
   through the page or the API, starts from it while both still match, and what their values reach is followed through the
-  graph like any other change.
+  graph like any other change. A write of theirs reaches the file without those values: they are
+  put back to what the document's text authored on the settled tree itself, it is serialized,
+  and they go back in (`without_the_viewers_values_in`), rather than the text being read and
+  worked out again for it.
 - **Windowed lists.** `window=3` on a list resolves three entries instead of forty-three, and
   the window is applied before templates are instantiated rather than after, so the work is
   never done. An entry made in such a list or taken out of it is followed through the graph like
@@ -238,6 +241,10 @@ knowing about because each has a cost:
   day; only what the page is sent leaves out what is under it (`ForThePage`, whose writing of a
   node's children skips a marked child's own), since the page draws the square and reads nothing
   more. A change reported under such a day finds no node in the page and is passed over.
+  Entries are named as the text would name them before a change of shape is followed
+  (`name_entries_as_parsed`), and a list set aside, or a day left out, is walked past there too:
+  its entries are named by place when the day is made, and nothing read them before, so a meal
+  added to one day does not count as renaming the meals of every square.
   Finding out what the formulas reach takes a working out, so a document that reaches past a
   window was worked out twice every time - a grid of five weeks beside a calendar showing one
   day, each open, step of the day and meal added. What a working out reached is kept per

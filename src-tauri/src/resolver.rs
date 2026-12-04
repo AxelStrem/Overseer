@@ -424,7 +424,11 @@ fn name_the_entries(list: &mut OverseerNode) {
 /// the document is worked out whole, for a fraction of that.
 ///
 /// Only names made by place are touched - `Template__N`, an unnamed entry, a bare dash - never a
-/// name the document gives an entry itself.
+/// name the document gives an entry itself. Nor anything left as written and walked past - a day
+/// out of a window, the meals of a day drawn as a square: its entries are named by their place when
+/// the day is brought in and made, and nothing has read them under any name until then. Naming
+/// them here said on every change of shape that a list had been renamed which the change never
+/// touched, and a meal the bot logged was worked out with the whole food tracker.
 ///
 /// Says what it renamed, as `(list, was, now)` with the list named as the dependency graph names
 /// it, outer lists before the lists inside them - which is what carrying the graph through the
@@ -469,6 +473,9 @@ pub fn name_entries_as_parsed(nodes: &mut [OverseerNode]) -> Vec<(String, String
         renamed: &mut Vec<(String, String, String)>,
     ) {
         for node in children.iter_mut() {
+            if not_worked_out(node) {
+                continue;
+            }
             if crate::addressing::is_wrapper(node) {
                 entries_of(node, trail, renamed);
                 below(&mut node.children, trail, level, renamed);

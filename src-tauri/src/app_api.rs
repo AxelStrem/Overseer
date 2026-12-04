@@ -1068,6 +1068,7 @@ pub fn settle_the_viewers_values(
     as_it_stood: &str,
     already_the_viewers: &[String],
     report: Option<&crate::actions::Changed>,
+    tree: Option<&mut [OverseerNode]>,
 ) -> WhatToWrite {
     let reported: Vec<(String, OverseerValue)> =
         report.map(|r| r.view_state.clone()).unwrap_or_default();
@@ -1100,7 +1101,11 @@ pub fn settle_the_viewers_values(
     let text = if only_the_viewers || named.is_empty() {
         serialized
     } else {
-        without_the_viewers_values(&serialized, as_it_stood, &named).unwrap_or(serialized)
+        // From the tree the text was serialized from, when the caller has it: reading the text
+        // again works the whole document out - see `without_the_viewers_values_in`.
+        tree.and_then(|nodes| without_the_viewers_values_in(nodes, as_it_stood, &named))
+            .or_else(|| without_the_viewers_values(&serialized, as_it_stood, &named))
+            .unwrap_or(serialized)
     };
     WhatToWrite { text, worth_writing: !only_the_viewers, viewers: reported }
 }
@@ -1483,6 +1488,7 @@ pub(crate) fn write_settled(
         to.as_it_stood,
         to.held_for_the_viewer,
         report,
+        Some(&mut *nodes),
     );
     let wrote = to.writing && settled.worth_writing && settled.text != to.as_it_stood;
     let allowed = !wrote || crate::access::may(to.path, crate::access::Need::Edit);
@@ -3649,6 +3655,83 @@ pub fn without_the_viewers_values(
     save_document_from_text(serialized.to_string(), reverts).ok()
 }
 
+/// The document to write, as `without_the_viewers_values` gives it, from the tree `serialized` was
+/// made from rather than from that text: the viewer's fields are put back to what the document
+/// authored, the tree is serialized, and the viewer's values go back where they were, so the tree
+/// is still the one this viewer is shown and held for.
+///
+/// Reading the text again worked the whole document out a second time on every write a viewer's
+/// value was held for - after one step back on a food tracker, 2.5 seconds of each meal the bot
+/// logged. The tree is the one that text was serialized from, so what it gives is the same.
+///
+/// `None` when the text as it stood cannot be parsed, or an address is not in the tree, which
+/// leaves the caller to the text.
+pub(crate) fn without_the_viewers_values_in(
+    nodes: &mut [OverseerNode],
+    as_it_stood: &str,
+    addresses: &[String],
+) -> Option<String> {
+    let (_rest, authored) = parse_document(as_it_stood).ok()?;
+    if !addresses.iter().all(|path| guarded_node_mut(nodes, path).is_some()) {
+        return None;
+    }
+    let mut were = Vec::with_capacity(addresses.len());
+    for path in addresses {
+        let node = guarded_node_mut(nodes, path)?;
+        were.push((node.parameters.get("value").cloned(), node.source_fingerprint()));
+        put_back_authored(node, get_field_value_by_path(&authored, path));
+    }
+    let text = FileOperations::serialize_nodes(nodes).ok();
+    // Put back last to first, so an address named twice ends as it began.
+    for (path, (value, fingerprint)) in addresses.iter().zip(were).rev() {
+        if let Some(node) = guarded_node_mut(nodes, path) {
+            match value {
+                Some(value) => {
+                    node.parameters.insert("value".to_string(), value);
+                }
+                None => {
+                    node.parameters.remove("value");
+                }
+            }
+            node.set_source_fingerprint(fingerprint);
+        }
+    }
+    text
+}
+
+/// A field a viewer's value was written to, found as the page and the actions name it - see
+/// `get_field_value_by_path` - and only then by the older finders, which number a name inside one
+/// wrapper.
+fn guarded_node_mut<'a>(nodes: &'a mut [OverseerNode], path: &str) -> Option<&'a mut OverseerNode> {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    match crate::addressing::indices_at_path(nodes, &parts.join("/")) {
+        Some(at) => crate::addressing::node_at_indices_mut(nodes, &at),
+        None => {
+            if find_node_by_path_mut(nodes, &parts).is_some() {
+                find_node_by_path_mut(nodes, &parts)
+            } else {
+                find_node_by_path_mut_transparent(nodes, &parts)
+            }
+        }
+    }
+}
+
+/// A field given back what the document authored for it, or nothing when it authored nothing.
+fn put_back_authored(node: &mut OverseerNode, value: Option<OverseerValue>) {
+    match value {
+        Some(value) => {
+            node.parameters.insert("value".to_string(), value);
+        }
+        None => {
+            node.parameters.remove("value");
+        }
+    }
+    // The text the node came from holds the viewer's value, so the node no longer matches the
+    // source it would otherwise be replayed from. No override marker: this value belongs to the
+    // document, not to the user.
+    node.set_source_fingerprint(None);
+}
+
 /// Serialize a document held as text, restoring guarded fields to what the document authored.
 ///
 /// `mutable="guarded"` means a field can be changed in the open document and the change is
@@ -3662,30 +3745,8 @@ pub fn save_document_from_text(content: String, guarded: Vec<GuardedRevert>) -> 
         Ok((_rem, mut nodes)) => {
             resolver::resolve_document(&mut nodes);
             for revert in guarded {
-                let parts: Vec<&str> = revert.path.split('/').filter(|p| !p.is_empty()).collect();
-                // Found as the page and the actions name it - see `get_field_value_by_path` -
-                // and only then by the older finders, which number a name inside one wrapper.
-                let at = crate::addressing::indices_at_path(&nodes, &parts.join("/"));
-                let node = match at {
-                    Some(at) => crate::addressing::node_at_indices_mut(&mut nodes, &at),
-                    None => match find_node_by_path_mut(&mut nodes, &parts) {
-                        Some(n) => Some(n),
-                        None => find_node_by_path_mut_transparent(&mut nodes, &parts),
-                    },
-                };
-                if let Some(node) = node {
-                    match revert.value {
-                        Some(value) => {
-                            node.parameters.insert("value".to_string(), value);
-                        }
-                        None => {
-                            node.parameters.remove("value");
-                        }
-                    }
-                    // The text this was parsed from holds the edited value, so the node no
-                    // longer matches the source it would otherwise be replayed from. No
-                    // override marker: this value belongs to the document, not to the user.
-                    node.set_source_fingerprint(None);
+                if let Some(node) = guarded_node_mut(&mut nodes, &revert.path) {
+                    put_back_authored(node, revert.value);
                 }
             }
             FileOperations::serialize_nodes(&nodes).map_err(|e| {
