@@ -412,9 +412,6 @@ pub(crate) fn catch_up_with_the_clock(
     resolver::following_calendars_by(readers_held_for(content), || {
         resolver::resolve_specific_fields(nodes, &targets)
     });
-    // Charts outright, for the reason given where an edit does the same: a series hangs on a plot
-    // child while the reads are recorded against the chart.
-    resolver::compute_chart_series(nodes);
     // A task gone overdue reads through the other branch now - see `Graph::merge`. Not marked
     // current here: these may be a copy, and only the document held can be - whoever puts it back
     // says so, see `document_cache::WorkedOutIn`.
@@ -979,9 +976,6 @@ pub fn execute_event_update(
             if resolver::profile_enabled() {
                 eprintln!("[PHASE] press resolve {:.1} ms", phase.elapsed().as_secs_f64() * 1000.0);
             }
-            // Charts outright rather than by the cascade, for the reason the edit path gives:
-            // a series hangs on a plot child while the reads are recorded against the chart.
-            resolver::compute_chart_series(&mut nodes);
             // Added to, never replaced - see `Graph::merge`. Under the text this started from, not
             // the one it produced: `finish_update_with` moves the whole entry onto the new text,
             // and moving it discards whatever was already held there. The edit path has always
@@ -1988,9 +1982,6 @@ pub(crate) fn settle_after_change(
             resolver::following_calendars_by(readers_held_for(as_it_stood), || {
                 resolver::resolve_specific_fields(nodes, &to_redo.into_iter().collect())
             });
-            // A series hangs on a plot child while the reads are recorded against the chart, so
-            // the cascade does not reach it. The other two paths say the same.
-            crate::resolver::compute_chart_series(nodes);
             // What was worked out again says what it reads now, added to what it read before -
             // see `Graph::merge`. Held under the text this started from, which `rekey` moves.
             crate::document_cache::add_to_graph(as_it_stood, crate::dependencies::take_recording());
@@ -2394,9 +2385,6 @@ fn follow_the_shape(
     // Recorded, and added to the graph - see `Graph::merge`.
     crate::dependencies::start_recording();
     resolver::resolve_after_a_change_of_shape(nodes, &targets, &roots);
-    // Charts outright, for the reason the other paths give: a series hangs on a plot child while
-    // the reads are recorded against the chart.
-    resolver::compute_chart_series(nodes);
     graph.merge(crate::dependencies::take_recording());
     Some(())
 }
@@ -4057,11 +4045,6 @@ pub fn resolve_selective(
                         resolver::following_calendars_by(readers_held_for(&content), || {
                             resolver::resolve_specific_fields(&mut nodes, &targets)
                         });
-                        // Charts outright, not by the cascade: a series hangs on a plot child
-                        // while the reads are recorded against the chart, so the names do not
-                        // line up. Cheap enough that deciding is not worth the risk of a graph
-                        // drawn from last week's numbers.
-                        resolver::compute_chart_series(&mut nodes);
                         crate::document_cache::add_to_graph(&content, crate::dependencies::take_recording());
                     }
                     _ => resolver::resolve_values(&mut nodes),

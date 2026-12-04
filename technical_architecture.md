@@ -175,6 +175,12 @@ knowing about because each has a cost:
 - **A dependency graph.** Recording what each value read costs about a quarter of a first open
   and makes the second one almost free. On by default; `OVERSEER_DEPENDENCY_GRAPH=0` turns it
   off, for measuring against it or when a graph is suspected of holding a stale answer.
+  A change works out again only what the graph says it reaches (`resolve_specific_fields`), in
+  one pass: the nodes that read something in doubt while it ran - a value not yet worked out, a
+  circle - are worked out once more from what the pass stored, and further passes follow only
+  if one of those moves, as on an open. Charts are worked out whole once at the end of it,
+  inside it rather than by its callers, since a series hangs on a plot child and the graph never
+  says which charts a change reaches.
 - **A document cache**, byte-budgeted and least-recently-used, holding text, nodes and graph
   together. `OVERSEER_CACHE_MB` overrides the budget. The caches beside it - parsed parts,
   mounted files worked out, parsed bases - are bounded by bytes too, each up to a quarter of the

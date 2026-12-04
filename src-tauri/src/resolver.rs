@@ -2114,8 +2114,16 @@ pub fn resolve_specific_fields(
     let reaching = Reaching::start();
     reads_reach(|| evaluate_formulas_for_specific_fields(nodes, field_paths));
 
-    // Only recompute charts that contain references to the changed fields
-    reads_reach(|| compute_chart_series_for_specific_fields(nodes, field_paths));
+    // Charts outright, here and nowhere after: a series hangs on a plot child while the reads are
+    // recorded against the chart, so what the graph names never says which charts a change
+    // reaches. Inside `reads_reach`, so a series reaching past a window is caught as a formula's
+    // reach is. Each caller used to work them all out again after this, ~150 ms a step of
+    // tracker_v2's calendar spent twice.
+    let charts_started = std::time::Instant::now();
+    reads_reach(|| compute_chart_series(nodes));
+    if profile_enabled() {
+        eprintln!("[PHASE]   selective charts {:.1} ms", charts_started.elapsed().as_secs_f64() * 1000.0);
+    }
     reads_reach(|| reach_links(nodes));
 
     // A change can make a formula reach past a window where it did not before - a lookup of
@@ -6519,11 +6527,30 @@ fn evaluate_formulas_for_specific_fields(
         progress = false;
         debug_resolver!("[RESOLVER] Selective pass {}", pass);
         let doubts_before = FormulaEvaluator::doubts();
+        DOUBTED.with(|d| d.borrow_mut().clear());
         if one_pass_over(nodes, field_paths) {
             progress = true;
         }
         if pass == 1 && FormulaEvaluator::doubts() == doubts_before {
             progress = false;
+        }
+        // Only the nodes that read something in doubt can be wrong, as in the whole working out:
+        // they are worked out again from what the pass stored, and the passes over every target go
+        // on only if one of them moves. A second pass over all of them, for a few dozen reads in
+        // doubt that moved nothing, was half of what working out a step of tracker_v2's calendar
+        // spent here.
+        if pass == 1 && progress {
+            let doubted = DOUBTED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+            let confirm_started = std::time::Instant::now();
+            progress = one_pass_over(nodes, &doubted);
+            if profile_enabled() {
+                eprintln!(
+                    "[PROFILE]   selective: {} node(s) in doubt worked out again in {:.1} ms, moved={}",
+                    doubted.len(),
+                    confirm_started.elapsed().as_secs_f64() * 1000.0,
+                    progress
+                );
+            }
         }
         if !progress {
             debug_resolver!("[RESOLVER] No changes in pass {}, stopping", pass);
@@ -6545,44 +6572,6 @@ fn evaluate_formulas_for_specific_fields(
         // out is worked out here.
         profile_report_formulas("selective formulas");
     }
-}
-
-/// Selective chart computation that only processes charts affected by specific field changes
-fn compute_chart_series_for_specific_fields(
-    nodes: &mut Vec<OverseerNode>,
-    field_paths: &std::collections::HashSet<String>,
-) {
-    debug_resolver!(
-        "[RESOLVER] Selective chart computation for changed fields: {:?}",
-        field_paths
-    );
-
-    // Analyze if any charts actually depend on the changed field paths
-    let charts_need_update = charts_depend_on_fields(nodes, field_paths);
-
-    if charts_need_update {
-        debug_resolver!(
-            "[RESOLVER] Charts depend on changed fields, performing selective chart recomputation"
-        );
-        compute_chart_series(nodes);
-    } else {
-        debug_resolver!(
-            "[RESOLVER] No charts depend on changed fields, skipping chart computation"
-        );
-    }
-}
-
-/// Check if any charts in the document depend on the specified field paths
-fn charts_depend_on_fields(
-    nodes: &[OverseerNode],
-    field_paths: &std::collections::HashSet<String>,
-) -> bool {
-    for node in nodes {
-        if chart_node_depends_on_fields(node, field_paths, "") {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]
@@ -6975,97 +6964,6 @@ mod tests_nested_named_container_defaults_in_list_items {
         );
         assert!(z.parameters.contains_key(marks::TEMPLATE_VALUE));
     }
-}
-
-/// Recursively check if a chart node or its children depend on the specified field paths
-fn chart_node_depends_on_fields(
-    node: &OverseerNode,
-    field_paths: &std::collections::HashSet<String>,
-    current_path: &str,
-) -> bool {
-    let node_path = if current_path.is_empty() {
-        node.name.clone()
-    } else {
-        format!("{}/{}", current_path, node.name)
-    };
-
-    // Check if this is a chart with plots
-    if node.node_type == "chart" {
-        for child in &node.children {
-            if child.node_type == "plot" {
-                if plot_depends_on_fields(child, field_paths, &node_path) {
-                    debug_resolver!(
-                        "[RESOLVER] Chart plot '{}' depends on changed fields",
-                        format!("{}/{}", node_path, child.name)
-                    );
-                    return true;
-                }
-            }
-        }
-    }
-
-    // Recursively check children
-    for child in &node.children {
-        if chart_node_depends_on_fields(child, field_paths, &node_path) {
-            return true;
-        }
-    }
-
-    false
-}
-
-/// Check if a specific plot depends on any of the changed field paths
-fn plot_depends_on_fields(
-    plot: &OverseerNode,
-    field_paths: &std::collections::HashSet<String>,
-    _chart_path: &str,
-) -> bool {
-    use crate::types::OverseerValue;
-
-    // Check the 'source' parameter to see what data the plot references
-    if let Some(OverseerValue::String(source_path)) = plot.parameters.get("source") {
-        debug_resolver!(
-            "[RESOLVER] Checking if plot source '{}' intersects with changed fields: {:?}",
-            source_path,
-            field_paths
-        );
-
-        // If the source path (like "/data") intersects with any changed field paths
-        for field_path in field_paths {
-            // Check if the changed field could affect the plot's data source
-            let source_clean = source_path.trim_start_matches('/');
-
-            // Direct path match (e.g., field "data" affects source "/data")
-            if field_path == source_clean || field_path.starts_with(&format!("{}/", source_clean)) {
-                debug_resolver!(
-                    "[RESOLVER] Plot source '{}' directly affected by field change '{}'",
-                    source_path,
-                    field_path
-                );
-                return true;
-            }
-
-            // Reverse check: source affects field (e.g., source "/data" affects field "data/item")
-            if source_clean.starts_with(field_path)
-                || source_clean.starts_with(&format!("{}/", field_path))
-            {
-                debug_resolver!(
-                    "[RESOLVER] Plot source '{}' contains changed field '{}'",
-                    source_path,
-                    field_path
-                );
-                return true;
-            }
-        }
-    }
-
-    // For now, assume plot formulas (x, y parameters) only depend on lambda variables and source data
-    // They typically don't depend on external fields like 'a' or 'b'
-    debug_resolver!(
-        "[RESOLVER] Plot '{}' does not depend on changed fields",
-        format!("{}/{}", _chart_path, plot.name)
-    );
-    false
 }
 
 /// The paths a pass works out, ordered so that whether any of them begins with a path is one
