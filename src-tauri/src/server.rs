@@ -648,6 +648,41 @@ fn wholly_in_view(nodes: &[OverseerNode], address: &str) -> bool {
     })
 }
 
+/// Whether working the document out again, keeping an address in view, could find something there
+/// that this tree does not have.
+///
+/// Only a few things are left out of a tree to be brought back for an address: an entry the window
+/// kept as written, and anything under it; a day drawn by its style alone; the entries of parts a
+/// list has not read; and a day of a calendar that nobody wrote, made only when it is asked for -
+/// see `resolver::keeping_in_view`. An address that falls off the tree anywhere else names nothing,
+/// and a second working-out - the whole document, under a key nothing is cached by - would only
+/// find that again: a mistyped address cost a food tracker two seconds to refuse.
+fn could_be_brought_into_view(nodes: &[OverseerNode], address: &str) -> bool {
+    // The nodes on the way, as the walk names them, so a key holding a slash is one step.
+    let mut on_the_way: Vec<(String, &OverseerNode)> = Vec::new();
+    let enter = |candidate: &str, _: &OverseerNode| {
+        address.strip_prefix(candidate).is_some_and(|rest| rest.starts_with('/'))
+    };
+    crate::addressing::walk_into(nodes, &enter, &mut |candidate, node| {
+        if candidate == address || enter(candidate, node) {
+            on_the_way.push((candidate.to_string(), node));
+        }
+    });
+    let Some((reached, last)) = on_the_way.iter().max_by_key(|(candidate, _)| candidate.len()) else {
+        return false;
+    };
+    if reached == address {
+        return true;
+    }
+    let left_out = on_the_way.iter().any(|(_, node)| {
+        crate::resolver::not_worked_out(node)
+            || crate::resolver::drawn_by_style(node)
+            || crate::parts::leaves_parts_unread(node)
+    });
+    let next = address[reached.len() + 1..].split('/').next().unwrap_or("");
+    left_out || (last.node_type == "calendar" && crate::addressing::date_of(next).is_some())
+}
+
 /// Whether an address is, or goes through, a list holding only the newest of its parts: a read of
 /// the list is a read of all of it, and an entry it has not read is in no part it holds - see
 /// `resolver::parts_wanted`.
@@ -1699,7 +1734,15 @@ impl DocumentRoot {
             //
             // Taken rather than copied, and handed back once settled - see
             // `app_api::take_worked_out`.
-            let held_in_view = || crate::document_cache::with_nodes(&held_as, |nodes| wholly_in_view(nodes, touching));
+            //
+            // An address that names nothing, and that nothing left out of the held tree could be,
+            // is taken the quick way too: the long way would work the document out whole only to
+            // have the work refuse it, as it does here.
+            let held_in_view = || {
+                crate::document_cache::with_nodes(&held_as, |nodes| {
+                    wholly_in_view(nodes, touching) || !could_be_brought_into_view(nodes, touching)
+                })
+            };
             let mut in_view = (looking_at.is_empty() || viewers_text.is_some()) && held_in_view() == Some(true);
             // Nothing held for this text - an undo has just put it back, say, and what was held
             // was the tree the write before it took - and the write is nobody's own view: worked
@@ -1714,7 +1757,7 @@ impl DocumentRoot {
             if !in_view && looking_at.is_empty() && app_api::recording_is_on() && held_in_view().is_none() {
                 worked_out_here = app_api::work_out_to_hold(&text)
                     .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {}", name, e)))?
-                    .filter(|nodes| wholly_in_view(nodes, touching));
+                    .filter(|nodes| wholly_in_view(nodes, touching) || !could_be_brought_into_view(nodes, touching));
                 in_view = held_in_view() == Some(true);
             }
             // And brought up to the moment before anything reads it: held from when it was last
@@ -1940,6 +1983,9 @@ impl DocumentRoot {
         // again only then, since a document holding something in view is not the one cached.
         let whole = reaches_unread_parts(&nodes, address);
         if !wholly_in_view(&nodes, address) || whole {
+            if !could_be_brought_into_view(&nodes, address) {
+                return Err(RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name)));
+            }
             // A list read is read whole: `*` is in it, and is no entry.
             let wanted = if whole { format!("{}/{}", address, crate::resolver::WHOLE) } else { address.to_string() };
             let _in_view = crate::resolver::keeping_in_view(&wanted);

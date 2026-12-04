@@ -11,6 +11,7 @@
 //! they count what the caches hold, set environment variables the crate reads on every call, or
 //! change the working directory.
 
+mod an_address_naming_nothing_is_refused_without_working_out_again;
 mod an_edited_entry_out_of_view_keeps_its_place_in_an_inherited_list;
 mod common;
 
