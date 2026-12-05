@@ -197,7 +197,7 @@
     // in between is caught up with too. A refused or failed answer - a deploy, say - ends the
     // stream, and it is opened again a little later.
     //
-    // Every tab shares one stream where the browser can tell tabs apart - see `sharedWatch`.
+    // Every tab shares one stream where the browser lets them - see `sharedWatch`.
     function listen(name, app) {
         if (typeof EventSource !== 'function') return () => {}
         const shared = sharedWatch()
@@ -216,167 +216,61 @@
         }
     }
 
-    // One stream for every tab of this browser on this server, held by whichever tab holds the
-    // lock, and what it hears passed on to the others. Over plain HTTP a browser opens at most six
-    // connections to a server and a stream holds one for good, so a few tabs - each with its
-    // drawer - left none for anything else, and the next page waited forever.
+    // One stream for every tab of this browser on this server, held by a shared worker - see
+    // `watch_worker.js`. Over plain HTTP a browser opens at most six connections to a server and a
+    // stream holds one for good, so a few tabs - each with its drawer - left none for anything
+    // else, and the next page waited forever. A worker rather than a lock between tabs, because
+    // a browser offers locks only to pages served over HTTPS.
     //
-    // A tab says which documents it wants; the holder watches all of them, and opens the stream
-    // again when that changes. When the holder goes, the lock passes to the next tab, which asks
-    // the others what they want. A tab shown again checks the holder still answers, and takes the
-    // lock from one that does not - a tab the browser froze.
+    // A browser without shared workers, or a worker that cannot load or cannot open a stream,
+    // leaves each tab its own stream, as before.
     let shared
     function sharedWatch() {
         if (shared !== undefined) return shared
-        const locks = typeof navigator !== 'undefined' && navigator.locks
-        if (typeof BroadcastChannel !== 'function' || !locks || typeof locks.request !== 'function') {
+        if (typeof SharedWorker !== 'function') return (shared = null)
+        let worker
+        try {
+            worker = new SharedWorker(`/__overseer/watch-worker.js?base=${encodeURIComponent(base)}`, { name: 'overseer-watch' })
+        } catch (_) {
             return (shared = null)
         }
-        const LOCK = `overseer-watch:${base}`
-        const tab = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-        const channel = new BroadcastChannel(LOCK)
-        const post = (message) => channel.postMessage(message)
-        // What this tab shows, by document: the pages to tell.
-        const mine = new Map()
-        // While this tab holds the lock: what each tab wants, and the last heard of each document.
-        const wanted = new Map()
-        const last = new Map()
-        let holding = false
-        let letGo = null
-        let frozen = false
-        let source = null
-        let watching = ''
-        let reopening = null
-        let answered = false
-
-        const heard = (said) => {
-            for (const app of mine.get(said.document) || []) tell(app, said.version, said.read_from)
+        const port = worker.port
+        // Each page listening, with the document it shows.
+        const subscribed = new Set()
+        const names = () => [...new Set([...subscribed].map((s) => s.name))]
+        // The last heard of each document, for a page that comes to one this tab already shows.
+        const heardOf = new Map()
+        let alone = false
+        const announce = () => { if (!alone) port.postMessage({ kind: 'want', names: names() }) }
+        const fallBack = () => {
+            if (alone) return
+            alone = true
+            for (const s of subscribed) s.stopAlone = listenAlone(s.name, s.app)
         }
-        const announce = () => {
-            const names = [...mine.keys()]
-            if (holding) want(tab, names)
-            else post({ kind: 'want', tab, names })
-        }
-        // A tab's wants, taken by the holder: what is already heard is told at once, since the
-        // stream says a document's version only when it opens and when it moves.
-        const want = (from, names) => {
-            if (names.length) wanted.set(from, names)
-            else wanted.delete(from)
-            for (const name of names) {
-                const said = last.get(name)
-                if (!said) continue
-                if (from === tab) heard(said)
-                else post({ kind: 'heard', ...said })
-            }
-            reopenSoon()
-        }
-        const reopenSoon = () => {
-            clearTimeout(reopening)
-            reopening = setTimeout(reopen, 50)
-        }
-        const reopen = () => {
-            if (!holding) return
-            const names = [...new Set([...wanted.values()].flat())].sort()
-            const key = names.join('\n')
-            if (source && key === watching) return
-            if (source) source.close()
-            source = null
-            watching = key
-            last.clear()
-            if (!names.length) return
-            const opened = new EventSource(`${base}/v1/watch?${names.map((n) => `documents=${encodeURIComponent(n)}`).join('&')}`)
-            source = opened
-            opened.addEventListener('heard', (event) => {
-                let said
-                try { said = JSON.parse(event.data) } catch (_) { return }
-                last.set(said.document, said)
-                heard(said)
-                post({ kind: 'heard', ...said })
-            })
-            opened.addEventListener('refused', (event) => console.warn('not watched:', event.data))
-            opened.onerror = () => {
-                if (opened !== source || opened.readyState !== EventSource.CLOSED) return
-                source = null
-                clearTimeout(reopening)
-                reopening = setTimeout(reopen, 10000)
-            }
-        }
-        const stopHolding = () => {
-            holding = false
-            letGo = null
-            clearTimeout(reopening)
-            if (source) source.close()
-            source = null
-            watching = ''
-            wanted.clear()
-            last.clear()
-        }
-        // One request in line at a time: a later one - a steal, a return from freezing - replaces it.
-        let turn = 0
-        let waiting = null
-        const queue = (steal) => {
-            const ours = ++turn
-            if (waiting) waiting.abort()
-            waiting = steal ? null : new AbortController()
-            const options = steal ? { steal: true } : { signal: waiting.signal }
-            locks.request(LOCK, options, () => new Promise((release) => {
-                waiting = null
-                holding = true
-                letGo = release
-                wanted.clear()
-                want(tab, [...mine.keys()])
-                post({ kind: 'roll' })
-            })).catch(() => {}).finally(() => {
-                if (ours !== turn) return
-                stopHolding()
-                // Taken by another tab: back in line, to hold it after that one.
-                if (!frozen) queue(false)
-            })
-        }
-
-        channel.onmessage = ({ data }) => {
+        port.onmessage = ({ data }) => {
             if (!data) return
-            if (data.kind === 'heard' && !holding) heard(data)
-            else if (data.kind === 'want' && holding) want(data.tab, data.names || [])
-            else if (data.kind === 'gone' && holding) want(data.tab, [])
-            else if (data.kind === 'roll' && !holding) announce()
-            else if (data.kind === 'ping' && holding) post({ kind: 'pong' })
-            else if (data.kind === 'pong') answered = true
+            if (data.kind === 'unable') return fallBack()
+            if (data.kind !== 'heard') return
+            heardOf.set(data.document, data)
+            for (const s of subscribed) if (s.name === data.document) tell(s.app, data.version, data.read_from)
         }
-        window.addEventListener('pagehide', () => post({ kind: 'gone', tab }))
+        worker.onerror = fallBack
+        window.addEventListener('pagehide', () => { if (!alone) port.postMessage({ kind: 'gone' }) })
         window.addEventListener('pageshow', (event) => { if (event.persisted) announce() })
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState !== 'visible' || holding || !mine.size) return
-            answered = false
-            post({ kind: 'ping' })
-            setTimeout(() => { if (!answered && !holding) queue(true) }, 2000)
-        })
-        // A frozen tab runs nothing, so it hands the lock on rather than sit on it.
-        document.addEventListener('freeze', () => {
-            frozen = true
-            if (letGo) letGo()
-        })
-        document.addEventListener('resume', () => {
-            if (!frozen) return
-            frozen = false
-            queue(false)
-            announce()
-        })
-        queue(false)
 
         return (shared = {
             listen(name, app) {
-                const apps = mine.get(name) || new Set()
-                const fresh = apps.size === 0
-                apps.add(app)
-                mine.set(name, apps)
-                if (fresh) announce()
-                else if (holding && last.has(name)) tell(app, last.get(name).version, last.get(name).read_from)
-                else if (!holding) post({ kind: 'want', tab, names: [...mine.keys()] })
+                const one = { name, app, stopAlone: null }
+                const fresh = !names().includes(name)
+                subscribed.add(one)
+                if (alone) one.stopAlone = listenAlone(name, app)
+                else if (fresh) announce()
+                else if (heardOf.has(name)) tell(app, heardOf.get(name).version, heardOf.get(name).read_from)
                 return () => {
-                    apps.delete(app)
-                    if (apps.size) return
-                    mine.delete(name)
+                    if (!subscribed.delete(one)) return
+                    if (one.stopAlone) one.stopAlone()
+                    if (names().includes(name)) return
+                    heardOf.delete(name)
                     announce()
                 }
             },

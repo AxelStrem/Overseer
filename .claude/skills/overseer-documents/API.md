@@ -553,7 +553,7 @@ Each version is then one `heard` event of JSON naming its document, with what it
 `read_from` (empty for a document that mounts nothing). A document that cannot be watched is a
 `refused` event, and the stream goes on with the rest. This is how the page watches: over plain
 HTTP a browser opens at most six connections to a server, and every open stream holds one, so the
-tabs of a browser share one stream, held by one of them.
+tabs of a browser share one stream, held by a shared worker (`/__overseer/watch-worker.js`).
 
 ## Writes
 

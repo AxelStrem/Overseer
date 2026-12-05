@@ -4,70 +4,43 @@ import { resolve } from 'node:path'
 
 // A browser's tabs share one stream of changes. Over plain HTTP a browser opens at most six
 // connections to a server, and every open stream holds one: a few tabs, each with its drawer,
-// left none for the next page, which waited forever. One tab holds a lock and the stream, and
-// passes on what it hears; when it goes, the next tab takes over.
+// left none for the next page, which waited forever. A shared worker holds the one stream and
+// passes on what it hears to the tabs showing each document.
 
 const bridge = readFileSync(resolve(__dirname, '../src-tauri/src/bridge.js'), 'utf8')
+const workerScript = readFileSync(resolve(__dirname, '../src-tauri/src/watch_worker.js'), 'utf8')
 
-// The browser: one lock manager and one set of channels for every tab, as a browser keeps them.
-function aBrowser() {
-  const streams = []
-  const channels = new Set()
-  let held = null
-  const line = []
-  const grant = () => {
-    if (held || !line.length) return
-    const next = line.shift()
-    held = next
-    Promise.resolve().then(next.callback).then((value) => {
-      if (held !== next) return
-      held = null
-      next.resolve(value)
-      grant()
-    })
-  }
-  const aborted = () => new DOMException('aborted', 'AbortError')
-  const locksOf = (tab) => ({
-    request(name, options, callback) {
-      return new Promise((resolve, reject) => {
-        const entry = { tab, callback, resolve, reject }
-        if (options.signal) {
-          options.signal.addEventListener('abort', () => {
-            const at = line.indexOf(entry)
-            if (at >= 0) { line.splice(at, 1); reject(aborted()) }
-          })
-        }
-        if (options.steal) {
-          if (held) { const old = held; held = null; old.reject(aborted()) }
-          line.unshift(entry)
-        } else {
-          line.push(entry)
-        }
-        grant()
-      })
+// Two ends of a channel, each told what the other posts, as a MessageChannel's ports are.
+function aChannel() {
+  const end = () => ({
+    other: null,
+    closed: false,
+    listeners: {},
+    onmessage: null,
+    postMessage(data) {
+      const to = this.other
+      if (this.closed || to.closed) return
+      const copy = structuredClone(data)
+      queueMicrotask(() => to.onmessage && to.onmessage({ data: copy }))
+    },
+    addEventListener(kind, listener) { (this.listeners[kind] ||= []).push(listener) },
+    close() {
+      this.closed = true
+      for (const listener of this.other.listeners.close || []) queueMicrotask(() => listener({}))
     },
   })
-  // A tab closed: its lock and its place in line go, as the browser lets them go with the page.
-  const closeLocksOf = (tab) => {
-    for (let at = line.length - 1; at >= 0; at--) if (line[at].tab === tab) line.splice(at, 1)
-    if (held && held.tab === tab) { held = null; grant() }
-  }
-  const channelOf = (tab) => class {
-    constructor(name) { this.name = name; this.tab = tab; channels.add(this) }
-    postMessage(message) {
-      for (const other of channels) {
-        if (other === this || other.name !== this.name) continue
-        const copy = structuredClone(message)
-        queueMicrotask(() => other.onmessage && other.onmessage({ data: copy }))
-      }
-    }
-    close() { channels.delete(this) }
-  }
-  const streamOf = (tab) => class {
+  const a = end(), b = end()
+  a.other = b
+  b.other = a
+  return [a, b]
+}
+
+function aStreamClass(streams, owner) {
+  return class {
     static CLOSED = 2
     constructor(url) {
       this.url = url
-      this.tab = tab
+      this.owner = owner
       this.readyState = 1
       this.listeners = {}
       streams.push(this)
@@ -76,33 +49,47 @@ function aBrowser() {
     close() { this.readyState = 2 }
     say(kind, data) { for (const listener of this.listeners[kind] || []) listener({ data: JSON.stringify(data) }) }
   }
+}
+
+// The browser: its tabs, and the one worker they share, run from the real script.
+function aBrowser({ workers = true, workerCanStream = true, workerLoads = true } = {}) {
+  const streams = []
+  const shared = new Map()
+  const bootWorker = (url) => {
+    const self = { location: { href: new URL(url, 'http://tower:4747').href }, onconnect: null }
+    new Function('self', 'EventSource', workerScript)(self, workerCanStream ? aStreamClass(streams, 'worker') : undefined)
+    return self
+  }
+  class SharedWorkerFake {
+    constructor(url, options) {
+      const key = `${url} ${options && options.name}`
+      const [tabEnd, workerEnd] = aChannel()
+      this.port = tabEnd
+      this.onerror = null
+      if (!workerLoads) {
+        queueMicrotask(() => this.onerror && this.onerror(new Event('error')))
+        return
+      }
+      if (!shared.has(key)) shared.set(key, bootWorker(url))
+      const worker = shared.get(key)
+      queueMicrotask(() => worker.onconnect({ ports: [workerEnd] }))
+    }
+  }
   let count = 0
-  const tabs = []
   return {
     streams,
     open: () => streams.filter((s) => s.readyState !== 2),
-    tab(path, { shared = true } = {}) {
+    tab(path) {
       const id = ++count
       const win = Object.assign(new EventTarget(), { location: { pathname: path, search: '', hash: '' } })
-      const doc = Object.assign(new EventTarget(), { visibilityState: 'visible', getElementById: () => null })
-      const nav = shared ? { locks: locksOf(id) } : {}
-      new Function('window', 'document', 'navigator', 'BroadcastChannel', 'EventSource', bridge)(
-        win, doc, nav, shared ? channelOf(id) : undefined, streamOf(id))
-      const tab = {
+      new Function('window', 'SharedWorker', 'EventSource', bridge)(
+        win, workers ? SharedWorkerFake : undefined, aStreamClass(streams, id))
+      return {
         id,
         watch: (name, page) => win.__overseerWatch(name, page),
-        // Frozen without a word: nothing it is sent arrives.
-        mute() { for (const channel of [...channels]) if (channel.tab === id) channel.close() },
-        show() { doc.dispatchEvent(new Event('visibilitychange')) },
-        close() {
-          win.dispatchEvent(new Event('pagehide'))
-          for (const channel of [...channels]) if (channel.tab === id) channel.close()
-          for (const stream of streams) if (stream.tab === id) stream.close()
-          closeLocksOf(id)
-        },
+        // Closed as a browser closes a tab: it says so first.
+        close() { win.dispatchEvent(new Event('pagehide')) },
       }
-      tabs.push(tab)
-      return tab
     },
   }
 }
@@ -112,14 +99,11 @@ const watched = (stream) => new URL(stream.url, 'http://tower').searchParams.get
 const settle = async (ms = 200) => { await vi.advanceTimersByTimeAsync(ms) }
 
 describe("a browser's tabs share one watch", () => {
-  let browser
-  beforeEach(() => {
-    vi.useFakeTimers()
-    browser = aBrowser()
-  })
+  beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 
-  it('watches every tab\'s documents and drawers through one stream', async () => {
+  it("watches every tab's documents and drawers through one stream", async () => {
+    const browser = aBrowser()
     for (const name of ['a.os', 'b.os', 'c.os']) {
       const tab = browser.tab(`/doc/${name}`)
       tab.watch(name, aPage())
@@ -127,10 +111,12 @@ describe("a browser's tabs share one watch", () => {
     }
     await settle()
     expect(browser.open()).toHaveLength(1)
+    expect(browser.open()[0].owner).toBe('worker')
     expect(watched(browser.open()[0])).toEqual(['a.os', 'b.os', 'c.os', 'jen/drawer.os'])
   })
 
-  it('tells only the tabs showing the document what was heard of it', async () => {
+  it('tells only the pages showing the document what was heard of it', async () => {
+    const browser = aBrowser()
     const a = aPage(), b = aPage(), drawerOfA = aPage(), drawerOfB = aPage()
     const first = browser.tab('/doc/a.os')
     first.watch('a.os', a)
@@ -151,38 +137,27 @@ describe("a browser's tabs share one watch", () => {
     expect(drawerOfB.heardItReads).not.toHaveBeenCalled()
   })
 
-  it('tells a tab opening a document already watched its version at once, without a new stream', async () => {
-    browser.tab('/doc/a.os').watch('a.os', aPage())
+  it('tells a page coming to a document already watched its version at once, without a new stream', async () => {
+    const browser = aBrowser()
+    const tab = browser.tab('/doc/a.os')
+    tab.watch('a.os', aPage())
     await settle()
     const stream = browser.open()[0]
     stream.say('heard', { document: 'a.os', version: 'a-3', read_from: '' })
-
-    const later = aPage()
-    browser.tab('/doc/a.os').watch('a.os', later)
     await settle()
-    expect(later.heardTheFile).toHaveBeenCalledWith('a-3')
+
+    const elsewhere = aPage()
+    browser.tab('/doc/a.os').watch('a.os', elsewhere)
+    const beside = aPage()
+    tab.watch('a.os', beside)
+    await settle()
+    expect(elsewhere.heardTheFile).toHaveBeenCalledWith('a-3')
+    expect(beside.heardTheFile).toHaveBeenCalledWith('a-3')
     expect(browser.open()).toEqual([stream])
   })
 
-  it('passes the stream to another tab when the one holding it closes', async () => {
-    const holder = browser.tab('/doc/a.os')
-    holder.watch('a.os', aPage())
-    const b = aPage()
-    const other = browser.tab('/doc/b.os')
-    other.watch('b.os', b)
-    await settle()
-    expect(browser.open()[0].tab).toBe(holder.id)
-
-    holder.close()
-    await settle()
-    expect(browser.open()).toHaveLength(1)
-    expect(browser.open()[0].tab).toBe(other.id)
-    expect(watched(browser.open()[0])).toEqual(['b.os'])
-    browser.open()[0].say('heard', { document: 'b.os', version: 'b-9', read_from: '' })
-    expect(b.heardTheFile).toHaveBeenCalledWith('b-9')
-  })
-
-  it('stops watching a document no tab shows any more', async () => {
+  it('stops watching the documents of a tab that closes', async () => {
+    const browser = aBrowser()
     browser.tab('/doc/a.os').watch('a.os', aPage())
     const other = browser.tab('/doc/b.os')
     other.watch('b.os', aPage())
@@ -193,44 +168,39 @@ describe("a browser's tabs share one watch", () => {
     expect(watched(browser.open()[0])).toEqual(['a.os'])
   })
 
-  it('takes the stream from a holder that no longer answers, when its tab is shown', async () => {
-    const holder = browser.tab('/doc/a.os')
-    holder.watch('a.os', aPage())
+  it('stops watching a document no page shows any more', async () => {
+    const browser = aBrowser()
+    const tab = browser.tab('/doc/a.os')
+    tab.watch('a.os', aPage())
+    const stop = tab.watch('drawer.os', aPage())
     await settle()
-    const b = aPage()
-    const shown = browser.tab('/doc/b.os')
-    shown.watch('b.os', b)
+    stop()
     await settle()
-    expect(browser.open()[0].tab).toBe(holder.id)
-
-    // The holder froze without a word: it hears nothing more, and keeps the lock.
-    holder.mute()
-    shown.show()
-    await settle(2500)
-    const now = browser.open().filter((s) => s.tab === shown.id)
-    expect(now).toHaveLength(1)
-    expect(watched(now[0])).toEqual(['b.os'])
-    now[0].say('heard', { document: 'b.os', version: 'b-4', read_from: '' })
-    expect(b.heardTheFile).toHaveBeenCalledWith('b-4')
+    expect(watched(browser.open()[0])).toEqual(['a.os'])
   })
 
-  it('leaves the stream where it is when its holder answers', async () => {
-    const holder = browser.tab('/doc/a.os')
-    holder.watch('a.os', aPage())
-    const shown = browser.tab('/doc/b.os')
-    shown.watch('b.os', aPage())
+  it('opens the stream again a little later when the server ends it', async () => {
+    const browser = aBrowser()
+    browser.tab('/doc/a.os').watch('a.os', aPage())
     await settle()
-    const stream = browser.open()[0]
-    shown.show()
-    await settle(2500)
-    expect(browser.open()).toEqual([stream])
-    expect(stream.tab).toBe(holder.id)
+    const ended = browser.open()[0]
+    ended.readyState = 2
+    ended.onerror()
+    await settle(10100)
+    expect(browser.open()).toHaveLength(1)
+    expect(browser.open()[0]).not.toBe(ended)
+    expect(watched(browser.open()[0])).toEqual(['a.os'])
   })
 
-  it('watches a document per tab, as before, in a browser that cannot share', async () => {
-    browser.tab('/doc/a.os', { shared: false }).watch('a.os', aPage())
-    browser.tab('/doc/b.os', { shared: false }).watch('b.os', aPage())
-    await settle()
-    expect(browser.open().map((s) => s.url)).toEqual(['/v1/watch?document=a.os', '/v1/watch?document=b.os'])
+  it('watches a document per tab, as before, where the worker cannot be had', async () => {
+    for (const browser of [aBrowser({ workers: false }), aBrowser({ workerLoads: false }), aBrowser({ workerCanStream: false })]) {
+      const page = aPage()
+      const tab = browser.tab('/doc/a.os')
+      tab.watch('a.os', page)
+      browser.tab('/doc/b.os').watch('b.os', aPage())
+      await settle()
+      expect(browser.open().map((s) => s.url).sort()).toEqual(['/v1/watch?document=a.os', '/v1/watch?document=b.os'])
+      expect(browser.open().every((s) => s.owner !== 'worker')).toBe(true)
+    }
   })
 })

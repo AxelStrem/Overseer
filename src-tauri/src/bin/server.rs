@@ -96,6 +96,9 @@ fn sign_in_first() -> (StatusCode, Json<serde_json::Value>) {
 /// What lets the frontend run against this server rather than the desktop app.
 const BRIDGE: &str = include_str!("../bridge.js");
 
+/// The shared worker that holds one stream of changes for every tab of a browser - see the bridge.
+const WATCH_WORKER: &str = include_str!("../watch_worker.js");
+
 /// Where the bridge states the largest body this server takes, so the page can say how large a
 /// request was before sending it: a body refused by the limit is answered with a dropped
 /// connection, which the browser reports only as a failure to reach the server.
@@ -287,6 +290,15 @@ async fn bridge() -> Response {
         // documents from cache.
         .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from(BRIDGE.replace(BRIDGE_LIMIT_MARK, &API_MOST_BYTES.to_string())))
+        .expect("static response")
+}
+
+async fn watch_worker() -> Response {
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/javascript; charset=utf-8")
+        // A tab of a newer page must not be handed an older worker.
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(WATCH_WORKER))
         .expect("static response")
 }
 
@@ -1923,7 +1935,9 @@ async fn serve() {
         .route("/account/keys/:name", axum::routing::delete(revoke_key))
         .route("/", get(index));
     if examples.is_none() {
-        app = app.route("/__overseer/bridge.js", get(bridge));
+        app = app
+            .route("/__overseer/bridge.js", get(bridge))
+            .route("/__overseer/watch-worker.js", get(watch_worker));
     }
     if let Some(dir) = frontend.as_ref() {
         // Everything else is the frontend's own assets.
@@ -1985,7 +1999,8 @@ async fn serve() {
                 .with_state(visiting);
             let mut app = app
                 .nest("/examples", examples_app)
-                .route("/__overseer/bridge.js", get(bridge));
+                .route("/__overseer/bridge.js", get(bridge))
+                .route("/__overseer/watch-worker.js", get(watch_worker));
             if let Some(dir) = frontend.as_ref() {
                 for part in ["assets", "icons"] {
                     app = app.nest_service(
