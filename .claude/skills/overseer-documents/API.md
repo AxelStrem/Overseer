@@ -258,7 +258,9 @@ curl -H "$A" $B/documents
 
 For a person, `documents` is everything they can reach, by full name, and the same is grouped:
 `mine`, `shared` (by owner: `{"alice": ["alice/shopping.os"]}`) and `public`, what is shared with
-everyone. Nobody signed in has no list.
+everyone. Nobody signed in has no list. Hidden files and folders - a name starting with `.`, such as
+the `.git` a sync keeps - are never listed, and a folder reached by several symbolic links is
+listed once, by the first name met.
 
 `GET /doc/<name>` gives the whole resolved document as `{"nodes": [...]}`, as the page draws it:
 a calendar day that only a `view="year"` draws, marked `_drawn_by_style`, comes without its

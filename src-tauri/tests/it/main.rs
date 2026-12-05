@@ -347,6 +347,7 @@ mod the_built_in_pages_are_bundled_resolved;
 mod the_cascade_covers_the_change;
 mod the_clock_holds_still_for_one_answer;
 mod the_desktop_tells_a_document_what_is_open_beside_it;
+mod the_document_list_skips_hidden_folders_and_link_loops;
 mod the_document_says_what_may_change;
 mod the_graph_keeps_up_with_the_document;
 #[cfg(feature = "server")]

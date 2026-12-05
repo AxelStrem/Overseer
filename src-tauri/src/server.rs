@@ -489,17 +489,36 @@ impl DocumentRoot {
 
     /// Every document under the root, named as the service would ask for it.
     fn everything(&self) -> Vec<String> {
-        fn walk(dir: &Path, root: &Path, extensions: &[String], out: &mut Vec<String>) {
+        // A folder is entered once, however many symbolic links lead to it: a link back to a
+        // folder above would otherwise walk the tree again at every level, and two such links
+        // would never let the walk end. A hidden file or folder - the `.git` a sync keeps, the
+        // `.undo` stores - is never a document, and can be far larger than all of them.
+        fn walk(
+            dir: &Path,
+            root: &Path,
+            extensions: &[String],
+            entered: &mut std::collections::HashSet<std::path::PathBuf>,
+            out: &mut Vec<String>,
+        ) {
+            let Ok(real) = std::fs::canonicalize(dir) else {
+                return;
+            };
+            if !entered.insert(real) {
+                return;
+            }
             let Ok(entries) = std::fs::read_dir(dir) else {
                 return;
             };
             for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
                 let path = entry.path();
                 let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
                 if path.is_dir() {
                     // A list's parts are its document's, read with it, and no documents of their own.
                     if !crate::parts::is_a_parts_folder(&path) {
-                        walk(&path, root, extensions, out);
+                        walk(&path, root, extensions, entered, out);
                     }
                 } else if extension.is_some_and(|e| extensions.contains(&e)) {
                     if let Ok(relative) = path.strip_prefix(root) {
@@ -510,7 +529,7 @@ impl DocumentRoot {
         }
         let extensions = crate::environment::with_file(self.settings_file(), crate::bases::document_extensions);
         let mut out = Vec::new();
-        walk(&self.root, &self.root, &extensions, &mut out);
+        walk(&self.root, &self.root, &extensions, &mut std::collections::HashSet::new(), &mut out);
         out.sort();
         out
     }
