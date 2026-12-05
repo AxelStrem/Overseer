@@ -46,7 +46,8 @@ docker run -d -p 4747:4747 -v /srv/documents:/data -e OVERSEER_OPEN=1 overseer
 
 Each release is an image, `ghcr.io/axelstrem/overseer:<version>` and `:latest`, for
 `linux/amd64`. It runs with accounts: people sign in, and each program gets a key of an account
-rather than the server's token.
+rather than the server's token. The package's `:buildcache` tag is the build's cache, not an
+image to run.
 
 - **Template**: on the Docker tab, under Template repositories, add
   `https://github.com/AxelStrem/Overseer/tree/master/docker/unraid` and save (or put

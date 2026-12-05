@@ -5,9 +5,12 @@
 # The image is tried before it is pushed: started as Unraid starts it (PUID 99, a token,
 # accounts), it must refuse a request without the token, make a document with it, and run as 99.
 #
-# The build cache lives in GitHub's Actions cache (`type=gha`, every stage): the Dockerfile
-# compiles the server's dependencies in a layer of their own, so a release that changes only
-# Overseer's code finds that layer there, and compiles just the crate itself.
+# The build cache lives in the registry, beside the image, as :buildcache (every stage). GitHub's
+# Actions cache would not do: a cache saved by a tag's run can be read only by that same tag's
+# runs, so each release would build from nothing. The Dockerfile compiles the server's
+# dependencies in a layer of their own, so a release that changes only Overseer's code finds that
+# layer in the cache and compiles just the crate itself; a changed dependency or a new Rust image
+# compiles them again. A run by hand writes the cache too, and nothing else.
 
 name: Image
 
@@ -41,6 +44,20 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
+      # Before the build, on every run: the build reads and writes its cache in the registry.
+      - name: Log in to the GitHub container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Name the image
+        id: names
+        run: |
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "image=ghcr.io/$owner/overseer" >> "$GITHUB_OUTPUT"
+
       - name: Build the image for this runner
         uses: docker/build-push-action@v6
         with:
@@ -48,8 +65,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: overseer:try
-          cache-to: type=gha,mode=max
-          cache-from: type=gha
+          cache-from: type=registry,ref=${{ steps.names.outputs.image }}:buildcache
+          cache-to: type=registry,ref=${{ steps.names.outputs.image }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
 
       - name: Try the image
         run: |
@@ -81,20 +98,6 @@ jobs:
           docker logs overseer-try 2>&1 | grep -q "join?invite=" || fail "no join link for the admin in the log"
           echo "image: refused without the token, made a document with it, ran as 99."
 
-      - name: Log in to the GitHub container registry
-        if: github.ref_type == 'tag'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
-      - name: Name the image
-        id: names
-        run: |
-          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          echo "image=ghcr.io/$owner/overseer" >> "$GITHUB_OUTPUT"
-
       - name: Push the image, for amd64
         if: github.ref_type == 'tag'
         uses: docker/build-push-action@v6
@@ -109,4 +112,4 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.description=Overseer's server and its page, serving the documents on /data
-          cache-from: type=gha
+          cache-from: type=registry,ref=${{ steps.names.outputs.image }}:buildcache
