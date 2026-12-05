@@ -1,8 +1,25 @@
+# The release binaries and the built page, published on a tag v<version>.
+#
+# It also runs on master, building the server and publishing nothing: that run keeps the Rust
+# cache warm for the next tag. An Actions cache saved by a tag's run can be read only by that same
+# tag's runs, while every run can read the default branch's, so each release restores what master
+# saved. rust-cache falls back to the newest cache of the same job and target whatever the lock
+# file, so a release commit's version bump still finds its dependencies. The weekly run keeps the
+# cache from being evicted after 7 unread days, and picks up a new stable toolchain.
+
 name: Release
 
 on:
   push:
     tags: ['v*']
+    branches: [master]
+    paths:
+      - src-tauri/Cargo.lock
+      - src-tauri/Cargo.toml
+      - .github/workflows/release.yml
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -35,12 +52,15 @@ jobs:
         with:
           workspaces: src-tauri
           key: ${{ matrix.target }}
+          # No later tag can read a tag's cache.
+          save-if: ${{ github.ref_type != 'tag' }}
 
       - name: Build
         working-directory: src-tauri
         run: cargo build --release --features server --bin overseer-server --target ${{ matrix.target }}
 
       - name: Package
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           name="overseer-server-${GITHUB_REF_NAME}-${{ matrix.target }}"
@@ -53,6 +73,7 @@ jobs:
           fi
 
       - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
         with:
           name: server-${{ matrix.target }}
           path: out/*
@@ -60,6 +81,7 @@ jobs:
   # The server serves the page from `--frontend`; a deployment should not have to build it either.
   page:
     name: The built page
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +107,7 @@ jobs:
   # One job publishes everything, so parallel builds never race to create the release.
   publish:
     needs: [server, page]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
