@@ -4,6 +4,10 @@
 #
 # The image is tried before it is pushed: started as Unraid starts it (PUID 99, a token,
 # accounts), it must refuse a request without the token, make a document with it, and run as 99.
+#
+# The build cache lives in GitHub's Actions cache (`type=gha`, every stage): the Dockerfile
+# compiles the server's dependencies in a layer of their own, so a release that changes only
+# Overseer's code finds that layer there, and compiles just the crate itself.
 
 name: Image
 

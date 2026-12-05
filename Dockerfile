@@ -9,19 +9,32 @@
 # every setting.
 
 # --- the server ---------------------------------------------------------------------------
-FROM rust:1.91-slim-bookworm AS server
-WORKDIR /src
+# The dependencies are compiled in a layer of their own, which the build cache keeps from one
+# release to the next: they are most of the compiling, and they rarely change. cargo-chef's
+# recipe is the manifest and lock file with the crate's own version hidden, since every release
+# raises it, and copying Cargo.toml itself would lose the cached layer on each one. A changed
+# dependency, or a new Rust image, compiles them again.
+FROM lukemathwalker/cargo-chef:0.1.73-rust-1.91-slim-bookworm AS chef
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
-COPY src-tauri/Cargo.toml src-tauri/Cargo.lock ./src-tauri/
-COPY src-tauri/build.rs ./src-tauri/
-COPY src-tauri/src ./src-tauri/src
-# The guides `/mcp` hands to agents are built into the server, so it always serves its own.
-COPY AGENTS.md API.md overseer_syntax_specification.md ./
-COPY .claude/skills/overseer-documents/reference.md ./.claude/skills/overseer-documents/
 WORKDIR /src/src-tauri
+
+FROM chef AS planner
+COPY src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/build.rs ./
+COPY src-tauri/src ./src
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS server
+COPY --from=planner /src/src-tauri/recipe.json recipe.json
 # The `server` feature without `desktop` leaves Tauri out entirely - no webview, no GTK - which
-# is what makes this build possible on a slim image and the result small.
+# is what makes this build possible on a slim image and the result small. The dependencies are
+# cooked with the same feature and binary as the build below, or it would compile them again.
+RUN cargo chef cook --release --features server --bin overseer-server --recipe-path recipe.json
+COPY src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/build.rs ./
+COPY src-tauri/src ./src
+# The guides `/mcp` hands to agents are built into the server, so it always serves its own.
+COPY AGENTS.md API.md overseer_syntax_specification.md /src/
+COPY .claude/skills/overseer-documents/reference.md /src/.claude/skills/overseer-documents/
 RUN cargo build --release --features server --bin overseer-server
 
 # --- the page -----------------------------------------------------------------------------
