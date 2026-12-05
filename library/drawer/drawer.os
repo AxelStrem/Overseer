@@ -34,6 +34,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
                           font-color=$(path == "" ? theme/muted : "inherit")) = $(name)
             string path (hidden=true, width=1fr, font-size=12px, font-color=$(theme/muted)) = ""
             bool here (hidden=true) = $(path != "" && path == host/open/path)
+            int holds (hidden=true) = $((here ? 1 : 0) + Places.sum(|x| x/holds))
             button more (label="…", padding="0px 8px", font-color=$(theme/muted), hover-text="Rename, move or take off") {
                 on click {
                     toggle_fold (path="../menu")
@@ -205,7 +206,7 @@ tab drawer (label="Drawer", mutable=true, alignment="near") {
     }
 
     bool stranger (hidden=true) = $(host/accounts && me/handle == "")
-    bool kept (hidden=true) = $(Places.filter(|x| x/path == host/open/path).count() + Places.map(|x| x/Places.filter(|y| y/path == host/open/path).count()).sum() > 0)
+    bool kept (hidden=true) = $(Places.sum(|x| x/holds) > 0)
 
     div (hidden=$(stranger), layout="vertical", alignment="near", spacing=0, padding=0, margin=0, border-style="none", shadow="none") {
         <Heading> {

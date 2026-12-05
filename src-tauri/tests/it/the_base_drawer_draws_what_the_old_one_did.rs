@@ -116,6 +116,22 @@ fn a_person_sees_every_part_of_the_drawer_and_an_admin_the_people_too() {
 }
 
 #[test]
+fn a_document_kept_in_a_folder_inside_a_folder_is_kept() {
+    let _shared = shared();
+    let (documents, root) = served("deep");
+    write(
+        &root,
+        "ap31/drawer.os",
+        "<drawer/drawer.os/drawer> drawer {\r\n    - Places {\r\n        - {\r\n            - name = \"Work\"\r\n            list Places {\r\n                - {\r\n                    - name = \"Projects\"\r\n                    list Places {\r\n                        - {\r\n                            - name = \"Archive\"\r\n                            list Places {\r\n                                - {\r\n                                    - name = \"Spores\"\r\n                                    - path = \"projects/spores.os\"\r\n                                }\r\n                            }\r\n                        }\r\n                    }\r\n                }\r\n            }\r\n        }\r\n    }\r\n}\r\n",
+    );
+    let nodes = drawn(&documents, person(), false, Some("projects/spores.os"));
+    assert!(!is_shown(&nodes, "keep"), "kept three folders down is kept too");
+
+    let nodes = drawn(&documents, person(), false, Some("food.os"));
+    assert!(is_shown(&nodes, "keep"), "a document kept nowhere may be kept");
+}
+
+#[test]
 fn the_open_document_is_marked_in_the_list() {
     let _shared = shared();
     let (documents, _) = served("marked");
