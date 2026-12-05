@@ -41,8 +41,8 @@ nom = "7.1"
 # Only for the `server` binary; see the feature above.
 axum = { version = "0.7", optional = true }
 tower-http = { version = "0.5", features = ["fs", "trace", "compression-gzip"], optional = true }
-# Only for the `server` binary: a watched document's versions, as a stream - see `watch`.
-futures-util = { version = "0.3", default-features = false, optional = true }
+# Only for the `server` binary: watched documents' versions, as one stream - see `watch`.
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
 
 # Regular expressions for dependency extraction
 regex = "1.10"

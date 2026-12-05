@@ -538,6 +538,23 @@ document's own file did not move - the version in the `changed` that follows is 
 before. The page's answers name the same thing as `read_from`, and a page sends it back as
 `shown_read_from` when it asks to catch up, so that it is described against what it shows.
 
+Several documents can be watched in one stream, by naming each as `documents=` (up to 64, and not
+together with `document=`):
+
+```bash
+curl -N -H "$A" "$B/v1/watch?documents=tasks/tasks.os&documents=shopping/shopping.os"
+# event: heard
+# data: {"document":"tasks/tasks.os","read_from":"","version":"3f1c9a0d27e4b8a1-10446"}
+# event: refused
+# data: {"document":"gone.os","error":"..."}
+```
+
+Each version is then one `heard` event of JSON naming its document, with what its mounts read in
+`read_from` (empty for a document that mounts nothing). A document that cannot be watched is a
+`refused` event, and the stream goes on with the rest. This is how the page watches: over plain
+HTTP a browser opens at most six connections to a server, and every open stream holds one, so the
+tabs of a browser share one stream, held by one of them.
+
 ## Writes
 
 Every write goes through the same writer as the page's edits: the document is re-written in place,

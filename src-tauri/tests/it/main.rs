@@ -113,6 +113,8 @@ mod a_guarded_press_through_the_api_stays_the_callers;
 mod a_hold_runs_its_own_actions;
 #[cfg(feature = "server")]
 mod a_key_acts_as_its_account;
+#[cfg(feature = "server")]
+mod several_documents_are_watched_in_one_stream;
 mod a_key_two_entries_share_is_refused;
 mod a_large_derived_document_saves_only_its_edits;
 mod a_link_is_sent_worked_out;

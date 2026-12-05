@@ -1308,15 +1308,22 @@ struct Which {
     document: String,
 }
 
+/// The most documents one `/v1/watch` stream follows; each is looked at every couple of seconds.
+const MOST_WATCHED: usize = 64;
+
 /// Hear each time a document's file changes, as its version - see `overseer::watch`.
 ///
-/// One `changed` event with the version it has now, then one per version after. Only versions:
-/// what a page shows depends on who is looking, so each asks for its own catch-up. Reading is
-/// enough to listen, since a document shared only to be read still moves.
+/// `document=` names one: a `changed` event with the version it has now, then one per version
+/// after, each led by a `read` event when its mounts read files. `documents=`, repeated, names
+/// several in one stream, so a browser's tabs can share one connection - over plain HTTP it opens
+/// at most six to a server, and a stream holds one for good. Each is then a `heard` event of JSON
+/// naming its document, and one that cannot be watched is a `refused` event, not the stream's end.
+/// Only versions: what a page shows depends on who is looking, so each asks for its own catch-up.
+/// Reading is enough to listen, since a document shared only to be read still moves.
 async fn watch(
     State(service): State<Service>,
     Extension(caller): Extension<Caller>,
-    axum::extract::Query(which): axum::extract::Query<Which>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Result<
     axum::response::sse::Sse<
         impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
@@ -1325,43 +1332,94 @@ async fn watch(
 > {
     use axum::response::sse::{Event, KeepAlive, Sse};
     use futures_util::StreamExt;
+    use overseer::watch::Heard;
     use tokio::sync::broadcast::error::RecvError;
+    let mut one: Option<String> = None;
+    let mut several: Vec<String> = Vec::new();
+    for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "document" => one = Some(value.into_owned()),
+            "documents" if !several.iter().any(|s| s.as_str() == value.as_ref()) => several.push(value.into_owned()),
+            _ => {}
+        }
+    }
+    let tagged = one.is_none();
+    let names = match (one, several.len()) {
+        (Some(one), 0) => vec![one],
+        (None, 1..=MOST_WATCHED) => several,
+        (None, n) if n > MOST_WATCHED => {
+            return Err(respond(RequestError::Rejected(format!(
+                "at most {} documents are watched in one stream",
+                MOST_WATCHED
+            ))))
+        }
+        _ => return Err(respond(RequestError::Rejected("name one `document`, or several `documents`".into()))),
+    };
     let documents = service.documents.clone();
-    let (now, listening) = tokio::task::spawn_blocking(move || {
+    let listened = tokio::task::spawn_blocking(move || {
         documents.as_asker(caller.asker(), || {
-            documents.resolve(&which.document).map(|path| overseer::watch::listen(&path))
+            names
+                .into_iter()
+                .map(|name| {
+                    let listening = documents.resolve(&name).map(|path| overseer::watch::listen(&path));
+                    (name, listening)
+                })
+                .collect::<Vec<_>>()
         })
     })
     .await
-    .map_err(|e| respond(RequestError::Failed(format!("watching panicked: {}", e))))?
-    .map_err(respond)?;
-    // What the document's mounts read goes as an event of its own, ahead of the version, so a
-    // page that knows only `changed` goes on reading the version alone - see `watch::Heard`.
-    let said = |heard: overseer::watch::Heard| {
+    .map_err(|e| respond(RequestError::Failed(format!("watching panicked: {}", e))))?;
+
+    let mut refused = Vec::new();
+    let mut each = Vec::new();
+    for (name, listening) in listened {
+        let (now, listening) = match listening {
+            Ok(listening) => listening,
+            Err(error) if !tagged => return Err(respond(error)),
+            Err(error) => {
+                let (_, Json(body)) = respond(error);
+                let said = serde_json::json!({ "document": name, "error": body["error"] });
+                refused.push(Ok(Event::default().event("refused").data(said.to_string())));
+                continue;
+            }
+        };
+        let heard = futures_util::stream::unfold((Some(now), listening), move |(first, mut listening)| {
+            let name = name.clone();
+            async move {
+                if let Some(heard) = first {
+                    return Some(((name, heard), (None, listening)));
+                }
+                loop {
+                    match listening.recv().await {
+                        Ok(heard) => return Some(((name, heard), (None, listening))),
+                        // Versions missed only mean the next one is newer still.
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => return None,
+                    }
+                }
+            }
+        });
+        each.push(heard.boxed());
+    }
+    let said = move |(name, heard): (String, Heard)| {
         let mut events = Vec::new();
+        if tagged {
+            let said = serde_json::json!({ "document": name, "version": heard.version, "read_from": heard.read_from });
+            events.push(Ok(Event::default().event("heard").data(said.to_string())));
+            return events;
+        }
+        // What the document's mounts read goes as an event of its own, ahead of the version, so a
+        // page that knows only `changed` goes on reading the version alone - see `watch::Heard`.
         if !heard.read_from.is_empty() {
             events.push(Ok(Event::default().event("read").data(heard.read_from)));
         }
         events.push(Ok(Event::default().event("changed").data(heard.version)));
         events
     };
-    let stream = futures_util::stream::unfold(
-        (Some(now), listening),
-        move |(first, mut listening)| async move {
-            if let Some(heard) = first {
-                return Some((said(heard), (None, listening)));
-            }
-            loop {
-                match listening.recv().await {
-                    Ok(heard) => return Some((said(heard), (None, listening))),
-                    // Versions missed only mean the next one is newer still.
-                    Err(RecvError::Lagged(_)) => continue,
-                    Err(RecvError::Closed) => return None,
-                }
-            }
-        },
-    )
-    .flat_map(futures_util::stream::iter);
+    let heard = futures_util::stream::select_all(each).flat_map(move |one| futures_util::stream::iter(said(one)));
+    let stream = futures_util::stream::iter(refused).chain(heard);
+    // Several stay open with every one refused, or the browser would ask again at once, forever.
+    let stream = if tagged { stream.chain(futures_util::stream::pending()).boxed() } else { stream.boxed() };
     // Kept alive, or a proxy in front of the server closes a quiet stream.
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
