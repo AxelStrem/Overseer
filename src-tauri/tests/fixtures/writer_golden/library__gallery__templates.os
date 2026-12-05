@@ -37,6 +37,12 @@ div (hidden=true) {
         }
         string said (label="", mutable="guarded", hidden=$(said == ""), font-size=12px) = ""
     }
+
+    div RepoRow (layout="horizontal", spacing=4, margin=0, padding=0, border-style=none, hidden=$(n > shown)) {
+        int n (hidden=true) = 0
+        textbox name (placeholder="repository", width=30%) = ""
+        textbox url (placeholder="the address git clone takes", width=66%) = ""
+    }
 }
 
 tab gallery (label="Templates") {
@@ -48,6 +54,23 @@ tab gallery (label="Templates") {
         div (layout="vertical", mutable="guarded", spacing=2) {
             textbox name (placeholder="the project's name", width=100%) = ""
             textbox file (placeholder=$(name != "" ? "file name: " + name : "file name"), width=100%) = ""
+            list Repos (entry=<RepoRow>, key="n", layout="vertical", spacing=2, border-style=none, padding=0, margin=0) {
+                - { - n = 3 }
+                - { - n = 4 }
+                - { - n = 5 }
+                - { - n = 6 }
+                - {
+                    - n = "golden"
+                }
+            }
+            int shown (hidden=true) = 2
+            div (layout="horizontal") {
+                button more (icon="plus", label="repository", hidden=$(shown >= Repos.count())) {
+                    on click {
+                        inc (path="../shown")
+                    }
+                }
+            }
         }
         div (layout="horizontal") {
             button make (label="Make my own") {
@@ -55,11 +78,21 @@ tab gallery (label="Templates") {
                     if (cond=$(../name == "")) {
                         refuse = "Name the project."
                     }
+                    if (cond=$(../Repos.filter(|r| r/name == "" && r/url != "").count() > 0)) {
+                        refuse = "Name each repository."
+                    }
+                    if (cond=$(../Repos.filter(|r| r/name != "" && ../Repos.filter(|o| o/name == r/name).count() > 1).count() > 0)) {
+                        refuse = "Two repositories share a name."
+                    }
                     set (path="../made") = ""
                     set (path="../said") = ""
                     call (name="new_document", into="../made") {
                         - path = $("projects/" + (../file != "" ? ../file : ../name) + ".project.os")
-                        - text = "<projects/project_definition.os/definition> definition {\n}\n"
+                        - text = $("<projects/project_definition.os/definition> definition {\n"
+                            + (../Repos.filter(|r| r/name != "").count() == 0 ? "" : "    - Repos {\n"
+                                + ../Repos.reduce("", |acc, r| acc + (r/name == "" ? "" : "        - {\n            - name = " + quoted(r/name)
+                                    + (r/url == "" ? "" : "\n            - url = " + quoted(r/url)) + "\n        }\n"))
+                                + "    }\n") + "}\n")
                         - open = false
                     }
                     call (name="new_document", into="../said") {
