@@ -153,8 +153,11 @@ export class EventMethods {
      * `withValue`, when given, is a value for the node the event is on, written as part of the
      * same change - a field's new value sent with its `on change`, so the two are one step to
      * take back. Only where there is a file to write to: the caller checks.
+     *
+     * `how`, when given, is how it was pressed - `{ newTab: true }` for a middle click or a
+     * Ctrl+click - and goes with the press to the operations it calls; see `runCalls`.
      */
-    async emitEvent(node, element, eventName, withValue) {
+    async emitEvent(node, element, eventName, withValue, how) {
         if (!this.app || !this.app.currentDocument) return
         // What a floating div this press opens is anchored to - see `noteFloatOpener`.
         if (element && (eventName === 'click' || eventName === 'hold' || eventName === 'dblclick')) this._lastPressed = element
@@ -184,15 +187,15 @@ export class EventMethods {
 
         const busy = this._eventInFlight
         if (!busy) {
-            return this._runEventExclusively(node, element, eventName, path, null, null, withValue)
+            return this._runEventExclusively(node, element, eventName, path, null, null, withValue, how)
         }
         // Held behind something already in flight, so the document is about to change under
         // this path. Remember what it points at now, while that is still true.
         const anchor = this._anchorForPath(path)
-        return this._runEventExclusively(node, element, eventName, path, anchor, busy, withValue)
+        return this._runEventExclusively(node, element, eventName, path, anchor, busy, withValue, how)
     }
 
-    async _runEventExclusively(node, element, eventName, path, anchor, busy, withValue) {
+    async _runEventExclusively(node, element, eventName, path, anchor, busy, withValue, how) {
         let release
         this._eventInFlight = new Promise((resolve) => { release = resolve })
         const working = this._showWorking(element)
@@ -208,7 +211,7 @@ export class EventMethods {
                     path = fresh
                 }
             }
-            return await this._emitEventNow(node, element, eventName, path, withValue)
+            return await this._emitEventNow(node, element, eventName, path, withValue, how)
         } finally {
             working()
             this._eventInFlight = null
@@ -241,7 +244,7 @@ export class EventMethods {
         }
     }
 
-    async _emitEventNow(node, element, eventName, pathOverride, withValue) {
+    async _emitEventNow(node, element, eventName, pathOverride, withValue, how) {
         if (!this.app || !this.app.currentDocument) return
         let path = Array.isArray(pathOverride) ? pathOverride
             : (element && element.dataset && element.dataset.path)
@@ -266,7 +269,7 @@ export class EventMethods {
                 this.openFieldForEditing(made.answer?.start_editing)
                 this.applyFolds(made.answer?.folds)
                 this.applyNarrowings(made.answer?.narrowings)
-                this.runCalls(made.answer?.calls)
+                this.runCalls(made.answer?.calls, how)
                 return
             }
         }
@@ -414,7 +417,7 @@ export class EventMethods {
                     this.openFieldForEditing(toOpen)
                     this.applyFolds(toFold)
                     this.applyNarrowings(toNarrow)
-                    this.runCalls(toCall)
+                    this.runCalls(toCall, how)
                     return
                 }
                 if (update && Array.isArray(update.nodes)) {
@@ -503,7 +506,7 @@ export class EventMethods {
             // Dropped here before, so Talk did nothing whenever its answer came whole.
             this.applyFolds(toFold)
             this.applyNarrowings(toNarrow)
-            this.runCalls(toCall)
+            this.runCalls(toCall, how)
         } else {
             // Backend returned a status/boolean or unexpected shape; keep current document
             if (DEBUG_MODE) console.warn('[Overseer] emitEvent returned non-document value; preserving current document:', updated)

@@ -1060,16 +1060,17 @@ export class FieldMethods {
         // If any children exist, they are non-visual and handled by emitEvent only
         // We intentionally do not render node.children for buttons
         // Wire to backend actions on click (path is read from dataset set by renderNode)
-        const tap = async () => {
+        const tap = async (how) => {
             try {
-                await this.emitEvent(node, button, 'click')
+                await this.emitEvent(node, button, 'click', undefined, how)
             } catch (err) {
                 console.warn('Action execution failed:', err)
             }
         }
         // Before the click listener, so that the click ending a hold never reaches it.
-        this.listenForHold(button, node, { onTap: tap })
-        button.addEventListener('click', tap)
+        this.listenForHold(button, node, { onTap: () => tap() })
+        this.listenForNewTab(button, node, { press: tap })
+        button.addEventListener('click', (event) => tap(this.newTabAsked(event, node) ? { newTab: true } : undefined))
     // Honor explicit margin/padding on buttons (do not apply container defaults)
     this.applyLayoutStyles(button, node)
     this.applyNodeStyles(button, node)

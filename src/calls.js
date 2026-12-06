@@ -56,12 +56,22 @@ export function describeReach(answer) {
 
 /// The operations, by name, each given the call's arguments and the app. Where one needs a host,
 /// `browser` or `desktop` says which.
+///
+/// Each is given a third argument, how it was pressed: `{ newTab: true }` for a middle click or a
+/// Ctrl+click, which the operations in `OPENING_CALLS` answer by going there in a tab of its own.
 export const OPERATIONS = {
-    async open({ path }, app) {
+    async open({ path }, app, how = {}) {
         const place = text(path)
+        const newTab = !!how.newTab && inBrowser()
         // With nothing named, a browser goes to every document there is to open.
-        if (!place && inBrowser()) return void navigate('/')
+        if (!place && inBrowser()) return void navigate('/', newTab)
         if (!place) throw new Error('Nothing to open.')
+        if (newTab) {
+            // The page stays as it is, drawer and all, and a second tab of the document already
+            // open is what a middle click on it asks for.
+            const full = await fullName(place)
+            return void navigate(docAddress(full || place), true)
+        }
         // Lying over the page, the drawer makes way for what was opened from it.
         if (app.drawer && app.drawer.overlaid()) app.drawer.fold(true)
         if (place === (app.currentFile ? String(app.currentFile) : null)) return
@@ -123,9 +133,9 @@ export const OPERATIONS = {
         const made = await request('POST', '/account/invite', { reset: text(person) })
         return window.location.origin + made.link
     }),
-    sharing: browser(async () => {
+    sharing: browser(async (_, app, how = {}) => {
         const made = await request('POST', '/account/sharing', {})
-        navigate(docAddress(made.document))
+        navigate(docAddress(made.document), !!how.newTab)
     }),
     sharing_reach: browser(async () => describeReach(await request('GET', '/account/sharing'))),
     sign_out: browser(async () => {
@@ -158,14 +168,18 @@ export const OPERATIONS = {
     // A new document wherever the viewer may write a document's text - their own folder, or one
     // shared with them with `edit_source` - and then opened. Left closed with `open=false`, it
     // answers its full name instead, so that one press can make a second document naming it.
-    new_document: browser(async ({ path, text: start, from, open }) => {
+    new_document: browser(async ({ path, text: start, from, open }, app, how = {}) => {
         const made = await makeDocument(path, { text: start, from })
         if (open === false || open === 'false') return made
-        navigate(docAddress(made))
+        navigate(docAddress(made), !!how.newTab)
     }),
     open_file: desktop(async (_, app) => { await app.openFile() }),
     new_file: desktop(async (_, app) => { await app.newFile() }),
 }
+
+/// The operations that go to a document, which a middle click or a Ctrl+click on what calls them
+/// opens in a new tab instead - see `OverseerRenderer.opensADocument`.
+export const OPENING_CALLS = new Set(['open', 'sharing', 'new_document'])
 
 /// The name a new document is made under: as written, with `.os` added when it names no
 /// extension of its own.
@@ -236,8 +250,14 @@ function inBrowser() {
     return typeof window !== 'undefined' && window.__OVERSEER_HOST__ === 'browser'
 }
 
-function navigate(url) {
-    window.location.assign(url)
+/// Go to `url`, here or in a tab of its own. The new tab is cut off from this page once it is
+/// open; asking for that in `window.open` itself would leave no way to tell that a pop-up
+/// blocker stopped it, and a press that seemingly did nothing is worse than one that says why.
+function navigate(url, newTab = false) {
+    if (!newTab) return void window.location.assign(url)
+    const tab = window.open(url, '_blank')
+    if (!tab) throw new Error('The browser blocked the new tab.')
+    try { tab.opener = null } catch (_) { /* cut off or not, it is open */ }
 }
 
 function browser(operation) {
@@ -254,13 +274,13 @@ function desktop(operation) {
  * Run one operation. Answers what it gave - text, or null for nothing - and whether it failed.
  * Never throws: a call that fails is said, and the calls after it still run.
  */
-export async function runCall(call, app, operations = OPERATIONS) {
+export async function runCall(call, app, operations = OPERATIONS, how = {}) {
     const name = call && call.name
     const operation = Object.prototype.hasOwnProperty.call(operations, name) ? operations[name] : null
     try {
         if (!operation) throw new NotHere(name)
         if (operation.host && operation.host !== (inBrowser() ? 'browser' : 'desktop')) throw new NotHere(name)
-        const answer = await operation((call && call.args) || {}, app)
+        const answer = await operation((call && call.args) || {}, app, how || {})
         return { answer: answer === undefined || answer === null ? null : String(answer), failed: false }
     } catch (e) {
         if (!(e instanceof NotHere)) console.warn(`[Overseer] the call "${name}" failed`, e)

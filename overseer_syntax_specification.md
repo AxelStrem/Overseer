@@ -2683,6 +2683,10 @@ the desktop, a file from the disk in a browser - answers that it is not availabl
 | `new_document` | `path`, the new document as `open` names it - `.os` is added when it has no extension; a person's own folder unless it names a folder shared with them to `edit_source`. `text`, what it starts as, or `from`, a document the viewer may read whose text it starts as a copy of (`library:examples/games/life.os`); one empty tab when neither is given. `open`, `false` to stay where the press was | the document is made and opened, never over one already there, and refused when the server cannot read its text; with `open=false`, its full name, so that one press can make a second document naming it | browser |
 | `open_file`, `new_file` | | | desktop |
 
+In a browser, `open`, `sharing` and `new_document` go to their document in a new tab when the press
+was a middle click or a Ctrl+click (Cmd+click on a Mac), as a link would, and the page stays where
+it is. Only what calls one of them answers the middle button; on anything else it does nothing.
+
 A secret textbox (see "A form that fills an entry") is handed to an operation by naming it,
 `<path>`, rather than read with a formula. The host reads what is typed into it and passes that
 straight to the operation, so a password reaches neither the document nor the server's memory of

@@ -1,4 +1,5 @@
 import { millisecondsSaid } from './shared.js'
+import { OPENING_CALLS } from '../calls.js'
 
 // Presses: taps, double taps and holds, and what takes them.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -35,11 +36,12 @@ export class PressMethods {
         element.tabIndex = 0
 
         const reachesThis = (event) => this.whatTakesTheTap(event.target, element) === element
-        const press = () => {
+        const press = (how) => {
             if (!taps) return
-            this.emitEvent(node, element, 'click')
+            this.emitEvent(node, element, 'click', undefined, how)
                 .catch((err) => console.warn('Action execution failed:', err))
         }
+        this.listenForNewTab(element, node, { reaches: reachesThis, press })
         // Before the click listener below, so that the click ending a hold never reaches it.
         this.listenForHold(element, node, { reaches: reachesThis, onTap: press })
 
@@ -53,7 +55,7 @@ export class PressMethods {
             // Whatever let the tap through must not act on it as well: a checkbox that only
             // shows something would flip under the finger and then flip back.
             event.preventDefault()
-            press()
+            press(this.newTabAsked(event, node) ? { newTab: true } : undefined)
         })
         element.addEventListener('keydown', (event) => {
             if (event.target !== element) return
@@ -205,6 +207,59 @@ export class PressMethods {
     }
 
     /// Whether a node has an `on <event>` block - the backend's own test for having something to run.
+    /**
+     * Whether a click on the node goes to a document: its `on click` calls, at any depth, one of
+     * the operations that open one (`OPENING_CALLS`). Only such a node opens in a new tab on a
+     * middle click; on any other a middle click would press it, and pressing Undo with the wheel
+     * is no one's idea of opening something.
+     */
+    opensADocument(node) {
+        const kids = node && Array.isArray(node.children) ? node.children : []
+        const handler = kids.find((c) => c && (c.node_type || c.type) === 'on' && c.name === 'click')
+        const calls = (actions) => (Array.isArray(actions) ? actions : []).some((action) => {
+            if (!action) return false
+            if (String(action.node_type || action.type || '').toLowerCase() === 'call') {
+                const said = action.parameters && action.parameters.name
+                const name = typeof said === 'string' ? said
+                    : said && typeof said === 'object' && typeof said.String === 'string' ? said.String
+                    : null
+                if (name && OPENING_CALLS.has(name)) return true
+            }
+            return calls(action.children)
+        })
+        return !!handler && calls(handler.children)
+    }
+
+    /// Whether a click asks for a new tab: Ctrl+click (Cmd on a Mac) as browsers have it, on what
+    /// opens a document, in a browser. The desktop app has no tabs, and there it is a plain press.
+    newTabAsked(event, node) {
+        if (!event || !(event.ctrlKey || event.metaKey)) return false
+        return this.inABrowser() && this.opensADocument(node)
+    }
+
+    inABrowser() {
+        return typeof window !== 'undefined' && window.__OVERSEER_HOST__ === 'browser'
+    }
+
+    /**
+     * A middle click on what opens a document opens it in a new tab, as it would a link. The
+     * wheel's press fires no `click`, only `auxclick`, so without this it did nothing at all. Its
+     * `mousedown` is held back too, so Windows' scrolling with the wheel held does not start.
+     * Anything else is left to the browser.
+     */
+    listenForNewTab(element, node, { reaches = () => true, press }) {
+        if (!this.inABrowser() || !this.opensADocument(node)) return
+        const wheel = (event) => event.button === 1 && reaches(event)
+        element.addEventListener('mousedown', (event) => {
+            if (wheel(event)) event.preventDefault()
+        })
+        element.addEventListener('auxclick', (event) => {
+            if (!wheel(event)) return
+            event.preventDefault()
+            press({ newTab: true })
+        })
+    }
+
     declaresEvent(node, eventName) {
         const kids = node && Array.isArray(node.children) ? node.children : []
         return kids.some(c => c && (c.node_type || c.type) === 'on' && c.name === eventName)

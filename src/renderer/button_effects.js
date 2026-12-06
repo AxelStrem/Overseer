@@ -130,14 +130,14 @@ export class ButtonEffectMethods {
      * field as though typed there - a guarded field, so the viewer's and never written - and a
      * failure with no field is said on the status line.
      */
-    runCalls(calls) {
+    runCalls(calls, how) {
         if (!Array.isArray(calls) || calls.length === 0 || !this.app) return Promise.resolve()
         // A pane's calls are the page's to run: `undo` and `keep` mean the document open beside it.
         const app = this.app.host || this.app
         return (async () => {
             for (const call of calls) {
                 const secrets = []
-                const { answer, failed } = await runCall(this.withSecrets(call, secrets), app)
+                const { answer, failed } = await runCall(this.withSecrets(call, secrets), app, undefined, how || {})
                 if (secrets.length > 0) this.emptyTextboxes(secrets)
                 if (call.into && answer !== null && this.writeCallAnswer(call.into, answer)) continue
                 if (failed) {
