@@ -1,5 +1,12 @@
 # The release binaries and the built page, published on a tag v<version>.
 #
+# A release starts one of two ways. A tag v<version> pushed by hand (or by a deploy script) builds
+# and publishes that tag. Run workflow on master, with patch, minor or major, first raises the
+# version in src-tauri/Cargo.toml, its Cargo.lock entry, package.json and package-lock.json,
+# commits it to master as `release: <version>`, tags it and pushes both; the same run then builds
+# and publishes the new tag. A tag pushed with GITHUB_TOKEN starts no other workflow, so that run
+# dispatches image.yml on the tag itself. Run workflow with a tag picked rebuilds that tag.
+#
 # It also runs on master, building the server and publishing nothing: that run keeps the Rust
 # cache warm for the next tag. An Actions cache saved by a tag's run can be read only by that same
 # tag's runs, while every run can read the default branch's, so each release restores what master
@@ -20,13 +27,100 @@ on:
   schedule:
     - cron: '0 4 * * 1'
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise (ignored when run on a tag)
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: write
 
 jobs:
+  bump:
+    name: Raise the version and tag it
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    # Two presses at once would both raise the same version.
+    concurrency:
+      group: release-bump
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Work out the next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -eu
+          current=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          IFS=. read -r major minor patch <<< "$current"
+          case "$BUMP" in
+            major) next="$((major + 1)).0.0" ;;
+            minor) next="$major.$((minor + 1)).0" ;;
+            *)     next="$major.$minor.$((patch + 1))" ;;
+          esac
+          if git rev-parse -q --verify "refs/tags/v$next" >/dev/null; then
+            echo "The tag v$next already exists: the version in src-tauri/Cargo.toml ($current) is behind it." >&2
+            exit 1
+          fi
+          echo "Raising $current to $next"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+
+      - name: Raise it in every file that holds it
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          set -eu
+          npm version "$NEXT" --no-git-tag-version --allow-same-version
+          sed -i "0,/^version = \".*\"/s//version = \"$NEXT\"/" src-tauri/Cargo.toml
+          # Only the overseer package's own entry: a bare `cargo update` would move other
+          # dependencies too.
+          sed -i "/^name = \"overseer\"$/{n;s/^version = \".*\"/version = \"$NEXT\"/}" src-tauri/Cargo.lock
+          for file in package.json package-lock.json src-tauri/Cargo.toml; do
+            grep -q "\"$NEXT\"" "$file" || { echo "$file still does not say $NEXT." >&2; exit 1; }
+          done
+          grep -A1 '^name = "overseer"$' src-tauri/Cargo.lock | grep -qx "version = \"$NEXT\"" \
+            || { echo "src-tauri/Cargo.lock still does not say $NEXT for overseer." >&2; exit 1; }
+          git diff --stat
+
+      - name: Commit, tag and push
+        id: push
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "release: $NEXT"
+          git tag "v$NEXT"
+          if ! git push --atomic origin master "v$NEXT"; then
+            echo "GitHub refused the push. If master is protected, allow github-actions to push to it, or give this workflow a token that may." >&2
+            exit 1
+          fi
+          echo "tag=v$NEXT" >> "$GITHUB_OUTPUT"
+
+      - name: Start the image on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.push.outputs.tag }}
+        run: gh workflow run image.yml --ref "$TAG"
+
   server:
     name: overseer-server (${{ matrix.target }})
+    needs: bump
+    # bump is skipped on a tag, on master and on the weekly run; that must not skip the build.
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -41,8 +135,13 @@ jobs:
           - os: macos-latest
             target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
+    env:
+      # The tag being released, or empty on a run that publishes nothing.
+      RELEASE_TAG: ${{ needs.bump.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.tag || github.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -52,7 +151,8 @@ jobs:
         with:
           workspaces: src-tauri
           key: ${{ matrix.target }}
-          # No later tag can read a tag's cache.
+          # No later tag can read a tag's cache. A run that raised the version runs on master, so
+          # its cache is master's.
           save-if: ${{ github.ref_type != 'tag' }}
 
       - name: Build
@@ -60,10 +160,10 @@ jobs:
         run: cargo build --release --features server --bin overseer-server --target ${{ matrix.target }}
 
       - name: Package
-        if: github.ref_type == 'tag'
+        if: env.RELEASE_TAG != ''
         shell: bash
         run: |
-          name="overseer-server-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="overseer-server-${RELEASE_TAG}-${{ matrix.target }}"
           bin="src-tauri/target/${{ matrix.target }}/release"
           mkdir -p out
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -73,7 +173,7 @@ jobs:
           fi
 
       - uses: actions/upload-artifact@v4
-        if: github.ref_type == 'tag'
+        if: env.RELEASE_TAG != ''
         with:
           name: server-${{ matrix.target }}
           path: out/*
@@ -81,10 +181,15 @@ jobs:
   # The server serves the page from `--frontend`; a deployment should not have to build it either.
   page:
     name: The built page
-    if: github.ref_type == 'tag'
+    needs: bump
+    if: ${{ !failure() && !cancelled() && (needs.bump.outputs.tag != '' || github.ref_type == 'tag') }}
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.bump.outputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.tag || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -97,7 +202,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p out
-          (cd dist && zip -r "../out/overseer-page-${GITHUB_REF_NAME}.zip" .)
+          (cd dist && zip -r "../out/overseer-page-${RELEASE_TAG}.zip" .)
 
       - uses: actions/upload-artifact@v4
         with:
@@ -106,8 +211,8 @@ jobs:
 
   # One job publishes everything, so parallel builds never race to create the release.
   publish:
-    needs: [server, page]
-    if: github.ref_type == 'tag'
+    needs: [bump, server, page]
+    if: ${{ !failure() && !cancelled() && (needs.bump.outputs.tag != '' || github.ref_type == 'tag') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -115,7 +220,10 @@ jobs:
           path: out
           merge-multiple: true
 
+      # A run that raised the version runs on master, so the tag is named rather than taken from
+      # the run's ref.
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.bump.outputs.tag || github.ref_name }}
           files: out/*
           generate_release_notes: true
