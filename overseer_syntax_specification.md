@@ -1668,7 +1668,9 @@ context week_start = "system"
     transcribed (see "Sounds"); a project tracker's comments say it.
   - `markdown`: `sign`, `me` to sign each click on a task's box, a selector's option or a vote's
     in a markdown text with the chip of whoever is signed in (see "Sounds", where a markdown
-    text's tasks and options follow); a project tracker's comments say it.
+    text's tasks and options follow); a project tracker's comments say it. `numbers`, the colour
+    a numbered list's numbers are drawn in, in the text and in its editor - where it says none,
+    the text's own; bullets and a task's box are drawn as they are.
   - `field`: `value-frame` - `box`, each value in a padded frame of its own that shows under the
     pointer, or `none`, the value as text; `spacing`, the space above and below a field (`8px`);
     `number-align`, `start` or `end` (the default), where a number sits in its field.

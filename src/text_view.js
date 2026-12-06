@@ -27,6 +27,7 @@ const MARKED = {
     Link: styled('cm-ov-link'),
 }
 const HEADINGS = /^ATXHeading([1-6])$/
+const number = styled('cm-ov-number')
 
 // What the page gives the view to draw with - see `createTextView`.
 const drawing = Facet.define({ combine: (given) => given[0] || null })
@@ -109,6 +110,25 @@ export function pressControl(view, pos, kind) {
     let nowTo = now.length
     while (wasTo > from && nowTo > from && was[wasTo - 1] === now[nowTo - 1]) { wasTo--; nowTo-- }
     view.dispatch({ changes: { from, to: wasTo, insert: now.slice(from, nowTo) }, userEvent: 'input.control' })
+    return true
+}
+
+// A numbered list's number at the start of a line, with the space after it.
+const NUMBER_AT_START = /^\d{1,9}[.)] ?$/
+
+/// Backspace right after the number of a list item at the start of its line takes the number off,
+/// and the line is plain text again. Markdown's own Backspace would leave spaces in its place, to
+/// go on with the item above, which reads as a list still.
+export function deleteListNumber(view) {
+    const { state } = view
+    const range = state.selection.main
+    if (state.selection.ranges.length !== 1 || !range.empty) return false
+    const line = state.doc.lineAt(range.head)
+    const before = state.sliceDoc(line.from, range.head)
+    if (!NUMBER_AT_START.test(before)) return false
+    const mark = syntaxTree(state).resolveInner(line.from, 1)
+    if (mark.name !== 'ListMark' || mark.parent?.parent?.name !== 'OrderedList') return false
+    view.dispatch({ changes: { from: line.from, to: range.head }, selection: { anchor: line.from }, userEvent: 'delete.backward' })
     return true
 }
 
@@ -224,6 +244,9 @@ export function formattedDecorations(view) {
                 } else if (name === 'QuoteMark') {
                     const after = state.doc.sliceString(n.to, n.to + 1)
                     hide(n.from, after === ' ' ? n.to + 1 : n.to)
+                } else if (name === 'ListMark' && n.node.parent?.parent?.name === 'OrderedList') {
+                    // A numbered list's number, never hidden: the theme's `markdown/numbers` colours it.
+                    out.push(number.range(n.from, n.to))
                 } else if (n.node.parent?.name === 'Link' && (name === 'LinkMark' || name === 'URL' || name === 'LinkTitle')) {
                     hide(n.from, n.to)
                 }
@@ -281,7 +304,7 @@ export function createTextView({ parent, text, selFrom = 0, selTo = selFrom, cha
                 // A list or a quote goes on to the next line with Enter, before the default keys.
                 keymap.of([
                     { key: 'Enter', run: insertNewlineContinueMarkup },
-                    { key: 'Backspace', run: deleteMarkupBackward },
+                    { key: 'Backspace', run: (view) => deleteListNumber(view) || deleteMarkupBackward(view) },
                     ...defaultKeymap,
                     ...historyKeymap,
                 ]),

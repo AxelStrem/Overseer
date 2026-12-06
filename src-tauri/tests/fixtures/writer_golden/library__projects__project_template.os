@@ -269,6 +269,7 @@ tab project (label=$(name), mutable=true) {
                 }
                 - markdown {
                     - sign = "me"
+                    - numbers = "#d08b5b"
                 }
             }
             div (layout="horizontal", margin=0, spacing=8, alignment="center") {

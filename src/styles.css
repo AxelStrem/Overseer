@@ -3447,6 +3447,8 @@ body.ov-backdrop-moving {
 .markdown-formatted .cm-ov-em { font-style: italic; }
 .markdown-formatted .cm-ov-strike { text-decoration: line-through; }
 .markdown-formatted .cm-ov-link { color: var(--ov-accent); text-decoration: underline; }
+/* A numbered list's numbers, in the colour the theme's `markdown/numbers` gives them. */
+.markdown-formatted .cm-ov-number { color: var(--ov-markdown-numbers, inherit); }
 
 .markdown-formatted .cm-ov-code,
 .markdown-formatted .cm-ov-codeblock {
@@ -3685,6 +3687,10 @@ body.ov-backdrop-moving {
 
 .markdown-enabled li {
     margin-bottom: 2px;
+}
+
+.markdown-enabled ol > li::marker {
+    color: var(--ov-markdown-numbers, inherit);
 }
 
 /* A task's box stands where its bullet would. */

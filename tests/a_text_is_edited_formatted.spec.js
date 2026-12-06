@@ -248,6 +248,25 @@ describe('the formatted view of the text editor', () => {
     expect(app.currentDocument[0].children[2].parameters.value.String).toBe('- [ ] milk\n\n- ( ) tea\n- (x) coffee\n\n- (+) cake\nend')
   })
 
+  it('marks the numbers of a numbered list, on every line, and no bullet', async () => {
+    const editor = await open('1. one\n2. two\n\n- bullet\nend')
+    editor.setSelectionRange(0, 0)
+    const numbers = [...document.querySelectorAll('.markdown-formatted .cm-ov-number')].map((n) => n.textContent)
+    expect(numbers).toEqual(['1.', '2.'])
+    expect(lineOf(3).querySelector('.cm-ov-number')).toBeNull()
+  })
+
+  it('goes on to the next number with Enter, and Backspace after a fresh number leaves plain text', async () => {
+    const editor = await open('1. one')
+    editor.setSelectionRange(6, 6)
+    const key = (k) => editor.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }))
+    key('Enter')
+    expect(editor.value).toBe('1. one\n2. ')
+    key('Backspace')
+    expect(editor.value).toBe('1. one\n')
+    expect(document.querySelectorAll('.markdown-formatted .cm-ov-number').length).toBe(1)
+  })
+
   it('shows a control as its source on the line the selection touches', async () => {
     const editor = await open('- [ ] milk\nend')
     editor.setSelectionRange(3, 3)
