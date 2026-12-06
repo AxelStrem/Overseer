@@ -1,0 +1,97 @@
+# A release from the Actions tab: Run workflow raises the version (patch, minor or major) in
+# src-tauri/Cargo.toml, its Cargo.lock entry, package.json and package-lock.json, commits it to
+# master as `release: <version>`, tags it v<version>, and pushes both.
+#
+# A tag pushed with GITHUB_TOKEN starts no other workflow, so the tag's push alone would not run
+# release.yml or image.yml. A dispatch made with the same token does start a run, and a run
+# dispatched on the tag has github.ref_type == 'tag', so both publish exactly as on a tag pushed
+# by hand.
+
+name: Bump
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Work out the next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -eu
+          current=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          IFS=. read -r major minor patch <<< "$current"
+          case "$BUMP" in
+            major) next="$((major + 1)).0.0" ;;
+            minor) next="$major.$((minor + 1)).0" ;;
+            *)     next="$major.$minor.$((patch + 1))" ;;
+          esac
+          if git rev-parse -q --verify "refs/tags/v$next" >/dev/null; then
+            echo "The tag v$next already exists: the version in src-tauri/Cargo.toml ($current) is behind it." >&2
+            exit 1
+          fi
+          echo "Raising $current to $next"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+
+      - name: Raise it in every file that holds it
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          set -eu
+          npm version "$NEXT" --no-git-tag-version --allow-same-version
+          sed -i "0,/^version = \".*\"/s//version = \"$NEXT\"/" src-tauri/Cargo.toml
+          # Only the overseer package's own entry: a bare `cargo update` would move other
+          # dependencies too.
+          sed -i "/^name = \"overseer\"$/{n;s/^version = \".*\"/version = \"$NEXT\"/}" src-tauri/Cargo.lock
+          for file in package.json package-lock.json src-tauri/Cargo.toml; do
+            grep -q "\"$NEXT\"" "$file" || { echo "$file still does not say $NEXT." >&2; exit 1; }
+          done
+          grep -A1 '^name = "overseer"$' src-tauri/Cargo.lock | grep -qx "version = \"$NEXT\"" \
+            || { echo "src-tauri/Cargo.lock still does not say $NEXT for overseer." >&2; exit 1; }
+          git diff --stat
+
+      - name: Commit, tag and push
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "release: $NEXT"
+          git tag "v$NEXT"
+          if ! git push --atomic origin master "v$NEXT"; then
+            echo "GitHub refused the push. If master is protected, allow github-actions to push to it, or give this workflow a token that may." >&2
+            exit 1
+          fi
+
+      - name: Start the release and the image on the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          set -eu
+          gh workflow run release.yml --ref "v$NEXT"
+          gh workflow run image.yml --ref "v$NEXT"
+          echo "Released v$NEXT: the Release and Image workflows are running on the tag."

@@ -81,6 +81,21 @@ npm run tauri:build          # a build you can run
 npm run tauri:build:release  # a build to hand to someone, WebView2 bundled
 ```
 
+## Releasing
+
+A tag `v<version>` publishes a release: `release.yml` builds the binaries and the page, and
+`image.yml` pushes the container image. The version must match `src-tauri/Cargo.toml`.
+
+The quickest way is the **Bump** workflow: on GitHub's Actions tab, pick it, press **Run
+workflow** and choose patch, minor or major. It raises the version in `src-tauri/Cargo.toml`,
+`src-tauri/Cargo.lock`, `package.json` and `package-lock.json`, commits `release: <version>` to
+master, tags it, pushes both, and starts the release and the image on the tag. If master is
+protected against pushes from Actions, it stops and says so: allow `github-actions` to push, or
+give the workflow a token that may.
+
+By hand it is the same steps: raise the version in those four files, commit, tag `v<version>`, and
+push the commit and the tag.
+
 ## Debug logging
 
 Three cargo features, each printing what one stage of the pipeline decided. They are compile-time,
