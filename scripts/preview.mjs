@@ -476,7 +476,8 @@ async function main() {
         const page = await connect(started.debugPort)
         const exceptions = []
         // The requests still open, by id. The page's watch on the file is a stream that stays open
-        // for as long as the page does, so it is left out - else nothing would ever settle.
+        // for as long as the page does, so it is left out - else nothing would ever settle. It is
+        // started either directly or as the shared worker whose script is watch-worker.js.
         const open = new Set()
         let lastChange = Date.now()
         page.on((method, params) => {
@@ -486,7 +487,7 @@ async function main() {
             } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
                 exceptions.push('console error: ' + params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 400))
             } else if (method === 'Network.requestWillBeSent') {
-                if (params.type === 'EventSource' || /\/v1\/watch/.test(params.request.url)) return
+                if (params.type === 'EventSource' || /\/v1\/watch\b|watch-worker/.test(params.request.url)) return
                 open.add(params.requestId)
                 lastChange = Date.now()
             } else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
