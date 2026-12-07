@@ -236,7 +236,7 @@ impl DocumentRoot {
         // Only a document the asker may read tells them what its tab is called.
         let label = path
             .as_deref()
-            .and_then(crate::menu::label_in)
+            .and_then(|path| self.within(Some(path.to_path_buf()), || crate::menu::label_in(path)))
             .unwrap_or_else(|| stem.clone());
         // Named as whoever is asking names it: `tasks.os` for their own, whichever way the page
         // wrote it, so that it reads the same as the documents their drawer keeps.

@@ -254,6 +254,10 @@ fn icons_read_in(nodes: &[OverseerNode], in_vocabulary: bool) -> IconsRead {
             if !named {
                 continue;
             }
+            // What a template gave the node is kept beside it as `_template_<key>`, which reads
+            // no more than the key it stands for: a picker a template made, as the drawer's is,
+            // would otherwise read the list whole, and every drawer was sent its entries.
+            let key = key.strip_prefix(crate::marks::TEMPLATE_PREFIX).unwrap_or(key);
             let as_vocabulary = matches!(value, OverseerValue::String(_))
                 && (key == "vocabulary"
                     || (in_vocabulary && key == "value")

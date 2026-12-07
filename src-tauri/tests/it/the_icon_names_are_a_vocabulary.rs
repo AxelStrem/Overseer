@@ -1,7 +1,8 @@
 //! `host/icons` lists the names of the library's icons, keyed by `tag`, each with its `icon`, so
 //! that any field holding an icon's name can pick one from them. It is there only for a document
 //! that names it: the others are worked out, and sent, without some 7,700 entries. One that names
-//! it only as a vocabulary is sent the names as the vocabulary's records, and no entries.
+//! it only as a vocabulary is sent the names as the vocabulary's records, and no entries - one whose
+//! picker a template made too, as the drawer's is.
 
 use crate::common::serial;
 use overseer::server::DocumentRoot;
@@ -34,6 +35,17 @@ const MARKED: &str = r#"tab notes (mutable=true) {
 }
 "#;
 
+const FROM_A_TEMPLATE: &str = r#"div (hidden=true) {
+    div Profile {
+        enum icon (vocabulary="/host/icons") = "carrot"
+    }
+}
+
+tab account (mutable=true) {
+    <Profile> mine { }
+}
+"#;
+
 const PLAIN: &str = "tab notes (mutable=true) {\n    string kind = $(host/kind)\n}\n";
 
 fn names() -> Vec<String> {
@@ -49,6 +61,7 @@ fn served(test: &str) -> (DocumentRoot, PathBuf) {
     std::fs::write(root.join("picks.os"), PICKS_ONLY).unwrap();
     std::fs::write(root.join("mentions.os"), MENTIONS).unwrap();
     std::fs::write(root.join("marked.os"), MARKED).unwrap();
+    std::fs::write(root.join("templated.os"), FROM_A_TEMPLATE).unwrap();
     // The names are the process's, as the server sets them from the page it serves when it starts.
     overseer::environment::set_icons(names());
     (DocumentRoot::new(&root).unwrap(), root)
@@ -104,7 +117,7 @@ fn records(icons: &OverseerNode) -> serde_json::Value {
 fn a_document_that_picks_from_them_is_sent_their_names_and_no_entries() {
     let _serial = serial();
     let (documents, _) = served("picks");
-    for name in ["picks.os", "mentions.os", "marked.os"] {
+    for name in ["picks.os", "mentions.os", "marked.os", "templated.os"] {
         let nodes = documents.open(name).unwrap();
         let icons = host(&nodes).children.iter().find(|n| n.name == "icons").expect("host/icons");
         assert!(icons.children.is_empty(), "{}: {} entries", name, icons.children.len());

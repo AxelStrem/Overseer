@@ -241,16 +241,26 @@ fn tab_label(node: &OverseerNode, beside: &Path, depth: usize) -> Option<Label> 
 
 /// The label of the document's first node as the document works it out - for a label that is a
 /// formula, such as the project template's `$(name)`, which only the whole document can answer.
-/// The open goes through `load_document`, so a document opened before, and not changed since, is
-/// handed back as it was worked out rather than worked out again.
+///
+/// Read from the tree the document cache holds for this text where there is one, without copying
+/// it: the drawer asks for the label of the document open beside it with every request it makes,
+/// and that document is usually the one the page has just opened. Copied out, or worked out
+/// again, a large tracker cost seconds on each of them. Otherwise the open goes through
+/// `load_document`, which holds what it works out for the next time.
 fn worked_out_label(file: &Path) -> Option<String> {
     let text = std::fs::read_to_string(file).ok()?;
-    let nodes = crate::docmgr::manager::DocumentManager::with_document_file(Some(file.to_path_buf()), || {
-        app_api::load_document(text)
+    crate::docmgr::manager::DocumentManager::with_document_file(Some(file.to_path_buf()), || {
+        if let Some(held) = crate::document_cache::with_nodes(&text, |nodes| nodes.first().and_then(label_of)) {
+            return held;
+        }
+        let nodes = app_api::load_document(text).ok()?;
+        label_of(nodes.first()?)
     })
-    .ok()?;
-    let first = nodes.first()?;
-    let label = first.parameters.get(marks::COMPUTED_LABEL).or_else(|| first.parameters.get("label"));
+}
+
+/// What a worked-out node's label came to, or nothing where it came to nothing.
+fn label_of(node: &OverseerNode) -> Option<String> {
+    let label = node.parameters.get(marks::COMPUTED_LABEL).or_else(|| node.parameters.get("label"));
     match label {
         Some(OverseerValue::Formula(_)) | Some(OverseerValue::Null) | None => None,
         // What the resolver leaves in place of a formula it could not work out, or one that

@@ -186,11 +186,14 @@ async fn command(
     // Resolving is CPU work, long enough on a large document to block the thread it lands on.
     let outcome = tokio::task::spawn_blocking(move || {
         documents.as_asker(caller.asker(), || {
-            let open = body.open.as_deref().map(|name| documents.open_beside(name));
+            // The document open beside is described in the same scopes the page's own requests
+            // for it are worked out in: its label may be a formula, read from the tree the cache
+            // holds, which is handed only to an environment that sees it as that tree was seen.
             let within = || {
-                overseer::environment::beside(open, || {
-                    overseer::environment::seen_as(body.scheme.as_deref(), || {
-                        overseer::environment::weeks_start_on(body.week_start.as_deref(), || {
+                overseer::environment::seen_as(body.scheme.as_deref(), || {
+                    overseer::environment::weeks_start_on(body.week_start.as_deref(), || {
+                        let open = body.open.as_deref().map(|name| documents.open_beside(name));
+                        overseer::environment::beside(open, || {
                             documents.command_raw_for(
                                 session.as_deref().unwrap_or(""),
                                 body.document.as_deref(),
