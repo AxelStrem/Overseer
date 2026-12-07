@@ -219,7 +219,8 @@ pub fn allows(root: &Path, asker: &Asker, relative: &Path, need: Need) -> bool {
     // whoever may read the document's - a reader of the text is sent its name with the document's.
     // Only read: it is written through its document,
     // by whoever may change that - see `may_write_part`. Nor does a share of the folder it is in
-    // reach it by its own name, for the same reason.
+    // reach it by its own name, for the same reason. The list's folder of parts is reached the
+    // same way, read and never written.
     let host = part_of(&inside);
     let sharing = sharing_of(&root.join(&owner));
     sharing.shares.iter().any(|share| {
@@ -288,11 +289,15 @@ fn covers_host(entry: &str, host: &str) -> bool {
     covers(&steps.join("/"), host)
 }
 
-/// For a file in a document's parts folder, `<doc>.parts/<list>/<part>.os`: the document's name
-/// within its owner's folder, without its extension.
+/// For a file in a document's parts folder, `<doc>.parts/<list>/<part>.os`, or the list's folder
+/// itself, `<doc>.parts/<list>`: the document's name within its owner's folder, without its
+/// extension. The folder is among the files a document is held from, so that a new part is
+/// noticed, and a refusal of it would keep the document from being held for anyone but its owner.
 fn part_of(inside: &[String]) -> Option<String> {
-    let [folder @ .., parts, _list, _part] = inside else {
-        return None;
+    let (folder, parts) = match inside {
+        [folder @ .., parts, _list, _part] if parts.ends_with(".parts") => (folder, parts),
+        [folder @ .., parts, _list] => (folder, parts),
+        _ => return None,
     };
     let stem = parts.strip_suffix(".parts").filter(|s| !s.is_empty())?;
     Some(folder.iter().map(String::as_str).chain([stem]).collect::<Vec<_>>().join("/"))
