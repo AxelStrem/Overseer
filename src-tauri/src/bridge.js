@@ -18,13 +18,18 @@
     //
     // An example, under /examples/, is one of the examples the server shows anyone, and is asked
     // of them rather than of anyone's documents: every call goes under the same prefix.
+    //
+    // A document opened from the drawer is shown in this same page, at its own address - see
+    // `__overseerSwitch` - so the name changes as the page runs, but the prefix never does.
     const path = decodeURIComponent(window.location.pathname || '')
     const base = path.startsWith('/examples/') ? '/examples' : ''
-    const documentName = (() => {
-        if (base) return path.slice('/examples/'.length)
-        if (path.startsWith('/doc/')) return path.slice('/doc/'.length)
+    function nameInTheAddress() {
+        const here = decodeURIComponent(window.location.pathname || '')
+        if (base) return here.slice('/examples/'.length)
+        if (here.startsWith('/doc/')) return here.slice('/doc/'.length)
         return new URLSearchParams(window.location.search).get('doc')
-    })()
+    }
+    let documentName = nameInTheAddress()
 
     // Who is asking, for as long as this tab is open.
     //
@@ -154,6 +159,42 @@
     // A pane's document is watched as this tab's is, and told what is heard: answers how to stop.
     window.__overseerWatch = (name, app) => listen(name, () => app)
 
+    // How to stop watching the document this tab shows.
+    let stopWatching = null
+
+    // Show another document in this page, in place of a whole new one: what is asked from now on
+    // is about `name`, and the stream follows it once `load` - the page's - has drawn it, so that
+    // nothing heard of it arrives before the page holds it. Answers whether it was shown; a
+    // document opened meanwhile wins. Only under /doc/, which is where the page goes for any
+    // document: an example is asked under a prefix of its own, which a switch would have to change.
+    if (!base) {
+        window.__overseerSwitch = async (name, load) => {
+            if (stopWatching) stopWatching()
+            stopWatching = null
+            documentName = name
+            await load()
+            if (documentName !== name) return false
+            stopWatching = listen(name, () => window.app)
+            revealFromLink()
+            return true
+        }
+        // Back and forward between documents shown in place. The address says which; a move
+        // within one document - the node after `#` - is `revealFromLink`'s. One listener for the
+        // page, whichever bridge ran last, as each has a document of its own to compare with.
+        if (window.__overseerBackAndForth) window.removeEventListener('popstate', window.__overseerBackAndForth)
+        window.__overseerBackAndForth = () => {
+            const name = nameInTheAddress()
+            const app = window.app
+            // The page names the document in full once the server has said it - see
+            // `Account.showFullName` - where it was opened at its short name.
+            const full = app && app.account && app.account.document
+            if (name === documentName || (name && name === full)) return
+            if (!name || !app || typeof app.showInPlace !== 'function') return window.location.reload()
+            app.showInPlace(name).then((shown) => { if (!shown) window.location.reload() }, () => window.location.reload())
+        }
+        window.addEventListener('popstate', window.__overseerBackAndForth)
+    }
+
     if (!documentName) {
         window.addEventListener('DOMContentLoaded', () => {
             const target = document.getElementById('status-message')
@@ -161,25 +202,30 @@
                 target.textContent = 'Choose a document from the menu, or open one by its address, for example /doc/tasks.os'
             }
         })
-        return
+    } else {
+        // The desktop app opens a document through a file dialog, which a browser has no
+        // business showing for files on the server. The name in the URL takes its place.
+        window.addEventListener('DOMContentLoaded', openFromTheAddress)
     }
 
-    // The desktop app opens a document through a file dialog, which a browser has no business
-    // showing for files on the server. The name in the URL takes its place.
-    window.addEventListener('DOMContentLoaded', () => {
+    // Not returned from early for a page with no document: the drawer's pane is watched there
+    // too, and a document can still be switched to, and both need what is declared below.
+    function openFromTheAddress() {
         const open = () => {
             if (!window.app || typeof window.app.loadFile !== 'function') {
                 return setTimeout(open, 20)
             }
-            window.app.loadFile(documentName).then(() => {
-                listen(documentName, () => window.app)
+            const name = documentName
+            window.app.loadFile(name).then(() => {
+                if (name !== documentName) return
+                stopWatching = listen(name, () => window.app)
                 revealFromLink()
             }).catch((e) => {
-                console.error('could not open', documentName, e)
+                console.error('could not open', name, e)
             })
         }
         open()
-    })
+    }
 
     // A link may name a node after `#`, by its address as the API writes it -
     // /doc/ap31/projects/overseer.os#project/Items/[scan] - to show it as a press on its chip does.

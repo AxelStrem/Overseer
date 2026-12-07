@@ -86,7 +86,9 @@ export class DocumentPane extends OverseerApp {
         this._besideTimer = setTimeout(() => {
             this._besideTimer = null
             if (!this.currentFile) return
-            if (this.busyForCatchingUp()) return this.besideChanged()
+            // Nor while the page is switching to another document: what is open is about to
+            // change again, and the switch says so once it has.
+            if (this.busyForCatchingUp() || (this.host && this.host.switching)) return this.besideChanged()
             this._beside = this.host && this.host.currentFile
             Promise.resolve(this.catchUp()).catch((e) => {
                 console.warn('[Overseer] the drawer could not follow the open document', e)

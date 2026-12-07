@@ -539,6 +539,9 @@ export class OverseerApp {
             // The text a resolve starts from, so the first edit need not upload the document.
             this._currentText = content
             this._textVersion = null
+            // The version an answer named was the last document's: this one's is worked out from
+            // its text - see `fileVersion`.
+            this._originalVersion = null
             // What another document's mounts read means nothing for this one.
             this._readFromShown = null
             this._readFromHeard = null
@@ -611,6 +614,81 @@ export class OverseerApp {
             if (DEBUG_MODE) this.setStatus(`DEBUG: Error occurred - ${error.message}`)
             this.showError('Failed to load file', error)
         }
+    }
+
+    /// Show the document `name` in this page, in a browser, in place of starting the page again
+    /// at its address: the drawer, the settings and the scripts are already here, and each would be
+    /// a round trip and a parse again. `access` is the server's `access` answer for it, when the
+    /// caller has asked already. The address is the caller's to set first: whose the document is
+    /// is read from it. Answers false where it cannot be switched to in place - the bridge cannot
+    /// (an example's page), or a write here does not land in time - and the caller goes there
+    /// as before.
+    async showInPlace(name, access = null) {
+        if (!this.canShowInPlace() || !name) return false
+        const switchTo = window.__overseerSwitch
+        // Everything asked from here on is about the new document, so nothing of this one may
+        // still be on its way: a change being written, or one waiting to be.
+        if (!(await this.settledForLeaving())) return false
+        this.stopTheClock()
+        clearTimeout(this._catchUpTimer)
+        this._catchUpTimer = null
+        this._catchUpFailures = 0
+        // A reevaluation still on its way was asked of the last document.
+        this._reevaluationTicket = (this._reevaluationTicket || 0) + 1
+        this._fileHeardAt = null
+        this._pendingUserEdits.clear()
+        if (this._sourceEditor && this._sourceEditor.isOpen()) {
+            try { this._sourceEditor.close() } catch (_) { /* closed with the page */ }
+        }
+        try {
+            const popup = this.renderer._hoverPopup
+            if (popup) popup.style.display = 'none'
+        } catch (_) { /* none shown */ }
+        // Nothing open while it loads: `loadFile` shows the loading screen, and what hears of
+        // the last document's file has nothing to apply it to.
+        this.currentFile = null
+        // Shown, or overtaken by another document opened meanwhile - back pressed while it loads -
+        // which is the page's to show now; either way there is nothing to go to instead.
+        this.switching = true
+        try {
+            await switchTo(name, async () => {
+                if (this.account) {
+                    if (access) {
+                        this.account.take(access)
+                        this.account.ready = Promise.resolve()
+                    } else {
+                        this.account.ready = this.account.ask()
+                    }
+                }
+                await this.loadFile(name)
+                try {
+                    window.scrollTo(0, 0)
+                    this.renderer.contentDisplay.scrollTop = 0
+                } catch (_) { /* where it was */ }
+            })
+        } finally {
+            this.switching = false
+        }
+        return true
+    }
+
+    /// Whether the bridge can switch this page to another document - not on an example's page,
+    /// nor in the desktop app, which opens a file in place by itself.
+    canShowInPlace() {
+        return typeof window !== 'undefined' && typeof window.__overseerSwitch === 'function'
+    }
+
+    /// Whether nothing of this document is still on its way to the file, waited for a little: a
+    /// press's write, a save, or the typing that asks for one. False if one is still going after
+    /// a few seconds.
+    async settledForLeaving(within = 5000) {
+        const until = Date.now() + within
+        const busy = () => this._writingByInstruction > 0 || this._saving || this._rereading || this.isDocumentModified
+        while (busy()) {
+            if (Date.now() > until) return false
+            await new Promise((resolve) => setTimeout(resolve, 25))
+        }
+        return true
     }
 
     async newFile() {

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { docAddress, fullName } from './account.js'
+import { docAddress, fullName, accessOf } from './account.js'
 
 /**
  * What a document's `call` asks of the page: one operation of a fixed set, run once the press is
@@ -75,15 +75,41 @@ export const OPERATIONS = {
         // Lying over the page, the drawer makes way for what was opened from it.
         if (app.drawer && app.drawer.overlaid()) app.drawer.fold(true)
         if (place === (app.currentFile ? String(app.currentFile) : null)) return
-        if (inBrowser()) {
+        if (!inBrowser()) {
+            await app.loadFile(place)
+            return
+        }
+        // Shown in this page where it can be, at its own address, so back comes here again:
+        // starting the page over would ask again for everything the drawer already holds. Said
+        // from here on, so the drawer does not catch up with a document about to be left.
+        const inPlace = typeof app.canShowInPlace === 'function' && app.canShowInPlace()
+        if (inPlace) app.switching = true
+        try {
             // A drawer names a person's own documents short; the address names them in full, so
             // the two are compared as the server resolves them - see `fullName`.
-            const full = await fullName(place)
+            const access = await accessOf(place)
+            const full = access && access.document
             const open = app.account && app.account.document
             if (full && open && full === open) return
-            return void navigate(docAddress(full || place))
+            if (!full || !inPlace) return void navigate(docAddress(full || place))
+            const was = window.location.pathname + window.location.search + window.location.hash
+            const address = docAddress(full)
+            let pushed = false
+            try {
+                window.history.pushState({ doc: full }, '', address)
+                pushed = true
+                if (await app.showInPlace(full, access)) return
+            } catch (e) {
+                console.warn('[Overseer] could not show the document in place', e)
+            }
+            // Anything that stopped it goes there as before.
+            if (pushed) {
+                try { window.history.replaceState(null, '', was) } catch (_) { /* going anyway */ }
+            }
+            navigate(address)
+        } finally {
+            if (inPlace) app.switching = false
         }
-        await app.loadFile(place)
     },
     async undo(_, app) {
         await app.undoLastChange()

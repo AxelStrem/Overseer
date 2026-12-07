@@ -2686,6 +2686,8 @@ the desktop, a file from the disk in a browser - answers that it is not availabl
 In a browser, `open`, `sharing` and `new_document` go to their document in a new tab when the press
 was a middle click or a Ctrl+click (Cmd+click on a Mac), as a link would, and the page stays where
 it is. Only what calls one of them answers the middle button; on anything else it does nothing.
+A plain press of `open` shows its document in the page already running, drawer and all, at the
+document's own address, and the browser's back and forward move between the documents shown so.
 
 A secret textbox (see "A form that fills an entry") is handed to an operation by naming it,
 `<path>`, rather than read with a formula. The host reads what is typed into it and passes that

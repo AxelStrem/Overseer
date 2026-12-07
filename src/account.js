@@ -210,9 +210,16 @@ export function signInFromHere() {
 /// nothing when it cannot be opened, or the server is one from before it said. Asked only in a
 /// browser - the desktop app names documents by their files.
 export async function fullName(place) {
+    const answer = await accessOf(place)
+    return (answer && answer.document) || null
+}
+
+/// The server's whole `access` answer for a document - its full name, who is asking, and what they
+/// may do with it - or nothing, as `fullName`. A page that goes on to show the document in place
+/// takes it as it is, rather than asking again.
+export async function accessOf(place) {
     try {
-        const answer = await invoke('access', {}, { headers: { 'Overseer-Document': encodeURIComponent(place) } })
-        return (answer && answer.document) || null
+        return (await invoke('access', {}, { headers: { 'Overseer-Document': encodeURIComponent(place) } })) || null
     } catch (_) {
         return null
     }

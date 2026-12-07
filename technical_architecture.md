@@ -160,6 +160,17 @@ the look and the account are `call`s - and what it shows of the person, the host
 document it reads from `me` and `host`, so a person who rewrites their drawer loses nothing the
 page did for them.
 
+A document opened from the drawer, in a browser, is shown in the page already running rather than
+by starting it again, which would ask again for the drawer, the settings and the scripts. The
+`open` call asks `access` for the document, which names it in full, puts its address in the bar
+with `history.pushState`, and hands the switch to `OverseerApp.showInPlace`. That waits for any
+write of the document being left to land, drops what belongs to it - its clock, its catch-ups, its
+source editor - and gives the switch to the bridge, `window.__overseerSwitch`. From then on the
+bridge's requests are about the new document, and its watch follows the new document once the page
+has loaded it; the pane catches up with `host/open` once, after the switch. The bridge turns back and
+forward between such addresses into the same switch. What cannot switch goes to the address as
+before: a page of the examples, under a prefix of its own, or one whose last write has not landed.
+
 The page's own pages - the one shown while a document loads, and the one an error is shown on -
 are documents too, `src/pages/*.os`. They are needed exactly when there is no server to work them
 out, so the page carries them worked out already, in the shipped theme, light and dark, as
