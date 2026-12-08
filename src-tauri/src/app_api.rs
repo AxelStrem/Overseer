@@ -2484,6 +2484,34 @@ pub fn read_tab_at(
     Ok(crate::tab_stubs::take_tab(nodes, tab))
 }
 
+/// What the fields named hold under each of the stubs at these index paths of the document a page
+/// shows, worked out as `read_tab_at` works a tab out: for a box that narrows a list by a field the
+/// page holds only as a stub - a tracker's find box, which looks through the comments folded away
+/// under every item. One answer for each stub, nothing for one that no tab or fold stands at, and
+/// nothing at all when the text is no longer known.
+pub fn read_stub_texts_at(
+    path: &str,
+    document: &str,
+    session: &str,
+    stubs: &[Vec<usize>],
+    names: &[String],
+    content: Option<String>,
+    shown_version: Option<&str>,
+) -> Result<Option<Vec<Option<crate::tab_stubs::Texts>>>> {
+    let text = match content {
+        Some(text) => Some(text),
+        None => shown_version.and_then(|version| text_of_version(path, version)),
+    };
+    let Some(text) = text else { return Ok(None) };
+    let nodes = load_document_for(text, document, session)?;
+    Ok(Some(
+        stubs
+            .iter()
+            .map(|at| crate::tab_stubs::stubbed_at(&nodes, at).map(|node| crate::tab_stubs::texts_under(node, names)))
+            .collect(),
+    ))
+}
+
 /// A copy of the document as this viewer last saw it, while that still describes this text and
 /// what they hold - see `viewstate::worked_out` - brought up to the minute. Copied, and left where
 /// it is for their next press.

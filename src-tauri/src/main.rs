@@ -311,6 +311,13 @@ async fn read_overseer_tab(request: tauri::ipc::Request<'_>) -> Result<ForThePag
 }
 
 #[command]
+async fn read_overseer_stub_texts(
+    request: tauri::ipc::Request<'_>,
+) -> Result<ForThePage<Option<Vec<Option<overseer::tab_stubs::Texts>>>>> {
+    on_the_document(&request, page_commands::read_stub_texts)
+}
+
+#[command]
 async fn ensure_overseer_entry(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
     on_the_document(&request, page_commands::ensure_entry)
 }
@@ -491,6 +498,7 @@ fn main() {
             run_overseer_tick,
             show_more_of_overseer_list,
             read_overseer_tab,
+            read_overseer_stub_texts,
             run_overseer_event,
             move_overseer_entry,
             copy_overseer_entry,

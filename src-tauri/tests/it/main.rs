@@ -177,6 +177,7 @@ mod a_project_of_120_items_for_the_page;
 mod a_project_reads_its_definition_through_a_mount;
 mod a_project_task_can_be_dropped;
 mod a_reader_can_ask_a_list_for_more;
+mod an_open_sends_the_folds_not_open_as_stubs;
 mod an_open_sends_the_tabs_not_shown_as_stubs;
 mod a_refused_press_says_why;
 mod a_relative_read_is_one_step_up;

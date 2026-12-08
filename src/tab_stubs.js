@@ -1,8 +1,8 @@
-// Tabs the server sent without what they hold, because the page was not showing them - see the
-// server's `tab_stubs`. A stub has its parameters, for its header, and is asked for whole the
-// first time it is shown.
+// Tabs and folds the server sent without what they hold, because the page was not showing them -
+// see the server's `tab_stubs`. A stub has its parameters, for its header, and is asked for whole
+// the first time it is shown: a tab when it is picked, a fold when it is unfolded.
 
-/// Whether a node is a tab sent as a stub.
+/// Whether a node is a tab or a fold sent as a stub.
 export function isStubTab(node) {
     const said = node && node.parameters && node.parameters._stub
     return said === true || (said && typeof said === 'object' && said.Boolean === true)
@@ -35,16 +35,41 @@ export function stubsIn(doc) {
     return found
 }
 
-/// The index path of every tab a document holds whole, for a whole answer to keep them so. The
-/// entries of a list are not looked into: the server never stubs them.
+/// Whether a node is a div that says `foldable`, as the server tells one it may stub.
+function isFold(node) {
+    if (String(node.node_type || '').toLowerCase() !== 'div') return false
+    const params = node.parameters || {}
+    const said = params._computed_foldable !== undefined ? params._computed_foldable : params.foldable
+    return said === true || (said && typeof said === 'object' && said.Boolean === true)
+}
+
+/// The index path of every stub in a document, found in one walk.
+export function stubPathsIn(doc) {
+    const found = new Map()
+    const walk = (nodes, trail) => {
+        (nodes || []).forEach((node, i) => {
+            if (!node || typeof node !== 'object') return
+            const at = [...trail, i]
+            if (isStubTab(node)) found.set(node, at)
+            else walk(node.children, at)
+        })
+    }
+    walk(doc, [])
+    return found
+}
+
+/// The index path of every tab and every fold a document holds whole, for a whole answer to keep
+/// them so. A tab that is an entry of a list is not named: the server never stubs one. Folds are
+/// looked for inside the entries too, where a tracker keeps every item's conversation.
 export function wholeTabsIn(doc) {
     const found = []
     const walk = (nodes, trail, inList) => {
         (nodes || []).forEach((node, i) => {
             if (!node || typeof node !== 'object' || isStubTab(node)) return
             const at = [...trail, i]
-            if (!inList && String(node.node_type || '').toLowerCase() === 'tab') found.push(at)
-            walk(node.children, at, String(node.node_type || '').toLowerCase() === 'list')
+            const type = String(node.node_type || '').toLowerCase()
+            if (!inList && (type === 'tab' || isFold(node))) found.push(at)
+            walk(node.children, at, type === 'list')
         })
     }
     walk(doc, [], false)

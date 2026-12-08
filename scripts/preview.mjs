@@ -323,7 +323,7 @@ window.__preview = {
         out.covered = over ? over.tagName.toLowerCase() + (over.className ? '.' + String(over.className).trim().split(/\s+/).join('.') : '') : 'nothing on screen'
         return out
     },
-    // The document with every tab the page holds as a stub read whole, in a copy: the page itself
+    // The document with every tab and fold the page holds as a stub read whole, in a copy: the page itself
     // is left as it is, so a script that asks for problems() midway draws nothing it did not.
     async wholeDocument() {
         const app = window.app

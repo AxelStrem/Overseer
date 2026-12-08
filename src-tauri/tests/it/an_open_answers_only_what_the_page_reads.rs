@@ -159,3 +159,23 @@ fn the_document_itself_still_keeps_it() {
     // And writing for the page leaves nothing switched on behind it.
     assert_eq!(serde_json::to_string(&nodes).expect("serialize"), plain);
 }
+
+#[test]
+fn an_open_does_not_say_where_on_the_server_a_template_came_from() {
+    let _shared = shared();
+    let root = a_root("library");
+    let derived = "<blood_pressure/blood_pressure_template.os/blood_pressure> pressure {\n}\n";
+    std::fs::write(root.join("pressure.os"), derived).expect("write");
+    let service = DocumentRoot::new(&root).expect("open the root");
+    let answer = service
+        .command_for(
+            "alice",
+            Some("pressure.os"),
+            "parse_overseer_content",
+            &json!({ "content": derived, "path": "pressure.os" }),
+        )
+        .expect("open the derived document");
+    let text = answer.to_string();
+    assert!(text.contains("Blood Pressure"), "the template was not inherited: {}", &text[..text.len().min(400)]);
+    assert!(!text.contains("_inherit_from"), "the open named the template's file on the server");
+}

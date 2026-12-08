@@ -685,11 +685,18 @@ nothing between. A list kept in parts reads only the part that holds the key, an
 no part holds.
 
 `parse_overseer_content` and `show_more_of_overseer_list` take `whole_tabs`, the index paths of
-the tabs the page wants whole. Each other tab of a tab system is sent as a stub, marked
+the tabs and folds the page wants whole. Each other tab of a tab system is sent as a stub, marked
 `_stub`: its parameters, its `on` and `context` children, and the lists inside it that a
 vocabulary names. Those lists come without their entries, and their chips come as the records of
 `_parts_vocabulary`. A system none of whose tabs is named keeps its first tab that is not hidden.
-Without `whole_tabs` every tab is sent. `read_overseer_tab` (`tab`, an index path, and
-`shown_version` or `content`, the text the page holds) answers with that tab whole, worked out from
-that text for the session. It answers with nothing when the version is no longer known, or no tab
-stands there.
+A `foldable` div that is `folded` for the session, does not `float`, and is not named is sent as a
+stub too, wherever it is, in the entries of a list as well. Without `whole_tabs` every tab and
+fold is sent whole. `read_overseer_tab` (`tab`, an index path, and `shown_version` or `content`,
+the text the page holds) answers with that tab or fold whole, worked out from that text for the
+session. It answers with nothing when the version is no longer known, or neither stands there.
+
+`read_overseer_stub_texts` (`stubs`, index paths of stubs; `names`, names of fields; and
+`shown_version` or `content`) is how a box that narrows a list reaches a field folded away. It
+answers with one object for each stub, mapping each name that has a field under it to the texts
+of every value at and under that field, or `null` for a path where neither a tab nor a fold
+stands. It answers with nothing at all when the version is no longer known.

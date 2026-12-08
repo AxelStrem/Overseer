@@ -843,8 +843,9 @@ export class RenderMethods {
     // and what a list, grid, array or calendar sets up once they are drawn.
     drawChildren(element, node, path, nextInherited) {
         const nodeTypeLower = (node.node_type || node.type || '').toLowerCase()
-        // A view holds no days of its own, and draws those of the calendar it shows.
-        if (!((node.children && Array.isArray(node.children)) || (nodeTypeLower === 'calendar' && this.calendarViewOf(node)))) {
+        // A view holds no days of its own, and draws those of the calendar it shows. A stub may
+        // come with nothing under it at all, and draws what waits for it to be read.
+        if (!((node.children && Array.isArray(node.children)) || isStubTab(node) || (nodeTypeLower === 'calendar' && this.calendarViewOf(node)))) {
             if (DEBUG_MODE) console.log('No children for node:', node)
             // An empty list still draws its heading, which is when a heading says most.
             if (nodeTypeLower === 'list') {
@@ -873,8 +874,16 @@ export class RenderMethods {
 
     drawEachChild(element, node, path, nextInherited, nodeTypeLower) {
         // A tab sent as a stub holds nothing to draw yet: it is read whole when it is shown -
-        // see `readTabWhenShown`.
+        // see `readTabWhenShown`. A fold sent as one is read whole once it is unfolded, here,
+        // and drawn as any fold while it stays folded.
+        const stubbedFold = isStubTab(node) && !this.isTab(node)
+        if (stubbedFold && this.isFoldable(node) && this.isFolded(node, path)) {
+            return
+        }
         if (isStubTab(node)) {
+            if (stubbedFold && this.app && typeof this.app.readTab === 'function') {
+                setTimeout(() => this.app.readTab(node), 0)
+            }
             const waiting = document.createElement('div')
             waiting.className = 'tab-reading'
             waiting.textContent = 'Loading…'

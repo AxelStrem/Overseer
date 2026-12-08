@@ -1,4 +1,5 @@
 import { textWithoutIcons } from './shared.js'
+import { isStubTab } from '../tab_stubs.js'
 
 // The filter, and narrowing a list to the entries that match.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -35,6 +36,65 @@ export class FilterMethods {
             return null
         }
         return seek(entry)
+    }
+
+    /**
+     * What the fields named `name` hold under the stubs of an entry - folds the server sent
+     * without what they hold - as far as the server has said: `values`, and `unread` when a stub
+     * has not been asked yet, which is noted in `this._stubsToRead` for `applyFilters` to ask for.
+     * Looked for as `entryField` looks, never into a handler, a button or the list `within`.
+     */
+    stubTextsUnder(entry, name, within = null) {
+        const values = []
+        let unread = false
+        const said = this.stubTextsHere()
+        const seek = (node) => {
+            for (const child of (node && node.children) || []) {
+                if (!child) continue
+                const type = String(child.node_type || child.type || '').toLowerCase()
+                if (type === 'on' || type === 'button') continue
+                if (within && child.name === within && type === 'list') continue
+                if (isStubTab(child) && !this.isTab(child)) {
+                    const texts = said.get(child)
+                    if (texts && Object.prototype.hasOwnProperty.call(texts.asked, name)) {
+                        values.push(...(texts.held[name] || []))
+                    } else {
+                        unread = true
+                        if (this._stubsToRead) {
+                            if (!this._stubsToRead.has(child)) this._stubsToRead.set(child, new Set())
+                            this._stubsToRead.get(child).add(name)
+                        }
+                    }
+                    continue
+                }
+                seek(child)
+            }
+        }
+        seek(entry)
+        return { values, unread }
+    }
+
+    /// What the server said the stubs of this document hold, by stub, for the text the page
+    /// holds now: anything said of another text is let go, since a stub takes none of the changes
+    /// made inside it.
+    stubTextsHere() {
+        const version = JSON.stringify([this.app?.currentFile, this.app?.showing ? this.app.showing() : null])
+        if (!this._stubTexts || this._stubTexts.version !== version) {
+            this._stubTexts = { version, said: new WeakMap() }
+        }
+        return this._stubTexts.said
+    }
+
+    /// Ask the server once what the stubs `applyFilters` met hold, and narrow again when it says.
+    readStubTexts(wanted) {
+        if (!wanted || wanted.size === 0 || this._readingStubTexts || !this.app || typeof this.app.readStubTexts !== 'function') return
+        this._readingStubTexts = true
+        this.app.readStubTexts(wanted)
+            .then((read) => {
+                this._readingStubTexts = false
+                if (read) this.applyFilters()
+            })
+            .catch(() => { this._readingStubTexts = false })
     }
 
     /** What a field holds, or what every field under a list or a group holds - handlers and buttons left out, as `entryField` leaves them. */
@@ -85,6 +145,9 @@ export class FilterMethods {
             if (held) held.push(element)
             else byPath.set(element.dataset.path, [element])
         }
+
+        // The stubs whose texts a box reached for and nobody has asked for yet.
+        this._stubsToRead = new Map()
 
         for (const { target, boxes } of narrowed.values()) {
             const list = this.findNodeByPath(doc, target)
@@ -142,6 +205,9 @@ export class FilterMethods {
                 }
             }
         }
+        const toRead = this._stubsToRead
+        this._stubsToRead = null
+        this.readStubTexts(toRead)
         // A board's columns say how many they show, and the boxes have just changed that.
         for (const board of this.scopedAll('.overseer-board')) this.countBoardColumns(board)
         // A timeline's lanes are packed with the bars that show.
@@ -165,18 +231,33 @@ export class FilterMethods {
         if (box.picks) {
             const picked = String(box.text || '').split(',').map(s => s.trim()).filter(Boolean)
             const held = new Set()
+            let unread = false
             for (const name of box.by) {
                 const field = this.entryField(entry, name, within)
-                const value = field ? this.getParameterValue(field, 'value') : null
-                for (const one of String(value ?? '').split(',')) held.add(one.trim())
+                let values = [field ? this.getParameterValue(field, 'value') : null]
+                // A field in a fold the server sent as a stub is held there.
+                if (!field) {
+                    const stubbed = this.stubTextsUnder(entry, name, within)
+                    values = stubbed.values
+                    unread = unread || stubbed.unread
+                }
+                for (const value of values) {
+                    for (const one of String(value ?? '').split(',')) held.add(one.trim())
+                }
             }
-            return anyOf ? picked.some((value) => held.has(value)) : picked.every((value) => held.has(value))
+            const matches = anyOf ? picked.some((value) => held.has(value)) : picked.every((value) => held.has(value))
+            // Shown until the server has said what its stubs hold, rather than hidden and back.
+            return matches || unread
         }
         const wanted = String(box.text || '').trim().toLowerCase()
+        let unread = false
         const haystack = box.by.map((name) => {
             const child = this.entryField(entry, name, within)
-            return child ? textWithoutIcons(this.valuesWithin(child).join(' ')) : ''
+            if (child) return textWithoutIcons(this.valuesWithin(child).join(' '))
+            const stubbed = this.stubTextsUnder(entry, name, within)
+            unread = unread || stubbed.unread
+            return textWithoutIcons(stubbed.values.join(' '))
         }).join(' ').toLowerCase()
-        return haystack.includes(wanted)
+        return haystack.includes(wanted) || unread
     }
 }

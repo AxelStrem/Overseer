@@ -971,6 +971,12 @@ impl DocumentRoot {
                 as_json(page_commands::read_tab(args, &at, named, session)
                     .map_err(|e| RequestError::of_command("could not read the tab", e))?)
             }
+            // What the fields a box narrows by hold under stubs - see `app_api::read_stub_texts_at`.
+            "read_overseer_stub_texts" => {
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::read_stub_texts(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not read what the stubs hold", e))?)
+            }
             "parse_overseer_content_selective_update" => as_json(
                 page_commands::edit_update(args)
                     .map_err(|e| RequestError::of_command("could not resolve the edit", e))?,

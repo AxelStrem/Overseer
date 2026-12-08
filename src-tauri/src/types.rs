@@ -975,7 +975,8 @@ impl Serialize for Params {
 /// a template supplied - which the page never reads.
 ///
 /// `_template_type` is the exception among the template's notes: the page reads it to tell what
-/// a node was declared as.
+/// a node was declared as. The file another file's template came from is the server's path to
+/// it, which no one opening the document is to be told.
 fn only_for_writing_back(key: &str) -> bool {
     (marks::is_template_key(key) && key != marks::TEMPLATE_TYPE)
         || matches!(
@@ -984,6 +985,7 @@ fn only_for_writing_back(key: &str) -> bool {
                 | marks::EXPLICIT_OVERRIDES
                 | marks::WRITTEN_AT
                 | marks::WRITTEN_UP
+                | marks::INHERIT_FROM
         )
 }
 

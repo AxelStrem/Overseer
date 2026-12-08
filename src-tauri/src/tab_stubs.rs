@@ -1,4 +1,5 @@
-//! A document as a page opens it: every tab it is not showing sent as a stub.
+//! A document as a page opens it: every tab it is not showing, and every div folded away, sent as
+//! a stub.
 //!
 //! A page draws one tab of each tab system at a time, and the project tracker's History alone
 //! was half of what an open sent. So an open names the tabs the page wants whole, by their index
@@ -13,10 +14,18 @@
 //! is kept as the list alone, its entries given as the records of `resolver::UNREAD_VOCABULARY`,
 //! the way the entries of parts not read already are, together with the containers on the way
 //! to it so the page finds it where it stands.
+//!
+//! A folded div is the same: the page draws its header and nothing under it, and a tracker folds
+//! away every item's conversation and agent runs, which were three fifths of what its open sent.
+//! A `foldable` div that is `folded` for this viewer goes as a stub unless `whole` names it - the
+//! page names the folds it holds whole, as it names the tabs - and the page reads it as it reads a
+//! tab, when it is unfolded. A floating div is left whole: it is a menu or a picker, opened in a
+//! moment and drawn over the page, where waiting for it would show. Folds are looked for in the
+//! entries of a list too, though an entry itself is never stubbed.
 
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub use crate::marks::STUB;
 
@@ -24,7 +33,8 @@ pub use crate::marks::STUB;
 /// the tabs it names, or the first not hidden when it names none there - the one the page shows
 /// when it remembers no choice. Inside a stub nothing more is looked at; inside a tab kept whole,
 /// its own systems are worked the same way. The entries of a list are never stubbed, even when
-/// they are tabs: they are the list's, and a change to the list counts them.
+/// they are tabs: they are the list's, and a change to the list counts them. Every folded div not
+/// named goes as a stub too - see `stubbed_fold`.
 pub fn stub_unshown_tabs(nodes: &mut [OverseerNode], whole: &[Vec<usize>]) {
     let names = crate::resolver::vocabulary_list_names(nodes);
     let whole: HashSet<&[usize]> = whole.iter().map(Vec::as_slice).collect();
@@ -67,6 +77,15 @@ fn level(
         if is_stub(node) {
             continue;
         }
+        if !in_a_list && stubbed_fold(node) {
+            at.push(i);
+            let named = whole.contains(at.as_slice());
+            at.pop();
+            if !named {
+                make_stub(node, names);
+                continue;
+            }
+        }
         let list = node.node_type == "list";
         at.push(i);
         level(&mut node.children, at, whole, names, list);
@@ -79,13 +98,32 @@ pub fn is_tab(node: &OverseerNode) -> bool {
         || matches!(node.parameters.get(marks::ORIGINAL_TYPE), Some(OverseerValue::String(t)) if t.eq_ignore_ascii_case("tab"))
 }
 
+/// A div folded away for this viewer, which a page that does not name it is sent as a stub: one
+/// that says `foldable` and is `folded` as worked out, is not floating over the page, and holds
+/// something to leave out.
+pub fn stubbed_fold(node: &OverseerNode) -> bool {
+    is_fold(node) && !node.children.is_empty() && said(node, "folded") && !said(node, "float")
+}
+
+/// A div that says `foldable`, which the page reads whole when it is unfolded.
+fn is_fold(node: &OverseerNode) -> bool {
+    node.node_type == "div" && said(node, "foldable")
+}
+
 pub fn is_stub(node: &OverseerNode) -> bool {
     matches!(node.parameters.get(STUB), Some(OverseerValue::Boolean(true)))
 }
 
-/// Hidden as the page reads it: the worked-out value when there is one, else the written one.
+/// Hidden as the page reads it.
 fn is_hidden(node: &OverseerNode) -> bool {
-    let said = node.parameters.get(marks::COMPUTED_HIDDEN).or_else(|| node.parameters.get("hidden"));
+    said(node, "hidden")
+}
+
+/// Whether a node says a flag, as the page reads it: the worked-out value when there is one, else
+/// the written one.
+fn said(node: &OverseerNode, flag: &str) -> bool {
+    let computed = format!("{}{}", marks::COMPUTED_PREFIX, flag);
+    let said = node.parameters.get(computed.as_str()).or_else(|| node.parameters.get(flag));
     match said {
         Some(OverseerValue::Boolean(b)) => *b,
         Some(OverseerValue::String(s)) => s.eq_ignore_ascii_case("true"),
@@ -182,15 +220,82 @@ fn field_text(entry: &OverseerNode, name: &str) -> Option<String> {
     }
 }
 
-/// Take the tab at an index path out of a document, or nothing when no tab stands there.
+/// Take the tab or the fold at an index path out of a document, or nothing when neither stands
+/// there.
 pub fn take_tab(mut nodes: Vec<OverseerNode>, at: &[usize]) -> Option<OverseerNode> {
     let (last, above) = at.split_last()?;
     let mut level = &mut nodes;
     for &i in above {
         level = &mut level.get_mut(i)?.children;
     }
-    if *last >= level.len() || !is_tab(&level[*last]) {
+    if *last >= level.len() || !(is_tab(&level[*last]) || is_fold(&level[*last])) {
         return None;
     }
     Some(level.swap_remove(*last))
+}
+
+/// The tab or the fold at an index path of a document, or nothing when neither stands there.
+pub fn stubbed_at<'a>(nodes: &'a [OverseerNode], at: &[usize]) -> Option<&'a OverseerNode> {
+    let (last, above) = at.split_last()?;
+    let mut level = nodes;
+    for &i in above {
+        level = &level.get(i)?.children;
+    }
+    let node = level.get(*last)?;
+    (is_tab(node) || is_fold(node)).then_some(node)
+}
+
+/// What the fields of each name under a stub hold, by name: the texts of every value at and under
+/// the first field of that name, as the page's narrowing reads a field it holds whole - see
+/// `entryField` and `valuesWithin` in its `filter.js`. A name with no field under the stub is left
+/// out.
+pub type Texts = BTreeMap<String, Vec<String>>;
+
+pub fn texts_under(stub: &OverseerNode, names: &[String]) -> Texts {
+    let mut texts = Texts::new();
+    for name in names {
+        if let Some(field) = field_named(stub, name) {
+            let mut found = Vec::new();
+            values_within(field, &mut found);
+            texts.insert(name.clone(), found);
+        }
+    }
+    texts
+}
+
+/// Whether a node is something that happens rather than something held, which the page's
+/// narrowing never looks into: an event, a button.
+fn behaviour(node: &OverseerNode) -> bool {
+    node.node_type.eq_ignore_ascii_case("on") || node.node_type.eq_ignore_ascii_case("button")
+}
+
+fn field_named<'a>(holder: &'a OverseerNode, name: &str) -> Option<&'a OverseerNode> {
+    for child in &holder.children {
+        if behaviour(child) {
+            continue;
+        }
+        if child.name == name {
+            return Some(child);
+        }
+        if let Some(found) = field_named(child, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn values_within(node: &OverseerNode, found: &mut Vec<String>) {
+    let value = node.parameters.get(marks::COMPUTED_VALUE).or_else(|| node.parameters.get("value"));
+    match value {
+        Some(OverseerValue::Null) | None => {}
+        Some(value) => {
+            found.push(crate::formula_evaluator::FormulaEvaluator::value_to_string(value));
+            return;
+        }
+    }
+    for child in &node.children {
+        if !behaviour(child) {
+            values_within(child, found);
+        }
+    }
 }

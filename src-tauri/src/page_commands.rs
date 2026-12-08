@@ -192,6 +192,30 @@ pub fn read_tab(args: &serde_json::Value, path: &str, document: &str, session: &
 }
 
 #[derive(Deserialize)]
+struct StubTexts {
+    stubs: Vec<Vec<usize>>,
+    names: Vec<String>,
+    /// The text to read them from, when the page has it; else the one `shown_version` names.
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(flatten)]
+    shown: Shown,
+}
+
+/// What the fields of these names hold under each of the stubs the page was sent, for a box that
+/// narrows a list by them - see `app_api::read_stub_texts_at`.
+pub fn read_stub_texts(
+    args: &serde_json::Value,
+    path: &str,
+    document: &str,
+    session: &str,
+) -> Result<Option<Vec<Option<crate::tab_stubs::Texts>>>> {
+    let StubTexts { stubs, names, content, shown } = read("read_overseer_stub_texts", args)?;
+    let _showing = shown.apply();
+    app_api::read_stub_texts_at(path, document, session, &stubs, &names, content, shown.shown_version.as_deref())
+}
+
+#[derive(Deserialize)]
 struct Ensure {
     wanted: EntryWanted,
     #[serde(flatten)]

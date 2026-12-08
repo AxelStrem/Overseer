@@ -25,7 +25,7 @@ import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, 
 import { FileManager } from './file-manager.js'
 import { Drawer } from './drawer.js'
 import { Account } from './account.js'
-import { isStubTab, stubAbove, wholeTabsIn, rememberedWholeTabs } from './tab_stubs.js'
+import { isStubTab, stubAbove, wholeTabsIn, rememberedWholeTabs, stubPathsIn } from './tab_stubs.js'
 // The page's own pages, as Overseer documents worked out ahead of time in the shipped theme, light
 // and dark: there is no server to work them out while a document loads, nor often when an error is
 // shown. See `src/pages` and the test `the_built_in_pages_are_bundled_resolved`.
@@ -1447,9 +1447,11 @@ tab Main {
     async revealAddress(address) {
         if (!this.currentDocument || !this.renderer) return
         let path = this.renderer.pathOfAddress(address)
-        // In a tab not read yet, or perhaps in one: read, and looked for again.
-        if (this.renderer.stubsInDocument().length > 0 && (!path || this.renderer.stubAround(this.renderer.findNodeByPath(this.currentDocument, path)))) {
-            await this.readTabsFor(path)
+        // In a tab or a fold not read yet, or perhaps in one: read, and looked for again - as
+        // many times as there are stubs one inside another on the way.
+        for (let tries = 0; tries < 8 && this.renderer.stubsInDocument().length > 0; tries++) {
+            if (path && !this.renderer.stubAround(this.renderer.findNodeByPath(this.currentDocument, path))) break
+            if (!(await this.readTabsFor(path, address))) break
             path = this.renderer.pathOfAddress(address)
         }
         const why = path ? this.renderer.revealEntry(path) : 'not in this document'
@@ -1603,20 +1605,79 @@ tab Main {
         }
         const level = at.length === 1 ? this.currentDocument : this.renderer.nodeAtIndexPath(this.currentDocument, at.slice(0, -1))?.children
         if (!level || level[at[at.length - 1]] !== stub) return false
+        // A fold is filled in where it stands, so that whatever holds it - a row drawn, a
+        // narrowing that has read its texts - goes on holding the same node.
+        if (!this.renderer.isTab(stub)) {
+            for (const key of Object.keys(stub)) if (!key.startsWith('__')) delete stub[key]
+            Object.assign(stub, tab)
+            const path = Array.isArray(stub.__overseer_path) ? stub.__overseer_path : null
+            if (!path || !this.renderer.rerenderSubtree(this.currentDocument, path)) {
+                this.renderer.renderDocument(this.currentDocument)
+            }
+            try { this.renderer.applyFilters() } catch (_) { /* never break a repaint over a filter */ }
+            return true
+        }
         level[at[at.length - 1]] = tab
         this.renderer.redrawStubbedTab(stub, tab)
         return true
     }
 
-    /// Read whole every tab a node at this path could be in, for something that has to find it:
-    /// the stub it is in, or every stub there is when it is not found.
-    async readTabsFor(path) {
+    /// Ask what the fields of the names wanted hold under each stub - `wanted`, a map from a stub
+    /// to the names - for a box narrowing a list by a field folded away, and keep the answer where
+    /// the narrowing reads it: see `stubTextsUnder`. All in one request, worked out from the text
+    /// this page holds. True when an answer was kept.
+    async readStubTexts(wanted) {
+        const file = this.currentFile
+        if (!file || !wanted || wanted.size === 0) return false
+        const paths = stubPathsIn(this.currentDocument)
+        const stubs = [...wanted.keys()].filter((stub) => paths.has(stub))
+        if (stubs.length === 0) return false
+        const names = [...new Set(stubs.flatMap((stub) => [...wanted.get(stub)]))]
+        const shown = JSON.stringify(this.showing())
+        const args = { path: file, stubs: stubs.map((stub) => paths.get(stub)), names }
+        let texts = await this.ask('read_overseer_stub_texts', { ...args, ...this.showing() })
+        if (!texts && typeof this._currentText === 'string' && JSON.stringify(this.showing()) === shown) {
+            texts = await this.ask('read_overseer_stub_texts', { ...args, content: this._currentText })
+        }
+        if (!Array.isArray(texts) || file !== this.currentFile || JSON.stringify(this.showing()) !== shown) return false
+        const said = this.renderer.stubTextsHere()
+        stubs.forEach((stub, i) => {
+            const asked = Object.fromEntries(names.map((name) => [name, true]))
+            said.set(stub, { asked, held: (texts[i] && typeof texts[i] === 'object') ? texts[i] : {} })
+        })
+        return true
+    }
+
+    /// Read whole every stub a node at this path could be in, for something that has to find it:
+    /// the stub it is in; when it is not found, the stub the nearest node on the way to its
+    /// `address` stands in, or else every tab sent as a stub. Never every fold: a tracker sends
+    /// two for each item. True when something was read.
+    async readTabsFor(path, address = null) {
         const doc = this.currentDocument
-        if (!doc) return
+        if (!doc) return false
         const found = Array.isArray(path) ? this.renderer.findNodeByPath(doc, path) : null
-        const around = found ? this.renderer.stubAround(found) : null
-        const stubs = found ? (around ? [around] : []) : this.renderer.stubsInDocument()
-        for (const stub of stubs) await this.readTab(stub)
+        let stubs
+        if (found) {
+            const around = this.renderer.stubAround(found)
+            stubs = around ? [around] : []
+        } else {
+            const onTheWay = typeof address === 'string' ? this.stubOnTheWayTo(address) : null
+            stubs = onTheWay ? [onTheWay] : this.renderer.stubsInDocument().filter((stub) => this.renderer.isTab(stub))
+        }
+        let read = false
+        for (const stub of stubs) read = (await this.readTab(stub)) || read
+        return read
+    }
+
+    /// The stub the nearest node found on the way to an address stands in, or null.
+    stubOnTheWayTo(address) {
+        const steps = String(address).split('/')
+        for (let k = steps.length - 1; k > 0; k--) {
+            const path = this.renderer.pathOfAddress(steps.slice(0, k).join('/'))
+            if (!path) continue
+            return this.renderer.stubAround(this.renderer.findNodeByPath(this.currentDocument, path))
+        }
+        return null
     }
 
     /// The text of the document as this page has it, fetched by its version if an answer only
