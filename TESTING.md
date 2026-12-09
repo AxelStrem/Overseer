@@ -187,9 +187,10 @@ only show it as slower. A change that lowers a count lowers the budget with it.
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `master` and every pull request. It runs both suites
-on Windows, macOS and Linux - `cargo nextest run --features server --no-fail-fast` in `src-tauri`, then
-the page's specs - and checks that the desktop app still compiles on macOS and Linux. Windows is
-left out of that check because its build needs the WebView2 runtime, which isn't in the repository.
+on Windows and Linux - `cargo nextest run --features server --no-fail-fast` in `src-tauri`, then
+the page's specs - and checks that the desktop app still compiles on Linux. macOS is left out of
+both for now, its lines commented out in the workflow. Windows is left out of the desktop check
+because its build needs the WebView2 runtime, which isn't in the repository.
 The checkout keeps line endings as committed (`core.autocrlf false`), because the serializer
 tests compare bytes.
 

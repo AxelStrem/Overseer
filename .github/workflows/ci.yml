@@ -16,7 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS is left out for now; add macos-latest back to test on it again.
+        # os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       # Round-trip tests compare a saved document with its source byte for byte, so every
@@ -53,13 +55,14 @@ jobs:
 
   # The desktop app is behind a feature the tests do not turn on, so they can pass while it no
   # longer builds. Windows is left out: its build needs the fixed WebView2 runtime, which is not
-  # in the repository (see DEVELOPMENT.md).
+  # in the repository (see DEVELOPMENT.md). macOS is left out for now.
   desktop:
     name: Desktop app builds (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

@@ -25,10 +25,10 @@ cd src-tauri && cargo build --release --features server --bin overseer-server
 ./target/release/overseer-server --root /srv/documents --frontend ../dist --bind 0.0.0.0 --open
 ```
 
-A tagged release on GitHub carries a prebuilt server for each system
-(`overseer-server-<tag>-<target>`, for Linux x86-64, Windows x86-64 and macOS on both Apple
-silicon and Intel) and the built page (`overseer-page-<tag>.zip`). Unpack the page into a folder
-and give it as `--frontend`, and nothing has to be built.
+A tagged release on GitHub carries a prebuilt server
+(`overseer-server-<tag>-<target>`, for Linux x86-64 and Windows x86-64) and the built page
+(`overseer-page-<tag>.zip`). Unpack the page into a folder and give it as `--frontend`, and nothing
+has to be built. macOS is not built for now: build the server from source there, as above.
 
 Every machine on the network can then open `http://<server>:4747/` and read and change the
 documents. `--open` is what allows that: without a token the server refuses to listen anywhere
