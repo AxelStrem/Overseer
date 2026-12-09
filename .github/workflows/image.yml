@@ -62,6 +62,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          build-args: |
+            OVERSEER_COMMIT=${{ github.sha }}
           platforms: linux/amd64
           load: true
           tags: overseer:try
@@ -103,6 +105,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          build-args: |
+            OVERSEER_COMMIT=${{ github.sha }}
           platforms: linux/amd64
           push: true
           tags: |

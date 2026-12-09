@@ -42,6 +42,11 @@ docker build -t overseer .
 docker run -d -p 4747:4747 -v /srv/documents:/data -e OVERSEER_OPEN=1 overseer
 ```
 
+The page says which build it is under the drawer's status line: its version, and the commit it
+was built from. The build leaves `.git` out, so the commit is handed in -
+`docker build --build-arg OVERSEER_COMMIT="$(git rev-parse HEAD)" -t overseer .` - and without it
+the page shows the version alone.
+
 ## Unraid
 
 Each release is an image, `ghcr.io/axelstrem/overseer:<version>` and `:latest`, for

@@ -2944,6 +2944,15 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     font-weight: 500;
 }
 
+/* Which build is running, to be copied into a bug report. */
+#status-version {
+    font-size: 11px;
+    color: var(--ov-muted);
+    opacity: 0.8;
+    user-select: text;
+    font-variant-numeric: tabular-nums;
+}
+
 #status-info {
     font-size: 11px;
     color: var(--ov-muted);

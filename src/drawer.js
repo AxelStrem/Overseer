@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { localeWeekStart } from './renderer.js'
+import { showBuildStamp } from './build_stamp.js'
 
 /**
  * The drawer: the strip at the left of the page that holds whoever is looking's own drawer
@@ -24,6 +25,7 @@ export class Drawer {
     /// Wire it up. Nothing to do on a page without one.
     start() {
         if (!this.element) return
+        showBuildStamp()
         document.body.classList.toggle('in-browser', this.inBrowser)
         this.fold(this.remembered())
         const on = (id, what) => {

@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import fs from 'node:fs'
 import path from 'node:path'
+import { execSync } from 'node:child_process'
 import { iconIndex, resolveIcon, writeIconLibrary } from './src/icons/library.mjs'
 
 // The icon library goes out beside the bundle as one file per icon, so the page fetches only
@@ -31,7 +32,25 @@ function iconLibrary() {
   }
 }
 
+// Which build this is, shown under the drawer's status line. A Docker build has no `.git` and is
+// handed the commit as OVERSEER_COMMIT; a checkout asks git, and a copy without either shows the
+// version alone.
+const version = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+function commitOf() {
+  const given = (process.env.OVERSEER_COMMIT || '').trim()
+  if (given) return given.slice(0, 7)
+  try {
+    return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+  } catch (_) {
+    return ''
+  }
+}
+
 export default defineConfig({
+  define: {
+    __OVERSEER_VERSION__: JSON.stringify(version),
+    __OVERSEER_COMMIT__: JSON.stringify(commitOf()),
+  },
   // Vite options tailored for Tauri development
   plugins: [iconLibrary()],
   clearScreen: false,

@@ -44,6 +44,11 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY index.html vite.config.js ./
 COPY src ./src
+# The commit the page says it was built from, under the drawer's status line: `.git` stays out of
+# the build, so it is handed in (`--build-arg OVERSEER_COMMIT=...`). Without it the page shows its
+# version alone.
+ARG OVERSEER_COMMIT=""
+ENV OVERSEER_COMMIT=$OVERSEER_COMMIT
 RUN npm run build
 
 # --- what runs ----------------------------------------------------------------------------
