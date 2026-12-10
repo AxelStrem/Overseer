@@ -313,3 +313,137 @@ fn values_within(node: &OverseerNode, found: &mut Vec<String>) {
         }
     }
 }
+
+/// The keys of the chips' records (`resolver::UNREAD_VOCABULARY`) that something in these nodes
+/// names: a `<#handle>` in a comment, a handle in an `after` or `parent` field, a word of a title.
+///
+/// The records stand for every entry of a list's parts not read - a project's whole History, ~120
+/// bytes a closed item, the one part of an open that grew with everything ever finished - and the
+/// page draws a record only where a chip names its key. A key is named here when a word of any text
+/// value or parameter is that key, the text whole is, or one of its comma-separated parts is: a
+/// generous match, since a record too many costs its bytes and one too few a grey chip until the
+/// page asks for the rest - see `chip_records_at`. What the list's own entries say their key is
+/// names nothing: an entry kept out of view still holds its key, and its chip is no less unnamed.
+pub fn chip_keys_named(nodes: &[OverseerNode]) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    fn gather(nodes: &[OverseerNode], keys: &mut HashSet<String>) {
+        for node in nodes {
+            for record in records_said(node) {
+                if let Some(key) = record.get("key").and_then(|k| k.as_str()) {
+                    keys.insert(key.to_string());
+                }
+            }
+            gather(&node.children, keys);
+        }
+    }
+    gather(nodes, &mut keys);
+    let mut named = HashSet::new();
+    if keys.is_empty() {
+        return named;
+    }
+    // `skip`: a field of this name among the node's children, looked for through the wrappers
+    // that lay an entry out, is its list's key, and passed over.
+    fn look(node: &OverseerNode, skip: Option<&str>, keys: &HashSet<String>, named: &mut HashSet<String>) {
+        for (name, value) in node.parameters.iter() {
+            if name == crate::resolver::UNREAD_VOCABULARY {
+                continue;
+            }
+            let text = match value {
+                OverseerValue::String(text) | OverseerValue::Date(text) | OverseerValue::Timestamp(text) => text.as_str(),
+                _ => continue,
+            };
+            words_named(text, keys, named);
+        }
+        let own_key = node.parameters.contains_key(crate::resolver::UNREAD_VOCABULARY).then(|| {
+            match node.parameters.get("key") {
+                Some(OverseerValue::String(key)) if !key.is_empty() => key.as_str(),
+                _ => "tag",
+            }
+        });
+        for child in &node.children {
+            if let Some(key) = own_key {
+                look(child, Some(key), keys, named);
+                continue;
+            }
+            if skip.is_some_and(|key| child.name == key) {
+                continue;
+            }
+            let through = if crate::addressing::is_wrapper(child) { skip } else { None };
+            look(child, through, keys, named);
+        }
+    }
+    for node in nodes {
+        look(node, None, &keys, &mut named);
+    }
+    named
+}
+
+/// The keys among `keys` that `text` names - see `chip_keys_named`.
+fn words_named(text: &str, keys: &HashSet<String>, named: &mut HashSet<String>) {
+    let mut note = |word: &str| {
+        if !word.is_empty() && keys.contains(word) {
+            named.insert(word.to_string());
+        }
+    };
+    note(text.trim());
+    if text.contains(',') {
+        text.split(',').for_each(|part| note(part.trim()));
+    }
+    for word in text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))) {
+        note(word);
+        // The end of a sentence, or a dash before a word, is no part of a key.
+        note(word.trim_matches(|c| matches!(c, '.' | '-')));
+    }
+}
+
+/// Cut the chips' records each list in a document about to be sent carries to the keys its text
+/// names - see `chip_keys_named` - before any tab is cut to a stub, whose text names keys too and
+/// whose lists then add the records of the entries they hold in view, which the window bounds.
+/// What is kept for the viewer keeps them all: only what is sent is cut.
+pub fn keep_named_chip_records(nodes: &mut [OverseerNode]) {
+    let named = chip_keys_named(nodes);
+    cut_chip_records(nodes, &named);
+}
+
+fn cut_chip_records(nodes: &mut [OverseerNode], named: &HashSet<String>) {
+    for node in nodes.iter_mut() {
+        if node.parameters.contains_key(crate::resolver::UNREAD_VOCABULARY) {
+            let kept: Vec<serde_json::Value> = records_said(node)
+                .into_iter()
+                .filter(|record| record.get("key").and_then(|k| k.as_str()).is_some_and(|key| named.contains(key)))
+                .collect();
+            node.parameters.insert(
+                crate::resolver::UNREAD_VOCABULARY,
+                OverseerValue::String(serde_json::Value::Array(kept).to_string()),
+            );
+        }
+        cut_chip_records(&mut node.children, named);
+    }
+}
+
+/// The chips' records a node carries, or none.
+fn records_said(node: &OverseerNode) -> Vec<serde_json::Value> {
+    match node.parameters.get(crate::resolver::UNREAD_VOCABULARY) {
+        Some(OverseerValue::String(said)) => match serde_json::from_str(said) {
+            Ok(serde_json::Value::Array(records)) => records,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// Every record of a chip each of these lists gives - its entries worked out, those it keeps out
+/// of view, and those of its parts not read - by the list's path of names (`project/History`),
+/// for a page that was sent only the named ones and meets a key it does not know: a mention being
+/// typed, or a chip a write just named. Nothing for a path that names no list.
+pub fn chip_records_at(nodes: &[OverseerNode], lists: &[String]) -> Vec<Option<Vec<serde_json::Value>>> {
+    lists
+        .iter()
+        .map(|path| {
+            let path = path.trim_matches('/');
+            crate::addressing::node_at_path(nodes, path)
+                .filter(|list| list.node_type == "list")
+                .map(records_of)
+        })
+        .collect()
+}

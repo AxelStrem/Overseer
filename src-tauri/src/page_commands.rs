@@ -219,6 +219,30 @@ pub fn read_stub_texts(
 }
 
 #[derive(Deserialize)]
+struct ChipRecords {
+    /// Each list's path of names, `project/History`.
+    lists: Vec<String>,
+    /// The text to read them from, when the page has it; else the one `shown_version` names.
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(flatten)]
+    shown: Shown,
+}
+
+/// Every record of a chip the lists named give, of which an open sends only those its text names -
+/// see `app_api::chip_records_at`.
+pub fn chip_records(
+    args: &serde_json::Value,
+    path: &str,
+    document: &str,
+    session: &str,
+) -> Result<Option<Vec<Option<Vec<serde_json::Value>>>>> {
+    let ChipRecords { lists, content, shown } = read("read_overseer_chip_records", args)?;
+    let _showing = shown.apply();
+    app_api::chip_records_at(path, document, session, &lists, content, shown.shown_version.as_deref())
+}
+
+#[derive(Deserialize)]
 struct Ensure {
     wanted: EntryWanted,
     #[serde(flatten)]
@@ -355,6 +379,8 @@ pub fn open(
         None => app_api::load_document(content)?,
     };
     opened(&nodes);
+    // Before the stubs, so the text of a tab sent as one names keys too.
+    crate::tab_stubs::keep_named_chip_records(&mut nodes);
     if let Some(whole) = whole_tabs {
         crate::tab_stubs::stub_unshown_tabs(&mut nodes, &whole);
     }

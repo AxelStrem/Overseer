@@ -60,6 +60,10 @@ export class MarkdownMethods {
         const offer = () => {
             const found = chipMarkAtCaret(textarea.value, textarea.selectionStart)
             if (!found || textarea.selectionStart !== textarea.selectionEnd || !this.vocabularyFor(node, found.mark)) return close()
+            // The page holds the records of only the old entries its text names; the rest are
+            // asked for once, and offered as they come.
+            const asking = this.wantEveryChipRecord(this.vocabularyFor(node, found.mark))
+            if (asking) asking.then(() => { if (textarea.isConnected) offer() })
             const vocabulary = this.tagVocabulary(node, found.mark)
             // Every list the vocabulary names, not only the first a field's picker offers: a
             // mention can name a closed item as well as an open one. The first list's come first.

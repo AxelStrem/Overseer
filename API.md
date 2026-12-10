@@ -703,3 +703,16 @@ does not apply to a stub, so the chips drawn from those records follow the chang
 answers with one object for each stub, mapping each name that has a field under it to the texts
 of every value at and under that field, or `null` for a path where neither a tab nor a fold
 stands. It answers with nothing at all when the version is no longer known.
+
+`parse_overseer_content`, `show_more_of_overseer_list` and `read_overseer_tab` cut a list's
+`_parts_vocabulary` to the records of keys the document's text names: those of the entries in
+parts not read, and of those kept out of view. A key counts as named when some text value or
+parameter in the document holds it as a word, as the whole text, or as one comma-separated part.
+The text of tabs sent as stubs counts too, but an entry's own key field does not. A stub's list
+still gives a record for every entry it holds in view. What is kept for the session holds every
+record. `read_overseer_chip_records` (`lists`, each a list's path of names such as
+`project/History`, and `shown_version` or `content`) answers with every record of each list: its
+entries worked out, those kept out of view, and those in parts not read. A path where no list
+stands gets `null`. It answers with nothing when the version is no longer known. The page asks
+for these once per document, the first time it draws a chip whose key it does not know or a
+chip mark is typed.

@@ -2489,11 +2489,33 @@ pub fn read_tab_at(
         None => shown_version.and_then(|version| text_of_version(path, version)),
     };
     let Some(text) = text else { return Ok(None) };
-    let nodes = load_document_for(text, document, session)?;
+    let mut nodes = load_document_for(text, document, session)?;
+    // Named anywhere in the document: the records a tab's list is sent with serve every chip.
+    crate::tab_stubs::keep_named_chip_records(&mut nodes);
     if as_stub {
         return Ok(crate::tab_stubs::take_stub(nodes, tab));
     }
     Ok(crate::tab_stubs::take_tab(nodes, tab))
+}
+
+/// Every record of a chip the lists at these paths of names give - see
+/// `tab_stubs::chip_records_at` - worked out from the text the page holds, as `read_tab_at` works
+/// a tab out. Nothing when that text is no longer known.
+pub fn chip_records_at(
+    path: &str,
+    document: &str,
+    session: &str,
+    lists: &[String],
+    content: Option<String>,
+    shown_version: Option<&str>,
+) -> Result<Option<Vec<Option<Vec<serde_json::Value>>>>> {
+    let text = match content {
+        Some(text) => Some(text),
+        None => shown_version.and_then(|version| text_of_version(path, version)),
+    };
+    let Some(text) = text else { return Ok(None) };
+    let nodes = load_document_for(text, document, session)?;
+    Ok(Some(crate::tab_stubs::chip_records_at(&nodes, lists)))
 }
 
 /// What the fields named hold under each of the stubs at these index paths of the document a page
@@ -2578,6 +2600,7 @@ pub fn show_more_at(
     let reads = crate::actions::mounts_held(&nodes);
     crate::watch::reads(std::path::Path::new(path), &reads);
     let mut nodes = nodes;
+    crate::tab_stubs::keep_named_chip_records(&mut nodes);
     if let Some(whole) = whole_tabs {
         crate::tab_stubs::stub_unshown_tabs(&mut nodes, whole);
     }

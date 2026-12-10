@@ -977,6 +977,13 @@ impl DocumentRoot {
                 as_json(page_commands::read_stub_texts(args, &at, named, session)
                     .map_err(|e| RequestError::of_command("could not read what the stubs hold", e))?)
             }
+            // Every record of a chip a list gives, of which an open sends the named - see
+            // `app_api::chip_records_at`.
+            "read_overseer_chip_records" => {
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::chip_records(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not read the chips' records", e))?)
+            }
             "parse_overseer_content_selective_update" => as_json(
                 page_commands::edit_update(args)
                     .map_err(|e| RequestError::of_command("could not resolve the edit", e))?,

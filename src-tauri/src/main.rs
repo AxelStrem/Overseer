@@ -311,6 +311,13 @@ async fn read_overseer_tab(request: tauri::ipc::Request<'_>) -> Result<ForThePag
 }
 
 #[command]
+async fn read_overseer_chip_records(
+    request: tauri::ipc::Request<'_>,
+) -> Result<ForThePage<Option<Vec<Option<Vec<serde_json::Value>>>>>> {
+    on_the_document(&request, page_commands::chip_records)
+}
+
+#[command]
 async fn read_overseer_stub_texts(
     request: tauri::ipc::Request<'_>,
 ) -> Result<ForThePage<Option<Vec<Option<overseer::tab_stubs::Texts>>>>> {
@@ -499,6 +506,7 @@ fn main() {
             show_more_of_overseer_list,
             read_overseer_tab,
             read_overseer_stub_texts,
+            read_overseer_chip_records,
             run_overseer_event,
             move_overseer_entry,
             copy_overseer_entry,

@@ -205,7 +205,7 @@ export class ChipMethods {
                 const segments = path.split('/').filter(Boolean)
                 const list = this.findNodeByPath(this.app.currentDocument, segments)
                 const key = String((list && this.getParameterValue(list, 'key')) || 'tag')
-                const records = this.unreadVocabularyOf(list)
+                const records = this.unreadVocabularyOf(list, segments)
                 const recorded = new Map(records.map((r) => [String(r.key), r]))
                 for (const entry of (list && list.children) || []) {
                     // An entry the window leaves out holds only what it writes: what its template
@@ -285,16 +285,79 @@ export class ChipMethods {
 
     /// What the server read for a vocabulary from the parts a list has not read: one record for
     /// each entry, its `key` and the fields its chip is drawn from. Empty when it said nothing.
-    unreadVocabularyOf(list) {
+    ///
+    /// The page is sent only the records of the keys its text names; once it has asked for every
+    /// one - see `wantEveryChipRecord` - those follow, for the list at `segments`.
+    unreadVocabularyOf(list, segments = null) {
         const raw = list?.parameters?._parts_vocabulary
         const text = (raw && typeof raw === 'object') ? raw.String : raw
-        if (typeof text !== 'string' || !text) return []
-        try {
-            const records = JSON.parse(text)
-            return Array.isArray(records) ? records.filter(r => r && typeof r === 'object') : []
-        } catch (_) {
-            return []
+        let records = []
+        if (typeof text === 'string' && text) {
+            try {
+                const said = JSON.parse(text)
+                if (Array.isArray(said)) records = said.filter(r => r && typeof r === 'object')
+            } catch (_) { /* none read */ }
         }
+        const every = segments && this._everyChipRecord?.file === this.app?.currentFile
+            ? this._everyChipRecord.lists.get(segments.join('/'))
+            : null
+        if (!Array.isArray(every) || every.length === 0) return records
+        const sent = new Set(records.map(r => String(r.key)))
+        return [...records, ...every.filter(r => !sent.has(String(r.key)))]
+    }
+
+    /// Ask the server, once for each list and document, for every record of a chip the lists of
+    /// the vocabulary `where` give - an open sends only those of the keys its text names, which
+    /// would leave a mention being typed nothing old to offer, and a chip a write just named
+    /// uncoloured. Only lists the server gives records for are asked about. Once they are in, the
+    /// chips drawn for keys nothing knew are drawn again. The promise of the asking, or null when
+    /// there is nothing to ask.
+    wantEveryChipRecord(where) {
+        const app = this.app
+        const file = app && app.currentFile
+        if (!where || !file || typeof app.ask !== 'function') return null
+        if (this._everyChipRecord?.file !== file) {
+            this._everyChipRecord = { file, lists: new Map(), asking: null, unknown: new Set() }
+        }
+        const held = this._everyChipRecord
+        if (held.asking) return held.asking
+        const lists = String(where).split(',').map(s => s.trim()).filter(Boolean)
+            .map(path => path.split('/').filter(Boolean))
+            .filter(segments => {
+                const list = this.findNodeByPath(app.currentDocument, segments)
+                return list?.parameters?._parts_vocabulary !== undefined && !held.lists.has(segments.join('/'))
+            })
+            .map(segments => segments.join('/'))
+        if (lists.length === 0) return null
+        held.asking = (async () => {
+            const shown = JSON.stringify(app.showing ? app.showing() : {})
+            let answer = await app.ask('read_overseer_chip_records', { path: file, lists, ...(app.showing ? app.showing() : {}) })
+            if (!answer && typeof app._currentText === 'string' && JSON.stringify(app.showing ? app.showing() : {}) === shown) {
+                answer = await app.ask('read_overseer_chip_records', { path: file, lists, content: app._currentText })
+            }
+            if (this._everyChipRecord !== held || app.currentFile !== file) return
+            const come = new Set()
+            lists.forEach((path, at) => {
+                // Asked once whatever came back: a list that could not be read is not asked
+                // about again at every chip drawn.
+                const records = Array.isArray(answer?.[at]) ? answer[at].filter(r => r && typeof r === 'object') : []
+                held.lists.set(path, records)
+                for (const record of records) if (held.unknown.has(String(record.key))) come.add(String(record.key))
+            })
+            this.redrawChipsOf(come)
+        })().catch(() => {
+            if (this._everyChipRecord === held) lists.forEach((path) => held.lists.set(path, []))
+        }).finally(() => { held.asking = null })
+        return held.asking
+    }
+
+    /// A chip drawn for a key its vocabulary does not know, which a list the server holds only
+    /// in part may - see `wantEveryChipRecord`.
+    chipNotKnown(node, key, mark = '#') {
+        const where = node ? this.vocabularyFor(node, mark) : null
+        if (!where) return
+        const asking = this.wantEveryChipRecord(where)
+        if (asking || this._everyChipRecord?.asking) this._everyChipRecord.unknown.add(String(key))
     }
 
     /**
@@ -392,6 +455,7 @@ export class ChipMethods {
      * not hold keeps its full chip: it is a warning, and an icon alone could not say it.
      */
     fieldChip(node, tag, known, remove) {
+        if (!known) this.chipNotKnown(node, tag)
         const chip = this.tagChip(tag, known, remove)
         const asked = String((node && this.getParameterValue(node, 'chip')) || '').trim().toLowerCase()
         if (asked !== 'icon' || !known) return chip
@@ -440,6 +504,7 @@ export class ChipMethods {
         const chip = this.tagChip(key, known, null)
         chip.classList.add('inline-chip')
         chip.dataset.mark = mark
+        if (!known) this.chipNotKnown(node, key, mark)
         if (!known) {
             chip.classList.remove('tag-unknown')
             chip.removeAttribute('title')
