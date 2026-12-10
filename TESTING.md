@@ -147,13 +147,24 @@ node scripts/bench.mjs --compare before.json      # after it: each number beside
 
 It works on a copy of its documents: a project tracker it generates from the library's template,
 the same on every run (`--items` open items and `--history` finished ones in weekly parts, each
-with a long conversation), and the largest examples. On each one it times a cold open, on a
-server just started with an empty disk cache, as the median of five servers; an open after a
-restart, with the disk cache left by those; and a warm open. It also gives what the server's memory line says after
-the cold open: the heap, its peak during the open, the process, and what the document cache kept
-of the document. In a tracker it also times a comment appended, a stage moved as the page moves it,
-and a comment's text saved, each taken back before the next. `node scripts/bench.mjs --help`
-says what each column measures.
+with a long conversation), a generated diary of three years of days, and the largest examples.
+`--shape real` makes the tracker the shape a live one takes under an agent loop: few open items,
+hundreds of finished ones in a dozen weeks with the latest the fullest, and comments of a few
+kilobytes each. On each document it times a cold open, on a server just started with an empty
+disk cache, as the median of five servers; the same open as the page makes it, its tabs not
+shown sent as stubs, on servers of its own; an open after a restart, with the disk cache left by
+those; and a warm open. It gives the size of both answers, and what the server's memory line
+says after the cold open: the heap, its peak during the open, the process, and what the
+document cache kept of the document. In a tracker it also times a comment appended, a stage
+moved as the page moves it, and a comment's text saved, each taken back by another write before
+the next - and a text saved right after an undo, which works the document out again.
+`node scripts/bench.mjs --help` says what each column measures.
+
+The page's share - drawing what it was sent, and showing a tab it was sent as a stub - is timed
+in a real browser by `node scripts/preview.mjs <doc.os> --script scripts/preview_timing.mjs`. It
+gives how long the main thread stays busy after each open and each tab, and every request the page
+made meanwhile with its time and size, so what is the server's and what is the page's can be told
+apart.
 
 `--docs DIR` adds every document directly in `DIR`, with the folder copied around it. To measure
 a live tracker, fetch it with `GET /v1/source` (see `API.md`) into `DIR` under its own name. Then

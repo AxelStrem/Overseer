@@ -1,15 +1,22 @@
 // A benchmark of what a person waits for: opening a document, and the writes made in a tracker.
 //
-//   node scripts/bench.mjs [--items N] [--history N] [--runs N] [--docs DIR] [--only NAME]
-//                          [--out FILE] [--compare FILE] [--keep]
+//   node scripts/bench.mjs [--items N] [--history N] [--weeks N] [--long] [--shape real]
+//                          [--runs N] [--docs DIR] [--only NAME] [--out FILE] [--compare FILE] [--keep]
 //
 // It runs the release server (cargo build --release --features server --bin overseer-server) on a
 // copy of its documents in a folder of its own, so nothing it writes reaches the originals:
 //
 // - generated/tracker.os, a project tracker made from the library's template, with --items open
 //   items (200) and a History of --history entries (1000) kept in weekly parts, each item with a
-//   conversation of a few to a dozen and more comments and a few agent runs. It is made the same
-//   way every time, so two runs measure the same document;
+//   conversation of a few to a dozen and more comments and a few agent runs. Its History is spread
+//   over --weeks (100) weeks, newest first, so each week is a part. --long gives each item fewer
+//   but longer comments - a few kilobytes each, as an agent writes them - with chips and code in
+//   them. --shape real sets all four as a live project tracker has them after a few months of an
+//   agent loop: 20 open items, 700 finished ones in 13 weeks with the latest the largest, long
+//   comments - unless --items, --history or --weeks says otherwise. It is made the same way every
+//   time, so two runs measure the same document;
+// - generated/journal.os, a diary of three years of days, each with a few numbers and a
+//   paragraph, read by a few totals: a large document that is not a tracker;
 // - the largest example documents: the project tracker, the tasks and the weight tracker;
 // - with --docs DIR, every .os document directly in DIR, with the folder around it copied too -
 //   a live tracker fetched with GET /v1/source, its parts beside it, say. --only NAME keeps only
@@ -19,7 +26,12 @@
 //
 // - cold: GET /doc/<name> on a server just started with an empty disk cache, so nothing it kept
 //   helps: the time to the last byte, the median of --runs (5) servers, each started afresh;
-//   cold-ttfb is the time to the first byte of the same;
+//   cold-ttfb is the time to the first byte of the same; doc-kb, the size of that answer
+//   unpacked, in KB;
+// - page: the same open as the page makes it, on servers of its own just started the same way:
+//   the file's text read (load_overseer_file), then worked out with the tabs not shown sent as
+//   stubs (parse_overseer_content), the two calls' time to their last byte together; page-kb,
+//   the size of the second answer unpacked, in KB;
 // - restart: the same on a server just started, with the disk cache the cold runs left - what a
 //   person waits for after the server was restarted;
 // - warm: the same request again on a server that has just answered it;
@@ -28,10 +40,12 @@
 //   peak, the most the heap held while the open ran; cached, what the server's document cache
 //   kept of it - 0 when the document is too large for the cache's budget, and every write to it
 //   is worked out from its file again;
-// - in a project tracker, on one warm server, each the median of --runs and each taken back
-//   with an undo before the next: comment, a comment appended to an item (POST /v1/append);
-//   stage, an item moved a stage as the page moves it, the value written and its "on change" run
-//   in one press (run_overseer_event); text, a comment's text saved (POST /v1/node).
+// - in a project tracker, on one warm server, each the median of --runs and each taken back by
+//   another write before the next: comment, a comment appended to an item (POST /v1/append),
+//   removed again; stage, an item moved a stage as the page moves it, the value written and its
+//   "on change" run in one press (run_overseer_event), moved back; text, a comment's text saved
+//   (POST /v1/node), its old text written back; undone, the same text saved right after an undo,
+//   which works the document out again.
 //
 // It prints one table. --out FILE writes the results as JSON, and --compare FILE prints each
 // number beside the change from the run that wrote FILE. --keep leaves the copy in place, and
@@ -42,15 +56,17 @@
 // request.
 import { spawn, execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createGunzip } from 'node:zlib'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SERVER = join(REPO, 'src-tauri', 'target', 'release', process.platform === 'win32' ? 'overseer-server.exe' : 'overseer-server')
 const EXAMPLES = ['projects/project.os', 'tasks/tasks.os', 'weight_tracker/tracker_v2.os']
-const COLUMNS = ['cold', 'cold-ttfb', 'restart', 'warm', 'heap', 'peak', 'rss', 'cached', 'comment', 'stage', 'text']
+const COLUMNS = ['cold', 'cold-ttfb', 'doc-kb', 'page', 'page-kb', 'restart', 'warm', 'heap', 'peak', 'rss', 'cached', 'comment', 'stage', 'text', 'undone']
 
 function usage() {
     const text = readFileSync(fileURLToPath(import.meta.url), 'utf-8')
@@ -58,17 +74,23 @@ function usage() {
 }
 
 function parseArgs(argv) {
-    const args = { items: 200, history: 1000, runs: 5 }
+    const said = {}
+    const args = { runs: 5 }
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i]
         if (a === '--help' || a === '-h') args.help = true
         else if (a === '--keep') args.keep = true
-        else if (['--items', '--history', '--runs'].includes(a)) args[a.slice(2)] = Number(argv[++i])
-        else if (['--docs', '--only', '--out', '--compare'].includes(a)) args[a.slice(2)] = argv[++i]
+        else if (a === '--long') args.long = true
+        else if (['--items', '--history', '--weeks'].includes(a)) said[a.slice(2)] = Number(argv[++i])
+        else if (a === '--runs') args.runs = Number(argv[++i])
+        else if (['--docs', '--only', '--out', '--compare', '--shape'].includes(a)) args[a.slice(2)] = argv[++i]
         else throw new Error(`unknown argument ${a}; --help lists them`)
     }
-    for (const n of ['items', 'history', 'runs']) {
-        if (!Number.isInteger(args[n]) || args[n] < (n === 'runs' ? 1 : 0)) throw new Error(`--${n} takes a whole number`)
+    if (args.shape !== undefined && args.shape !== 'real') throw new Error('--shape takes only real')
+    const shape = args.shape === 'real' ? { items: 20, history: 700, weeks: 13, long: true } : { items: 200, history: 1000, weeks: 100 }
+    Object.assign(args, shape, said, args.long ? { long: true } : {})
+    for (const n of ['items', 'history', 'weeks', 'runs']) {
+        if (!Number.isInteger(args[n]) || args[n] < (n === 'items' || n === 'history' ? 0 : 1)) throw new Error(`--${n} takes a whole number`)
     }
     return args
 }
@@ -110,7 +132,7 @@ function isoWeek(ms) {
     return `${day.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
 }
 
-function generateTracker(folder, { items, history }) {
+function generateTracker(folder, { items, history, weeks, long }) {
     const rnd = random(20261128)
     const pick = (xs) => xs[Math.floor(rnd() * xs.length)]
     const between = (lo, hi) => lo + Math.floor(rnd() * (hi - lo + 1))
@@ -120,6 +142,16 @@ function generateTracker(folder, { items, history }) {
         return words.join(' ') + '.'
     }
     const paragraph = () => Array.from({ length: between(2, 5) }, () => sentence(between(8, 18))).join(' ')
+    // What an agent writes: a few paragraphs, a list, the items it names and the code it quotes.
+    const report = () => {
+        const blocks = [`**${sentence(between(2, 4)).slice(0, -1)}.** ${paragraph()}`]
+        for (let i = between(2, 6); i > 0; i--) {
+            blocks.push(rnd() < 0.3
+                ? Array.from({ length: between(2, 5) }, () => `- ${sentence(between(6, 16))} See <#item${between(1, Math.max(items, 1))}> and \`${pick(WORDS)}.rs\`.`).join('\\n')
+                : paragraph())
+        }
+        return blocks.join('\\n\\n')
+    }
     const HOUR = 3600000
     // Fixed, so the weeks and the parts they make are the same on every run.
     const NOW = Date.UTC(2026, 10, 27, 12)
@@ -127,9 +159,9 @@ function generateTracker(folder, { items, history }) {
     const conversation = (start, pad) => {
         const comments = []
         let at = start
-        for (let i = between(3, 16); i > 0; i--) {
+        for (let i = long ? between(2, 5) : between(3, 16); i > 0; i--) {
             at += between(1, 30) * HOUR
-            const body = Array.from({ length: between(1, 3) }, paragraph).join('\\n\\n')
+            const body = long ? report() : Array.from({ length: between(1, 3) }, paragraph).join('\\n\\n')
             comments.push(`${pad}    - {\n${pad}        - at = "${iso(at)}"\n${pad}        - author = "${pick(['owner', 'agent_owner', 'zombokotuk-bot'])}"\n${pad}        - body = "${body}"\n${pad}    }`)
         }
         const runs = []
@@ -159,10 +191,12 @@ function generateTracker(folder, { items, history }) {
         handles.push(handle)
     }
 
-    const weeks = new Map()
+    const parts = new Map()
     for (let i = 0; i < history; i++) {
-        // Spread over about two years, newest first, so the parts are many and of a realistic size.
-        const finished = NOW - Math.floor((i / Math.max(history, 1)) * 100 * 7 * 24) * HOUR - between(0, 6) * HOUR
+        // Spread over --weeks weeks, newest first. With few weeks, the latest are the fullest, as
+        // in a tracker whose loop has been taking on more: the n-th entry's age grows as its root.
+        const age = weeks >= 100 ? i / Math.max(history, 1) : (i / Math.max(history, 1)) ** 2
+        const finished = NOW - Math.floor(age * weeks * 7 * 24) * HOUR - between(0, 6) * HOUR
         const added = finished - between(1, 400) * HOUR
         const entry = `    - {\n${fields('        ', [
             ['added', iso(added)], ['finished_at', iso(finished)], ['status', rnd() < 0.1 ? 'cancelled' : undefined],
@@ -171,17 +205,59 @@ function generateTracker(folder, { items, history }) {
             ['labels', rnd() < 0.8 ? pick(LABELS) : undefined], ['points', between(1, 8)],
         ])}\n${conversation(added, '        ')}\n    }`
         const week = isoWeek(finished)
-        if (!weeks.has(week)) weeks.set(week, [])
-        weeks.get(week).push(entry)
+        if (!parts.has(week)) parts.set(week, [])
+        parts.get(week).push(entry)
     }
 
     const labels = LABELS.map((tag) => `        - {\n            - tag = "${tag}"\n            - name = "${tag}"\n        }`).join('\n')
     const text = `<projects/project_template.os/project> project {\n    - name = "Generated"\n    - Labels {\n${labels}\n    }\n    - Items {\n${open.join('\n')}\n    }\n    - History {\n    }\n}\n`
     mkdirSync(join(folder, 'tracker.parts', 'History'), { recursive: true })
     writeFileSync(join(folder, 'tracker.os'), text)
-    for (const [week, entries] of weeks) {
+    for (const [week, entries] of parts) {
         writeFileSync(join(folder, 'tracker.parts', 'History', `${week}.os`), `list History {\n${entries.join('\n')}\n}\n`)
     }
+}
+
+// A diary of three years of days: a large document that is not a tracker, read by a few totals.
+function generateJournal(folder) {
+    const rnd = random(20261210)
+    const between = (lo, hi) => lo + Math.floor(rnd() * (hi - lo + 1))
+    const sentence = (n) => {
+        const words = Array.from({ length: n }, () => WORDS[Math.floor(rnd() * WORDS.length)])
+        words[0] = words[0][0].toUpperCase() + words[0].slice(1)
+        return words.join(' ') + '.'
+    }
+    const days = []
+    const first = Date.UTC(2024, 0, 1)
+    for (let d = 3 * 365 - 1; d >= 0; d--) {
+        const day = new Date(first + d * 86400000).toISOString().slice(0, 10)
+        days.push(`        - {\n            - day = "${day}"\n            - mood = ${between(1, 5)}\n            - sleep = ${(5 + rnd() * 4).toFixed(1)}\n            - steps = ${between(1000, 16000)}\n            - note = "${Array.from({ length: between(2, 6) }, () => sentence(between(8, 18))).join(' ')}"\n        }`)
+    }
+    const text = `div (hidden=true) {
+    div Day (layout="horizontal") {
+        date day (label="Day") = "2024-01-01"
+        int mood (label="Mood") = 3
+        float sleep (label="Sleep") = 0
+        int steps (label="Steps") = 0
+        bool good (label="Good day", mutable=false) = $(mood >= 4 && sleep >= 7)
+        text note = ""
+    }
+}
+
+tab journal (label="Journal", mutable=true) {
+    div (layout="horizontal", mutable=false) {
+        float sleep (label="Average sleep") = $(Days.sum(|x| x/sleep) / Days.count())
+        int good_days (label="Good days") = $(Days.filter(|x| x/good).count())
+        int steps_this_year (label="Steps this year") = $(Days.filter(|x| year(x/day) == "2026").sum(|x| x/steps))
+    }
+
+    list Days (entry=<Day>, key="day", layout="vertical") {
+${days.join('\n')}
+    }
+}
+`
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'journal.os'), text)
 }
 
 // ---- servers ----
@@ -231,18 +307,50 @@ async function stopServer(server) {
 }
 
 // The time to the first byte and to the last, of a request as a client that unpacks gzip makes it.
-async function timed(url, init = {}) {
-    const start = performance.now()
-    const res = await fetch(url, { ...init, headers: { 'Accept-Encoding': 'gzip', ...(init.headers || {}) } })
-    const first = performance.now()
-    const body = await res.text()
-    const last = performance.now()
-    if (!res.ok) throw new Error(`${init.method || 'GET'} ${url.replace(/^http:\/\/[^/]+/, '')} answered ${res.status}: ${body.slice(0, 300)}`)
-    return { ttfb: first - start, total: last - start, body }
+//
+// By node:http rather than fetch: on Linux, fetch took some 60 ms more than the server did on
+// every request, the same for a 3 ms answer as for a 700 ms one, which would have hidden a small
+// change and made every write look slower than the page finds it.
+function timed(url, init = {}) {
+    const body = init.body === undefined ? undefined : Buffer.from(init.body)
+    const headers = { 'Accept-Encoding': 'gzip', ...(init.headers || {}), ...(body ? { 'Content-Length': body.length } : {}) }
+    return new Promise((done, fail) => {
+        const start = performance.now()
+        const req = request(url, { method: init.method || 'GET', headers }, (res) => {
+            const first = performance.now()
+            const chunks = []
+            const stream = res.headers['content-encoding'] === 'gzip' ? res.pipe(createGunzip()) : res
+            stream.on('data', (chunk) => chunks.push(chunk))
+            stream.on('error', fail)
+            stream.on('end', () => {
+                const last = performance.now()
+                const text = Buffer.concat(chunks).toString('utf-8')
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                    return fail(new Error(`${init.method || 'GET'} ${url.replace(/^http:\/\/[^/]+/, '')} answered ${res.statusCode}: ${text.slice(0, 300)}`))
+                }
+                done({ ttfb: first - start, total: last - start, body: text })
+            })
+        })
+        req.on('error', fail)
+        req.end(body)
+    })
 }
 
 const openDoc = (server, name) =>
     timed(`${server.base}/doc/${name.split('/').map(encodeURIComponent).join('/')}`, { headers: { Accept: 'application/json' } })
+
+// The open as the page makes it: the file's text, then the text worked out with no tab asked
+// for whole - see `loadFile` in src/main.js and the bridge in src-tauri/src/bridge.js.
+async function openAsThePage(server, name) {
+    const ask = (cmd, args) => timed(`${server.base}/api/${encodeURIComponent(cmd)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ document: name, session: 'bench', args }),
+    })
+    const text = await ask('load_overseer_file', { path: name })
+    const opened = await ask('parse_overseer_content', { content: JSON.parse(text.body).result, path: name, whole_tabs: [], wholeTabs: [] })
+    return { total: text.total + opened.total, body: opened.body }
+}
 
 function query(params) {
     return new URLSearchParams(params).toString()
@@ -284,21 +392,36 @@ const median = (xs) => {
 }
 
 // The path of names `run_overseer_event` takes for the node at `address`, as the page finds it in
-// the tree it was sent: each step a node's name, `#n` after it for the n-th sibling of that name
-// before it, the copies of contexts not counted - see `addressing::name_path`.
+// the tree it was sent: each step a node's name, `#n` after it for the n-th node of that name
+// before it on its level, an unnamed div or tab no step and looked through, the copies of contexts
+// not counted - see `addressing::name_path`.
 function namePath(nodes, test) {
     const walk = (level, trail) => {
-        for (let i = 0; i < level.length; i++) {
-            const node = level[i]
-            const ordinal = level.slice(0, i).filter((s) => s.name === node.name && !s.parameters?._context_copy).length
-            const here = [...trail, ordinal ? `${node.name}#${ordinal}` : node.name]
-            if (test(node)) return here
-            const found = walk(node.children || [], here)
-            if (found) return found
+        const seen = new Map()
+        const visit = (here) => {
+            for (const node of here) {
+                if (node.is_hierarchy_transparent) {
+                    const found = visit(node.children || [])
+                    if (found) return found
+                    continue
+                }
+                const ordinal = seen.get(node.name) || 0
+                if (!node.parameters?._context_copy) seen.set(node.name, ordinal + 1)
+                const step = [...trail, ordinal ? `${node.name}#${ordinal}` : node.name]
+                if (test(node)) return step
+                const found = walk(node.children || [], step)
+                if (found) return found
+            }
+            return null
         }
-        return null
+        return visit(level)
     }
     return walk(nodes, [])
+}
+
+// The nodes of a level as a path names them: the wrappers looked through.
+function stepsOf(level) {
+    return level.flatMap((node) => (node.is_hierarchy_transparent ? stepsOf(node.children || []) : [node]))
 }
 
 function valueOf(node) {
@@ -320,17 +443,9 @@ async function measureWrites(server, name, runs, row) {
         if (said.length) [item, comment] = [entries[i], said[0]]
     }
     item = item || entries[Math.floor(entries.length / 2)]
-    const undo = () => call(server, 'POST', '/v1/undo', { document: name })
-
-    const times = { comment: [], stage: [], text: [] }
-    for (let r = 0; r < runs; r++) {
-        const appended = await call(server, 'POST', '/v1/append', { document: name, address: `${item}/Talk/Comments` }, {
-            fields: { at: { Timestamp: '2026-11-28T12:00:00Z' }, author: { String: 'bench' }, body: { String: 'A comment the benchmark appends and takes back.' } },
-        })
-        times.comment.push(appended.total)
-        await undo()
-
-        // Found again each time: an undo may hand back a tree whose places moved.
+    // A stage moved, as the page moves it: the value written and its "on change" run in one press.
+    const moveStage = async (to) => {
+        // Found again each time: a write may hand back a tree whose places moved.
         const doc = JSON.parse((await openDoc(server, name)).body)
         const handle = item.match(/\[(.*)\]$/)?.[1]
         let inItem = false
@@ -338,20 +453,42 @@ async function measureWrites(server, name, runs, row) {
             if (node.name === 'handle' && valueOf(node) === handle) inItem = true
             return inItem && node.name === 'stage'
         })
-        if (path) {
-            const now = valueOf(findByPath(doc.nodes, path))
-            const moved = await call(server, 'POST', '/api/run_overseer_event', undefined, {
-                document: name,
-                args: { node_path: path, event_name: 'change', writing: [{ node_path: path, value: { String: now === 'planning' ? 'ready' : 'planning' } }] },
-            })
-            times.stage.push(moved.total)
-            await undo()
+        if (!path) return null
+        const now = valueOf(findByPath(doc.nodes, path))
+        const moved = await call(server, 'POST', '/api/run_overseer_event', undefined, {
+            document: name,
+            args: { node_path: path, event_name: 'change', writing: [{ node_path: path, value: { String: to ?? (now === 'planning' ? 'ready' : 'planning') } }] },
+        })
+        return { moved, was: now }
+    }
+    const setText = (value) => call(server, 'POST', '/v1/node', { document: name, address: `${comment}/body` }, { value: { String: value } })
+    const original = comment
+        ? JSON.parse((await call(server, 'GET', '/v1/node', { document: name, address: `${comment}/body` })).body).node?.parameters?.value?.String
+        : null
+
+    // Each write is taken back by another ordinary write rather than an undo: the first write
+    // after an undo costs another working out, which `undone` measures on its own.
+    const times = { comment: [], stage: [], text: [], undone: [] }
+    for (let r = 0; r < runs; r++) {
+        const appended = await call(server, 'POST', '/v1/append', { document: name, address: `${item}/Talk/Comments` }, {
+            fields: { at: { Timestamp: '2026-11-28T12:00:00Z' }, author: { String: 'bench' }, body: { String: 'A comment the benchmark appends and takes back.' } },
+        })
+        times.comment.push(appended.total)
+        const made = JSON.parse(appended.body).child_addresses || []
+        await call(server, 'POST', '/v1/remove', { document: name, address: made[made.length - 1] }, { fields: { author: { String: 'bench' } } })
+
+        const stage = await moveStage()
+        if (stage) {
+            times.stage.push(stage.moved.total)
+            await moveStage(stage.was)
         }
 
-        if (comment) {
-            const saved = await call(server, 'POST', '/v1/node', { document: name, address: `${comment}/body` }, { value: { String: `Edited by the benchmark, run ${r + 1}.` } })
-            times.text.push(saved.total)
-            await undo()
+        if (comment && typeof original === 'string') {
+            times.text.push((await setText(`Edited by the benchmark, run ${r + 1}.`)).total)
+            await setText(original)
+            await call(server, 'POST', '/v1/undo', { document: name })
+            times.undone.push((await setText(`Edited after an undo, run ${r + 1}.`)).total)
+            await setText(original)
         }
     }
     for (const k of Object.keys(times)) row[k] = median(times[k])
@@ -362,7 +499,7 @@ function findByPath(nodes, path) {
     let node = null
     for (const step of path) {
         const [nm, n] = step.split('#')
-        node = level.filter((s) => s.name === nm && !s.parameters?._context_copy)[Number(n || 0)]
+        node = stepsOf(level).filter((s) => s.name === nm && !s.parameters?._context_copy)[Number(n || 0)]
         level = node?.children || []
     }
     return node
@@ -376,6 +513,7 @@ async function measure(work, name, runs) {
     const cold = []
     const ttfb = []
     const memory = []
+    let docKb = null
     for (let r = 0; r < runs; r++) {
         rmSync(cache, { recursive: true, force: true })
         mkdirSync(cache, { recursive: true })
@@ -384,7 +522,22 @@ async function measure(work, name, runs) {
             const t = await openDoc(server, name)
             cold.push(t.total)
             ttfb.push(t.ttfb)
+            docKb = Buffer.byteLength(t.body) / 1024
             memory.push(await memoryAfter(server, docPath))
+        } finally {
+            await stopServer(server)
+        }
+    }
+    const page = []
+    let pageKb = null
+    for (let r = 0; r < runs; r++) {
+        rmSync(cache, { recursive: true, force: true })
+        mkdirSync(cache, { recursive: true })
+        const server = await startServer(root, cwd, cache)
+        try {
+            const t = await openAsThePage(server, name)
+            page.push(t.total)
+            pageKb = Buffer.byteLength(t.body) / 1024
         } finally {
             await stopServer(server)
         }
@@ -399,7 +552,8 @@ async function measure(work, name, runs) {
             const warm = []
             for (let w = 0; w < runs; w++) warm.push((await openDoc(server, name)).total)
             row = {
-                cold: median(cold), 'cold-ttfb': median(ttfb), restart: median(restart), warm: median(warm),
+                cold: median(cold), 'cold-ttfb': median(ttfb), 'doc-kb': docKb, page: median(page), 'page-kb': pageKb,
+                restart: median(restart), warm: median(warm),
                 heap: median(memory.map((m) => m.heap)), peak: median(memory.map((m) => m.peak)), rss: median(memory.map((m) => m.rss)), cached: median(memory.map((m) => m.cached)),
             }
             await measureWrites(server, name, runs, row)
@@ -450,7 +604,8 @@ async function main() {
     try {
         const names = []
         generateTracker(join(documents, 'generated'), args)
-        names.push('generated/tracker.os')
+        generateJournal(join(documents, 'generated'))
+        names.push('generated/tracker.os', 'generated/journal.os')
         for (const example of EXAMPLES) {
             cpSync(join(REPO, 'examples', dirname(example)), join(documents, dirname(example)), { recursive: true })
             names.push(example)
@@ -472,14 +627,14 @@ async function main() {
         }
 
         console.log(`\n${table(results, compared)}\n`)
-        console.log('cold, cold-ttfb, restart, warm, comment, stage, text in ms; heap, peak, rss, cached in MB')
+        console.log('cold, cold-ttfb, page, restart, warm, comment, stage, text, undone in ms; doc-kb, page-kb in KB; heap, peak, rss, cached in MB')
         if (compared) console.log(`compared with ${args.compare} (${compared.commit || 'unknown commit'}, ${compared.date || 'unknown date'})`)
         if (args.out) {
             const record = {
                 commit: commit(),
                 date: new Date().toISOString(),
                 machine: { platform: platform(), release: release(), cpu: cpus()[0]?.model, cpus: cpus().length, memory_gb: Math.round(totalmem() / 2 ** 30), node: process.version },
-                settings: { items: args.items, history: args.history, runs: args.runs, docs: args.docs ? relative(process.cwd(), resolve(args.docs)) : null },
+                settings: { items: args.items, history: args.history, weeks: args.weeks, long: !!args.long, runs: args.runs, docs: args.docs ? relative(process.cwd(), resolve(args.docs)) : null },
                 results,
             }
             writeFileSync(args.out, JSON.stringify(record, null, 2) + '\n')
