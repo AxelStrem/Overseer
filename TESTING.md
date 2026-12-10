@@ -166,6 +166,13 @@ gives how long the main thread stays busy after each open and each tab, and ever
 made meanwhile with its time and size, so what is the server's and what is the page's can be told
 apart.
 
+Where that drawing goes is `scripts/preview_profile.mjs`, run the same way. It turns on the
+page's profile flag (`localStorage.overseerProfile`, `src/profile.js`) and opens the document again
+several times. It gives each `renderNode` call's own time, without the nodes drawn inside it, added
+up by node kind. It also takes a CPU profile of the open over the DevTools protocol, grouped by the
+source file under `src/` that defines each function, and by function. Under the flag the page's
+console also names its phases. Without the flag, none of this runs.
+
 `--docs DIR` adds every document directly in `DIR`, with the folder copied around it. To measure
 a live tracker, fetch it with `GET /v1/source` (see `API.md`) into `DIR` under its own name. Then
 fetch each file its answer's `parts` names into `DIR/<name>.parts/<list>/`, and the definition its

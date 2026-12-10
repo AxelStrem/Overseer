@@ -30,6 +30,8 @@
 //                              holds it, value and parameters
 //   changes(), fileText()      what the file gained and lost since the start; the file now
 //   problems(), log(...), wait(ms), settle(), resize({ width, height }), evaluate(fn, ...args)
+//   cdp(method, params)        a DevTools protocol command sent to the page, its answer
+//                              returned - Profiler.start and the like
 //
 // Each step waits for the page to settle - its writes landed and redrawn - before the next, for
 // as long as a write takes up to two minutes; one that takes longer is named in problems(). A
@@ -580,6 +582,7 @@ async function main() {
             wait,
             settle,
             evaluate,
+            cdp: (method, params) => page.send(method, params),
             /// A screenshot, saved and its path printed: the whole document, what the window
             /// shows (`{ full: false }`), or one node (`{ of: address }`).
             async shot(name = 'page', { of, full = true, margin = 8 } = {}) {

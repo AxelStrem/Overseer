@@ -31,3 +31,38 @@ export function profiled(label, fn) {
     const started = now()
     try { return fn() } finally { profileMark(label, started) }
 }
+
+/**
+ * Where drawing goes, by node kind: each `renderNode` call's own time, without the nodes it drew
+ * inside it, added up under its kind. Kept only under the flag, on `window.__overseerDrawCost`,
+ * where `scripts/preview_profile.mjs` reads it; `reset()` empties it before a measured open.
+ */
+export const drawCost = {
+    kinds: new Map(),
+    open: [],
+    reset() { this.kinds.clear(); this.open.length = 0 },
+    table() {
+        return [...this.kinds].map(([kind, k]) => ({ kind, ...k })).sort((a, b) => b.self - a.self)
+    },
+}
+if (PROFILE && typeof window !== 'undefined') window.__overseerDrawCost = drawCost
+
+/** Time one node's drawing under `kind`, the time of the nodes drawn inside it taken off. */
+export function drawTimed(kind, draw) {
+    drawCost.open.push(0)
+    const started = now()
+    let drawn = false
+    try {
+        drawn = draw()
+        return drawn
+    } finally {
+        const total = now() - started
+        const inner = drawCost.open.pop()
+        if (drawCost.open.length) drawCost.open[drawCost.open.length - 1] += total
+        const key = drawn ? kind : `${kind} (not drawn)`
+        const k = drawCost.kinds.get(key) || { count: 0, self: 0 }
+        k.count++
+        k.self += total - inner
+        drawCost.kinds.set(key, k)
+    }
+}

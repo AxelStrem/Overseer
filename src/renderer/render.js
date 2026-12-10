@@ -1,4 +1,4 @@
-import { profiled } from '../profile.js'
+import { PROFILE, drawTimed, profiled } from '../profile.js'
 import { isStubTab } from '../tab_stubs.js'
 import { DEBUG_MODE, floatOf, gridPlaceIn, textWithoutIcons } from './shared.js'
 
@@ -264,7 +264,7 @@ export class RenderMethods {
             return
         }
 
-        try { this.applyDocumentContexts(overseerDocument) } catch (_) { /* drawn in the page's own look */ }
+        try { profiled('  applyDocumentContexts', () => this.applyDocumentContexts(overseerDocument)) } catch (_) { /* drawn in the page's own look */ }
 
         if (Array.isArray(overseerDocument)) {
             if (DEBUG_MODE) console.log('Processing array document with', overseerDocument.length, 'nodes')
@@ -294,28 +294,46 @@ export class RenderMethods {
     }
 
     renderNode(node, container, inheritedStyles = {}, path = []) {
+        if (PROFILE) {
+            drawTimed(this.drawKindOf(node), () => this.drawNode(node, container, inheritedStyles, path))
+            return
+        }
+        this.drawNode(node, container, inheritedStyles, path)
+    }
+
+    // A node's kind as the drawing profile counts it: its type, and an entry's as `entry`.
+    drawKindOf(node) {
+        if (!node || typeof node !== 'object') return 'none'
+        const type = node.node_type || node.type
+        if (type === 'context' && node.name) return `context ${node.name}`
+        return String(type || (node.name === '-' ? 'entry' : 'div'))
+    }
+
+    // Draws the node, and says whether anything was drawn.
+    drawNode(node, container, inheritedStyles, path) {
     if (DEBUG_MODE) console.log('renderNode called with:', node, 'container:', container)
 
         node = this.nodeToDraw(node, path)
-        if (!node) return
+        if (!node) return false
         this.ensureUid(node)
 
         const element = this.createNodeElement(node)
     if (DEBUG_MODE) console.log('Created element:', element)
         if (!element) {
             if (DEBUG_MODE) console.warn('Failed to create element for node:', node)
-            return
+            return false
         }
 
         // Guard against null/undefined container (can occur during selective patch attempts when DOM node not found)
-        if (!this.attachNodeElement(element, node, container, path)) return
+        if (!this.attachNodeElement(element, node, container, path)) return false
 
         // One guard for all that follows, as a node drawn half-way is better than none.
         try {
             const nextInherited = this.paintBackground(element, node, inheritedStyles)
-            if (this.drawLinkProxy(element, node, path, nextInherited)) return
+            if (this.drawLinkProxy(element, node, path, nextInherited)) return true
             this.drawChildren(element, node, path, nextInherited)
         } catch (e) { if (DEBUG_MODE) console.warn('Style inheritance error:', e) }
+        return true
     }
 
     // The node as it is to be drawn, or null when it is not drawn at all - in this order.
