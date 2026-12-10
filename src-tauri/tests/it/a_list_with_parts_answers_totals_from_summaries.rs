@@ -498,3 +498,16 @@ fn a_total_over_a_list_inside_each_entry_is_answered_from_summaries() {
         assert_eq!(value(&nodes, "log/spent_that_week"), Some(OverseerValue::Float(0.25)));
     });
 }
+
+#[test]
+fn each_entry_of_a_part_not_read_is_made_from_its_template_once_however_many_chains_go_over_it() {
+    serialised(|| {
+        let (_sandbox, documents) = sandbox("made_once", &host(TOTALS, true));
+        let summaries = overseer::partsums::summaries_made();
+        let entries = overseer::partsums::entries_made();
+        let nodes = documents.open("log.os").expect("open");
+        assert_eq!(held(&nodes), vec!["b"]);
+        assert!(overseer::partsums::summaries_made() - summaries >= 12, "each chain summarises both old parts");
+        assert_eq!(overseer::partsums::entries_made() - entries, 3, "a, d and c, once each");
+    });
+}

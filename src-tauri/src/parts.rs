@@ -116,6 +116,7 @@ impl SummaryRead {
 }
 
 pub fn let_go_of_summary_reads() {
+    crate::partsums::let_go_of_made_entries();
     let gone = match SUMMARISED_PARTS.lock() {
         Ok(mut held) => held.take_values(),
         Err(_) => return,

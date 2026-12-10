@@ -296,7 +296,10 @@ knowing about because each has a cost:
   since nothing is written until it is. A list with parts it has not read, answered
   from their summaries, has the entries it holds indexed on their own, so that each reader of a
   keyed chain over it - each day of a year asking for its own day - looks its day up rather
-  than walking them.
+  than walking them. Making a part's summary for a chain makes each of its entries from their
+  template first, and that is most of what it costs; the entries are made once, from the whole
+  template, and every chain over the part reads them until the document is worked out, rather
+  than each of a tracker's thirty-odd Stats chains making them again.
 
 ## The invariant
 

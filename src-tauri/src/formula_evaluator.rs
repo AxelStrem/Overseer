@@ -5839,15 +5839,40 @@ impl FormulaEvaluator {
             };
             verdict.ok().and_then(|v| Self::value_to_bool(&v).ok()).unwrap_or(false)
         };
+        // The entries are made from the template once for every chain over them, and each chain's
+        // summary is then only its steps - see `partsums::made_entries`.
+        let made_as = template_key.to_string();
+        let make = |entries: &mut dyn Iterator<Item = &OverseerNode>| {
+            entries
+                .map(|written| crate::partsums::made_whole(&template, written, context.document_root))
+                .collect::<Vec<_>>()
+        };
         let mut summaries = Vec::new();
         if !written.is_empty() {
             summaries.push(crate::partsums::summary_of_held(&kept_as, written, || {
-                Self::summary_of(written.iter().copied(), &template, chain, context)
+                crate::partsums::timed_making(|| {
+                    let mut fingerprints = String::new();
+                    for entry in written {
+                        match entry.source_fingerprint() {
+                            Some(fingerprint) => fingerprints.push_str(&format!(" {:016x}", fingerprint)),
+                            None => return Self::summary_of(&make(&mut written.iter().copied()), chain, context),
+                        }
+                    }
+                    let made = crate::partsums::made_entries(format!("{} | held{}", made_as, fingerprints), || {
+                        make(&mut written.iter().copied())
+                    });
+                    Self::summary_of(&made, chain, context)
+                })
             }));
         }
         for (file, stamp) in crate::parts::unread_stamps(list) {
             let summary = crate::partsums::summary(&kept_as, file, stamp, |entries| {
-                Self::summary_of(entries.iter(), &template, chain, context)
+                crate::partsums::timed_making(|| {
+                    let made = crate::partsums::made_entries(format!("{} | {}\t{}", made_as, file, stamp), || {
+                        make(&mut entries.iter())
+                    });
+                    Self::summary_of(&made, chain, context)
+                })
             })
             .ok_or_else(|| "one of its parts cannot be read".to_string())?;
             summaries.push(summary);
@@ -5880,29 +5905,22 @@ impl FormulaEvaluator {
         Ok(out)
     }
 
-    /// The summary of one part's entries for a chain: each entry made from the template as far as
-    /// the chain reads it, and run through the chain's steps.
-    fn summary_of<'e>(
-        entries: impl Iterator<Item = &'e OverseerNode>,
-        template: &OverseerNode,
-        chain: &Summarised,
-        context: &EvaluationContext,
-    ) -> crate::partsums::Summary {
+    /// The summary of one part's entries for a chain: each entry, made from its template, run
+    /// through the chain's steps.
+    fn summary_of(made: &[OverseerNode], chain: &Summarised, context: &EvaluationContext) -> crate::partsums::Summary {
         let mut summary = crate::partsums::Summary::default();
-        let cut = crate::partsums::cut_down(template, &chain.fields);
-        for written in entries {
-            let entry = crate::partsums::made_from(&cut, &chain.fields, written, context.document_root);
+        for entry in made {
             for field in &chain.fields {
-                if Self::accessible_child(&entry, field).is_some_and(Self::worked_out) {
+                if Self::accessible_child(entry, field).is_some_and(Self::worked_out) {
                     summary.cannot = Some(format!("its entries' field '{}' is worked out by a formula", field));
                     return summary;
                 }
             }
-            let Some(value) = Self::through_the_steps(&entry, chain, context) else { continue };
+            let Some(value) = Self::through_the_steps(entry, chain, context) else { continue };
             match &chain.keyed {
                 // A key that cannot be worked out leaves the entry out, as the walk's filter
                 // would when its comparison fails.
-                Some((side, _, _, false)) => match Self::eval_lambda(side, None, Some(&entry), None, context) {
+                Some((side, _, _, false)) => match Self::eval_lambda(side, None, Some(entry), None, context) {
                     Ok(OverseerValue::String(held)) => summary.by_key.entry(held).or_default().push(value),
                     Ok(held) => summary.odd.push((held, value)),
                     Err(_) => {}
@@ -5911,7 +5929,7 @@ impl FormulaEvaluator {
                 // `count() > 0` counts the entry once too. An entry without the field holds none.
                 Some((FormulaExpression::Lambda { body, .. }, _, _, true)) => {
                     let FormulaExpression::PathReference(path) = body.as_ref() else { continue };
-                    let Some(held) = Self::accessible_child(&entry, &path[1]) else { continue };
+                    let Some(held) = Self::accessible_child(entry, &path[1]) else { continue };
                     if held.node_type != "tags" {
                         summary.cannot = Some(format!("its entries' field '{}' is not a tags field", path[1]));
                         return summary;

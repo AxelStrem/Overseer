@@ -1303,9 +1303,10 @@ impl Phases {
 }
 
 /// What has been read of the parts of lists so far: the parts parsed, those of them parsed only
-/// to be summarised, and the summaries read from disk and made. Told apart under
-/// `OVERSEER_PROFILE`, since an open that reads a tracker's History whole and one that reads
-/// none of it can take the same formulas and differ by seconds.
+/// to be summarised, the summaries read from disk and made, the time making them took and the
+/// entries made from their template for them. Told apart under `OVERSEER_PROFILE`, since an open
+/// that reads a tracker's History whole and one that reads none of it can take the same formulas
+/// and differ by seconds.
 ///
 /// Counted across the process: what two requests at once read is told of both.
 #[derive(Clone, Copy, PartialEq)]
@@ -1314,6 +1315,8 @@ pub(crate) struct PartsRead {
     to_summarise: usize,
     from_disk: usize,
     made: usize,
+    making_micros: u64,
+    entries_made: usize,
 }
 
 impl PartsRead {
@@ -1323,6 +1326,8 @@ impl PartsRead {
             to_summarise: crate::parts::parts_parsed_to_summarise(),
             from_disk: crate::partsums::summaries_from_disk(),
             made: crate::partsums::summaries_made(),
+            making_micros: crate::partsums::making_micros(),
+            entries_made: crate::partsums::entries_made(),
         }
     }
 
@@ -1333,12 +1338,14 @@ impl PartsRead {
         }
         let to_summarise = self.to_summarise - before.to_summarise;
         format!(
-            ", parts parsed {} ({} to draw or write, {} only to summarise), summaries {} from disk, {} made",
+            ", parts parsed {} ({} to draw or write, {} only to summarise), summaries {} from disk, {} made in {:.1} ms from {} entries made from their template",
             self.parsed - before.parsed,
             (self.parsed - before.parsed).saturating_sub(to_summarise),
             to_summarise,
             self.from_disk - before.from_disk,
-            self.made - before.made
+            self.made - before.made,
+            (self.making_micros - before.making_micros) as f64 / 1000.0,
+            self.entries_made - before.entries_made
         )
     }
 }

@@ -134,6 +134,65 @@ pub fn summaries_from_disk() -> usize {
     FROM_DISK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How long making summaries took, in microseconds, and how many entries were made from their
+/// template for them - what an open that reads no part spends on its parts' totals.
+static MAKING_MICROS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ENTRIES_MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn making_micros() -> u64 {
+    MAKING_MICROS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn entries_made() -> usize {
+    ENTRIES_MADE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Count the time `make` takes towards `making_micros`.
+pub fn timed_making<R>(make: impl FnOnce() -> R) -> R {
+    let started = std::time::Instant::now();
+    let made = make();
+    MAKING_MICROS.fetch_add(started.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+    made
+}
+
+/// Entries made from their template, by the template and the entries they were made from - see
+/// `made_entries`.
+static MADE_ENTRIES: LazyLock<Mutex<HashMap<String, Arc<Vec<OverseerNode>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The entries `make` makes from their template, made once for every chain over them.
+///
+/// Each chain over a list with parts summarises each part on its own, and making an entry from
+/// its template is most of what a summary costs: a tracker's Stats ask some thirty chains of a
+/// dozen parts, and made every entry of the history thirty times over. Made whole, rather than
+/// cut down to what one chain reads, they serve every chain: the chains differ in the fields they
+/// read nearly as often as in anything else. `key` names the template and the entries as they
+/// stand - a part's file and stamp, or the entries' own fingerprints - so entries that changed
+/// are made again. Held until the document that read them
+/// is worked out, with the parts read for summaries - see `parts::let_go_of_summary_reads`.
+pub fn made_entries(key: String, make: impl FnOnce() -> Vec<OverseerNode>) -> Arc<Vec<OverseerNode>> {
+    if let Some(found) = MADE_ENTRIES.lock().ok().and_then(|made| made.get(&key).cloned()) {
+        return found;
+    }
+    let made = Arc::new(make());
+    ENTRIES_MADE.fetch_add(made.len(), std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut kept) = MADE_ENTRIES.lock() {
+        // An open reads a few lists of a dozen parts each; one that read far more makes them again.
+        if kept.len() > 1024 {
+            kept.clear();
+        }
+        kept.insert(key, made.clone());
+    }
+    made
+}
+
+/// Let go of the entries `made_entries` holds, once the document that read them is worked out.
+pub fn let_go_of_made_entries() {
+    if let Ok(mut kept) = MADE_ENTRIES.lock() {
+        kept.clear();
+    }
+}
+
 /// What a summary on disk is, and how one is made: raised whenever a summary made from the same
 /// entries by the same chain could come out different from one made before.
 ///
@@ -242,6 +301,7 @@ pub fn forget_in_memory() {
     if let Ok(mut held) = HELD.lock() {
         held.clear();
     }
+    let_go_of_made_entries();
     on_disk::forget_in_memory();
 }
 
@@ -563,42 +623,12 @@ pub fn summary_of_held(chain: &str, entries: &[&OverseerNode], make: impl FnOnce
 
 static HELD: LazyLock<Mutex<HashMap<String, Arc<Summary>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The template cut down to what a chain reads of an entry - see `made_from`.
-pub fn cut_down(template: &OverseerNode, fields: &[String]) -> OverseerNode {
-    let mut cut = template.clone();
-    keep_only(&mut cut.children, fields);
-    cut
-}
-
-/// An entry of a part made from its template, as far as the fields a chain reads: the template cut
-/// down to those - `cut_down` - and what the entry writes of them laid over it as the resolver
-/// lays an entry over its template.
-pub fn made_from(cut: &OverseerNode, fields: &[String], entry: &OverseerNode, root: &[OverseerNode]) -> OverseerNode {
-    let mut made = cut.clone();
-    let written: Vec<OverseerNode> = entry
-        .children
-        .iter()
-        .filter(|c| fields.iter().any(|f| *f == c.name) || is_unnamed(c))
-        .cloned()
-        .collect();
-    crate::resolver::merge_node(&mut made, &written, root);
+/// An entry of a part made from its whole template, and everything the entry writes laid over it,
+/// for every chain over the part to read what it reads of - see `made_entries`.
+pub fn made_whole(template: &OverseerNode, entry: &OverseerNode, root: &[OverseerNode]) -> OverseerNode {
+    let mut made = template.clone();
+    crate::resolver::merge_node(&mut made, &entry.children, root);
     crate::resolver::hold_numbers_as_declared(std::slice::from_mut(&mut made));
     made
 }
 
-/// The template cut down to the fields read, and the unnamed containers they may sit in: a
-/// history's entry holds its comments and its runs, which a total never reads.
-fn keep_only(children: &mut Vec<OverseerNode>, fields: &[String]) {
-    children.retain_mut(|child| {
-        if child.is_hierarchy_transparent {
-            keep_only(&mut child.children, fields);
-            true
-        } else {
-            fields.iter().any(|f| *f == child.name)
-        }
-    });
-}
-
-fn is_unnamed(node: &OverseerNode) -> bool {
-    node.name.is_empty() || node.name == node.node_type
-}
