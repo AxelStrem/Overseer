@@ -173,7 +173,7 @@
                 "_computed_value": "#9a9fa6",
                 "_label_layout": "horizontal",
                 "value": {
-                  "Formula": "mode == \"dark\" ? dark/muted : light/muted"
+                  "Formula": true
                 }
               }
             },
@@ -204,7 +204,7 @@
                         "_computed_value": "#9a9fa6",
                         "_label_layout": "horizontal",
                         "value": {
-                          "Formula": "muted"
+                          "Formula": true
                         }
                       }
                     },
@@ -378,7 +378,7 @@
                     "_computed_font-color": "#9a9fa6",
                     "_label_layout": "horizontal",
                     "font-color": {
-                      "Formula": "theme/muted"
+                      "Formula": true
                     },
                     "value": "The server could not be reached."
                   }
@@ -604,7 +604,7 @@
             "_computed_value": "#131416",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/background : light/background"
+              "Formula": true
             }
           }
         },
@@ -615,7 +615,7 @@
             "_computed_value": "#1b1d20",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/surface : light/surface"
+              "Formula": true
             }
           }
         },
@@ -626,7 +626,7 @@
             "_computed_value": "#e9eaec",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/text : light/text"
+              "Formula": true
             }
           }
         },
@@ -637,7 +637,7 @@
             "_computed_value": "#9a9fa6",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/muted : light/muted"
+              "Formula": true
             }
           }
         },
@@ -648,7 +648,7 @@
             "_computed_value": "#2e3135",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/line : light/line"
+              "Formula": true
             }
           }
         },
@@ -659,7 +659,7 @@
             "_computed_value": "#6b8cb5",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/accent : light/accent"
+              "Formula": true
             }
           }
         },
@@ -670,7 +670,7 @@
             "_computed_value": "#3fae7a",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/success : light/success"
+              "Formula": true
             }
           }
         },
@@ -681,7 +681,7 @@
             "_computed_value": "#d6a63a",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/warning : light/warning"
+              "Formula": true
             }
           }
         },
@@ -692,7 +692,7 @@
             "_computed_value": "#e0716c",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/danger : light/danger"
+              "Formula": true
             }
           }
         },
@@ -1231,7 +1231,7 @@
                 "_computed_value": "#686e76",
                 "_label_layout": "horizontal",
                 "value": {
-                  "Formula": "mode == \"dark\" ? dark/muted : light/muted"
+                  "Formula": true
                 }
               }
             },
@@ -1262,7 +1262,7 @@
                         "_computed_value": "#686e76",
                         "_label_layout": "horizontal",
                         "value": {
-                          "Formula": "muted"
+                          "Formula": true
                         }
                       }
                     },
@@ -1436,7 +1436,7 @@
                     "_computed_font-color": "#686e76",
                     "_label_layout": "horizontal",
                     "font-color": {
-                      "Formula": "theme/muted"
+                      "Formula": true
                     },
                     "value": "The server could not be reached."
                   }
@@ -1662,7 +1662,7 @@
             "_computed_value": "#f6f7f8",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/background : light/background"
+              "Formula": true
             }
           }
         },
@@ -1673,7 +1673,7 @@
             "_computed_value": "#ffffff",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/surface : light/surface"
+              "Formula": true
             }
           }
         },
@@ -1684,7 +1684,7 @@
             "_computed_value": "#1f2329",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/text : light/text"
+              "Formula": true
             }
           }
         },
@@ -1695,7 +1695,7 @@
             "_computed_value": "#686e76",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/muted : light/muted"
+              "Formula": true
             }
           }
         },
@@ -1706,7 +1706,7 @@
             "_computed_value": "#e2e4e7",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/line : light/line"
+              "Formula": true
             }
           }
         },
@@ -1717,7 +1717,7 @@
             "_computed_value": "#3d5f8a",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/accent : light/accent"
+              "Formula": true
             }
           }
         },
@@ -1728,7 +1728,7 @@
             "_computed_value": "#2f9e6e",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/success : light/success"
+              "Formula": true
             }
           }
         },
@@ -1739,7 +1739,7 @@
             "_computed_value": "#d4932a",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/warning : light/warning"
+              "Formula": true
             }
           }
         },
@@ -1750,7 +1750,7 @@
             "_computed_value": "#d9534f",
             "_label_layout": "horizontal",
             "value": {
-              "Formula": "mode == \"dark\" ? dark/danger : light/danger"
+              "Formula": true
             }
           }
         },

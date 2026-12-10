@@ -243,6 +243,30 @@ pub fn chip_records(
 }
 
 #[derive(Deserialize)]
+struct FormulaText {
+    /// The node's path of names, as the page writes a value to it.
+    node_path: Vec<String>,
+    #[serde(default = "the_value")]
+    parameter: String,
+    /// The text to read it from, when the page has it; else the one `shown_version` names.
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(flatten)]
+    shown: Shown,
+}
+
+fn the_value() -> String {
+    "value".into()
+}
+
+/// The text of a formula the page was sent without it - see `app_api::formula_text_at`.
+pub fn formula_text(args: &serde_json::Value, path: &str, document: &str, session: &str) -> Result<Option<String>> {
+    let FormulaText { node_path, parameter, content, shown } = read("read_overseer_formula", args)?;
+    let _showing = shown.apply();
+    app_api::formula_text_at(path, document, session, &node_path, &parameter, content, shown.shown_version.as_deref())
+}
+
+#[derive(Deserialize)]
 struct Ensure {
     wanted: EntryWanted,
     #[serde(flatten)]

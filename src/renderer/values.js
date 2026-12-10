@@ -190,7 +190,8 @@ export class ValueMethods {
             if (plain !== undefined) return plain
             if (v.Date !== undefined) return v.Date
             if (v.Timestamp !== undefined) return v.Timestamp
-            if (v.Formula !== undefined) return v.Formula
+            // A formula sent without its text has its value beside it, read above.
+            if (v.Formula !== undefined) return typeof v.Formula === 'string' ? v.Formula : null
             if (v.Color !== undefined) return v.Color
             if (v.CssSize !== undefined) return v.CssSize
             return v
@@ -241,8 +242,9 @@ export class ValueMethods {
         try {
             if (!node?.parameters) return null
             const raw = node.parameters[parameterName]
+            // A formula sent without its text - `{Formula: true}` - is still a formula.
             if (raw && typeof raw === 'object' && raw.Formula !== undefined) {
-                return String(raw.Formula)
+                return typeof raw.Formula === 'string' ? raw.Formula : ''
             }
         } catch (_) { /* no-op */ }
         return null

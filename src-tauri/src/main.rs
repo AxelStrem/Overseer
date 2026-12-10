@@ -325,6 +325,11 @@ async fn read_overseer_stub_texts(
 }
 
 #[command]
+async fn read_overseer_formula(request: tauri::ipc::Request<'_>) -> Result<ForThePage<Option<String>>> {
+    on_the_document(&request, page_commands::formula_text)
+}
+
+#[command]
 async fn ensure_overseer_entry(request: tauri::ipc::Request<'_>) -> Result<ForThePage<app_api::ResolvedUpdate>> {
     on_the_document(&request, page_commands::ensure_entry)
 }
@@ -507,6 +512,7 @@ fn main() {
             read_overseer_tab,
             read_overseer_stub_texts,
             read_overseer_chip_records,
+            read_overseer_formula,
             run_overseer_event,
             move_overseer_entry,
             copy_overseer_entry,

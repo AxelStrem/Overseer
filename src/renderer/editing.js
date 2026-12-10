@@ -289,10 +289,15 @@ export class EditingMethods {
     makeFieldEditable(element, node, isMultiline = false) {
         // Capture the old displayed value before editing starts (for selective update diff only)
         const oldValue = this.textOf(element)
+        // A formula the page was sent without its text opens empty and read-only until the text
+        // comes: left before then, it closes as Escape closes it, since committing the empty
+        // editor would write the formula over with nothing.
+        const said = node?.parameters?.value
+        const waiting = !!said && typeof said === 'object' && said.Formula !== undefined && this.formulaTextOf(said) === null
         const initialEditorText = this.editorTextFor(node)
         const edit = { element, node, oldValue, ...this.openEditor(element, initialEditorText, isMultiline) }
         const { input } = edit
-        const draft = this.keepDraftOf(element, node, input, initialEditorText)
+        let draft = waiting ? { drop() {} } : this.keepDraftOf(element, node, input, initialEditorText)
 
         let editingFinished = false
         const finishEditing = async () => {
@@ -301,23 +306,70 @@ export class EditingMethods {
             draft.drop()
             await this.commitEdit(edit)
         }
+        const leave = () => {
+            editingFinished = true
+            draft.drop()
+            this.closeEditor(edit)
+        }
+        const left = () => { if (input.readOnly && waiting) leave(); else finishEditing() }
+
+        if (waiting) {
+            input.readOnly = true
+            this.fetchFormulaText(element, said).then((text) => {
+                if (editingFinished) return
+                if (text === null) { leave(); return }
+                input.value = `$(${text})`
+                input.readOnly = false
+                try { input.select() } catch (_) { /* nothing to select */ }
+                draft = this.keepDraftOf(element, node, input, input.value)
+            })
+        }
 
         // Leaving the window is not leaving the field: the editor stays open, what was typed in
         // it kept, and the field is finished when it is left on the page.
-        input.addEventListener('blur', () => { if (!this.blurLeftTheWindow(input)) finishEditing() })
+        input.addEventListener('blur', () => { if (!this.blurLeftTheWindow(input)) left() })
         input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !isMultiline) {
-                finishEditing()
+                left()
             }
-            if (e.key === 'Escape') {
-                editingFinished = true
-                draft.drop()
-                this.closeEditor(edit)
-            }
+            if (e.key === 'Escape') leave()
         })
         // For a value set by other means than typing - a colour picked - which then travels the
         // same way a typed one does: the editor is given the value and finished at once.
         return { input, finish: finishEditing }
+    }
+
+    /// The text of a formula as the page holds it: the text when it was sent or written here, or
+    /// what was fetched for a `{Formula: true}` the server sent in its place - see
+    /// `Params::for_the_page` - else null.
+    formulaTextOf(said) {
+        if (!said || typeof said !== 'object') return null
+        if (typeof said.Formula === 'string') return said.Formula
+        return this._formulaTexts ? (this._formulaTexts.get(said) ?? null) : null
+    }
+
+    /// Ask the server for the text of a formula it sent as `{Formula: true}`, from the text the
+    /// page shows, and keep it on the mark: a second editor opened on the same value asks no more.
+    /// Null when it cannot be had - the field's place unknown, or the text gone.
+    async fetchFormulaText(element, said) {
+        const known = this.formulaTextOf(said)
+        if (known !== null) return known
+        const app = this.app
+        if (!app || typeof app.ask !== 'function') return null
+        let nodePath
+        try { nodePath = this.buildNodePath(element) } catch (_) { return null }
+        const showing = app.showing ? app.showing() : {}
+        let text = null
+        try {
+            text = await app.ask('read_overseer_formula', { path: app.currentFile, node_path: nodePath, ...showing })
+            if (typeof text !== 'string' && typeof app._currentText === 'string') {
+                text = await app.ask('read_overseer_formula', { path: app.currentFile, node_path: nodePath, content: app._currentText })
+            }
+        } catch (_) { return null }
+        if (typeof text !== 'string') return null
+        if (!this._formulaTexts) this._formulaTexts = new WeakMap()
+        this._formulaTexts.set(said, text)
+        return text
     }
 
     /// The text an editor opens with: the raw value a person wrote, not the displayed fallback
@@ -325,7 +377,8 @@ export class EditingMethods {
     editorTextFor(node) {
         const originalParam = node?.parameters?.value
         if (originalParam && typeof originalParam === 'object' && originalParam.Formula !== undefined) {
-            return `$(${originalParam.Formula})`
+            const text = this.formulaTextOf(originalParam)
+            return text === null ? '' : `$(${text})`
         }
         const raw = (originalParam !== undefined) ? originalParam : (node && node.value !== undefined ? node.value : undefined)
         if (raw === undefined || raw === null) return ''
@@ -339,7 +392,10 @@ export class EditingMethods {
             if (raw.Boolean !== undefined) return String(raw.Boolean)
             if (raw.Date !== undefined) return String(raw.Date)
             if (raw.Timestamp !== undefined) return String(raw.Timestamp)
-            if (raw.Formula !== undefined) return `$(${raw.Formula})`
+            if (raw.Formula !== undefined) {
+                const text = this.formulaTextOf(raw)
+                return text === null ? '' : `$(${text})`
+            }
             // Unknown shape -> best-effort
             try { return JSON.stringify(raw) } catch(_) { return '' }
         }

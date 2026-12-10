@@ -2687,6 +2687,17 @@ impl ActionExecutor {
         Err(missing)
     }
 
+    /// The text of the formula a parameter of the node at an address holds - which the page is
+    /// sent without, once the value it works out is sent beside it. Nothing when there is no such
+    /// node or the parameter is no formula.
+    pub fn formula_at(nodes: &Vec<OverseerNode>, address: &str, parameter: &str) -> Option<String> {
+        let (indices, _) = Self::found_at(nodes, &[], address, "Target not found").ok()?;
+        match Self::get_node_ref_by_indices(nodes, &indices)?.parameters.get(parameter)? {
+            OverseerValue::Formula(text) => Some(text.to_string()),
+            _ => None,
+        }
+    }
+
     /// The node a path an action names leads to - see `found_at`.
     fn target_at(nodes: &Vec<OverseerNode>, owner_path: &[String], path: &str) -> Result<Vec<usize>, OverseerError> {
         Self::found_at(nodes, owner_path, path, "Target not found").map(|(indices, _)| indices)

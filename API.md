@@ -716,3 +716,9 @@ entries worked out, those kept out of view, and those in parts not read. A path 
 stands gets `null`. It answers with nothing when the version is no longer known. The page asks
 for these once per document, the first time it draws a chip whose key it does not know or a
 chip mark is typed.
+
+A formula whose value the page is sent beside it, `_computed_value` and the like, comes as
+`{"Formula": true}` without its text. `read_overseer_formula` (`node_path`, the field's path of
+names; `parameter`, `value` unless said; and `shown_version` or `content`) answers with the text
+of the formula there, or `null` when there is none or the version is no longer known. The page
+asks when a person opens such a field to edit.

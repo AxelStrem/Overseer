@@ -26,6 +26,12 @@ everywhere else a value carries its tag (`{"String": "milk"}`). Null goes as `{"
 and every other kind keeps its tag. The page reads either form (`plainOf`), and tags what it
 sends back; `types::FromThePage` reads an answer back, for the tests.
 
+A formula whose value is worked out goes without its text, as `{"Formula": true}` beside its
+`_computed_` value: the page draws the value and needs only to know a formula is there. When a
+person opens such a field to edit, the editor asks `read_overseer_formula` for the text, read
+from the resolved document at the field's path, and keeps it on the mark. A formula with no
+value beside it - an action's - keeps its text.
+
 ## The pipeline
 
 ```

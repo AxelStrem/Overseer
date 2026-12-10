@@ -965,10 +965,42 @@ impl Serialize for Params {
             return serializer.collect_map(
                 self.own()
                     .filter(|(k, _)| !only_for_writing_back(k) && !only_for_the_parts(k))
-                    .chain(template_type),
+                    .chain(template_type)
+                    .map(|(k, v)| (k, self.for_the_page(k, v))),
             );
         }
         serializer.collect_map(self.iter())
+    }
+}
+
+impl Params {
+    /// A formula whose value is worked out beside it goes to the page as `{"Formula": true}`:
+    /// the page draws the `_computed_` value and only asks whether there is a formula, and reads
+    /// its text (`read_overseer_formula`) when a person opens it to edit. One the engine left
+    /// without a value - an action's, or one that failed - keeps its text.
+    fn for_the_page<'a>(&self, key: &str, value: &'a OverseerValue) -> PageParam<'a> {
+        if matches!(value, OverseerValue::Formula(_)) && !key.starts_with('_') {
+            let computed = format!("_computed_{key}");
+            if self.get(&computed).is_some() {
+                return PageParam::Computed;
+            }
+        }
+        PageParam::Said(value)
+    }
+}
+
+/// A parameter as the page is sent it - see `Params::for_the_page`.
+enum PageParam<'a> {
+    Said(&'a OverseerValue),
+    Computed,
+}
+
+impl Serialize for PageParam<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            PageParam::Said(value) => value.serialize(serializer),
+            PageParam::Computed => serializer.serialize_newtype_variant("OverseerValue", 7, "Formula", &true),
+        }
     }
 }
 
@@ -2075,6 +2107,11 @@ impl<'de> Deserialize<'de> for OverseerValue {
                 Some(i) if !n.is_f64() => OverseerValue::Integer(i),
                 _ => OverseerValue::Float(n.as_f64().ok_or_else(|| D::Error::custom("not a number"))?),
             },
+            // A formula sent without its text - see `Params::for_the_page` - reads back as one
+            // with none.
+            serde_json::Value::Object(o) if o.len() == 1 && o.get("Formula") == Some(&serde_json::Value::Bool(true)) => {
+                OverseerValue::Formula("".into())
+            }
             tagged => Tagged::deserialize(tagged).map_err(D::Error::custom)?,
         })
     }
@@ -2084,7 +2121,8 @@ thread_local! {
     static READING_FROM_THE_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A page answer read back: what `ForThePage` wrote, its plain values bare. For whatever checks
+/// A page answer read back: what `ForThePage` wrote, its plain values bare and a computed
+/// formula as one without its text. For whatever checks
 /// what the page is sent - the tests, a tool measuring an open; no door reads one.
 pub struct FromThePage<T>(pub T);
 

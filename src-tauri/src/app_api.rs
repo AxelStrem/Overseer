@@ -2518,6 +2518,28 @@ pub fn chip_records_at(
     Ok(Some(crate::tab_stubs::chip_records_at(&nodes, lists)))
 }
 
+/// The text of a formula the page was sent only as `{"Formula": true}` - see
+/// `Params::for_the_page` - for an editor to open with, read from the text the page holds as
+/// `read_tab_at` reads a tab. Nothing when that text is no longer known, or the address holds no
+/// formula there.
+pub fn formula_text_at(
+    path: &str,
+    document: &str,
+    session: &str,
+    address: &[String],
+    parameter: &str,
+    content: Option<String>,
+    shown_version: Option<&str>,
+) -> Result<Option<String>> {
+    let text = match content {
+        Some(text) => Some(text),
+        None => shown_version.and_then(|version| text_of_version(path, version)),
+    };
+    let Some(text) = text else { return Ok(None) };
+    let nodes = load_document_for(text, document, session)?;
+    Ok(crate::actions::ActionExecutor::formula_at(&nodes, &format!("/{}", address.join("/")), parameter))
+}
+
 /// What the fields named hold under each of the stubs at these index paths of the document a page
 /// shows, worked out as `read_tab_at` works a tab out: for a box that narrows a list by a field the
 /// page holds only as a stub - a tracker's find box, which looks through the comments folded away

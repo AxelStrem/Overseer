@@ -984,6 +984,12 @@ impl DocumentRoot {
                 as_json(page_commands::chip_records(args, &at, named, session)
                     .map_err(|e| RequestError::of_command("could not read the chips' records", e))?)
             }
+            // The text of a formula the page was sent without it - see `app_api::formula_text_at`.
+            "read_overseer_formula" => {
+                let (at, named) = self.about(document)?;
+                as_json(page_commands::formula_text(args, &at, named, session)
+                    .map_err(|e| RequestError::of_command("could not read the formula", e))?)
+            }
             "parse_overseer_content_selective_update" => as_json(
                 page_commands::edit_update(args)
                     .map_err(|e| RequestError::of_command("could not resolve the edit", e))?,
