@@ -360,7 +360,7 @@ export class FieldMethods {
             branch: [true, 'true'].includes(this.getParameterValue(node, 'branch')),
         })
         // Applied after this returns, when the list it narrows is on the page too.
-        setTimeout(() => this.applyFilters(), 0)
+        this.applyFiltersSoon()
 
         if (narrowing.picks) {
             return this.createTagsElement(node, {

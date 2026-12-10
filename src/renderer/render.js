@@ -192,10 +192,20 @@ export class RenderMethods {
     }
 
     renderDocument(overseerDocument) {
-        const rendered = profiled('  renderDocument', () => this._renderDocumentProfiled(overseerDocument))
+        // Trees' lines are drawn once the whole document is - see `setUpTree`.
+        const outer = this._treeLinesLater
+        const later = this._treeLinesLater = new Set()
+        let rendered
+        try {
+            rendered = profiled('  renderDocument', () => this._renderDocumentProfiled(overseerDocument))
+        } finally {
+            this._treeLinesLater = outer
+        }
         // Straight away, rather than leaving it to a narrowing box's own timeout: a full
         // render would otherwise show every entry for a frame before hiding most of them again.
         try { this.applyFilters() } catch (_) { /* narrowing must never break a render */ }
+        // The trees the filters did not draw again, as there were none to apply.
+        try { this.lineTrees([...later].filter((el) => el.__treeLinesDue && el.isConnected)) } catch (_) { /* drawn without lines */ }
         try { this.reopenDraftIfDrawn() } catch (_) { /* the edit stays kept */ }
         try { this.placeUnderLayers() } catch (_) { /* never break a render over a view */ }
         try { this.arrangeGrips() } catch (_) { /* never break a render over a grip */ }

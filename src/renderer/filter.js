@@ -97,6 +97,15 @@ export class FilterMethods {
             .catch(() => { this._readingStubTexts = false })
     }
 
+    /// The filters applied once the drawing under way is done: once for all the narrowing boxes
+    /// drawn meanwhile, and not at all when something applies them before it comes to it - as
+    /// `renderDocument` does straight after drawing.
+    applyFiltersSoon() {
+        if (this._filtersSoon) return
+        this._filtersSoon = true
+        setTimeout(() => { if (this._filtersSoon) this.applyFilters() }, 0)
+    }
+
     /** What a field holds, or what every field under a list or a group holds - handlers and buttons left out, as `entryField` leaves them. */
     valuesWithin(node) {
         const value = this.getParameterValue(node, 'value')
@@ -120,6 +129,7 @@ export class FilterMethods {
      * sometimes hidden, and none of that is what you meant to search.
      */
     applyFilters() {
+        this._filtersSoon = false
         const narrowings = this._narrowings ? [...this._narrowings.values()] : []
         if (narrowings.length === 0) return
         const doc = this.app && this.app.currentDocument
@@ -215,7 +225,7 @@ export class FilterMethods {
         // And a calendar's, with the pieces of the entries the boxes let through.
         for (const calendar of this.scopedAll('.overseer-calendar[data-calendar-events]')) this.packCalendarEvents(calendar)
         // A tree's lines run on only to what shows.
-        for (const tree of this.scopedAll('.overseer-list.view-tree')) this.drawTreeLines(tree)
+        this.lineTrees(this.scopedAll('.overseer-list.view-tree'))
         // And a canvas's to the cards that show.
         for (const canvas of this.scopedAll('.overseer-list.view-canvas[data-canvas-lines]')) {
             this.drawCanvasLines(canvas, this.canvasNodeOf(canvas))

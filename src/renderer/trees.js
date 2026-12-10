@@ -236,12 +236,22 @@ export class TreeMethods {
             el.dataset.treeDepth = String(row.depth)
             el.style.setProperty('--tree-depth', String(row.depth))
         })
-        // The lines reach up across the space between rows, to meet the row above.
-        try {
-            const gap = getComputedStyle(element).rowGap
-            element.style.setProperty('--tree-gap', /^\d+(\.\d+)?px$/.test(gap) ? gap : '0px')
-        } catch (_) { /* rows that touch */ }
+        // While the whole document is drawn, the lines wait for it to be done: measuring the
+        // page in the middle of drawing it makes the browser work out the style of all of it
+        // there and then, and the filters drawn right after draw them again anyway.
+        if (this._treeLinesLater) {
+            element.__treeLinesDue = true
+            this._treeLinesLater.add(element)
+            return
+        }
         this.drawTreeLines(element)
+    }
+
+    /// The lines of several trees: all of them measured first and then all drawn, so that the
+    /// page is laid out once for the lot rather than once for each tree after the one before.
+    lineTrees(elements) {
+        const plans = Array.from(elements, (element) => [element, this.measureTreeLines(element)])
+        for (const [element, plan] of plans) if (plan) this.paintTreeLines(element, plan)
     }
 
     /// Every tree list on screen laid out again - after anything is drawn again inside one.
@@ -260,8 +270,15 @@ export class TreeMethods {
     /// Drawn again whenever what shows changes - a fold, the filter - since a line runs on only
     /// to a sibling that shows.
     drawTreeLines(element) {
+        const plan = this.measureTreeLines(element)
+        if (plan) this.paintTreeLines(element, plan)
+    }
+
+    /// What `paintTreeLines` needs to know of a tree, read before anything of it is written.
+    measureTreeLines(element) {
+        element.__treeLinesDue = false
         const rows = element.__treeRows
-        if (!Array.isArray(rows)) return
+        if (!Array.isArray(rows)) return null
         const shows = rows.map((row) => !!row.element
             && !row.element.classList.contains('tree-folded-away')
             && !row.element.classList.contains('filtered-out'))
@@ -280,17 +297,23 @@ export class TreeMethods {
         // standing in by their depth say where each one is - in a table, the whole row.
         // `tree/stand = "row"` stands the whole row in with its lines as well, and they are drawn
         // in the gutter that leaves on its left, where no row lies (see `.tree-gutter`).
-        let unlined = false
-        let standSaid = ''
-        try {
-            const style = getComputedStyle(element)
-            unlined = style.getPropertyValue('--ov-tree-style').trim() === 'none'
-            standSaid = style.getPropertyValue('--ov-tree-stand').trim()
-        } catch (_) { /* not drawn */ }
+        // A theme's keys are written on the elements it is said on (`writeTheme`), and read here
+        // from there rather than from the computed style, which would have the browser work out
+        // the style of the whole page to answer.
+        const unlined = (this.themeAt(element, 'tree-style') || '') === 'none'
+        const standSaid = this.themeAt(element, 'tree-stand') || ''
         const stands = !!treeAt && (standSaid === 'row' || (unlined && standSaid !== 'column'))
         const guttered = stands && !unlined
+        // Before the rows are measured, as standing them in changes where they lie. A class
+        // toggled to what it already is changes nothing to lay out again.
         element.classList.toggle('tree-unlined', unlined)
         element.classList.toggle('tree-stands', stands)
+        // The lines reach up across the space between rows, to meet the row above.
+        let gap = '0px'
+        try {
+            const said = getComputedStyle(element).rowGap
+            if (/^\d+(\.\d+)?px$/.test(said)) gap = said
+        } catch (_) { /* rows that touch */ }
         // In a table the lines are measured, as only the drawn page knows the two things they
         // need: how far it is up to the row above, across its margins and borders, and where the
         // middle of the row's first line is - a row's lines of its own (a fold opened, a bar)
@@ -298,8 +321,7 @@ export class TreeMethods {
         // the theme's.
         let measured = null
         if (treeAt) {
-            let elbowSaid = ''
-            try { elbowSaid = getComputedStyle(element).getPropertyValue('--ov-tree-elbow').trim() } catch (_) { /* not drawn */ }
+            const elbowSaid = this.themeAt(element, 'tree-elbow') || ''
             measured = new Map()
             let above = null
             rows.forEach((row, i) => {
@@ -330,6 +352,12 @@ export class TreeMethods {
                 })
             }
         }
+        return { rows, shows, last, anyKidShows, treeAt, unlined, guttered, gap, measured }
+    }
+
+    /// The lines of a tree as `measureTreeLines` found it, written into its rows.
+    paintTreeLines(element, { rows, shows, last, anyKidShows, treeAt, unlined, guttered, gap, measured }) {
+        if (element.style.getPropertyValue('--tree-gap') !== gap) element.style.setProperty('--tree-gap', gap)
         rows.forEach((row, i) => {
             const el = row.element
             if (!el) return
