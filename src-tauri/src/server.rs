@@ -1747,7 +1747,6 @@ impl DocumentRoot {
             })?;
         // The text the cache holds the document worked on under, and its graph with it.
         let held_as = viewers_text.clone().unwrap_or_else(|| text.clone());
-        crate::actions::start_reporting_and_settling();
         let mut phase = app_api::Phases::new("edit");
         let (outcome, mut nodes, serialized, report, mut settled_quickly, through_mounts, before, owed_a_reading) = self.within(dir.clone(), || {
             // The quick way, taken whenever it can be: the document as it was last worked out for
@@ -1778,6 +1777,12 @@ impl DocumentRoot {
             //
             // A tree that could not be held is the start of the long way when what the write is
             // about is in view there, rather than worked out again.
+            //
+            // Worked out before the write starts reporting what it changed: working a document out
+            // loads its mounts, and a mount loaded moves the document's shape. Reported as the
+            // write's own, a value written was settled as an entry made, by working the document
+            // out whole a second time - every write after an undo to a tracker, which mounts the
+            // people who work on it.
             let mut worked_out_here = None;
             if !in_view && looking_at.is_empty() && app_api::recording_is_on() && held_in_view().is_none() {
                 worked_out_here = app_api::work_out_to_hold(&text)
@@ -1785,6 +1790,7 @@ impl DocumentRoot {
                     .filter(|nodes| wholly_in_view(nodes, touching) || !could_be_brought_into_view(nodes, touching));
                 in_view = held_in_view() == Some(true);
             }
+            crate::actions::start_reporting_and_settling();
             // And brought up to the moment before anything reads it: held from when it was last
             // worked out, what reads the clock is as old as that - see
             // `app_api::catch_up_with_the_clock`. Without a graph to say what that is, the long way.

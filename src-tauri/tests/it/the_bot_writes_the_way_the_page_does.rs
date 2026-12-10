@@ -65,12 +65,67 @@ impl Drop for Sandbox {
     }
 }
 
+/// The same document, with a catalogue mounted from a file beside it: loading a mount is part of
+/// working the document out, as a tracker loads the people who work on it.
+const MOUNTING: &str = r#"tab t (label="T", mutable=true) {
+    mount CATALOG (hidden=true, lazy=false, mutable=false, source="side.os/s/Foods") { }
+    float foods = $(/t/CATALOG/Foods.count())
+
+    div (hidden=true) {
+        div Meal (layout="horizontal") {
+            float grams = 0
+            float calories = $(grams * 2)
+        }
+        div Day (layout="vertical") {
+            date day = "2026-01-01"
+            list intake (entry=<Meal>) {
+            }
+            float total = $(intake.map(|x| x/calories).sum())
+        }
+    }
+
+    list Days (entry=<Day>, key="day", window=1, sort-by=$(|x| 0 - millis_since_epoch(x/day))) {
+        - {
+            - day = "2026-09-26"
+            list intake {
+                - {
+                    - grams = 50
+                }
+            }
+        }
+    }
+}
+"#;
+
+const SIDE: &str = r#"tab s (label="S", mutable=true) {
+    div (hidden=true) {
+        div Food (layout="horizontal") {
+            string name = ""
+        }
+    }
+
+    list Foods (entry=<Food>, key="name") {
+        - {
+            - name = "bread"
+        }
+        - {
+            - name = "milk"
+        }
+    }
+}
+"#;
+
 /// A root holding the document, opened once the way the bot's reads open it, so it is held.
 fn sandbox(tag: &str) -> (Sandbox, DocumentRoot) {
+    sandbox_of(tag, DOCUMENT)
+}
+
+fn sandbox_of(tag: &str, document: &str) -> (Sandbox, DocumentRoot) {
     let root = std::env::temp_dir().join(format!("overseer_botwrites_{}_{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("d.os"), DOCUMENT).unwrap();
+    std::fs::write(root.join("d.os"), document).unwrap();
+    std::fs::write(root.join("side.os"), SIDE).unwrap();
     overseer::app_api::forget_baseline();
     overseer::app_api::forget_dependencies();
     overseer::viewstate::forget_all();
@@ -268,6 +323,33 @@ fn the_write_after_that_works_nothing_out_whole() {
         assert_eq!(overseer::resolver::times_worked_out_whole(), whole, "the next write worked it out whole");
         let now = documents.open("d.os").expect("reopen");
         assert_eq!(computed(&now), computed(&fresh(&sandbox)));
+    });
+}
+
+#[test]
+fn a_write_after_an_undo_to_a_document_that_mounts_another_works_it_out_whole_once() {
+    // Working the document out loads its mounts, and a mount loaded is a change of shape. Done
+    // while the write was reporting what it changed, that was taken for the write's own: a value
+    // written was settled as an entry made, by working the document out whole a second time.
+    serialised(|| {
+        let (sandbox, documents) = sandbox_of("undone_mounting", MOUNTING);
+        let grams = format!("{}/intake/Meal__1/grams", TODAY);
+        documents.set_at("d.os", &grams, OverseerValue::Float(80.0)).expect("the write");
+        documents.undo("d.os").expect("the undo");
+        let whole = overseer::resolver::times_worked_out_whole();
+        documents.set_at("d.os", &grams, OverseerValue::Float(70.0)).expect("the write after the undo");
+        assert_eq!(overseer::resolver::times_worked_out_whole(), whole + 1);
+        let whole = overseer::resolver::times_worked_out_whole();
+        let fields = [("grams".to_string(), OverseerValue::Float(20.0))].into_iter().collect();
+        documents.append_at("d.os", &format!("{}/intake", TODAY), &fields).expect("the next write");
+        assert_eq!(overseer::resolver::times_worked_out_whole(), whole, "the next write worked it out whole");
+        let now = documents.open("d.os").expect("reopen");
+        assert_eq!(value(&now, "t/foods"), Some(2.0));
+        assert_eq!(value(&now, &format!("{}/total", TODAY)), Some(180.0));
+        overseer::app_api::forget_baseline();
+        overseer::app_api::forget_dependencies();
+        let afresh = DocumentRoot::new(&sandbox.root).unwrap().open("d.os").expect("open afresh");
+        assert_eq!(computed(&now), computed(&afresh), "the writes and a fresh open disagree");
     });
 }
 
