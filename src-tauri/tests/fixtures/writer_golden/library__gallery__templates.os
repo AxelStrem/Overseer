@@ -173,6 +173,14 @@ tab gallery (label="Templates") {
             - said = " (golden)"
         }
         - {
+            - title = "To-do list (golden)"
+            - about = "A calm list of what to do: what is due today and what is overdue, what is coming up, and what can wait, sorted into lists of your own. A tick marks it done; one that repeats comes back on its next day. (golden)"
+            - base = "todo/todo_template.os/todo (golden)"
+            - root = "todo (golden)"
+            - path = "todo.os"
+            - said = " (golden)"
+        }
+        - {
             - title = "golden"
         }
     }

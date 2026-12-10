@@ -172,6 +172,13 @@ tab gallery (label="Templates") {
             - root = "tasks"
             - path = "tasks.os"
         }
+        - {
+            - title = "To-do list"
+            - about = "A calm list of what to do: what is due today and what is overdue, what is coming up, and what can wait, sorted into lists of your own. A tick marks it done; one that repeats comes back on its next day."
+            - base = "todo/todo_template.os/todo"
+            - root = "todo"
+            - path = "todo.os"
+        }
     }
 
     text (label="", font-size=14px) = "Examples are copied whole: the copy is yours to play and change, and the example stays as it was."
