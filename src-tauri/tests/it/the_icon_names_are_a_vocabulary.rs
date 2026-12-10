@@ -46,6 +46,26 @@ tab account (mutable=true) {
 }
 "#;
 
+const TALKS_ABOUT_THEM: &str = r#"div (hidden=true) {
+    div Comment {
+        string author = ""
+        text body = "nothing yet about host/icons"
+    }
+}
+
+tab notes (mutable=true) {
+    string topic (label="The host/icons list") = "host/icons is long"
+    text summary = "Read `/host/icons` only where a picker needs it."
+    list Comments (entry=<Comment>) {
+        - {
+            - author = "owner"
+            - body = "Every open sends all of host/icons."
+        }
+        - { }
+    }
+}
+"#;
+
 const PLAIN: &str = "tab notes (mutable=true) {\n    string kind = $(host/kind)\n}\n";
 
 fn names() -> Vec<String> {
@@ -62,6 +82,7 @@ fn served(test: &str) -> (DocumentRoot, PathBuf) {
     std::fs::write(root.join("mentions.os"), MENTIONS).unwrap();
     std::fs::write(root.join("marked.os"), MARKED).unwrap();
     std::fs::write(root.join("templated.os"), FROM_A_TEMPLATE).unwrap();
+    std::fs::write(root.join("talks.os"), TALKS_ABOUT_THEM).unwrap();
     // The names are the process's, as the server sets them from the page it serves when it starts.
     overseer::environment::set_icons(names());
     (DocumentRoot::new(&root).unwrap(), root)
@@ -175,4 +196,33 @@ fn a_picked_icon_is_written_and_nothing_of_the_list_with_it() {
     );
     let nodes = documents.open("profile.os").unwrap();
     assert_eq!(value(&nodes, "found"), OverseerValue::String("sparkles".into()));
+}
+
+#[test]
+fn a_document_whose_text_only_mentions_them_is_worked_out_without_them() {
+    let _serial = serial();
+    let (documents, _) = served("talks");
+    let nodes = documents.open("talks.os").unwrap();
+    assert!(host(&nodes).children.iter().all(|n| n.name != "icons"));
+    let nodes = overseer::app_api::load_document(TALKS_ABOUT_THEM.to_string()).unwrap();
+    assert!(host(&nodes).children.iter().all(|n| n.name != "icons"));
+}
+
+#[test]
+fn a_viewer_opening_it_again_is_not_sent_them_either() {
+    let _serial = serial();
+    let (_documents, _) = served("talks-again");
+    // As the page opens it again: what this viewer is looking at is kept by then, and the open
+    // starts from it.
+    let opened = || {
+        overseer::app_api::load_document_for(TALKS_ABOUT_THEM.to_string(), "talks.os", "icons-viewer")
+            .expect("the open")
+    };
+    let first = opened();
+    assert!(host(&first).children.iter().all(|n| n.name != "icons"));
+    overseer::viewstate::set("icons-viewer", "talks.os", "notes/topic", OverseerValue::String("host/icons".into()));
+    let again = opened();
+    assert!(host(&again).children.iter().all(|n| n.name != "icons"));
+    assert_eq!(value(&again, "topic"), OverseerValue::String("host/icons".into()));
+    overseer::viewstate::forget_all();
 }

@@ -229,12 +229,12 @@ pub enum IconsRead {
     /// Named only by a `vocabulary` parameter or a `context vocabulary`, which draw chips and
     /// offer picks from a vocabulary's records as well as from entries.
     AsVocabulary,
-    /// Named in a formula or anywhere else, which reads the list's entries.
+    /// Named in a formula or another parameter that takes a path, which reads the list's entries.
     Whole,
 }
 
-/// How a document reads `host/icons` - names it in a `vocabulary`, or in any other parameter or
-/// a formula. Its thousands of entries would cost every other document its work-out and its size
+/// How a document reads `host/icons` - names it in a `vocabulary`, or in a formula or any other
+/// parameter that can take a path. A field's text and a label that only mention it read nothing. Its thousands of entries would cost every other document its work-out and its size
 /// on the way to the page, so `host` carries them only for one that reads them - see `with_icons`.
 pub fn reads_icons(nodes: &[OverseerNode]) -> IconsRead {
     icons_read_in(nodes, false)
@@ -258,6 +258,15 @@ fn icons_read_in(nodes: &[OverseerNode], in_vocabulary: bool) -> IconsRead {
             // no more than the key it stands for: a picker a template made, as the drawer's is,
             // would otherwise read the list whole, and every drawer was sent its entries.
             let key = key.strip_prefix(crate::marks::TEMPLATE_PREFIX).unwrap_or(key);
+            // A field's text and a label are only read, never followed as a path: a comment that
+            // talks about the list made a tracker read all of it, and every open sent the entries.
+            let a_vocabulary_value =
+                in_vocabulary || (node.node_type == "context" && node.name == "vocabulary");
+            if matches!(value, OverseerValue::String(_))
+                && (key == "label" || (key == "value" && !a_vocabulary_value))
+            {
+                continue;
+            }
             let as_vocabulary = matches!(value, OverseerValue::String(_))
                 && (key == "vocabulary"
                     || (in_vocabulary && key == "value")
