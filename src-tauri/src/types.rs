@@ -169,13 +169,14 @@ impl OverseerNode {
 impl Serialize for OverseerNode {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        struct Children<'a>(&'a Vec<OverseerNode>);
+        struct Children<'a>(&'a Vec<OverseerNode>, bool);
         impl Serialize for Children<'_> {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-                children_out(self.0, serializer)
+                children_out(self.0, self.1, serializer)
             }
         }
         let page = writing_for_the_page();
+        let cut = page && cut_for_the_page(self);
         let template = self.template();
         let raw_value_literal = self.raw_value_literal().filter(|_| !page);
         let child_original_index = self.child_original_index().filter(|_| !page);
@@ -211,7 +212,7 @@ impl Serialize for OverseerNode {
         }
         out.serialize_field("parameters", &self.parameters)?;
         if children {
-            out.serialize_field("children", &Children(&self.children))?;
+            out.serialize_field("children", &Children(&self.children, cut))?;
         } else {
             out.skip_field("children")?;
         }
@@ -1054,7 +1055,7 @@ fn leads_with_copies(children: &[OverseerNode]) -> bool {
 /// A node's children, each marked as a square or not while it is written. The mark is on the
 /// child, and what decides whether its children are written is the child's own field, so the
 /// parent says which it is writing; nothing is written under a square to reach the mark after it.
-fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, cut: bool, serializer: S) -> std::result::Result<S::Ok, S::Error> {
     if !writing_for_the_page() {
         return children.serialize(serializer);
     }
@@ -1063,21 +1064,52 @@ fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, serializer: 
     } else {
         children.len()
     };
-    struct Child<'a>(&'a OverseerNode);
+    struct Child<'a>(&'a OverseerNode, bool);
     impl Serialize for Child<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-            struct Restore(bool);
+            struct Restore(bool, bool);
             impl Drop for Restore {
                 fn drop(&mut self) {
                     WRITING_A_SQUARE.with(|on| on.set(self.0));
+                    IN_AN_ENTRY_CUT.with(|on| on.set(self.1));
                 }
             }
             let square = crate::resolver::drawn_by_style(self.0);
-            let _restore = Restore(WRITING_A_SQUARE.with(|on| on.replace(square)));
+            let _restore = Restore(
+                WRITING_A_SQUARE.with(|on| on.replace(square)),
+                IN_AN_ENTRY_CUT.with(|on| on.replace(self.1)),
+            );
             self.0.serialize(serializer)
         }
     }
-    serializer.collect_seq(children[..sent].iter().map(Child))
+    serializer.collect_seq(children[..sent].iter().filter(|c| !cut || kept_out_of_view(c)).map(|c| Child(c, cut)))
+}
+
+thread_local! {
+    /// Whether the node being written is among the children of an entry being cut - see
+    /// `cut_for_the_page`.
+    static IN_AN_ENTRY_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the page is sent this node's children cut down to its own fields: an entry a list's
+/// window leaves out, or a wrapper inside one, whose fields are the entry's own as `entryValue`
+/// finds them. Decided by the node, so that an entry sent alone - a change sending it whole -
+/// is cut as it is within its list.
+fn cut_for_the_page(node: &OverseerNode) -> bool {
+    crate::resolver::out_of_view(node) || (IN_AN_ENTRY_CUT.with(|on| on.get()) && crate::addressing::is_wrapper(node))
+}
+
+/// What of an entry a list's window leaves out the page is sent: its fields that hold a value
+/// and nothing under them, and the wrappers they stand in. The page draws nothing of such an
+/// entry; it reads only its key and the fields a chip or a picker finds it by, and asks the
+/// server when more of the list is to be shown. Its conversations, its records of work and the
+/// rest of what it holds were most of what a history kept in parts was sent: 1.7 MB of Closed's
+/// 2.7 MB in a project tracker.
+///
+/// Only in what the page is sent, as for a square. A change never reaches inside such an entry:
+/// the delta sends it whole - see `delta::Walk::compare_one`.
+fn kept_out_of_view(child: &OverseerNode) -> bool {
+    child.children.is_empty() || crate::addressing::is_wrapper(child)
 }
 
 /// A value written for the page, without what only writing the document back needs.

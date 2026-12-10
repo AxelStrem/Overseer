@@ -322,6 +322,16 @@ impl Walk {
             self.whole(node);
             return;
         };
+        // The page holds an entry the window leaves out cut down to its own fields - see
+        // `types::kept_out_of_view` - so nothing inside one can be pointed at there. One that is
+        // out of view on either side goes whole when anything in it differs, and comes cut when it
+        // is still out of view, or worked out in full when it came into view.
+        if crate::resolver::out_of_view(was) || crate::resolver::out_of_view(node) {
+            if !same_shape_and_values(was, node) {
+                self.whole(node);
+            }
+            return;
+        }
 
         let before_drawn = addressing::drawn_children(was);
         let after_drawn = addressing::drawn_children(node);
@@ -391,6 +401,18 @@ impl Walk {
             self.path.pop();
         }
     }
+}
+
+/// Whether two nodes hold the same: their types, names, parameters and children, all the way
+/// down. Where each came from in the text is left out, which a parse of a changed file moves for
+/// nodes nothing changed.
+fn same_shape_and_values(a: &OverseerNode, b: &OverseerNode) -> bool {
+    a.node_type == b.node_type
+        && a.name == b.name
+        && a.is_hierarchy_transparent == b.is_hierarchy_transparent
+        && a.parameters == b.parameters
+        && a.children.len() == b.children.len()
+        && a.children.iter().zip(&b.children).all(|(a, b)| same_shape_and_values(a, b))
 }
 
 fn repeats(segments: &[String]) -> bool {

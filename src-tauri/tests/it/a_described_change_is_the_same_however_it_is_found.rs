@@ -128,6 +128,15 @@ mod reference {
             walk.changes.push(DocumentChange::Subtree { address, path: here, node: node.clone() });
             return;
         };
+        // An entry a window leaves out, on either side, is never described inside: the page holds
+        // it cut down to its own fields. It goes whole when anything in it differs.
+        if overseer::resolver::out_of_view(was) || overseer::resolver::out_of_view(node) {
+            if !same(was, node) {
+                walk.changes.push(DocumentChange::Subtree { address: address.clone(), path: here, node: node.clone() });
+            }
+            walk.left_out.push(address);
+            return;
+        }
         let before_children = addressing::drawn_child_segments(was);
         let after_children = addressing::drawn_child_segments(node);
         if repeats(&before_children) || repeats(&after_children) {
@@ -191,6 +200,15 @@ mod reference {
             }
             compare_wrappers(&was.children, &node.children, address, &at, walk);
         }
+    }
+
+    fn same(a: &OverseerNode, b: &OverseerNode) -> bool {
+        a.node_type == b.node_type
+            && a.name == b.name
+            && a.is_hierarchy_transparent == b.is_hierarchy_transparent
+            && a.parameters == b.parameters
+            && a.children.len() == b.children.len()
+            && a.children.iter().zip(&b.children).all(|(a, b)| same(a, b))
     }
 
     fn repeats(segments: &[String]) -> bool {

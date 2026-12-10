@@ -21,6 +21,21 @@ export function stubAbove(doc, path) {
     return null
 }
 
+/// Whether an entry a list's window leaves out stands above the node at this index path. The
+/// page is sent such an entry cut down to its own fields, so a path into it reaches nothing that
+/// is there; the server sends one that changed whole instead - see `delta::Walk::compare_one`.
+export function outOfViewAbove(doc, path) {
+    let level = doc
+    for (let at = 0; at < path.length - 1; at++) {
+        const node = level && level[path[at]]
+        if (!node) return false
+        const said = node.parameters && node.parameters._out_of_view
+        if (said === true || (said && typeof said === 'object' && said.Boolean === true)) return true
+        level = node.children || []
+    }
+    return false
+}
+
 /// The records of chips each list in a stub gives, by the list's names from the stub down and
 /// then by key, as text: what a vocabulary reads of a stub without drawing it.
 export function chipRecordsIn(stub) {

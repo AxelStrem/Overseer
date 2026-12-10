@@ -25,7 +25,7 @@ import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, 
 import { FileManager } from './file-manager.js'
 import { Drawer } from './drawer.js'
 import { Account } from './account.js'
-import { isStubTab, stubAbove, wholeTabsIn, rememberedWholeTabs, stubPathsIn, holdsChipRecords, chipRecordsIn, chipKeysMoved } from './tab_stubs.js'
+import { isStubTab, stubAbove, outOfViewAbove, wholeTabsIn, rememberedWholeTabs, stubPathsIn, holdsChipRecords, chipRecordsIn, chipKeysMoved } from './tab_stubs.js'
 // The page's own pages, as Overseer documents worked out ahead of time in the shipped theme, light
 // and dark: there is no server to work them out while a document loads, nor often when an error is
 // shown. See `src/pages` and the test `the_built_in_pages_are_bundled_resolved`.
@@ -354,12 +354,13 @@ export class OverseerApp {
         // A tab held as a stub takes nothing of what changed inside it: it is read whole when it
         // is shown, as it then stands - see `readTab`. Its own parameters it takes, and stays one.
         // What the page reads of it meanwhile - the records a chip is drawn from - is read again
-        // as a stub, once this change is in - see `readStubAgain`.
+        // as a stub, once this change is in - see `readStubAgain`. Nor does an entry a window
+        // leaves out, which the page holds cut down to its own fields - see `outOfViewAbove`.
         const passedBy = new Set()
         changes = (changes || []).filter((change) => {
             const stub = stubAbove(doc, change.path || [])
             if (stub) passedBy.add(stub)
-            return !stub
+            return !stub && !outOfViewAbove(doc, change.path || [])
         })
         if (doc === this.currentDocument) {
             const stale = [...passedBy].filter(holdsChipRecords)

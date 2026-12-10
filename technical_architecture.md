@@ -252,6 +252,14 @@ knowing about because each has a cost:
   day; only what the page is sent leaves out what is under it (`ForThePage`, whose writing of a
   node's children skips a marked child's own), since the page draws the square and reads nothing
   more. A change reported under such a day finds no node in the page and is passed over.
+  An entry a list's window leaves out, worked out or not, goes to the page the same way, cut
+  down to its own fields - the leaves among its children and inside the wrappers there - at its
+  place among the entries: the page draws none of it, and reads only its key and the fields a
+  chip or a picker finds it by. Its conversations and records of work were most of what a
+  history was sent. The tree the server keeps holds it whole, and `delta::diff` never describes
+  a change inside one: an entry out of view before or after goes whole when anything in it
+  differs, cut if it is still out of view, worked out in full if it came into view. The page
+  passes over any change under such an entry (`outOfViewAbove`).
   Entries are named as the text would name them before a change of shape is followed
   (`name_entries_as_parsed`), and a list set aside, or a day left out, is walked past there too:
   its entries are named by place when the day is made, and nothing read them before, so a meal
