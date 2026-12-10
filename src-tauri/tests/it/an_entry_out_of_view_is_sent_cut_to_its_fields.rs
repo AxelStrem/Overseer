@@ -94,11 +94,11 @@ fn entries_sent(answer: &Value) -> Vec<Value> {
 fn field_of(entry: &Value, name: &str) -> Option<String> {
     let field = entry["children"].as_array()?.iter().find(|c| c["name"] == name)?;
     let value = field["parameters"].get("_computed_value").or(field["parameters"].get("value"))?;
-    value.get("String").and_then(Value::as_str).map(str::to_string)
+    value.as_str().map(str::to_string)
 }
 
 fn out_of_view(entry: &Value) -> bool {
-    entry["parameters"]["_out_of_view"] == json!({ "Boolean": true })
+    entry["parameters"]["_out_of_view"] == json!(true)
 }
 
 fn open(service: &DocumentRoot) -> Value {

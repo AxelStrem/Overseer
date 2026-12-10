@@ -10,117 +10,79 @@
                   "name": "background",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#f6f7f8"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#f6f7f8"
                   }
                 },
                 {
                   "name": "surface",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#ffffff"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#ffffff"
                   }
                 },
                 {
                   "name": "text",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#1f2329"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#1f2329"
                   }
                 },
                 {
                   "name": "muted",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#686e76"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#686e76"
                   }
                 },
                 {
                   "name": "line",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#e2e4e7"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#e2e4e7"
                   }
                 },
                 {
                   "name": "accent",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#3d5f8a"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#3d5f8a"
                   }
                 },
                 {
                   "name": "success",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#2f9e6e"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#2f9e6e"
                   }
                 },
                 {
                   "name": "warning",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#d4932a"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#d4932a"
                   }
                 },
                 {
                   "name": "danger",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#d9534f"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#d9534f"
                   }
                 }
               ],
               "name": "light",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                }
+                "_label_layout": "horizontal"
               }
             },
             {
@@ -129,129 +91,87 @@
                   "name": "background",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#131416"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#131416"
                   }
                 },
                 {
                   "name": "surface",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#1b1d20"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#1b1d20"
                   }
                 },
                 {
                   "name": "text",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#e9eaec"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#e9eaec"
                   }
                 },
                 {
                   "name": "muted",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#9a9fa6"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#9a9fa6"
                   }
                 },
                 {
                   "name": "line",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#2e3135"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#2e3135"
                   }
                 },
                 {
                   "name": "accent",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#6b8cb5"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#6b8cb5"
                   }
                 },
                 {
                   "name": "success",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#3fae7a"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#3fae7a"
                   }
                 },
                 {
                   "name": "warning",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#d6a63a"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#d6a63a"
                   }
                 },
                 {
                   "name": "danger",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#e0716c"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#e0716c"
                   }
                 }
               ],
               "name": "dark",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                }
+                "_label_layout": "horizontal"
               }
             },
             {
               "name": "muted",
               "node_type": "-",
               "parameters": {
-                "_computed_value": {
-                  "String": "#9a9fa6"
-                },
-                "_label_layout": {
-                  "String": "horizontal"
-                },
+                "_computed_value": "#9a9fa6",
+                "_label_layout": "horizontal",
                 "value": {
                   "Formula": "mode == \"dark\" ? dark/muted : light/muted"
                 }
@@ -265,36 +185,24 @@
                       "name": "kind",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "icon"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "icon"
                       }
                     },
                     {
                       "name": "source",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "eye-closed"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "eye-closed"
                       }
                     },
                     {
                       "name": "color",
                       "node_type": "-",
                       "parameters": {
-                        "_computed_value": {
-                          "String": "#9a9fa6"
-                        },
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
+                        "_computed_value": "#9a9fa6",
+                        "_label_layout": "horizontal",
                         "value": {
                           "Formula": "muted"
                         }
@@ -304,66 +212,46 @@
                       "name": "opacity",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "Float": 0.1
-                        }
+                        "_label_layout": "horizontal",
+                        "value": 0.1
                       }
                     },
                     {
                       "name": "size",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "70%"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "70%"
                       }
                     },
                     {
                       "name": "motion",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "appear"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "appear"
                       }
                     },
                     {
                       "name": "period",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "2s"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "2s"
                       }
                     }
                   ],
                   "name": "eye",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    }
+                    "_label_layout": "horizontal"
                   }
                 }
               ],
               "name": "backdrop",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
+                "_label_layout": "horizontal",
                 "base": {
                   "BorderStyle": "None"
                 }
@@ -373,12 +261,8 @@
           "name": "theme",
           "node_type": "context",
           "parameters": {
-            "_context_copy": {
-              "Boolean": true
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_context_copy": true,
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -391,33 +275,23 @@
                       "name": "kind",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "icon"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "icon"
                       }
                     },
                     {
                       "name": "source",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "eye-closed"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "eye-closed"
                       }
                     },
                     {
                       "name": "color",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
+                        "_label_layout": "horizontal",
                         "value": {
                           "Formula": "muted"
                         }
@@ -427,66 +301,46 @@
                       "name": "opacity",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "Float": 0.1
-                        }
+                        "_label_layout": "horizontal",
+                        "value": 0.1
                       }
                     },
                     {
                       "name": "size",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "70%"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "70%"
                       }
                     },
                     {
                       "name": "motion",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "appear"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "appear"
                       }
                     },
                     {
                       "name": "period",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "2s"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "2s"
                       }
                     }
                   ],
                   "name": "eye",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    }
+                    "_label_layout": "horizontal"
                   }
                 }
               ],
               "name": "backdrop",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
+                "_label_layout": "horizontal",
                 "base": {
                   "BorderStyle": "None"
                 }
@@ -496,9 +350,7 @@
           "name": "theme",
           "node_type": "context",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -509,38 +361,26 @@
                   "name": "title",
                   "node_type": "text",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
+                    "_label_layout": "horizontal",
                     "font-size": {
                       "CssSize": {
                         "Pixels": 28.0
                       }
                     },
-                    "font-weight": {
-                      "Integer": 600
-                    },
-                    "value": {
-                      "String": "Something went wrong"
-                    }
+                    "font-weight": 600,
+                    "value": "Something went wrong"
                   }
                 },
                 {
                   "name": "message",
                   "node_type": "text",
                   "parameters": {
-                    "_computed_font-color": {
-                      "String": "#9a9fa6"
-                    },
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
+                    "_computed_font-color": "#9a9fa6",
+                    "_label_layout": "horizontal",
                     "font-color": {
                       "Formula": "theme/muted"
                     },
-                    "value": {
-                      "String": "The server could not be reached."
-                    }
+                    "value": "The server could not be reached."
                   }
                 }
               ],
@@ -548,15 +388,9 @@
               "name": "div",
               "node_type": "div",
               "parameters": {
-                "_effective_alignment": {
-                  "String": "center"
-                },
-                "_effective_layout": {
-                  "String": "vertical"
-                },
-                "alignment": {
-                  "String": "center"
-                },
+                "_effective_alignment": "center",
+                "_effective_layout": "vertical",
+                "alignment": "center",
                 "width": {
                   "CssSize": "FitContent"
                 }
@@ -567,23 +401,15 @@
           "name": "div",
           "node_type": "div",
           "parameters": {
-            "_effective_alignment": {
-              "String": "center"
-            },
-            "_effective_layout": {
-              "String": "horizontal"
-            },
-            "alignment": {
-              "String": "center"
-            },
+            "_effective_alignment": "center",
+            "_effective_layout": "horizontal",
+            "alignment": "center",
             "height": {
               "CssSize": {
                 "Fraction": 1.0
               }
             },
-            "layout": {
-              "String": "horizontal"
-            },
+            "layout": "horizontal",
             "width": {
               "CssSize": "FitContent"
             }
@@ -593,15 +419,9 @@
       "name": "page",
       "node_type": "div",
       "parameters": {
-        "_effective_alignment": {
-          "String": "center"
-        },
-        "_effective_layout": {
-          "String": "vertical"
-        },
-        "alignment": {
-          "String": "center"
-        },
+        "_effective_alignment": "center",
+        "_effective_layout": "vertical",
+        "alignment": "center",
         "border-style": {
           "BorderStyle": "None"
         },
@@ -610,9 +430,7 @@
             "Fraction": 1.0
           }
         },
-        "layout": {
-          "String": "vertical"
-        }
+        "layout": "vertical"
       }
     },
     {
@@ -623,117 +441,79 @@
               "name": "background",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#f6f7f8"
-                }
+                "_label_layout": "horizontal",
+                "value": "#f6f7f8"
               }
             },
             {
               "name": "surface",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#ffffff"
-                }
+                "_label_layout": "horizontal",
+                "value": "#ffffff"
               }
             },
             {
               "name": "text",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#1f2329"
-                }
+                "_label_layout": "horizontal",
+                "value": "#1f2329"
               }
             },
             {
               "name": "muted",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#686e76"
-                }
+                "_label_layout": "horizontal",
+                "value": "#686e76"
               }
             },
             {
               "name": "line",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#e2e4e7"
-                }
+                "_label_layout": "horizontal",
+                "value": "#e2e4e7"
               }
             },
             {
               "name": "accent",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#3d5f8a"
-                }
+                "_label_layout": "horizontal",
+                "value": "#3d5f8a"
               }
             },
             {
               "name": "success",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#2f9e6e"
-                }
+                "_label_layout": "horizontal",
+                "value": "#2f9e6e"
               }
             },
             {
               "name": "warning",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#d4932a"
-                }
+                "_label_layout": "horizontal",
+                "value": "#d4932a"
               }
             },
             {
               "name": "danger",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#d9534f"
-                }
+                "_label_layout": "horizontal",
+                "value": "#d9534f"
               }
             }
           ],
           "name": "light",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -742,129 +522,87 @@
               "name": "background",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#131416"
-                }
+                "_label_layout": "horizontal",
+                "value": "#131416"
               }
             },
             {
               "name": "surface",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#1b1d20"
-                }
+                "_label_layout": "horizontal",
+                "value": "#1b1d20"
               }
             },
             {
               "name": "text",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#e9eaec"
-                }
+                "_label_layout": "horizontal",
+                "value": "#e9eaec"
               }
             },
             {
               "name": "muted",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#9a9fa6"
-                }
+                "_label_layout": "horizontal",
+                "value": "#9a9fa6"
               }
             },
             {
               "name": "line",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#2e3135"
-                }
+                "_label_layout": "horizontal",
+                "value": "#2e3135"
               }
             },
             {
               "name": "accent",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#6b8cb5"
-                }
+                "_label_layout": "horizontal",
+                "value": "#6b8cb5"
               }
             },
             {
               "name": "success",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#3fae7a"
-                }
+                "_label_layout": "horizontal",
+                "value": "#3fae7a"
               }
             },
             {
               "name": "warning",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#d6a63a"
-                }
+                "_label_layout": "horizontal",
+                "value": "#d6a63a"
               }
             },
             {
               "name": "danger",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#e0716c"
-                }
+                "_label_layout": "horizontal",
+                "value": "#e0716c"
               }
             }
           ],
           "name": "dark",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
           "name": "background",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#131416"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#131416",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/background : light/background"
             }
@@ -874,12 +612,8 @@
           "name": "surface",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#1b1d20"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#1b1d20",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/surface : light/surface"
             }
@@ -889,12 +623,8 @@
           "name": "text",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#e9eaec"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#e9eaec",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/text : light/text"
             }
@@ -904,12 +634,8 @@
           "name": "muted",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#9a9fa6"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#9a9fa6",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/muted : light/muted"
             }
@@ -919,12 +645,8 @@
           "name": "line",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#2e3135"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#2e3135",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/line : light/line"
             }
@@ -934,12 +656,8 @@
           "name": "accent",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#6b8cb5"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#6b8cb5",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/accent : light/accent"
             }
@@ -949,12 +667,8 @@
           "name": "success",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#3fae7a"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#3fae7a",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/success : light/success"
             }
@@ -964,12 +678,8 @@
           "name": "warning",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#d6a63a"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#d6a63a",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/warning : light/warning"
             }
@@ -979,12 +689,8 @@
           "name": "danger",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#e0716c"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#e0716c",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/danger : light/danger"
             }
@@ -994,36 +700,24 @@
           "name": "font",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
-            }
+            "_label_layout": "horizontal",
+            "value": "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
           }
         },
         {
           "name": "mono",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace"
-            }
+            "_label_layout": "horizontal",
+            "value": "ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace"
           }
         },
         {
           "name": "radius",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "8px"
-            }
+            "_label_layout": "horizontal",
+            "value": "8px"
           }
         },
         {
@@ -1032,21 +726,15 @@
               "name": "style",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "box"
-                }
+                "_label_layout": "horizontal",
+                "value": "box"
               }
             }
           ],
           "name": "checkbox",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -1055,21 +743,15 @@
               "name": "hover",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "background"
-                }
+                "_label_layout": "horizontal",
+                "value": "background"
               }
             }
           ],
           "name": "button",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -1078,45 +760,31 @@
               "name": "style",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "solid"
-                }
+                "_label_layout": "horizontal",
+                "value": "solid"
               }
             },
             {
               "name": "thickness",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "1px"
-                }
+                "_label_layout": "horizontal",
+                "value": "1px"
               }
             },
             {
               "name": "length",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "full"
-                }
+                "_label_layout": "horizontal",
+                "value": "full"
               }
             }
           ],
           "name": "separator",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -1125,63 +793,41 @@
               "name": "style",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "bar"
-                }
+                "_label_layout": "horizontal",
+                "value": "bar"
               }
             }
           ],
           "name": "audio",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         }
       ],
       "name": "theme",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal"
       }
     },
     {
       "name": "mode",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        },
-        "value": {
-          "String": "dark"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal",
+        "value": "dark"
       }
     },
     {
       "name": "week_start",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        },
-        "value": {
-          "String": "monday"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal",
+        "value": "monday"
       }
     },
     {
@@ -1190,132 +836,88 @@
           "name": "handle",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "name",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "written_name",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "admin",
           "node_type": "bool",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "Boolean": false
-            }
+            "_label_layout": "horizontal",
+            "value": false
           }
         },
         {
           "name": "color",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "colour",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "icon",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "shape",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "bot",
           "node_type": "bool",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "Boolean": false
-            }
+            "_label_layout": "horizontal",
+            "value": false
           }
         },
         {
           "name": "keys",
           "node_type": "list",
           "parameters": {
-            "_effective_layout": {
-              "String": "horizontal"
-            },
-            "key": {
-              "String": "name"
-            }
+            "_effective_layout": "horizontal",
+            "key": "name"
           }
         }
       ],
       "name": "me",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal"
       }
     },
     {
@@ -1324,60 +926,40 @@
           "name": "kind",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "browser"
-            }
+            "_label_layout": "horizontal",
+            "value": "browser"
           }
         },
         {
           "name": "accounts",
           "node_type": "bool",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "Boolean": false
-            }
+            "_label_layout": "horizontal",
+            "value": false
           }
         },
         {
           "name": "theme",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "default"
-            }
+            "_label_layout": "horizontal",
+            "value": "default"
           }
         },
         {
           "name": "chosen_mode",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "system"
-            }
+            "_label_layout": "horizontal",
+            "value": "system"
           }
         },
         {
           "name": "chosen_week_start",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "system"
-            }
+            "_label_layout": "horizontal",
+            "value": "system"
           }
         },
         {
@@ -1388,45 +970,31 @@
                   "name": "tag",
                   "node_type": "string",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "default"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "default"
                   }
                 },
                 {
                   "name": "name",
                   "node_type": "string",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "Default"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "Default"
                   }
                 }
               ],
               "name": "Theme__1",
               "node_type": "div",
               "parameters": {
-                "_effective_layout": {
-                  "String": "vertical"
-                }
+                "_effective_layout": "vertical"
               }
             }
           ],
           "name": "themes",
           "node_type": "list",
           "parameters": {
-            "_effective_layout": {
-              "String": "horizontal"
-            },
-            "key": {
-              "String": "tag"
-            }
+            "_effective_layout": "horizontal",
+            "key": "tag"
           }
         },
         {
@@ -1435,75 +1003,57 @@
               "name": "path",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "name",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "label",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "can",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "source",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "undoable",
               "node_type": "bool",
               "parameters": {
-                "value": {
-                  "Boolean": false
-                }
+                "value": false
               }
             }
           ],
           "name": "open",
           "node_type": "div",
           "parameters": {
-            "_effective_layout": {
-              "String": "horizontal"
-            }
+            "_effective_layout": "horizontal"
           }
         }
       ],
       "name": "host",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal"
       }
     }
   ],
@@ -1518,117 +1068,79 @@
                   "name": "background",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#f6f7f8"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#f6f7f8"
                   }
                 },
                 {
                   "name": "surface",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#ffffff"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#ffffff"
                   }
                 },
                 {
                   "name": "text",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#1f2329"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#1f2329"
                   }
                 },
                 {
                   "name": "muted",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#686e76"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#686e76"
                   }
                 },
                 {
                   "name": "line",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#e2e4e7"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#e2e4e7"
                   }
                 },
                 {
                   "name": "accent",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#3d5f8a"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#3d5f8a"
                   }
                 },
                 {
                   "name": "success",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#2f9e6e"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#2f9e6e"
                   }
                 },
                 {
                   "name": "warning",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#d4932a"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#d4932a"
                   }
                 },
                 {
                   "name": "danger",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#d9534f"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#d9534f"
                   }
                 }
               ],
               "name": "light",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                }
+                "_label_layout": "horizontal"
               }
             },
             {
@@ -1637,129 +1149,87 @@
                   "name": "background",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#131416"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#131416"
                   }
                 },
                 {
                   "name": "surface",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#1b1d20"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#1b1d20"
                   }
                 },
                 {
                   "name": "text",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#e9eaec"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#e9eaec"
                   }
                 },
                 {
                   "name": "muted",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#9a9fa6"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#9a9fa6"
                   }
                 },
                 {
                   "name": "line",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#2e3135"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#2e3135"
                   }
                 },
                 {
                   "name": "accent",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#6b8cb5"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#6b8cb5"
                   }
                 },
                 {
                   "name": "success",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#3fae7a"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#3fae7a"
                   }
                 },
                 {
                   "name": "warning",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#d6a63a"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#d6a63a"
                   }
                 },
                 {
                   "name": "danger",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "#e0716c"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "#e0716c"
                   }
                 }
               ],
               "name": "dark",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                }
+                "_label_layout": "horizontal"
               }
             },
             {
               "name": "muted",
               "node_type": "-",
               "parameters": {
-                "_computed_value": {
-                  "String": "#686e76"
-                },
-                "_label_layout": {
-                  "String": "horizontal"
-                },
+                "_computed_value": "#686e76",
+                "_label_layout": "horizontal",
                 "value": {
                   "Formula": "mode == \"dark\" ? dark/muted : light/muted"
                 }
@@ -1773,36 +1243,24 @@
                       "name": "kind",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "icon"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "icon"
                       }
                     },
                     {
                       "name": "source",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "eye-closed"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "eye-closed"
                       }
                     },
                     {
                       "name": "color",
                       "node_type": "-",
                       "parameters": {
-                        "_computed_value": {
-                          "String": "#686e76"
-                        },
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
+                        "_computed_value": "#686e76",
+                        "_label_layout": "horizontal",
                         "value": {
                           "Formula": "muted"
                         }
@@ -1812,66 +1270,46 @@
                       "name": "opacity",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "Float": 0.1
-                        }
+                        "_label_layout": "horizontal",
+                        "value": 0.1
                       }
                     },
                     {
                       "name": "size",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "70%"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "70%"
                       }
                     },
                     {
                       "name": "motion",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "appear"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "appear"
                       }
                     },
                     {
                       "name": "period",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "2s"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "2s"
                       }
                     }
                   ],
                   "name": "eye",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    }
+                    "_label_layout": "horizontal"
                   }
                 }
               ],
               "name": "backdrop",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
+                "_label_layout": "horizontal",
                 "base": {
                   "BorderStyle": "None"
                 }
@@ -1881,12 +1319,8 @@
           "name": "theme",
           "node_type": "context",
           "parameters": {
-            "_context_copy": {
-              "Boolean": true
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_context_copy": true,
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -1899,33 +1333,23 @@
                       "name": "kind",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "icon"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "icon"
                       }
                     },
                     {
                       "name": "source",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "eye-closed"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "eye-closed"
                       }
                     },
                     {
                       "name": "color",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
+                        "_label_layout": "horizontal",
                         "value": {
                           "Formula": "muted"
                         }
@@ -1935,66 +1359,46 @@
                       "name": "opacity",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "Float": 0.1
-                        }
+                        "_label_layout": "horizontal",
+                        "value": 0.1
                       }
                     },
                     {
                       "name": "size",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "70%"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "70%"
                       }
                     },
                     {
                       "name": "motion",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "appear"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "appear"
                       }
                     },
                     {
                       "name": "period",
                       "node_type": "-",
                       "parameters": {
-                        "_label_layout": {
-                          "String": "horizontal"
-                        },
-                        "value": {
-                          "String": "2s"
-                        }
+                        "_label_layout": "horizontal",
+                        "value": "2s"
                       }
                     }
                   ],
                   "name": "eye",
                   "node_type": "-",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    }
+                    "_label_layout": "horizontal"
                   }
                 }
               ],
               "name": "backdrop",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
+                "_label_layout": "horizontal",
                 "base": {
                   "BorderStyle": "None"
                 }
@@ -2004,9 +1408,7 @@
           "name": "theme",
           "node_type": "context",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -2017,38 +1419,26 @@
                   "name": "title",
                   "node_type": "text",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
+                    "_label_layout": "horizontal",
                     "font-size": {
                       "CssSize": {
                         "Pixels": 28.0
                       }
                     },
-                    "font-weight": {
-                      "Integer": 600
-                    },
-                    "value": {
-                      "String": "Something went wrong"
-                    }
+                    "font-weight": 600,
+                    "value": "Something went wrong"
                   }
                 },
                 {
                   "name": "message",
                   "node_type": "text",
                   "parameters": {
-                    "_computed_font-color": {
-                      "String": "#686e76"
-                    },
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
+                    "_computed_font-color": "#686e76",
+                    "_label_layout": "horizontal",
                     "font-color": {
                       "Formula": "theme/muted"
                     },
-                    "value": {
-                      "String": "The server could not be reached."
-                    }
+                    "value": "The server could not be reached."
                   }
                 }
               ],
@@ -2056,15 +1446,9 @@
               "name": "div",
               "node_type": "div",
               "parameters": {
-                "_effective_alignment": {
-                  "String": "center"
-                },
-                "_effective_layout": {
-                  "String": "vertical"
-                },
-                "alignment": {
-                  "String": "center"
-                },
+                "_effective_alignment": "center",
+                "_effective_layout": "vertical",
+                "alignment": "center",
                 "width": {
                   "CssSize": "FitContent"
                 }
@@ -2075,23 +1459,15 @@
           "name": "div",
           "node_type": "div",
           "parameters": {
-            "_effective_alignment": {
-              "String": "center"
-            },
-            "_effective_layout": {
-              "String": "horizontal"
-            },
-            "alignment": {
-              "String": "center"
-            },
+            "_effective_alignment": "center",
+            "_effective_layout": "horizontal",
+            "alignment": "center",
             "height": {
               "CssSize": {
                 "Fraction": 1.0
               }
             },
-            "layout": {
-              "String": "horizontal"
-            },
+            "layout": "horizontal",
             "width": {
               "CssSize": "FitContent"
             }
@@ -2101,15 +1477,9 @@
       "name": "page",
       "node_type": "div",
       "parameters": {
-        "_effective_alignment": {
-          "String": "center"
-        },
-        "_effective_layout": {
-          "String": "vertical"
-        },
-        "alignment": {
-          "String": "center"
-        },
+        "_effective_alignment": "center",
+        "_effective_layout": "vertical",
+        "alignment": "center",
         "border-style": {
           "BorderStyle": "None"
         },
@@ -2118,9 +1488,7 @@
             "Fraction": 1.0
           }
         },
-        "layout": {
-          "String": "vertical"
-        }
+        "layout": "vertical"
       }
     },
     {
@@ -2131,117 +1499,79 @@
               "name": "background",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#f6f7f8"
-                }
+                "_label_layout": "horizontal",
+                "value": "#f6f7f8"
               }
             },
             {
               "name": "surface",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#ffffff"
-                }
+                "_label_layout": "horizontal",
+                "value": "#ffffff"
               }
             },
             {
               "name": "text",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#1f2329"
-                }
+                "_label_layout": "horizontal",
+                "value": "#1f2329"
               }
             },
             {
               "name": "muted",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#686e76"
-                }
+                "_label_layout": "horizontal",
+                "value": "#686e76"
               }
             },
             {
               "name": "line",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#e2e4e7"
-                }
+                "_label_layout": "horizontal",
+                "value": "#e2e4e7"
               }
             },
             {
               "name": "accent",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#3d5f8a"
-                }
+                "_label_layout": "horizontal",
+                "value": "#3d5f8a"
               }
             },
             {
               "name": "success",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#2f9e6e"
-                }
+                "_label_layout": "horizontal",
+                "value": "#2f9e6e"
               }
             },
             {
               "name": "warning",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#d4932a"
-                }
+                "_label_layout": "horizontal",
+                "value": "#d4932a"
               }
             },
             {
               "name": "danger",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#d9534f"
-                }
+                "_label_layout": "horizontal",
+                "value": "#d9534f"
               }
             }
           ],
           "name": "light",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -2250,129 +1580,87 @@
               "name": "background",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#131416"
-                }
+                "_label_layout": "horizontal",
+                "value": "#131416"
               }
             },
             {
               "name": "surface",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#1b1d20"
-                }
+                "_label_layout": "horizontal",
+                "value": "#1b1d20"
               }
             },
             {
               "name": "text",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#e9eaec"
-                }
+                "_label_layout": "horizontal",
+                "value": "#e9eaec"
               }
             },
             {
               "name": "muted",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#9a9fa6"
-                }
+                "_label_layout": "horizontal",
+                "value": "#9a9fa6"
               }
             },
             {
               "name": "line",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#2e3135"
-                }
+                "_label_layout": "horizontal",
+                "value": "#2e3135"
               }
             },
             {
               "name": "accent",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#6b8cb5"
-                }
+                "_label_layout": "horizontal",
+                "value": "#6b8cb5"
               }
             },
             {
               "name": "success",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#3fae7a"
-                }
+                "_label_layout": "horizontal",
+                "value": "#3fae7a"
               }
             },
             {
               "name": "warning",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#d6a63a"
-                }
+                "_label_layout": "horizontal",
+                "value": "#d6a63a"
               }
             },
             {
               "name": "danger",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "#e0716c"
-                }
+                "_label_layout": "horizontal",
+                "value": "#e0716c"
               }
             }
           ],
           "name": "dark",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
           "name": "background",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#f6f7f8"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#f6f7f8",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/background : light/background"
             }
@@ -2382,12 +1670,8 @@
           "name": "surface",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#ffffff"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#ffffff",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/surface : light/surface"
             }
@@ -2397,12 +1681,8 @@
           "name": "text",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#1f2329"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#1f2329",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/text : light/text"
             }
@@ -2412,12 +1692,8 @@
           "name": "muted",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#686e76"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#686e76",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/muted : light/muted"
             }
@@ -2427,12 +1703,8 @@
           "name": "line",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#e2e4e7"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#e2e4e7",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/line : light/line"
             }
@@ -2442,12 +1714,8 @@
           "name": "accent",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#3d5f8a"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#3d5f8a",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/accent : light/accent"
             }
@@ -2457,12 +1725,8 @@
           "name": "success",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#2f9e6e"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#2f9e6e",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/success : light/success"
             }
@@ -2472,12 +1736,8 @@
           "name": "warning",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#d4932a"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#d4932a",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/warning : light/warning"
             }
@@ -2487,12 +1747,8 @@
           "name": "danger",
           "node_type": "-",
           "parameters": {
-            "_computed_value": {
-              "String": "#d9534f"
-            },
-            "_label_layout": {
-              "String": "horizontal"
-            },
+            "_computed_value": "#d9534f",
+            "_label_layout": "horizontal",
             "value": {
               "Formula": "mode == \"dark\" ? dark/danger : light/danger"
             }
@@ -2502,36 +1758,24 @@
           "name": "font",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
-            }
+            "_label_layout": "horizontal",
+            "value": "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
           }
         },
         {
           "name": "mono",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace"
-            }
+            "_label_layout": "horizontal",
+            "value": "ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace"
           }
         },
         {
           "name": "radius",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "8px"
-            }
+            "_label_layout": "horizontal",
+            "value": "8px"
           }
         },
         {
@@ -2540,21 +1784,15 @@
               "name": "style",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "box"
-                }
+                "_label_layout": "horizontal",
+                "value": "box"
               }
             }
           ],
           "name": "checkbox",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -2563,21 +1801,15 @@
               "name": "hover",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "background"
-                }
+                "_label_layout": "horizontal",
+                "value": "background"
               }
             }
           ],
           "name": "button",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -2586,45 +1818,31 @@
               "name": "style",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "solid"
-                }
+                "_label_layout": "horizontal",
+                "value": "solid"
               }
             },
             {
               "name": "thickness",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "1px"
-                }
+                "_label_layout": "horizontal",
+                "value": "1px"
               }
             },
             {
               "name": "length",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "full"
-                }
+                "_label_layout": "horizontal",
+                "value": "full"
               }
             }
           ],
           "name": "separator",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         },
         {
@@ -2633,63 +1851,41 @@
               "name": "style",
               "node_type": "-",
               "parameters": {
-                "_label_layout": {
-                  "String": "horizontal"
-                },
-                "value": {
-                  "String": "bar"
-                }
+                "_label_layout": "horizontal",
+                "value": "bar"
               }
             }
           ],
           "name": "audio",
           "node_type": "-",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            }
+            "_label_layout": "horizontal"
           }
         }
       ],
       "name": "theme",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal"
       }
     },
     {
       "name": "mode",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        },
-        "value": {
-          "String": "light"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal",
+        "value": "light"
       }
     },
     {
       "name": "week_start",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        },
-        "value": {
-          "String": "monday"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal",
+        "value": "monday"
       }
     },
     {
@@ -2698,132 +1894,88 @@
           "name": "handle",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "name",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "written_name",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "admin",
           "node_type": "bool",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "Boolean": false
-            }
+            "_label_layout": "horizontal",
+            "value": false
           }
         },
         {
           "name": "color",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "colour",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "icon",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "shape",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": ""
-            }
+            "_label_layout": "horizontal",
+            "value": ""
           }
         },
         {
           "name": "bot",
           "node_type": "bool",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "Boolean": false
-            }
+            "_label_layout": "horizontal",
+            "value": false
           }
         },
         {
           "name": "keys",
           "node_type": "list",
           "parameters": {
-            "_effective_layout": {
-              "String": "horizontal"
-            },
-            "key": {
-              "String": "name"
-            }
+            "_effective_layout": "horizontal",
+            "key": "name"
           }
         }
       ],
       "name": "me",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal"
       }
     },
     {
@@ -2832,60 +1984,40 @@
           "name": "kind",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "browser"
-            }
+            "_label_layout": "horizontal",
+            "value": "browser"
           }
         },
         {
           "name": "accounts",
           "node_type": "bool",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "Boolean": false
-            }
+            "_label_layout": "horizontal",
+            "value": false
           }
         },
         {
           "name": "theme",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "default"
-            }
+            "_label_layout": "horizontal",
+            "value": "default"
           }
         },
         {
           "name": "chosen_mode",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "system"
-            }
+            "_label_layout": "horizontal",
+            "value": "system"
           }
         },
         {
           "name": "chosen_week_start",
           "node_type": "string",
           "parameters": {
-            "_label_layout": {
-              "String": "horizontal"
-            },
-            "value": {
-              "String": "system"
-            }
+            "_label_layout": "horizontal",
+            "value": "system"
           }
         },
         {
@@ -2896,45 +2028,31 @@
                   "name": "tag",
                   "node_type": "string",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "default"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "default"
                   }
                 },
                 {
                   "name": "name",
                   "node_type": "string",
                   "parameters": {
-                    "_label_layout": {
-                      "String": "horizontal"
-                    },
-                    "value": {
-                      "String": "Default"
-                    }
+                    "_label_layout": "horizontal",
+                    "value": "Default"
                   }
                 }
               ],
               "name": "Theme__1",
               "node_type": "div",
               "parameters": {
-                "_effective_layout": {
-                  "String": "vertical"
-                }
+                "_effective_layout": "vertical"
               }
             }
           ],
           "name": "themes",
           "node_type": "list",
           "parameters": {
-            "_effective_layout": {
-              "String": "horizontal"
-            },
-            "key": {
-              "String": "tag"
-            }
+            "_effective_layout": "horizontal",
+            "key": "tag"
           }
         },
         {
@@ -2943,75 +2061,57 @@
               "name": "path",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "name",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "label",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "can",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "source",
               "node_type": "string",
               "parameters": {
-                "value": {
-                  "String": ""
-                }
+                "value": ""
               }
             },
             {
               "name": "undoable",
               "node_type": "bool",
               "parameters": {
-                "value": {
-                  "Boolean": false
-                }
+                "value": false
               }
             }
           ],
           "name": "open",
           "node_type": "div",
           "parameters": {
-            "_effective_layout": {
-              "String": "horizontal"
-            }
+            "_effective_layout": "horizontal"
           }
         }
       ],
       "name": "host",
       "node_type": "context",
       "parameters": {
-        "_context_copy": {
-          "Boolean": true
-        },
-        "_label_layout": {
-          "String": "horizontal"
-        }
+        "_context_copy": true,
+        "_label_layout": "horizontal"
       }
     }
   ]

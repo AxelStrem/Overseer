@@ -1664,7 +1664,7 @@ mod tests {
         let page = serde_json::to_value(ForThePage(&p)).unwrap();
         assert_eq!(
             page,
-            serde_json::json!({"label": {"String": "Name"}, "_label_layout": {"String": "horizontal"}})
+            serde_json::json!({"label": "Name", "_label_layout": "horizontal"})
         );
         let owned: Vec<(Name, OverseerValue)> = p.into_iter().collect();
         assert_eq!(owned.len(), 3);
@@ -1884,6 +1884,49 @@ mod tests {
     }
 
     #[test]
+    fn plain_values_go_to_the_page_bare_and_everywhere_else_tagged() {
+        let values = vec![
+            OverseerValue::Null,
+            OverseerValue::String("Null".to_string()),
+            OverseerValue::Integer(-3),
+            OverseerValue::Float(2.5),
+            OverseerValue::Float(f64::INFINITY),
+            OverseerValue::Boolean(true),
+            OverseerValue::Date("2026-12-10".to_string()),
+            OverseerValue::Timestamp("2026-12-10T08:00:00Z".to_string()),
+            OverseerValue::Formula("a + 1".into()),
+            OverseerValue::Template("../T".to_string()),
+            OverseerValue::Color(Box::new(Color::Named("red".to_string()))),
+            OverseerValue::CssSize(CssSize::Pixels(4.0)),
+            OverseerValue::BorderStyle(Box::new(BorderStyle::None)),
+        ];
+        let tagged = serde_json::to_string(&values).unwrap();
+        assert_eq!(
+            tagged,
+            r#"["Null",{"String":"Null"},{"Integer":-3},{"Float":2.5},{"Float":"inf"},{"Boolean":true},{"Date":"2026-12-10"},{"Timestamp":"2026-12-10T08:00:00Z"},{"Formula":"a + 1"},{"Template":"../T"},{"Color":{"Named":"red"}},{"CssSize":{"Pixels":4.0}},{"BorderStyle":"None"}]"#
+        );
+        let back: Vec<OverseerValue> = serde_json::from_str(&tagged).unwrap();
+        assert_eq!(back, values);
+
+        let page = serde_json::to_string(&ForThePage(&values)).unwrap();
+        assert_eq!(
+            page,
+            r#"[{"Null":null},"Null",-3,2.5,"inf",true,{"Date":"2026-12-10"},{"Timestamp":"2026-12-10T08:00:00Z"},{"Formula":"a + 1"},{"Template":"../T"},{"Color":{"Named":"red"}},{"CssSize":{"Pixels":4.0}},{"BorderStyle":"None"}]"#
+        );
+        // The page's Null is read in its tag by every door, as the page writes it itself.
+        let null: OverseerValue = serde_json::from_str(r#"{"Null":null}"#).unwrap();
+        assert_eq!(null, OverseerValue::Null);
+
+        // Only a page answer read back takes the plain kinds bare: a door refuses them.
+        assert!(serde_json::from_str::<OverseerValue>(r#""milk""#).is_err());
+        assert!(serde_json::from_str::<OverseerValue>("2").is_err());
+        let FromThePage(read): FromThePage<Vec<OverseerValue>> = serde_json::from_str(&page).unwrap();
+        let mut expected = values.clone();
+        expected[4] = OverseerValue::String("inf".to_string());
+        assert_eq!(read, expected);
+    }
+
+    #[test]
     fn unnamed_div_defaults_to_transparent_and_name_div() {
         let n = OverseerNode::new_with_type("div".to_string(), None);
         assert!(
@@ -1927,12 +1970,11 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum OverseerValue {
     Null, // Explicit null sentinel used for fallback formulas and empty values
     String(String),
     Integer(i64),
-    #[serde(serialize_with = "float_out", deserialize_with = "float_in")]
     Float(f64),
     Boolean(bool),
     Date(String),             // We'll use string representation for now
@@ -1947,6 +1989,117 @@ pub enum OverseerValue {
 }
 
 const _: () = assert!(std::mem::size_of::<OverseerValue>() == 32);
+
+/// A value as `/v1`, MCP and the disk cache have it: tagged with its kind, `{"String": "milk"}`,
+/// `{"Integer": 2}`, and `Null` as the bare word `"Null"`.
+///
+/// The page is sent the four plain kinds bare - `"milk"`, `2`, `2.5`, `true` - since the node's
+/// type already says which. The tags were a fifth of what an open sent. Everything else keeps
+/// its tag, as bare JSON cannot tell a date or a formula from a string, and `Null` goes as
+/// `{"Null": null}`, the page's own spelling of it, so that a field holding the text "Null" is
+/// not taken for one.
+impl Serialize for OverseerValue {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        struct FloatOut(f64);
+        impl Serialize for FloatOut {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                float_out(&self.0, serializer)
+            }
+        }
+        const NAME: &str = "OverseerValue";
+        if writing_for_the_page() {
+            match self {
+                OverseerValue::Null => {
+                    use serde::ser::SerializeMap;
+                    let mut map = serializer.serialize_map(Some(1))?;
+                    map.serialize_entry("Null", &())?;
+                    return map.end();
+                }
+                OverseerValue::String(s) => return serializer.serialize_str(s),
+                OverseerValue::Integer(n) => return serializer.serialize_i64(*n),
+                OverseerValue::Float(f) => return float_out(f, serializer),
+                OverseerValue::Boolean(b) => return serializer.serialize_bool(*b),
+                _ => {}
+            }
+        }
+        match self {
+            OverseerValue::Null => serializer.serialize_unit_variant(NAME, 0, "Null"),
+            OverseerValue::String(s) => serializer.serialize_newtype_variant(NAME, 1, "String", s),
+            OverseerValue::Integer(n) => serializer.serialize_newtype_variant(NAME, 2, "Integer", n),
+            OverseerValue::Float(f) => serializer.serialize_newtype_variant(NAME, 3, "Float", &FloatOut(*f)),
+            OverseerValue::Boolean(b) => serializer.serialize_newtype_variant(NAME, 4, "Boolean", b),
+            OverseerValue::Date(s) => serializer.serialize_newtype_variant(NAME, 5, "Date", s),
+            OverseerValue::Timestamp(s) => serializer.serialize_newtype_variant(NAME, 6, "Timestamp", s),
+            OverseerValue::Formula(f) => serializer.serialize_newtype_variant(NAME, 7, "Formula", &**f),
+            OverseerValue::Template(s) => serializer.serialize_newtype_variant(NAME, 8, "Template", s),
+            OverseerValue::Color(c) => serializer.serialize_newtype_variant(NAME, 9, "Color", &**c),
+            OverseerValue::CssSize(c) => serializer.serialize_newtype_variant(NAME, 10, "CssSize", c),
+            OverseerValue::BorderStyle(b) => serializer.serialize_newtype_variant(NAME, 11, "BorderStyle", &**b),
+        }
+    }
+}
+
+/// A value read in its tag, as everything but a page answer writes it - see the `Serialize`
+/// above. The derive is kept on this mirror, so that reading the tagged form stays serde's own.
+#[derive(Deserialize)]
+#[serde(remote = "OverseerValue")]
+enum Tagged {
+    Null,
+    String(String),
+    Integer(i64),
+    #[serde(deserialize_with = "float_in")]
+    Float(f64),
+    Boolean(bool),
+    Date(String),
+    Timestamp(String),
+    Formula(std::sync::Arc<str>),
+    Template(String),
+    Color(Box<Color>),
+    CssSize(CssSize),
+    BorderStyle(Box<BorderStyle>),
+}
+
+/// Every door that takes a value takes it in its tag: `/v1`, MCP and the page's own writes, and
+/// the disk cache. Only what reads a page answer back - see `FromThePage` - takes the four plain
+/// kinds bare too, as `ForThePage` wrote them.
+impl<'de> Deserialize<'de> for OverseerValue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        if !READING_FROM_THE_PAGE.with(|on| on.get()) {
+            return Tagged::deserialize(deserializer);
+        }
+        use serde::de::Error;
+        Ok(match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::String(s) => OverseerValue::String(s),
+            serde_json::Value::Bool(b) => OverseerValue::Boolean(b),
+            serde_json::Value::Number(n) => match n.as_i64() {
+                Some(i) if !n.is_f64() => OverseerValue::Integer(i),
+                _ => OverseerValue::Float(n.as_f64().ok_or_else(|| D::Error::custom("not a number"))?),
+            },
+            tagged => Tagged::deserialize(tagged).map_err(D::Error::custom)?,
+        })
+    }
+}
+
+thread_local! {
+    static READING_FROM_THE_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A page answer read back: what `ForThePage` wrote, its plain values bare. For whatever checks
+/// what the page is sent - the tests, a tool measuring an open; no door reads one.
+pub struct FromThePage<T>(pub T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for FromThePage<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                READING_FROM_THE_PAGE.with(|on| on.set(self.0));
+            }
+        }
+        let _restore = Restore(READING_FROM_THE_PAGE.with(|on| on.replace(true)));
+        T::deserialize(deserializer).map(FromThePage)
+    }
+}
 
 /// JSON has no infinity and no NaN: serde would send them as `null`, and the page would show an
 /// empty field. They go as the words a document writes them with, `"inf"`, `"-inf"`, `"nan"`.

@@ -119,8 +119,8 @@ fn an_open_still_carries_what_the_page_draws_of_the_parts() {
     let (_sandbox, documents) = sandbox("draws");
     let answer = answered(&documents);
     let list = params_at(&answer, &["log", "History"]);
-    assert_eq!(list.get("_parts_left_unread"), Some(&serde_json::json!({ "Integer": 1 })), "the note under the list");
-    assert_eq!(list.get("_parts_entries_unread"), Some(&serde_json::json!({ "Integer": 1 })), "the entries in it");
+    assert_eq!(list.get("_parts_left_unread"), Some(&serde_json::json!(1)), "the note under the list");
+    assert_eq!(list.get("_parts_entries_unread"), Some(&serde_json::json!(1)), "the entries in it");
     let vocabulary = list.get("_parts_vocabulary").map(Value::to_string).unwrap_or_default();
     assert!(vocabulary.contains("The oldest"), "the chips of the part not read: {}", vocabulary);
 }

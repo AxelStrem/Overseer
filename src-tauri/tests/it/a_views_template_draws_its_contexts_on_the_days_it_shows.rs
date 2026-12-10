@@ -173,11 +173,11 @@ fn a_square_is_sent_with_its_view_copy_and_nothing_else_under_it() {
         .command_for("someone", Some("d.os"), "parse_overseer_content", &json!({ "content": DOC, "path": "d.os" }))
         .expect("open");
     let square = sent(&answer, &["t", "Days", "2026-10-27"]).expect("the square");
-    assert_eq!(square["parameters"]["_drawn_by_style"], json!({ "Boolean": true }), "{}", square);
+    assert_eq!(square["parameters"]["_drawn_by_style"], json!(true), "{}", square);
     let children = square["children"].as_array().expect("the square's copies");
     assert!(!children.is_empty());
     assert!(children.iter().all(|c| c["node_type"] == "context"), "{}", square);
-    assert!(children.iter().any(|c| c["parameters"]["_view_context"] == json!({ "String": "t/Heatmap" })), "{}", square);
+    assert!(children.iter().any(|c| c["parameters"]["_view_context"] == json!("t/Heatmap")), "{}", square);
     assert!(sent(&answer, &["t", "Days", "2026-10-27", "total"]).is_none(), "{}", square);
 }
 

@@ -122,7 +122,7 @@ fn an_open_sends_the_records_of_the_keys_its_text_names_alone() {
             &json!({ "content": LOG, "path": "log.os", "whole_tabs": [[0]] }),
         )
         .expect("the open was refused");
-    let nodes: Vec<OverseerNode> = serde_json::from_value(answer).expect("the open answers a document");
+    let nodes: Vec<OverseerNode> = serde_json::from_value::<overseer::types::FromThePage<_>>(answer).map(|p| p.0).expect("the open answers a document");
     assert_eq!(
         keys_of(history(&nodes)),
         vec!["a", "c"],

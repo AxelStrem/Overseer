@@ -113,17 +113,16 @@ describe('fallback_formulas.os HTML output', () => {
     expect(/null/i.test(html)).toBe(false)
   })
 
-  it('treats node.value string "Null" as empty and uses fallback', async () => {
+  it('shows the fallback of a node.value that is Null', async () => {
     const app = new OverseerApp()
 
-    // Simulate a backend that sets node.value to the literal string "Null"
     const doc = [
       {
         name: 'Root',
         node_type: 'div',
         parameters: {},
         children: [
-          { name: 'v', node_type: 'int', value: 'Null', parameters: { fallback: { Integer: 10 } }, children: [] }
+          { name: 'v', node_type: 'int', value: { Null: null }, parameters: { fallback: { Integer: 10 } }, children: [] }
         ]
       }
     ]
@@ -133,24 +132,22 @@ describe('fallback_formulas.os HTML output', () => {
 
     const fieldEl = document.querySelector('.number-field .field-value')
     expect(fieldEl).toBeTruthy()
-    // Expect fallback to be shown (this currently fails prior to fix)
     expect(fieldEl.textContent.trim()).toBe('10')
     const html = (document.getElementById('main-content')?.innerHTML || '') + document.getElementById('content-display').innerHTML
     expect(html).toContain('10')
     expect(/null/i.test(html)).toBe(false)
   })
 
-  it('treats parameters.value string "Null" as empty and uses fallback', async () => {
+  it('shows the fallback of a value sent as Null, its fallback sent bare', async () => {
     const app = new OverseerApp()
 
-    // Simulate parameters.value being the string "Null"
     const doc = [
       {
         name: 'Root',
         node_type: 'div',
         parameters: {},
         children: [
-          { name: 'v', node_type: 'int', parameters: { value: 'Null', fallback: { Integer: 10 } }, children: [] }
+          { name: 'v', node_type: 'int', parameters: { value: { Null: null }, fallback: 10 }, children: [] }
         ]
       }
     ]
@@ -164,5 +161,26 @@ describe('fallback_formulas.os HTML output', () => {
     const html = (document.getElementById('main-content')?.innerHTML || '') + document.getElementById('content-display').innerHTML
     expect(html).toContain('10')
     expect(/null/i.test(html)).toBe(false)
+  })
+
+  it('shows a text field holding the word Null as that word, as strings are sent bare', async () => {
+    const app = new OverseerApp()
+    const doc = [
+      {
+        name: 'Root',
+        node_type: 'div',
+        parameters: {},
+        children: [
+          { name: 'v', node_type: 'string', parameters: { value: 'Null', fallback: 'none' }, children: [] }
+        ]
+      }
+    ]
+
+    app.currentDocument = doc
+    app.renderer.renderDocument(doc)
+
+    const fieldEl = document.querySelector('.string-field .field-value') || document.querySelector('[data-path] .field-value')
+    expect(fieldEl).toBeTruthy()
+    expect(fieldEl.textContent.trim()).toBe('Null')
   })
 })

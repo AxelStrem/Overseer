@@ -21,7 +21,7 @@ const DEBUG_MODE = (() => {
 // Quiet belongs at the call site, where you can see it. Replacing a global takes the console
 // away from someone who has not agreed to give it up.
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, isWrapperNode } from './renderer.js'
+import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, isWrapperNode, plainOf } from './renderer.js'
 import { FileManager } from './file-manager.js'
 import { Drawer } from './drawer.js'
 import { Account } from './account.js'
@@ -180,7 +180,9 @@ export class OverseerApp {
             if (isTrue(p._guarded_was_new_override)) {
                 out.push({ path: path.join('/'), value: null })
             } else if (p._guarded_original_value !== undefined) {
-                out.push({ path: path.join('/'), value: p._guarded_original_value })
+                // Kept as the server sent it, which is bare for the four plain kinds; the server
+                // reads a value back only in its tag, which the field's type gives.
+                out.push({ path: path.join('/'), value: this.coerceToOverseerValue(n, p._guarded_original_value) })
             }
         })
         return out
@@ -250,10 +252,10 @@ export class OverseerApp {
             const path = node.__overseer_path
             const mode = Array.isArray(path) && this.renderer && this.renderer._computeEffectiveMutableAtPath
                 ? this.renderer._computeEffectiveMutableAtPath(this.currentDocument, path)
-                : (before.mutable && before.mutable.String)
+                : plainOf(before.mutable)
             if (mode !== 'guarded') return
 
-            const same = JSON.stringify(before.value) === JSON.stringify(incoming.value)
+            const same = this.valuesEqual(before.value, incoming.value)
             const captured = before._guarded_original_value
             const wasNew = before._guarded_was_new_override
             if (captured !== undefined) incoming._guarded_original_value = captured
@@ -867,14 +869,13 @@ tab Main {
      */
     valuesEqual(val1, val2) {
         if (val1 === val2) return true
-        if (!val1 || !val2) return false
-        
-        // Handle OverseerValue objects
-        if (typeof val1 === 'object' && typeof val2 === 'object') {
-            return JSON.stringify(val1) === JSON.stringify(val2)
-        }
-        
-        return false
+        // The server sends the four plain kinds bare and the page tags what it makes itself, so
+        // `5` and `{Integer: 5}` are one value.
+        const plain = (v) => { const p = plainOf(v); return p !== undefined ? p : v }
+        const a = plain(val1), b = plain(val2)
+        if (a === b) return true
+        if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+        return JSON.stringify(a) === JSON.stringify(b)
     }
 
     /**
@@ -920,8 +921,9 @@ tab Main {
                     const ov = oldN.parameters && oldN.parameters.value
                     const nv = newN.parameters && newN.parameters.value
                     const nc = newN.parameters && newN.parameters._computed_value
-                    const missingOrNull = (!nv) || isNullObj(nv)
-                    if (isFormula(ov) && missingOrNull && nc) {
+                    // A worked-out 0, false or "" comes bare, and is a value all the same.
+                    const missingOrNull = nv === undefined || nv === null || isNullObj(nv)
+                    if (isFormula(ov) && missingOrNull && nc !== undefined && nc !== null) {
                         newN.parameters.value = ov // restore original formula
                     }
                 } catch(_) {}

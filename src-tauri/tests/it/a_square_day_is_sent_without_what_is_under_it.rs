@@ -72,10 +72,10 @@ fn a_square_goes_to_the_page_without_its_children() {
     let answer = open(&service);
 
     let square = sent(&answer, &["t", "Days", "2026-10-27"]).expect("the square");
-    assert_eq!(square["parameters"]["_drawn_by_style"], json!({ "Boolean": true }), "{}", square);
+    assert_eq!(square["parameters"]["_drawn_by_style"], json!(true), "{}", square);
     assert_eq!(
         square["parameters"]["_computed__view@t/Year@background-color"],
-        json!({ "String": "#e5534b" }),
+        json!("#e5534b"),
         "the square lost its colour: {}",
         square
     );

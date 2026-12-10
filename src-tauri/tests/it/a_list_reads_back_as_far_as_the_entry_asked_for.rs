@@ -79,7 +79,7 @@ fn ask(documents: &DocumentRoot, list: &str, until: Option<&str>) -> Vec<Oversee
     let answer = documents
         .command_for("alice", Some("log.os"), "show_more_of_overseer_list", &args)
         .expect("asking for more was refused");
-    serde_json::from_value(answer["nodes"].clone()).expect("the answer is the whole document")
+    serde_json::from_value::<overseer::types::FromThePage<_>>(answer["nodes"].clone()).map(|p| p.0).expect("the answer is the whole document")
 }
 
 /// The keys a list draws, sorted.

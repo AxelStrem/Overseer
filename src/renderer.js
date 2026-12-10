@@ -32,7 +32,7 @@ import { UpdateMethods } from './renderer/updates.js'
 
 export {
     CHIP_MARKS, listsMarked, localeWeekStart, iconTurnOrigin, anchorSides, millisecondsSaid,
-    isWrapperNode, textWithoutIcons, chipPhase, CHIP_SHAPES, PANE_CLASS, paneOpened, paneClosed,
+    isWrapperNode, plainOf, isNullValue, textWithoutIcons, chipPhase, CHIP_SHAPES, PANE_CLASS, paneOpened, paneClosed,
     imageBeside, audioBeside, nodeFitsAddress, audioTime, withSoundAlt, listItemLines,
     withTaskTicked, withChoiceMade, withVoteAdded, withVoteToggled, withTextControlPressed
 } from './renderer/shared.js'

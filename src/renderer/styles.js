@@ -251,18 +251,20 @@ export class StyleMethods {
         // Width parameter. A width in parts (`2fr`) or `auto` is a share of what a horizontal row
         // has left once its other widths and gaps are taken; it is no CSS width, so it goes on as
         // a class the row's flex rules read (see `.takes-parts`). Outside a row, parts mean nothing.
-        const width = params.width ? this.convertCssSizeValue(params.width) : ''
+        // Stated is not the same as truthy: `width=0` comes bare, as 0.
+        const stated = (v) => v !== undefined && v !== null && v !== ''
+        const width = stated(params.width) ? this.convertCssSizeValue(params.width) : ''
         const parts = /^(\d+(?:\.\d+)?)fr$/.exec(String(width))
         element.classList.toggle('takes-parts', !!parts)
         element.classList.toggle('takes-rest', width === 'auto')
         if (parts) element.style.setProperty('--ov-parts', parts[1])
         else element.style.removeProperty('--ov-parts')
-        if (params.width && !parts) {
+        if (stated(params.width) && !parts) {
             element.style.width = width
         }
         // A width in pixels is a size the document asked for, not a share of the row: in a row too
         // narrow for it, the row wraps or scrolls rather than squeezing it (see `.keeps-width`).
-        const widthCss = params.width ? String(element.style.width) : ''
+        const widthCss = stated(params.width) ? String(element.style.width) : ''
         element.classList.toggle('keeps-width', widthCss.endsWith('px'))
         // One as wide as its content is placed where an aligning parent says, not stretched (see
         // `.fits-content` in styles.css).
@@ -282,14 +284,14 @@ export class StyleMethods {
         // Height parameter. A height in parts is a share of what a column has left once its other
         // children are drawn, as a width in parts is of a row's; at the top of a document the
         // column is the window (see `.takes-height-parts`).
-        const height = params.height ? this.convertCssSizeValue(params.height) : ''
+        const height = stated(params.height) ? this.convertCssSizeValue(params.height) : ''
         const heightParts = /^(\d+(?:\.\d+)?)fr$/.exec(String(height))
         element.classList.toggle('takes-height-parts', !!heightParts)
         if (heightParts) {
             element.style.setProperty('--ov-height-parts', heightParts[1])
             element.style.height = ''
         } else element.style.removeProperty('--ov-height-parts')
-        if (params.height && !heightParts) {
+        if (stated(params.height) && !heightParts) {
             element.style.height = height
         }
         
@@ -307,8 +309,8 @@ export class StyleMethods {
         // else its neighbours' (see `.scrolls` in styles.css).
         const clipsDown = (overflowY || overflow || 'visible') !== 'visible'
         element.classList.toggle('scrolls', clipsDown)
-        element.classList.toggle('scrolls-free-width', clipsDown && !params.width)
-        element.classList.toggle('states-height', !!params.height)
+        element.classList.toggle('scrolls-free-width', clipsDown && !stated(params.width))
+        element.classList.toggle('states-height', stated(params.height))
 
         // Border style parameter (prefer computed value)
         {

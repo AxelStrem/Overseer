@@ -76,7 +76,7 @@ describe('a field drawn as its shown text', () => {
   })
 
   it('draws a formula that gives nothing as nothing', () => {
-    render(counted('main', 0, { _computed_shown: 'Null' }))
+    render(counted('main', 0, { _computed_shown: { Null: null } }))
     expect(valueOf('main').textContent).toBe('')
   })
 

@@ -72,7 +72,7 @@ fn open(service: &DocumentRoot, whole: Value) -> Vec<OverseerNode> {
             &json!({ "content": PROJECT, "path": "p.os", "whole_tabs": whole }),
         )
         .expect("the open was refused");
-    serde_json::from_value(answer).expect("the open answers a document")
+    serde_json::from_value::<overseer::types::FromThePage<_>>(answer).map(|p| p.0).expect("the open answers a document")
 }
 
 fn find<'a>(nodes: &'a [OverseerNode], name: &str) -> Option<&'a OverseerNode> {
@@ -140,7 +140,7 @@ fn an_open_that_names_no_tabs_sends_them_all() {
         let answer = service
             .command_for("alice", Some("p.os"), "parse_overseer_content", &json!({ "content": PROJECT, "path": "p.os" }))
             .expect("the open was refused");
-        let nodes: Vec<OverseerNode> = serde_json::from_value(answer).expect("a document");
+        let nodes: Vec<OverseerNode> = serde_json::from_value::<overseer::types::FromThePage<_>>(answer).map(|p| p.0).expect("a document");
         assert!(tabs(&nodes).iter().all(|t| !stubbed(t)));
     })
 }
@@ -182,7 +182,7 @@ fn a_tab_sent_as_a_stub_is_read_whole_from_the_text_the_page_holds() {
                 &json!({ "path": "p.os", "tab": [0, index], "shown_version": version }),
             )
             .expect("reading the tab was refused");
-        let tab: OverseerNode = serde_json::from_value(answer).expect("the answer is the tab");
+        let tab: OverseerNode = serde_json::from_value::<overseer::types::FromThePage<_>>(answer).map(|p| p.0).expect("the answer is the tab");
         assert_eq!(label(&tab), "Closed");
         assert!(!stubbed(&tab));
         let history = find(&tab.children, "History").expect("History is in it");
@@ -226,7 +226,7 @@ fn showing_more_keeps_the_tabs_the_page_holds_whole() {
                 &json!({ "path": "p.os", "list_path": ["project", "History"], "whole_tabs": [[0, index]] }),
             )
             .expect("showing more was refused");
-        let nodes: Vec<OverseerNode> = serde_json::from_value(answer["nodes"].clone()).expect("a document");
+        let nodes: Vec<OverseerNode> = serde_json::from_value::<overseer::types::FromThePage<_>>(answer["nodes"].clone()).map(|p| p.0).expect("a document");
         assert_eq!(tabs(&nodes).iter().map(|t| stubbed(t)).collect::<Vec<_>>(), vec![true, false, true]);
     })
 }

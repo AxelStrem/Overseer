@@ -154,7 +154,7 @@ fn asking_for_more_reads_the_next_part() {
         let answer = documents
             .command_for("alice", Some("log.os"), "show_more_of_overseer_list", &json!({ "path": "log.os", "list_path": ["log", "History"] }))
             .expect("asking for more");
-        let nodes: Vec<OverseerNode> = serde_json::from_value(answer["nodes"].clone()).expect("the whole document");
+        let nodes: Vec<OverseerNode> = serde_json::from_value::<overseer::types::FromThePage<_>>(answer["nodes"].clone()).map(|p| p.0).expect("the whole document");
         assert_eq!(held(&nodes, "log/History"), vec!["c", "b"], "one window more reads the week before");
         assert_eq!(unread(&nodes, "log/History"), 1);
         assert_eq!(value(&nodes, "log/History/[c]/twice"), Some(OverseerValue::Integer(8)), "and works it out");

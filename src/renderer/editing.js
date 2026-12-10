@@ -329,10 +329,8 @@ export class EditingMethods {
         }
         const raw = (originalParam !== undefined) ? originalParam : (node && node.value !== undefined ? node.value : undefined)
         if (raw === undefined || raw === null) return ''
-        if (typeof raw === 'string') {
-            // Treat literal "Null" as empty when editing
-            return raw.trim().toLowerCase() === 'null' ? '' : raw
-        }
+        // Null is `{Null: null}`; a string is the field's text, the word "null" too.
+        if (typeof raw === 'string') return raw
         if (typeof raw === 'object') {
             if (raw.Null !== undefined) return ''
             if (raw.String !== undefined) return String(raw.String)

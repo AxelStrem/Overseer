@@ -83,7 +83,7 @@ impl Sandbox {
             .documents
             .command_for(session, Some(name), "parse_overseer_content", &serde_json::json!({ "content": text }))
             .expect("open");
-        serde_json::from_value(nodes).expect("a document")
+        serde_json::from_value::<overseer::types::FromThePage<_>>(nodes).map(|p| p.0).expect("a document")
     }
 
     /// A page's catch-up, saying which text it holds and what its mounts read when it was shown -

@@ -123,7 +123,7 @@ fn asking_for_more_shows_another_window_worked_out() {
 
         let answer = ask_for_more(&service, "alice");
         let nodes: Vec<OverseerNode> =
-            serde_json::from_value(answer["nodes"].clone()).expect("the answer is the whole document");
+            serde_json::from_value::<overseer::types::FromThePage<_>>(answer["nodes"].clone()).map(|p| p.0).expect("the answer is the whole document");
         let shown = in_view(&nodes);
         assert_eq!(numbers(&shown), vec![10, 9, 8, 7, 6, 5]);
         assert_eq!(left_out(&nodes), 4);

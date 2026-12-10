@@ -113,7 +113,7 @@ fn an_open_still_carries_what_the_page_reads() {
     let text = answer.to_string();
     // A list entry still says what it was made from, and a formula what it worked out to.
     assert!(text.contains("\"_original_type\""), "an entry no longer says what it was made from");
-    assert!(text.contains("\"_computed_value\":{\"Integer\":4}"), "the total was not worked out: {}", text);
+    assert!(text.contains("\"_computed_value\":4"), "the total was not worked out: {}", text);
     assert!(text.contains("\"rice\""), "an entry's value is missing");
 }
 

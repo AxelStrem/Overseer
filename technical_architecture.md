@@ -19,6 +19,13 @@ as the page sent them, as JSON, and reads them into a struct of its own, so the 
 command and the server's arm only say which document it is and who may change it. What the page
 is showing is applied there to every command that works the document out, through either door.
 
+What the page is answered is written through `types::ForThePage`, leaner than the form `/v1`,
+MCP and the disk cache read and write: no notes on how to write the document back, and its
+plain values - string, integer, float, boolean - bare, the node's type saying which, where
+everywhere else a value carries its tag (`{"String": "milk"}`). Null goes as `{"Null": null}`,
+and every other kind keeps its tag. The page reads either form (`plainOf`), and tags what it
+sends back; `types::FromThePage` reads an answer back, for the tests.
+
 ## The pipeline
 
 ```

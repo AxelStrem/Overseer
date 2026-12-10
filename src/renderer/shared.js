@@ -379,6 +379,19 @@ export const isWrapperNode = (node) => !!(node && node.is_hierarchy_transparent 
         || String(node.name).toLowerCase()
            === String(node.node_type || node.type || '').toLowerCase()))
 
+/// A value as the server sends it, made plain: a string, number or boolean as it is - the page is
+/// sent those bare, the node's type saying which - and one still in its tag, `{String: "milk"}`,
+/// `{Integer: 2}`, taken out of it, as the page builds values itself and as tests write them.
+/// Undefined for anything else: Null, a date, a formula, a colour.
+export const plainOf = (v) => {
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v
+    if (!v || typeof v !== 'object') return undefined
+    return v.String ?? v.Integer ?? v.Float ?? v.Boolean
+}
+
+/// Whether a value is Null: `{Null: null}` as the server sends it to the page, or a bare null.
+export const isNullValue = (v) => v === null || (typeof v === 'object' && v !== undefined && Object.prototype.hasOwnProperty.call(v, 'Null'))
+
 /// Text with its icons taken out, for places that can only hold text: a title attribute, the
 /// window's title, a search over names. A chip says its key.
 export const textWithoutIcons = (s) => {

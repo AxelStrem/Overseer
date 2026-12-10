@@ -1,4 +1,4 @@
-import { DEBUG_MODE } from './shared.js'
+import { DEBUG_MODE, isNullValue, plainOf } from './shared.js'
 
 // Values and parameters of a node as the page shows them.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -9,231 +9,54 @@ export class ValueMethods {
             if (DEBUG_MODE) console.log('[DEBUG] getNodeValue: node is a string:', node);
             return node
         }
+        const params = node.parameters
+        const isFormula = (v) => !!v && typeof v === 'object' && v.Formula !== undefined
 
-        // Prefer raw value when it is not a Formula; otherwise defer to computed
-        if (node.parameters && node.parameters["value"] !== undefined) {
-        const raw = node.parameters["value"]
-            const isFormula = typeof raw === 'object' && raw !== null && raw.Formula !== undefined
-            if (!isFormula) {
-                if (typeof raw === 'string') {
-                    // Treat literal "Null" as explicit null and use fallback
-                    if (raw.trim().toLowerCase() === 'null') {
-                        try {
-                            const fb = node.parameters?._computed_fallback
-                            if (fb && typeof fb === 'object') {
-                                if (fb.String !== undefined) return fb.String
-                                if (fb.Integer !== undefined) return String(fb.Integer)
-                                if (fb.Float !== undefined) return String(fb.Float)
-                                if (fb.Boolean !== undefined) return String(fb.Boolean)
-                                if (fb.Date !== undefined) return fb.Date
-                                if (fb.Timestamp !== undefined) return this.formatTimestampValue(node, fb.Timestamp)
-                            } else if (typeof fb === 'string') {
-                                return fb
-                            }
-                            const rawFb = node.parameters?.fallback
-                            if (rawFb && typeof rawFb === 'object') {
-                                if (rawFb.String !== undefined) return rawFb.String
-                                if (rawFb.Integer !== undefined) return String(rawFb.Integer)
-                                if (rawFb.Float !== undefined) return String(rawFb.Float)
-                                if (rawFb.Boolean !== undefined) return String(rawFb.Boolean)
-                                if (rawFb.Date !== undefined) return rawFb.Date
-                                if (rawFb.Timestamp !== undefined) return this.formatTimestampValue(node, rawFb.Timestamp)
-                            } else if (typeof rawFb === 'string') {
-                                return rawFb
-                            }
-                        } catch(_) { /* fall through */ }
-                        return ''
-                    }
-                    const nt = (node.node_type || node.type || '').toLowerCase()
-                    if (nt === 'timestamp') return this.formatTimestampValue(node, raw)
-                    return raw
-                }
-                if (typeof raw === 'object' && raw !== null) {
-            if (raw.Null !== undefined) {
-                        // If value is explicitly Null, try to surface fallback (computed first, then raw)
-                        try {
-                            const fb = node.parameters?._computed_fallback
-                            if (fb && typeof fb === 'object') {
-                                if (fb.String !== undefined) return fb.String
-                                if (fb.Integer !== undefined) return String(fb.Integer)
-                                if (fb.Float !== undefined) return String(fb.Float)
-                                if (fb.Boolean !== undefined) return String(fb.Boolean)
-                                if (fb.Date !== undefined) return fb.Date
-                                if (fb.Timestamp !== undefined) return this.formatTimestampValue(node, fb.Timestamp)
-                            } else if (typeof fb === 'string') {
-                                return fb
-                            }
-                            const rawFb = node.parameters?.fallback
-                            if (rawFb && typeof rawFb === 'object') {
-                                if (rawFb.String !== undefined) return rawFb.String
-                                if (rawFb.Integer !== undefined) return String(rawFb.Integer)
-                                if (rawFb.Float !== undefined) return String(rawFb.Float)
-                                if (rawFb.Boolean !== undefined) return String(rawFb.Boolean)
-                                if (rawFb.Date !== undefined) return rawFb.Date
-                                if (rawFb.Timestamp !== undefined) return this.formatTimestampValue(node, rawFb.Timestamp)
-                            } else if (typeof rawFb === 'string') {
-                                return rawFb
-                            }
-                        } catch (_) { /* ignore and fall through to blank */ }
-                        return ''
-                    }
-                    if (raw.String !== undefined) return raw.String
-                    if (raw.Integer !== undefined) return raw.Integer.toString()
-                    if (raw.Float !== undefined) return raw.Float.toString()
-                    if (raw.Boolean !== undefined) return raw.Boolean.toString()
-                    if (raw.Date !== undefined) return raw.Date
-                    if (raw.Timestamp !== undefined) return this.formatTimestampValue(node, raw.Timestamp)
-                }
-                return String(raw)
+        // A value of Null shows its fallback - the worked-out one first, then as written - or
+        // nothing.
+        const fallbackText = () => {
+            for (const fb of [params?._computed_fallback, params?.fallback]) {
+                const plain = plainOf(fb)
+                if (plain !== undefined) return String(plain)
+                if (!fb || typeof fb !== 'object') continue
+                if (fb.Date !== undefined) return fb.Date
+                if (fb.Timestamp !== undefined) return this.formatTimestampValue(node, fb.Timestamp)
             }
-            // It's a Formula: do not surface raw formula text; fall through to computed or blank
+            return ''
         }
-
-        // Use computed value if present
-        if (node.parameters && node.parameters["_computed_value"] !== undefined) {
-            const value = node.parameters["_computed_value"]
-            if (typeof value === 'string') {
-                // Some backends may serialize explicit Null as the literal string "Null"
-                // Treat this as an explicit null and surface fallback instead of showing "Null" to users.
-                if (value.trim().toLowerCase() === 'null') {
-                    try {
-                        const fb = node.parameters?._computed_fallback
-                        if (fb && typeof fb === 'object') {
-                            if (fb.String !== undefined) return fb.String
-                            if (fb.Integer !== undefined) return String(fb.Integer)
-                            if (fb.Float !== undefined) return String(fb.Float)
-                            if (fb.Boolean !== undefined) return String(fb.Boolean)
-                            if (fb.Date !== undefined) return fb.Date
-                            if (fb.Timestamp !== undefined) return this.formatTimestampValue(node, fb.Timestamp)
-                        } else if (typeof fb === 'string') {
-                            return fb
-                        }
-                        const rawFb = node.parameters?.fallback
-                        if (rawFb && typeof rawFb === 'object') {
-                            if (rawFb.String !== undefined) return rawFb.String
-                            if (rawFb.Integer !== undefined) return String(rawFb.Integer)
-                            if (rawFb.Float !== undefined) return String(rawFb.Float)
-                            if (rawFb.Boolean !== undefined) return String(rawFb.Boolean)
-                            if (rawFb.Date !== undefined) return rawFb.Date
-                            if (rawFb.Timestamp !== undefined) return this.formatTimestampValue(node, rawFb.Timestamp)
-                        } else if (typeof rawFb === 'string') {
-                            return rawFb
-                        }
-                    } catch (_) { /* fall through to blank */ }
-                    return ''
-                }
-                return value
-            }
-            if (typeof value === 'object') {
-                if (value && value.Null !== undefined) return ''
-                if (value.String !== undefined) return value.String
-                if (value.Integer !== undefined) return value.Integer.toString()
-                if (value.Float !== undefined) return value.Float.toString()
-                if (value.Boolean !== undefined) return value.Boolean.toString()
-                if (value.Date !== undefined) return value.Date
-                if (value.Timestamp !== undefined) return this.formatTimestampValue(node, value.Timestamp)
-                // Computed value should not be a Formula at display time; if it is, do not show literal
-                if (value.Formula !== undefined) return ''
-            }
-            return value.toString()
-        }
-
-        // Try parameters["value"] next
-        if (node.parameters && node.parameters["value"] !== undefined) {
-            const value = node.parameters["value"]
-            if (DEBUG_MODE) console.log('[DEBUG] getNodeValue: found parameters["value"]:', value, 'in node:', node);
-            if (typeof value === 'string') {
-                // Guard against literal "Null" strings produced upstream
-                if (value.trim().toLowerCase() === 'null') {
-                    try {
-                        const fb = node.parameters?._computed_fallback
-                        if (fb && typeof fb === 'object') {
-                            if (fb.String !== undefined) return fb.String
-                            if (fb.Integer !== undefined) return String(fb.Integer)
-                            if (fb.Float !== undefined) return String(fb.Float)
-                            if (fb.Boolean !== undefined) return String(fb.Boolean)
-                            if (fb.Date !== undefined) return fb.Date
-                            if (fb.Timestamp !== undefined) return this.formatTimestampValue(node, fb.Timestamp)
-                        } else if (typeof fb === 'string') {
-                            return fb
-                        }
-                        const rawFb = node.parameters?.fallback
-                        if (rawFb && typeof rawFb === 'object') {
-                            if (rawFb.String !== undefined) return rawFb.String
-                            if (rawFb.Integer !== undefined) return String(rawFb.Integer)
-                            if (rawFb.Float !== undefined) return String(rawFb.Float)
-                            if (rawFb.Boolean !== undefined) return String(rawFb.Boolean)
-                            if (rawFb.Date !== undefined) return rawFb.Date
-                            if (rawFb.Timestamp !== undefined) return this.formatTimestampValue(node, rawFb.Timestamp)
-                        } else if (typeof rawFb === 'string') {
-                            return rawFb
-                        }
-                    } catch (_) { /* fall through */ }
-                    return ''
-                }
-                // If this node is a timestamp-typed field, format string value as timestamp
+        // A value as text. The four plain kinds arrive bare from the server, and so a string is
+        // only ever text: a field holding the word "Null" shows it, and Null itself is
+        // `{Null: null}`.
+        const textOf = (v, { formatString = false, nullShows = fallbackText } = {}) => {
+            if (isNullValue(v)) return nullShows()
+            if (typeof v === 'string') {
                 const nt = (node.node_type || node.type || '').toLowerCase()
-                if (nt === 'timestamp') return this.formatTimestampValue(node, value)
-                return value
+                return formatString && nt === 'timestamp' ? this.formatTimestampValue(node, v) : v
             }
-            if (typeof value === 'object') {
-                if (value && value.Null !== undefined) return ''
-                if (value.String !== undefined) return value.String
-                if (value.Integer !== undefined) return value.Integer.toString()
-                if (value.Float !== undefined) return value.Float.toString()
-                if (value.Boolean !== undefined) return value.Boolean.toString()
-                if (value.Date !== undefined) return value.Date
-                if (value.Timestamp !== undefined) return this.formatTimestampValue(node, value.Timestamp)
-                if (value.Formula !== undefined) return ''
+            if (typeof v === 'object') {
+                const plain = plainOf(v)
+                if (plain !== undefined) return String(plain)
+                if (v.Date !== undefined) return v.Date
+                if (v.Timestamp !== undefined) return this.formatTimestampValue(node, v.Timestamp)
+                // A formula's text is never shown as its value.
+                if (v.Formula !== undefined) return ''
             }
-            return value.toString()
+            return String(v)
         }
+
+        // The value as written, unless it is a formula: then what it worked out to, or nothing.
+        if (params && params.value !== undefined && !isFormula(params.value)) {
+            return textOf(params.value, { formatString: true })
+        }
+        if (params && params._computed_value !== undefined) {
+            return textOf(params._computed_value, { nullShows: () => '' })
+        }
+        if (params && params.value !== undefined) return ''
 
         // Fallback: check node.value directly
-    if (node.value !== undefined && node.value !== null) {
+        if (node.value !== undefined && node.value !== null) {
             if (DEBUG_MODE) console.log('[DEBUG] getNodeValue: found node.value:', node.value, 'in node:', node);
-            if (typeof node.value === 'string') {
-                // Guard against literal "Null" strings produced upstream
-                if (node.value.trim().toLowerCase() === 'null') {
-                    try {
-                        const fb = node.parameters?._computed_fallback
-                        if (fb && typeof fb === 'object') {
-                            if (fb.String !== undefined) return fb.String
-                            if (fb.Integer !== undefined) return String(fb.Integer)
-                            if (fb.Float !== undefined) return String(fb.Float)
-                            if (fb.Boolean !== undefined) return String(fb.Boolean)
-                            if (fb.Date !== undefined) return fb.Date
-                            if (fb.Timestamp !== undefined) return this.formatTimestampValue(node, fb.Timestamp)
-                        } else if (typeof fb === 'string') {
-                            return fb
-                        }
-                        const rawFb = node.parameters?.fallback
-                        if (rawFb && typeof rawFb === 'object') {
-                            if (rawFb.String !== undefined) return rawFb.String
-                            if (rawFb.Integer !== undefined) return String(rawFb.Integer)
-                            if (rawFb.Float !== undefined) return String(rawFb.Float)
-                            if (rawFb.Boolean !== undefined) return String(rawFb.Boolean)
-                            if (rawFb.Date !== undefined) return rawFb.Date
-                            if (rawFb.Timestamp !== undefined) return this.formatTimestampValue(node, rawFb.Timestamp)
-                        } else if (typeof rawFb === 'string') {
-                            return rawFb
-                        }
-                    } catch (_) { /* fall through */ }
-                    return ''
-                }
-                return node.value
-            }
-            if (typeof node.value === 'object') {
-                if (node.value && node.value.Null !== undefined) return ''
-                if (node.value.String !== undefined) return node.value.String
-                if (node.value.Integer !== undefined) return node.value.Integer.toString()
-                if (node.value.Float !== undefined) return node.value.Float.toString()
-                if (node.value.Boolean !== undefined) return node.value.Boolean.toString()
-                if (node.value.Date !== undefined) return node.value.Date
-                if (node.value.Timestamp !== undefined) return this.formatTimestampValue(node, node.value.Timestamp)
-        if (node.value.Formula !== undefined) return ''
-            }
-            return node.value.toString()
+            return textOf(node.value)
         }
 
         // Fallback: check node.String (for string nodes)
@@ -326,15 +149,13 @@ export class ValueMethods {
         }
     }
 
-    // Helper function to extract parameter values from OverseerValue objects
     /// The text `shown` says a field is drawn as, in place of its value, or null where it says
     /// nothing. It is the whole of what is drawn - no precision, format, prefix or suffix is added
     /// to it - and only drawn: the value, and the editor, stay what they are.
     shownText(node) {
         const params = node?.parameters
         if (!params || params.shown === undefined) return null
-        // A formula that gives nothing comes back as the bare `Null`, which draws as nothing.
-        if (params._computed_shown === 'Null') return ''
+        // A formula that gives nothing comes back as Null, read as null, which draws as nothing.
         const said = this.getParameterValue(node, 'shown')
         if (said === null || said === undefined) return ''
         // Nothing the formula could give that has no text of its own - a list, a null - is drawn.
@@ -359,76 +180,33 @@ export class ValueMethods {
     }
 
     getParameterValue(node, parameterName) {
-        // Special-case: internal computed fields already include the prefix
-        // e.g. '_computed_series', '_computed_x_min', etc. Read them directly.
-        try {
-            if (parameterName && parameterName.startsWith('_computed_')) {
-                if (node.parameters && node.parameters[parameterName] !== undefined) {
-                    const v = node.parameters[parameterName]
-                    if (typeof v === 'string') return v
-                    if (typeof v === 'object' && v !== null) {
-                        if (v.String !== undefined) return v.String
-                        if (v.Integer !== undefined) return v.Integer
-                        if (v.Float !== undefined) return v.Float
-                        if (v.Boolean !== undefined) return v.Boolean
-                        if (v.Date !== undefined) return v.Date
-                        if (v.Timestamp !== undefined) return v.Timestamp
-                        if (v.Formula !== undefined) return v.Formula
-                        if (v.Color !== undefined) return v.Color
-                        if (v.CssSize !== undefined) return v.CssSize
-                        if (v.BorderStyle !== undefined) return v
-                    }
-                    return v
-                }
-                return null
-            }
-        } catch(_) { /* fall through */ }
+        // What a parameter says, out of its tag: the four plain kinds as they are, a date or a
+        // timestamp as its text, a formula as its text, a colour or a size as its shape - a border
+        // whole, for the converter - and Null as null.
+        const said = (v) => {
+            if (isNullValue(v)) return null
+            if (typeof v !== 'object') return v
+            const plain = plainOf(v)
+            if (plain !== undefined) return plain
+            if (v.Date !== undefined) return v.Date
+            if (v.Timestamp !== undefined) return v.Timestamp
+            if (v.Formula !== undefined) return v.Formula
+            if (v.Color !== undefined) return v.Color
+            if (v.CssSize !== undefined) return v.CssSize
+            return v
+        }
+        const params = node?.parameters
+        if (!params) return null
+        // Internal computed fields already include the prefix - '_computed_series',
+        // '_computed_x_min' - and are read directly.
+        if (parameterName && parameterName.startsWith('_computed_')) {
+            return params[parameterName] !== undefined ? said(params[parameterName]) : null
+        }
         // Prefer computed parameter if present
-    if (node.parameters && node.parameters[`_computed_${parameterName}`] !== undefined) {
-            const paramValue = node.parameters[`_computed_${parameterName}`]
-            if (typeof paramValue === 'string') return paramValue
-            if (typeof paramValue === 'object' && paramValue !== null) {
-                if (paramValue.String !== undefined) return paramValue.String
-                if (paramValue.Integer !== undefined) return paramValue.Integer
-                if (paramValue.Float !== undefined) return paramValue.Float
-                if (paramValue.Boolean !== undefined) return paramValue.Boolean
-                if (paramValue.Date !== undefined) return paramValue.Date
-        if (paramValue.Timestamp !== undefined) return paramValue.Timestamp
-                if (paramValue.Formula !== undefined) return paramValue.Formula
-                if (paramValue.Color !== undefined) return paramValue.Color
-                if (paramValue.CssSize !== undefined) return paramValue.CssSize
-                if (paramValue.BorderStyle !== undefined) return paramValue // keep full shape for converter
-            }
-            return paramValue
-        }
-
-        if (!node.parameters || node.parameters[parameterName] === undefined) {
-            return null
-        }
-        
-        const paramValue = node.parameters[parameterName]
-        
-        // If it's already a simple string, return it
-        if (typeof paramValue === 'string') {
-            return paramValue
-        }
-        
-        // If it's an OverseerValue object, extract the actual value
-        if (typeof paramValue === 'object' && paramValue !== null) {
-            if (paramValue.String !== undefined) return paramValue.String
-            if (paramValue.Integer !== undefined) return paramValue.Integer
-            if (paramValue.Float !== undefined) return paramValue.Float
-            if (paramValue.Boolean !== undefined) return paramValue.Boolean
-            if (paramValue.Date !== undefined) return paramValue.Date
-            if (paramValue.Timestamp !== undefined) return paramValue.Timestamp
-            if (paramValue.Formula !== undefined) return paramValue.Formula
-            if (paramValue.Color !== undefined) return paramValue.Color
-            if (paramValue.CssSize !== undefined) return paramValue.CssSize
-            if (paramValue.BorderStyle !== undefined) return paramValue // keep full shape for converter
-        }
-        
-        // Fallback: return as-is (let callers handle unknown shapes)
-        return paramValue
+        const computed = params[`_computed_${parameterName}`]
+        if (computed !== undefined) return said(computed)
+        if (params[parameterName] === undefined) return null
+        return said(params[parameterName])
     }
 
     // Helper to compute a stable name-based path from the current DOM render context

@@ -168,7 +168,7 @@ fn what_derives_from_the_change_is_worked_out_too() {
         let service = DocumentRoot::new(&root).expect("open the root");
         let answer = set(&service, "alice", &["day", "recorded"], 6);
         assert!(
-            answer.to_string().contains(r#""_computed_value":{"Integer":12}"#),
+            answer.to_string().contains(r#""_computed_value":12"#),
             "the caller was not told what the change came to"
         );
         assert!(
@@ -348,7 +348,7 @@ fn reusing_the_worked_out_document_answers_the_same() {
         // `doubled` is $(recorded * 2), and it is the graph that has to say so on the short way.
         assert!(
             text_of(&warm_answer).contains("int doubled = 10")
-                || warm_answer.to_string().contains("\"Integer\":10"),
+                || warm_answer.to_string().contains("\"_computed_value\":10"),
             "what derives from the change was not worked out:\n{}",
             text_of(&warm_answer)
         );

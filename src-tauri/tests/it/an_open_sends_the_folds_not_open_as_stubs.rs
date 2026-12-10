@@ -73,7 +73,7 @@ fn ask(service: &DocumentRoot, command: &str, args: Value) -> Value {
 
 fn open(service: &DocumentRoot, whole: Value) -> Vec<OverseerNode> {
     let answer = ask(service, "parse_overseer_content", json!({ "content": TRACKER, "path": "t.os", "whole_tabs": whole }));
-    serde_json::from_value(answer).expect("the open answers a document")
+    serde_json::from_value::<overseer::types::FromThePage<_>>(answer).map(|p| p.0).expect("the open answers a document")
 }
 
 fn child<'a>(node: &'a OverseerNode, name: &str) -> &'a OverseerNode {
@@ -172,7 +172,7 @@ fn a_fold_sent_as_a_stub_is_read_whole_from_the_text_the_page_holds() {
             "read_overseer_tab",
             json!({ "path": "t.os", "tab": [project, at, 0, talk], "shown_version": version }),
         );
-        let read: OverseerNode = serde_json::from_value(answer).expect("the answer is the fold");
+        let read: OverseerNode = serde_json::from_value::<overseer::types::FromThePage<_>>(answer).map(|p| p.0).expect("the answer is the fold");
         assert_eq!(read.name, "Talk");
         assert!(!stubbed(&read));
         assert_eq!(child(&read, "Comments").children.len(), 2);
