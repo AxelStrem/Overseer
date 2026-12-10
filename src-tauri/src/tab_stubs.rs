@@ -6,7 +6,9 @@
 //! paths, and each other tab goes as its node with its parameters - its header is drawn from
 //! those - and without what it holds; the page asks for one with `app_api::read_tab_at` when it
 //! is first shown. What is kept for the viewer stays whole: the changes a write answers with are
-//! worked out against it, and the page drops those that fall inside a tab it holds as a stub.
+//! worked out against it, and the page drops those that fall inside a tab it holds as a stub. A
+//! stub holding records a vocabulary reads, it then asks for again as a stub, so the chips drawn
+//! from them follow the write - see `take_stub`.
 //!
 //! A stub keeps what the page reads of a tab without drawing it: its `on` children, which say what
 //! runs when the document opens or the clock ticks, and its `context` children. A list inside it
@@ -232,6 +234,18 @@ pub fn take_tab(mut nodes: Vec<OverseerNode>, at: &[usize]) -> Option<OverseerNo
         return None;
     }
     Some(level.swap_remove(*last))
+}
+
+/// Take the tab or the fold at an index path out of a document as a stub, made as an open makes
+/// one: for a page whose stub a change fell inside. It lets go of what changed there, so what it
+/// reads of the stub without drawing it - the chips' records of a list a vocabulary names - stays
+/// as the document left it only if it is sent again: a project item finished into History drew
+/// its chips uncoloured, being in neither Items nor the records of the History the page held.
+pub fn take_stub(nodes: Vec<OverseerNode>, at: &[usize]) -> Option<OverseerNode> {
+    let names = crate::resolver::vocabulary_list_names(&nodes);
+    let mut node = take_tab(nodes, at)?;
+    make_stub(&mut node, &names);
+    Some(node)
 }
 
 /// The tab or the fold at an index path of a document, or nothing when neither stands there.

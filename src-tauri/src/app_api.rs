@@ -2466,7 +2466,8 @@ fn load_document_as_seen(content: String, document: &str, session: &str) -> Resu
 /// The tab at an index path of the document a page shows, whole, for a tab it was sent as a stub
 /// - see `tab_stubs`. Worked out from the text the page holds - given, or named by its version -
 /// as this viewer sees it, so it fits what the page holds around it. Nothing when that text is no
-/// longer known, or no tab stands there: the page catches up, and asks again.
+/// longer known, or no tab stands there: the page catches up, and asks again. `as_stub` answers
+/// with it as a stub instead, as an open sends it - see `tab_stubs::take_stub`.
 pub fn read_tab_at(
     path: &str,
     document: &str,
@@ -2474,6 +2475,7 @@ pub fn read_tab_at(
     tab: &[usize],
     content: Option<String>,
     shown_version: Option<&str>,
+    as_stub: bool,
 ) -> Result<Option<OverseerNode>> {
     let text = match content {
         Some(text) => Some(text),
@@ -2481,6 +2483,9 @@ pub fn read_tab_at(
     };
     let Some(text) = text else { return Ok(None) };
     let nodes = load_document_for(text, document, session)?;
+    if as_stub {
+        return Ok(crate::tab_stubs::take_stub(nodes, tab));
+    }
     Ok(crate::tab_stubs::take_tab(nodes, tab))
 }
 

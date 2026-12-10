@@ -693,7 +693,10 @@ A `foldable` div that is `folded` for the session, does not `float`, and is not 
 stub too, wherever it is, in the entries of a list as well. Without `whole_tabs` every tab and
 fold is sent whole. `read_overseer_tab` (`tab`, an index path, and `shown_version` or `content`,
 the text the page holds) answers with that tab or fold whole, worked out from that text for the
-session. It answers with nothing when the version is no longer known, or neither stands there.
+session. It answers with nothing when the version is no longer known, or neither stands there. With
+`as_stub`, it answers with that tab or fold as a stub instead, as an open sends it: the page asks
+so for a stub holding the records of a vocabulary's list after a change fell inside it, which it
+does not apply to a stub, so the chips drawn from those records follow the change.
 
 `read_overseer_stub_texts` (`stubs`, index paths of stubs; `names`, names of fields; and
 `shown_version` or `content`) is how a box that narrows a list reaches a field folded away. It

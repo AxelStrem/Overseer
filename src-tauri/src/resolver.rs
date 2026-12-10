@@ -1981,11 +1981,47 @@ pub(crate) fn vocabulary_list_names(nodes: &[OverseerNode]) -> std::collections:
 }
 
 fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
+    name_unread_entries_of(nodes, None);
+}
+
+/// `name_unread_entries` for the lists a change reached alone: those holding, or held by, one of
+/// `touched`, each a path's names. The records are worked out only when the document is, and a
+/// write left them as the open before it found them: an entry the write pushed out of a window
+/// had no record, and its chips drew uncoloured, until the server worked the document out whole.
+fn name_unread_entries_touched(nodes: &mut Vec<OverseerNode>, touched: &std::collections::HashSet<String>) {
+    let touched: Vec<Vec<String>> = touched
+        .iter()
+        .map(|path| {
+            path.split('/')
+                .filter(|s| !s.is_empty())
+                .map(|s| match s.rsplit_once('#') {
+                    Some((base, n)) if n.chars().all(|c| c.is_ascii_digit()) => base.to_string(),
+                    _ => s.to_string(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|p| !p.is_empty())
+        .collect();
+    if touched.is_empty() {
+        return;
+    }
+    name_unread_entries_of(nodes, Some(&touched));
+}
+
+fn name_unread_entries_of(nodes: &mut Vec<OverseerNode>, touched: Option<&[Vec<String>]>) {
+    // Whether a list, by the names on the way to it, holds or is held by a path that moved.
+    let reached = |named: &[String]| {
+        touched.map_or(true, |touched| {
+            touched.iter().any(|t| t.iter().zip(named.iter()).all(|(a, b)| a == b))
+        })
+    };
     fn lists(
         nodes: &[OverseerNode],
         root: &[OverseerNode],
         names: &std::collections::HashSet<String>,
         at: &mut Vec<usize>,
+        named: &mut Vec<String>,
+        reached: &dyn Fn(&[String]) -> bool,
         found: &mut Vec<(Vec<usize>, Option<String>)>,
     ) {
         for (index, node) in nodes.iter().enumerate() {
@@ -1995,7 +2031,11 @@ fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
                 continue;
             }
             at.push(index);
-            if node.node_type == "list" {
+            let wrapper = crate::addressing::is_wrapper(node);
+            if !wrapper {
+                named.push(node.name.clone());
+            }
+            if node.node_type == "list" && reached(named) {
                 let wanted = crate::parts::leaves_parts_unread(node) && names.contains(&node.name);
                 if wanted {
                     found.push((at.clone(), records_of(node, root)));
@@ -2003,7 +2043,10 @@ fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
                     found.push((at.clone(), None));
                 }
             }
-            lists(&node.children, root, names, at, found);
+            lists(&node.children, root, names, at, named, reached, found);
+            if !wrapper {
+                named.pop();
+            }
             at.pop();
         }
     }
@@ -2051,7 +2094,7 @@ fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
     }
     let names = vocabulary_list_names(nodes);
     let mut found = Vec::new();
-    lists(nodes, nodes, &names, &mut Vec::new(), &mut found);
+    lists(nodes, nodes, &names, &mut Vec::new(), &mut Vec::new(), &reached, &mut found);
     for (at, records) in found {
         let Some((first, rest)) = at.split_first() else { continue };
         let mut node = &mut nodes[*first];
@@ -2171,6 +2214,13 @@ pub fn resolve_specific_fields(
 
     // And the order of any sorted list holding what moved - see `refresh_sort_keys_holding`.
     refresh_sort_keys_holding(nodes, field_paths);
+
+    // And what a vocabulary reads of the entries a list holding what moved does not draw.
+    let t = std::time::Instant::now();
+    name_unread_entries_touched(nodes, field_paths);
+    if profile_enabled() {
+        eprintln!("[PHASE]   selective vocabularies {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+    }
 
     debug_resolver!("✅ Selective resolution completed");
 }

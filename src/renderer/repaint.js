@@ -77,7 +77,8 @@ export class RepaintMethods {
             drawn.push(path.slice())
             return true
         }
-        for (const node of all) {
+        for (const changed of all) {
+            const node = this.drawnInPlaceOf(doc, changed)
             const path = node && node.__overseer_path
             const entries = node && node.__entries_changed
             if (node) delete node.__entries_changed
@@ -129,6 +130,19 @@ export class RepaintMethods {
         try { this.arrangeTrees() } catch (_) { /* never break a repaint over a view */ }
         try { this.arrangeGrips() } catch (_) { /* never break a repaint over a view */ }
         return true
+    }
+
+    /// What is drawn for a node that changed: the node, or for a plot the chart it is in. A plot is
+    /// never drawn itself - its chart draws its figures from it - so a plot whose numbers alone
+    /// moved, a pie's `_computed_amount` after an entry was added, was taken for something off
+    /// the screen and its chart kept the old figures until a reload. A line chart seemed to follow
+    /// only because its bounds, kept on the chart, usually moved too.
+    drawnInPlaceOf(doc, node) {
+        const type = String(node?.node_type || node?.type || '').toLowerCase()
+        if (type !== 'plot') return node
+        const chain = this.ancestorsOf(doc, node)
+        const chart = chain && chain[chain.length - 1]
+        return chart && String(chart.node_type || chart.type || '').toLowerCase() === 'chart' ? chart : node
     }
 
     /// Put a list's entries on screen back in the order it shows them, by moving them.

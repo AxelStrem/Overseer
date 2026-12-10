@@ -177,6 +177,9 @@ pub fn show_more(args: &serde_json::Value, path: &str, document: &str, session: 
 #[derive(Deserialize)]
 struct Tab {
     tab: Vec<usize>,
+    /// As a stub rather than whole - see `app_api::read_tab_at`.
+    #[serde(default)]
+    as_stub: bool,
     /// The text to read it from, when the page has it; else the one `shown_version` names.
     #[serde(default)]
     content: Option<String>,
@@ -186,9 +189,9 @@ struct Tab {
 
 /// A tab the page was sent as a stub, whole - see `app_api::read_tab_at`.
 pub fn read_tab(args: &serde_json::Value, path: &str, document: &str, session: &str) -> Result<Option<OverseerNode>> {
-    let Tab { tab, content, shown } = read("read_overseer_tab", args)?;
+    let Tab { tab, as_stub, content, shown } = read("read_overseer_tab", args)?;
     let _showing = shown.apply();
-    app_api::read_tab_at(path, document, session, &tab, content, shown.shown_version.as_deref())
+    app_api::read_tab_at(path, document, session, &tab, content, shown.shown_version.as_deref(), as_stub)
 }
 
 #[derive(Deserialize)]

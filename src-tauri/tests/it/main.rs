@@ -16,6 +16,7 @@ mod an_edited_entry_out_of_view_keeps_its_place_in_an_inherited_list;
 mod common;
 
 mod a_bar_or_pie_plot_over_a_list_draws_one_figure_per_entry;
+mod a_write_keeps_the_chips_of_a_list_with_parts_current;
 mod a_base_can_come_from_a_users_library;
 mod a_bracket_inside_a_formulas_string_is_part_of_the_string;
 mod a_formulas_strings_take_a_documents_escapes;

@@ -25,7 +25,7 @@ import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, 
 import { FileManager } from './file-manager.js'
 import { Drawer } from './drawer.js'
 import { Account } from './account.js'
-import { isStubTab, stubAbove, wholeTabsIn, rememberedWholeTabs, stubPathsIn } from './tab_stubs.js'
+import { isStubTab, stubAbove, wholeTabsIn, rememberedWholeTabs, stubPathsIn, holdsChipRecords, chipRecordsIn, chipKeysMoved } from './tab_stubs.js'
 // The page's own pages, as Overseer documents worked out ahead of time in the shipped theme, light
 // and dark: there is no server to work them out while a document loads, nor often when an error is
 // shown. See `src/pages` and the test `the_built_in_pages_are_bundled_resolved`.
@@ -353,7 +353,18 @@ export class OverseerApp {
 
         // A tab held as a stub takes nothing of what changed inside it: it is read whole when it
         // is shown, as it then stands - see `readTab`. Its own parameters it takes, and stays one.
-        changes = (changes || []).filter((change) => !stubAbove(doc, change.path || []))
+        // What the page reads of it meanwhile - the records a chip is drawn from - is read again
+        // as a stub, once this change is in - see `readStubAgain`.
+        const passedBy = new Set()
+        changes = (changes || []).filter((change) => {
+            const stub = stubAbove(doc, change.path || [])
+            if (stub) passedBy.add(stub)
+            return !stub
+        })
+        if (doc === this.currentDocument) {
+            const stale = [...passedBy].filter(holdsChipRecords)
+            if (stale.length > 0) setTimeout(() => { for (const stub of stale) this.readStubAgain(stub) }, 0)
+        }
         for (const change of changes) {
             if (change.kind === 'parameters' || change.kind === 'subtree') inSortedList(change.path)
             if (change.kind === 'parameters') {
@@ -1619,6 +1630,49 @@ tab Main {
         }
         level[at[at.length - 1]] = tab
         this.renderer.redrawStubbedTab(stub, tab)
+        return true
+    }
+
+    /// Read a stub again as a stub, from the text this page now holds, for a change that fell
+    /// inside it: the records its lists give chips are taken, and the chips they changed drawn
+    /// again. A project item finished went into History on a tab held as a stub, left Items, and
+    /// its chips drew uncoloured until a reload. Once at a time for each, as `readTab`; a stub read
+    /// whole meanwhile holds its entries, and needs nothing.
+    readStubAgain(stub) {
+        if (!isStubTab(stub) || !this.currentFile) return Promise.resolve(false)
+        if (!this._restubbing) this._restubbing = new Map()
+        if (!this._restubbing.has(stub)) {
+            this._restubbing.set(stub, this._readStubAgain(stub, 3)
+                .catch((e) => {
+                    if (DEBUG_MODE) console.warn('[Overseer] reading a stub again failed', e)
+                    return false
+                })
+                .finally(() => this._restubbing.delete(stub)))
+        }
+        return this._restubbing.get(stub)
+    }
+
+    async _readStubAgain(stub, tries) {
+        const file = this.currentFile
+        const at = this.renderer.indexPathOf(this.currentDocument, stub)
+        if (!at) return false
+        const shown = JSON.stringify(this.showing())
+        const args = { path: file, tab: at, as_stub: true }
+        let fresh = await this.ask('read_overseer_tab', { ...args, ...this.showing() })
+        if (!fresh && typeof this._currentText === 'string' && JSON.stringify(this.showing()) === shown) {
+            fresh = await this.ask('read_overseer_tab', { ...args, content: this._currentText })
+        }
+        if (file !== this.currentFile || !isStubTab(stub)) return false
+        if (!fresh || JSON.stringify(this.showing()) !== shown) {
+            if (tries <= 1) return false
+            return this._readStubAgain(stub, tries - 1)
+        }
+        if (this.renderer.indexPathOf(this.currentDocument, stub)?.join() !== at.join()) return false
+        const before = chipRecordsIn(stub)
+        // The node stays the one the tab bar and the drawn page hold; only what it keeps changes.
+        stub.children = Array.isArray(fresh.children) ? fresh.children : []
+        const moved = chipKeysMoved(before, chipRecordsIn(stub))
+        if (moved.size > 0) this.renderer.redrawChipsOf(moved)
         return true
     }
 

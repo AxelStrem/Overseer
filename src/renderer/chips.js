@@ -255,6 +255,34 @@ export class ChipMethods {
         return found
     }
 
+    /// Draw again what holds a chip of any of these keys, whose records changed under it - see
+    /// `readStubAgain`. Each is drawn from the nearest node on screen around it, once, and
+    /// nothing inside what was drawn already is drawn a second time.
+    redrawChipsOf(keys) {
+        this._vocabularies = null
+        const doc = this.app && this.app.currentDocument
+        if (!doc || !keys || keys.size === 0) return
+        const paths = []
+        for (const chip of Array.from(this.scopedAll('.tag-chip[data-tag]'))) {
+            if (!keys.has(chip.dataset.tag)) continue
+            const holder = chip.closest('[data-path]')
+            if (!holder) continue
+            try {
+                const path = JSON.parse(holder.dataset.path)
+                if (Array.isArray(path) && path.length > 0) paths.push(path)
+            } catch (_) { /* not a node's element */ }
+        }
+        const unique = [...new Map(paths.map((p) => [JSON.stringify(p), p])).values()]
+            .sort((a, b) => a.length - b.length)
+        const drawn = []
+        for (const path of unique) {
+            if (drawn.some((d) => d.length <= path.length && d.every((s, i) => s === path[i]))) continue
+            try {
+                if (this.rerenderSubtree(doc, path)) drawn.push(path)
+            } catch (_) { /* drawn with the next change */ }
+        }
+    }
+
     /// What the server read for a vocabulary from the parts a list has not read: one record for
     /// each entry, its `key` and the fields its chip is drawn from. Empty when it said nothing.
     unreadVocabularyOf(list) {

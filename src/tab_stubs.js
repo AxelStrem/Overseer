@@ -21,6 +21,52 @@ export function stubAbove(doc, path) {
     return null
 }
 
+/// The records of chips each list in a stub gives, by the list's names from the stub down and
+/// then by key, as text: what a vocabulary reads of a stub without drawing it.
+export function chipRecordsIn(stub) {
+    const found = new Map()
+    const walk = (nodes, trail) => {
+        for (const node of nodes || []) {
+            if (!node || typeof node !== 'object') continue
+            const at = [...trail, node.name]
+            const raw = node.parameters && node.parameters._parts_vocabulary
+            if (raw !== undefined) {
+                const text = (raw && typeof raw === 'object') ? raw.String : raw
+                let records = []
+                try { records = JSON.parse(text) } catch (_) { /* none read */ }
+                const held = new Map()
+                for (const record of Array.isArray(records) ? records : []) {
+                    if (record && typeof record === 'object' && !held.has(String(record.key))) {
+                        held.set(String(record.key), JSON.stringify(record))
+                    }
+                }
+                found.set(JSON.stringify(at), held)
+            }
+            walk(node.children, at)
+        }
+    }
+    walk(stub && stub.children, [])
+    return found
+}
+
+/// Whether a stub holds a list whose chips' records the page reads - see `chipRecordsIn`.
+export function holdsChipRecords(stub) {
+    return chipRecordsIn(stub).size > 0
+}
+
+/// The keys whose records differ between two readings of `chipRecordsIn`: come, gone or changed.
+export function chipKeysMoved(before, after) {
+    const moved = new Set()
+    for (const list of new Set([...before.keys(), ...after.keys()])) {
+        const was = before.get(list) || new Map()
+        const now = after.get(list) || new Map()
+        for (const key of new Set([...was.keys(), ...now.keys()])) {
+            if (was.get(key) !== now.get(key)) moved.add(key)
+        }
+    }
+    return moved
+}
+
 /// Every stub in a document, outermost first.
 export function stubsIn(doc) {
     const found = []

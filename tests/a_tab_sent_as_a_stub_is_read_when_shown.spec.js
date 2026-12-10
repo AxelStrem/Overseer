@@ -51,7 +51,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const values = () => Array.from(document.querySelectorAll('.field-value')).map((e) => e.textContent)
 
 describe('a tab sent as a stub is read when shown', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    // What a test before left waiting - a stub read again after a change - lands before this one.
+    await new Promise((resolve) => setTimeout(resolve, 5))
     setupDOM()
     try { sessionStorage.clear() } catch (_) { /* nothing kept */ }
     invoke.mockReset()
@@ -105,6 +107,42 @@ describe('a tab sent as a stub is read when shown', () => {
     expect(closed.children[0].children).toHaveLength(0)
     expect(closed.parameters.label).toEqual({ String: 'Done' })
     expect(closed.parameters._stub).toEqual({ Boolean: true })
+  })
+
+  it('reads a stub holding chips\' records again after a change it let go of, and draws their chips again', async () => {
+    const fresh = JSON.stringify([
+      { key: 'done-one', title: 'Done long ago', color: '#abcdef' },
+      { key: 'just-done', title: 'Done now', color: '#15803d' },
+    ])
+    invoke.mockImplementation(async (cmd, args) => (cmd === 'read_overseer_tab' && args.as_stub)
+      ? stub('Closed', [node('History', 'list', { key: { String: 'handle' }, _parts_vocabulary: { String: fresh } })])
+      : null)
+    const redrawn = vi.spyOn(app.renderer, 'redrawChipsOf')
+    app.applyDocumentChanges(app.currentDocument, [
+      { kind: 'subtree', path: [0, 1, 0], address: 'project/History', node: closedWhole().children[0] },
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const asked = invoke.mock.calls.filter(([cmd]) => cmd === 'read_overseer_tab')
+    expect(asked).toHaveLength(1)
+    expect(asked[0][1]).toMatchObject({ tab: [0, 1], as_stub: true })
+    const closed = app.currentDocument[0].children[1]
+    expect(closed.parameters._stub).toEqual({ Boolean: true })
+    expect(app.renderer.readVocabulary('project/History').get('just-done')).toMatchObject({ colour: '#15803d' })
+    expect(redrawn).toHaveBeenCalledTimes(1)
+    expect([...redrawn.mock.calls[0][0]]).toEqual(['just-done'])
+  })
+
+  it('asks nothing again for a change let go of under a stub holding no chips\' records', async () => {
+    app.currentDocument = [node('project', 'tab', { label: { String: 'P' } }, [
+      tab('Open', [text('first', 'still to do')]),
+      stub('Notes', []),
+    ])]
+    app.renderer.renderDocument(app.currentDocument)
+    app.applyDocumentChanges(app.currentDocument, [
+      { kind: 'subtree', path: [0, 1, 0], address: 'project/note', node: text('note', 'changed') },
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'read_overseer_tab')).toHaveLength(0)
   })
 
   it('gives the chips of a list in a stub from its records', () => {
