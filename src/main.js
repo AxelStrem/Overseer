@@ -847,6 +847,12 @@ tab Main {
             // reached the file as `- flags = null` once a tag field's last chip was taken off.
             return ['string', 'text', 'textbox', 'tags', 'enum'].includes(t) ? { String: '' } : { Null: null }
         }
+        // Typed `$(...)` is a formula in a field of any type, as the local apply in updates.js
+        // reads it. Coerced by type, an int's would fall through to a quoted string in the file.
+        if (typeof raw === 'string') {
+            const formula = raw.match(/^\s*\$\(([\s\S]*)\)\s*$/)
+            if (formula) return { Formula: formula[1] }
+        }
         if (t === 'int') {
             const n = parseInt(asString(raw), 10)
             if (!Number.isNaN(n)) return { Integer: n }
