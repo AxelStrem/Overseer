@@ -240,6 +240,9 @@ pub(crate) fn split_step(segment: &str) -> (&str, usize) {
 /// was built - see `Level`. A wrapper is no step, so a step naming one, `div`, finds nothing.
 pub fn step_among<'a>(nodes: &'a [OverseerNode], segment: &str) -> Option<&'a OverseerNode> {
     let (name, which) = split_step(segment);
+    if let Some(found) = step_indexed(nodes, name, which) {
+        return Some(found);
+    }
     fn walk<'a>(nodes: &'a [OverseerNode], name: &str, which: usize, met: &mut usize) -> Option<&'a OverseerNode> {
         for node in nodes {
             if is_wrapper(node) {
@@ -256,6 +259,79 @@ pub fn step_among<'a>(nodes: &'a [OverseerNode], segment: &str) -> Option<&'a Ov
         None
     }
     walk(nodes, name, which, &mut 0)
+}
+
+/// How many nodes a level must hold before a step into it is worth an index: below this, counting
+/// names from the first costs less than hashing.
+const STEP_INDEX_FROM: usize = 64;
+
+/// Where each name's occurrences stand among one level's nodes, by position - or `None`, a
+/// verdict that this level holds a wrapper and is walked as it always was.
+type StepIndex = Option<std::collections::HashMap<String, Vec<u32>>>;
+
+thread_local! {
+    /// The levels stepped into while the document holds still, by where their nodes are and how
+    /// many - see `hold_step_indexes`. `None` when nothing holds it still.
+    static STEP_INDEXES: std::cell::RefCell<Option<std::collections::HashMap<(usize, usize), StepIndex>>> =
+        const { std::cell::RefCell::new(None) };
+    /// See `step_index_answers`.
+    static STEP_INDEX_ANSWERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many steps on this thread an index has answered: the answer is the walk's either way, so
+/// only a count can tell that the index was asked.
+pub fn step_index_answers() -> u64 {
+    STEP_INDEX_ANSWERS.with(|n| n.get())
+}
+
+/// Index the levels steps are taken into, from now until `let_go_of_step_indexes`.
+///
+/// Every formula of an entry that reads beyond itself finds its ancestors by stepping down from
+/// the top, and the step to the entry, `Food#5000`, counted the namesakes from the first: a read
+/// cost the size of its list, and a catalogue of ten thousand foods spent thirteen seconds of its
+/// open counting. Held for exactly as long as the evaluator's own indexes, for the same reason:
+/// only then does nothing add, remove or move a node, so where one stood is where it stands.
+pub(crate) fn hold_step_indexes() {
+    STEP_INDEXES.with(|cell| *cell.borrow_mut() = Some(std::collections::HashMap::new()));
+}
+
+pub(crate) fn let_go_of_step_indexes() {
+    STEP_INDEXES.with(|cell| *cell.borrow_mut() = None);
+}
+
+/// The node `step_among` would find, from the index of this level: `None` when there is none to
+/// ask - nothing holds the document still, the level is small or holds a wrapper, or the name is
+/// not in it - and the walk answers instead. What the index points at is checked before it is
+/// believed, so a level let go of and another made where it stood is walked rather than misread.
+fn step_indexed<'a>(nodes: &'a [OverseerNode], name: &str, which: usize) -> Option<&'a OverseerNode> {
+    if nodes.len() < STEP_INDEX_FROM {
+        return None;
+    }
+    STEP_INDEXES.with(|cell| {
+        let mut held = cell.borrow_mut();
+        let indexes = held.as_mut()?;
+        let index = indexes
+            .entry((nodes.as_ptr() as usize, nodes.len()))
+            .or_insert_with(|| {
+                if nodes.iter().any(is_wrapper) {
+                    return None;
+                }
+                let mut index: std::collections::HashMap<String, Vec<u32>> = std::collections::HashMap::new();
+                for (at, node) in nodes.iter().enumerate() {
+                    index.entry(node.name.clone()).or_default().push(at as u32);
+                }
+                Some(index)
+            })
+            .as_ref()?;
+        // A name it does not hold is walked for too: an answer of nothing could not be checked.
+        let &at = index.get(name)?.get(which)?;
+        let node = nodes.get(at as usize)?;
+        let believed = node.name == name && !is_wrapper(node);
+        if believed {
+            STEP_INDEX_ANSWERS.with(|n| n.set(n.get() + 1));
+        }
+        believed.then_some(node)
+    })
 }
 
 /// The node a whole path names, built the way the resolver and the dependency graph build them -

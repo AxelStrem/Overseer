@@ -1360,12 +1360,14 @@ impl FormulaEvaluator {
     pub fn begin_pass_memo() {
         Self::with_memo(|slot| *slot = Some(std::collections::HashMap::new()));
         Self::with_index_cache(|slot| *slot = Some(std::collections::HashMap::new()));
+        crate::addressing::hold_step_indexes();
     }
 
     /// Stop caching. Anything evaluated after this is computed fresh.
     pub fn end_pass_memo() {
         Self::with_memo(|slot| *slot = None);
         Self::with_index_cache(|slot| *slot = None);
+        crate::addressing::let_go_of_step_indexes();
         Self::forget_pass_root();
     }
 
@@ -1385,6 +1387,9 @@ impl FormulaEvaluator {
             *slot = Some(std::collections::HashMap::new());
             true
         });
+        if mine {
+            crate::addressing::hold_step_indexes();
+        }
         IndexesHeld { mine }
     }
 
@@ -3632,6 +3637,7 @@ impl Drop for IndexesHeld {
     fn drop(&mut self) {
         if self.mine {
             FormulaEvaluator::with_index_cache(|slot| *slot = None);
+            crate::addressing::let_go_of_step_indexes();
         }
     }
 }

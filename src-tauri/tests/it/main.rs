@@ -104,6 +104,7 @@ mod a_float_can_be_written_the_usual_ways;
 mod a_food_says_what_it_is;
 mod a_form_fills_an_entry;
 mod a_form_fills_an_entry_of_a_template_made_from_another;
+mod a_formula_in_a_long_list_finds_its_entry_without_counting_to_it;
 mod a_formula_joins_strings_with_plus;
 mod a_formula_over_nothing_gives_nothing;
 mod quoted_writes_text_that_reads_back_as_itself;
