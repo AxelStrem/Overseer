@@ -189,6 +189,48 @@ fn a_document_let_go_comes_back_from_disk_as_it_was() {
     );
 }
 
+/// A document is put in memory in two steps, the graph and then the tree, and only the two together
+/// are written down. Too large for memory, each half was let go on its own, and nothing ever was.
+#[test]
+fn a_document_too_large_for_memory_is_kept_on_disk() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let sandbox = sandbox("too_large");
+    document_cache::set_budget_override(Some(1024));
+    let first = open(&sandbox.documents, "tasks.os");
+    assert_eq!(document_cache::held(), (0, 0), "held in memory over its budget");
+    assert!(kept(&sandbox.documents, "tasks.os").is_some(), "too large for memory, and not written down");
+
+    let whole = resolver::times_worked_out_whole();
+    let again = open(&sandbox.documents, "tasks.os");
+    assert_eq!(
+        resolver::times_worked_out_whole(),
+        whole,
+        "the document was worked out again rather than read back"
+    );
+    assert_eq!(without_ids(&again), without_ids(&first), "what came back is not what was let go");
+    assert_eq!(document_cache::held(), (0, 0), "held in memory over its budget once read back");
+    assert!(kept(&sandbox.documents, "tasks.os").is_some(), "read back, and not written down again");
+
+    // Read back on every open, it holds its snapshots once, not once for every open.
+    let scopes = SourceRegistry::held().0;
+    open(&sandbox.documents, "tasks.os");
+    open(&sandbox.documents, "tasks.os");
+    assert_eq!(SourceRegistry::held().0, scopes, "each read back holds its snapshots over again");
+}
+
+/// Half a document waits for its other half only until something else is put.
+#[test]
+fn half_a_document_too_large_for_memory_is_not_held_past_the_next() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let sandbox = sandbox("half");
+    document_cache::set_budget_override(Some(1024));
+    let text = std::fs::read_to_string(sandbox.documents.join("tasks.os")).unwrap();
+    document_cache::put_graph(&text, overseer::dependencies::Graph::default());
+    assert_eq!(document_cache::held().0, 1, "half a document was not waited for");
+    open(&sandbox.root.join("other"), "tasks.os");
+    assert_eq!(document_cache::held(), (0, 0), "half a document held past the next");
+}
+
 #[test]
 fn a_write_to_a_document_read_back_from_disk_writes_what_it_always_did() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

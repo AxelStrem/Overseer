@@ -24,6 +24,8 @@
 //!
 //! What is let go for want of room is not lost: it is written to disk and read back from there
 //! when next asked for, which costs about a third of working it out again - see `document_disk`.
+//! So is a document declined for being too large: it goes to disk as it arrives, once both its
+//! tree and its graph are in - see `trim`.
 
 use crate::types::OverseerNode;
 use std::sync::Arc;
@@ -493,8 +495,19 @@ fn now() -> Used {
 /// Anything that cannot fit on its own goes first and unconditionally - there is no point evicting
 /// four useful documents for one that will not fit either. Then the least recently asked-for, until
 /// what is left fits.
-fn trim(store: &mut Vec<Entry>) {
+///
+/// `waiting` is the entry just put, or just moved. When it holds only one of its tree and its graph
+/// and cannot fit on its own, it is left where it is, counted for nothing, until the other comes:
+/// a document is put in two steps - the graph recorded while it was worked out, then the tree - and
+/// only the two together are written to disk when they leave, so a document too large for memory
+/// dropped one half at a time never reached the disk at all. The half is the caller's anyway until
+/// the other is put, and whatever is put for another text next lets it go.
+fn trim(store: &mut Vec<Entry>, waiting: Option<usize>) {
     let budget = budget_bytes();
+    let waiting = waiting
+        .filter(|&at| at < store.len())
+        .filter(|&at| store[at].nodes.is_some() != store[at].graph.is_some() && store[at].bytes > budget)
+        .map(|at| store.remove(at));
     let mut at = 0;
     while at < store.len() {
         if store[at].bytes > budget {
@@ -514,6 +527,7 @@ fn trim(store: &mut Vec<Entry>) {
         };
         let_go(store.remove(stalest));
     }
+    store.extend(waiting);
 }
 
 /// What leaves memory for want of room goes to disk, where it can be read back for less than it
@@ -521,7 +535,8 @@ fn trim(store: &mut Vec<Entry>) {
 ///
 /// Only a document with its graph: a document is only handed back as it stood when there is a
 /// graph to say what in it reads the clock, and a graph without its document answers nothing. One
-/// of the two goes missing only for a moment, while an edit replaces it.
+/// of the two goes missing only for a moment, while an edit replaces it, or while the other is
+/// still being put - see `trim`, which holds such a half back until it has its other.
 fn let_go(entry: Entry) {
     if let (Some(nodes), Some(graph)) = (entry.nodes, entry.graph) {
         crate::document_disk::store(
@@ -980,7 +995,7 @@ fn put(text: &str, replaces_the_tree: bool, work: impl FnOnce(&mut Entry, &Want)
         entry.used = now();
         work(entry, &want);
         entry.measure();
-        trim(store);
+        trim(store, Some(found));
     })
 }
 
@@ -1231,13 +1246,14 @@ pub fn rekey(was: &str, now_text: &str) {
                 store.remove(stale);
             }
         }
-        if let Some((found, _)) = at(store, was, &want) {
+        let moved = at(store, was, &want).map(|(found, _)| found);
+        if let Some(found) = moved {
             let entry = &mut store[found];
             entry.text = now_text.to_string();
             entry.used = now();
             entry.measure();
         }
-        trim(store);
+        trim(store, moved);
     })
 }
 

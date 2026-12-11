@@ -118,10 +118,23 @@ fn history_held(nodes: &[OverseerNode]) -> Vec<String> {
     list.children.iter().map(|entry| entry.name.clone()).collect()
 }
 
+/// The files the tracker is kept in: not `other.os`'s, which is too large for a budget of one byte
+/// and is kept on disk as well.
 fn cache_files(sandbox: &Sandbox) -> Vec<PathBuf> {
+    let of_other = |file: &PathBuf| {
+        std::fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|stored| stored["text"] == "int n = 1\n")
+    };
     std::fs::read_dir(sandbox.0.join("cache"))
         .map(|listing| {
-            listing.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect()
+            listing
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                .filter(|p| !of_other(p))
+                .collect()
         })
         .unwrap_or_default()
 }

@@ -39,6 +39,10 @@ fn text_hash(source: &str) -> u64 {
     hasher.finish()
 }
 
+/// Scope a parse's snapshots were restored under, keyed by what they hold - see `restore`.
+static SCOPE_BY_SNAPSHOTS: LazyLock<RwLock<HashMap<u64, u64>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
 static SCOPES: LazyLock<RwLock<HashMap<u64, ScopeData>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 /// Creation order, used to evict the oldest scopes once too many are retained.
@@ -168,6 +172,7 @@ impl SourceRegistry {
             if let Some(id) = order.remove(pos) {
                 scopes.remove(&id);
                 SCOPE_BY_TEXT.write().retain(|_, scope| *scope != id);
+                SCOPE_BY_SNAPSHOTS.write().retain(|_, scope| *scope != id);
             }
         }
     }
@@ -193,6 +198,7 @@ impl SourceRegistry {
         scopes.remove(&id);
         order.retain(|x| *x != id);
         SCOPE_BY_TEXT.write().retain(|_, scope| *scope != id);
+        SCOPE_BY_SNAPSHOTS.write().retain(|_, scope| *scope != id);
     }
 
     /// Whether the snapshots of a parse of `source` are held.
@@ -281,6 +287,7 @@ impl SourceRegistry {
         scopes.retain(|id, _| active.contains(id));
         order.retain(|id| active.contains(id));
         SCOPE_BY_TEXT.write().retain(|_, scope| active.contains(scope));
+        SCOPE_BY_SNAPSHOTS.write().retain(|_, scope| active.contains(scope));
     }
 
     /// Number of snapshots registered by the parse that produced `id`. This is what a test
@@ -301,6 +308,7 @@ impl SourceRegistry {
         SCOPE_ORDER.write().clear();
         ACTIVE_SCOPES.write().clear();
         SCOPE_BY_TEXT.write().clear();
+        SCOPE_BY_SNAPSHOTS.write().clear();
         CURRENT_SCOPE.with(|s| s.borrow_mut().clear());
     }
 
@@ -316,12 +324,30 @@ impl SourceRegistry {
     /// Give back a parse's snapshots that were stored away, under a scope of their own, and say
     /// which scope that is.
     ///
-    /// A fresh one every time, never the number the snapshots were stored under: after a restart
-    /// that number has been issued again to whatever was parsed first, and even within one process
-    /// the scope it named may since have been reused for other text. The nodes coming back with
-    /// them are renumbered to match - see `document_disk`.
+    /// Never the number the snapshots were stored under: after a restart that number has been
+    /// issued again to whatever was parsed first, and even within one process the scope it named
+    /// may since have been reused for other text. The nodes coming back with them are renumbered
+    /// to match - see `document_disk`.
+    ///
+    /// The same snapshots given back again take the scope they were given back under before,
+    /// while it is held: a document too large for memory is read back from disk on every open,
+    /// and each took a scope of its own, which held the snapshots of a 10,000-entry catalogue
+    /// - 44 MB - over again every time until 32 of them were held. What the page still holds ids
+    /// of reads the same snapshots under the same numbers.
     pub fn restore(trailing: String, snapshots: Vec<(u64, std::sync::Arc<NodeSourceSnapshot>)>) -> u64 {
-        let id = SCOPE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            trailing.hash(&mut hasher);
+            for (node, snapshot) in &snapshots {
+                (node, snapshot.fingerprint, snapshot.span, &snapshot.leading_trivia, &snapshot.trailing_trivia)
+                    .hash(&mut hasher);
+            }
+            hasher.finish()
+        };
+        let held = SCOPE_BY_SNAPSHOTS.read().get(&key).copied();
+        let held = held.filter(|id| SCOPES.read().contains_key(id));
+        let id = held.unwrap_or_else(|| SCOPE_COUNTER.fetch_add(1, Ordering::Relaxed));
         let node_counter = snapshots.iter().map(|(node, _)| *node).max().unwrap_or(0);
         {
             let mut scopes = SCOPES.write();
@@ -334,7 +360,12 @@ impl SourceRegistry {
                 },
             );
         }
-        SCOPE_ORDER.write().push_back(id);
+        {
+            let mut order = SCOPE_ORDER.write();
+            order.retain(|x| *x != id);
+            order.push_back(id);
+        }
+        SCOPE_BY_SNAPSHOTS.write().insert(key, id);
         Self::evict_old_scopes();
         id
     }
