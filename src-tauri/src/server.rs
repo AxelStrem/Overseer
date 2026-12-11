@@ -1630,6 +1630,23 @@ pub struct NodeView {
     pub child_addresses: Vec<String>,
 }
 
+/// What a search of a list found: the list's address, how many of its entries matched, and the
+/// closest of them, each as `/v1/node` would answer it, with its key if the list has one.
+#[derive(serde::Serialize)]
+pub struct Searched {
+    pub address: String,
+    pub total: usize,
+    pub entries: Vec<SearchedEntry>,
+}
+
+#[derive(serde::Serialize)]
+pub struct SearchedEntry {
+    pub address: String,
+    pub key: Option<String>,
+    pub node: OverseerNode,
+    pub child_addresses: Vec<String>,
+}
+
 /// A node as an answer gives it: without the worked-out copies of contexts, which have no address
 /// and are no part of what the document holds - see `contexts`. The declarations stay, so a
 /// caller sees what the document says, and the children line up with `child_addresses`.
@@ -2021,6 +2038,68 @@ impl DocumentRoot {
         name: &str,
         address: &str,
     ) -> std::result::Result<NodeView, RequestError> {
+        let nodes = self.opened_reaching(name, address)?;
+        let node = crate::addressing::find(&nodes, address)
+            .map(answered)
+            .ok_or_else(|| {
+                RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name))
+            })?;
+        Ok(NodeView {
+            child_addresses: child_addresses(address, &node),
+            address: address.to_string(),
+            node,
+        })
+    }
+
+    /// The entries of the list at an address that say what `text` asks for, the closest first -
+    /// `GET /v1/search`, and see `search`. `by` names the fields looked in, as a box that narrows
+    /// a list writes them; left empty, the key and every field holding text. `limit` is held to
+    /// `search::MOST_LIMIT`.
+    pub fn search(
+        &self,
+        name: &str,
+        address: &str,
+        text: &str,
+        by: Option<&str>,
+        limit: Option<usize>,
+    ) -> std::result::Result<Searched, RequestError> {
+        let query = crate::search::Query::new(text)
+            .ok_or_else(|| RequestError::Rejected("'q' holds nothing to search for".into()))?;
+        let limit = limit.unwrap_or(crate::search::DEFAULT_LIMIT).min(crate::search::MOST_LIMIT);
+        let by = by.map(crate::search::fields_named).unwrap_or_default();
+        let nodes = self.opened_reaching(name, address)?;
+        let list = crate::addressing::find(&nodes, address)
+            .ok_or_else(|| RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name)))?;
+        if list.node_type != "list" {
+            return Err(RequestError::Rejected(format!("'{}' in '{}' is not a list", address, name)));
+        }
+        let children = crate::addressing::effective_children(list);
+        let (total, found) = crate::search::search(list, &children, &query, &by, limit);
+        let key = crate::addressing::key_field(list);
+        let entries = found
+            .into_iter()
+            .map(|found| {
+                let entry = children[found.place].1;
+                let segment = crate::addressing::segment_of(Some(list), &children, found.place);
+                let address = format!("{}/{}", address, segment);
+                SearchedEntry {
+                    key: key.and_then(|key| crate::addressing::key_of(entry, key)),
+                    child_addresses: child_addresses(&address, entry),
+                    address,
+                    node: answered(entry),
+                }
+            })
+            .collect();
+        Ok(Searched { address: address.to_string(), total, entries })
+    }
+
+    /// The document opened so that what `address` names is in it worked out, whole if it is a
+    /// list - see `read_at`.
+    fn opened_reaching(
+        &self,
+        name: &str,
+        address: &str,
+    ) -> std::result::Result<Vec<OverseerNode>, RequestError> {
         let mut nodes = self.open(name)?;
         // A read reaches what it names as a write does: an old day the window leaves out is
         // answered worked out, not as it was written - see `resolver::keeping_in_view`. Opened
@@ -2035,16 +2114,7 @@ impl DocumentRoot {
             let _in_view = crate::resolver::keeping_in_view(&wanted);
             nodes = self.open(name)?;
         }
-        let node = crate::addressing::find(&nodes, address)
-            .map(answered)
-            .ok_or_else(|| {
-                RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name))
-            })?;
-        Ok(NodeView {
-            child_addresses: child_addresses(address, &node),
-            address: address.to_string(),
-            node,
-        })
+        Ok(nodes)
     }
 
     /// A document's text as it is written, and its version - for a program that reads documents

@@ -222,7 +222,8 @@ screenshots: they show layout mistakes that no error reports.
 ## Over the server
 
 `API.md` beside this file describes the HTTP API; read it before the first request.
-In short: `GET /v1/node` and `/v1/source` to read, `POST /v1/node` to set
+In short: `GET /v1/node` and `/v1/source` to read, `GET /v1/search` to find the entries of a large
+list that hold a text, `POST /v1/node` to set
 a value, `/v1/append` and `/v1/remove` for list entries, `/v1/event` to press a button,
 `/v1/undo`, and `PUT /v1/source` to make a document or write it whole: it never replaces one
 unless sent `If-Match` with the version read. A document and an address go in the query string. Values travel typed:

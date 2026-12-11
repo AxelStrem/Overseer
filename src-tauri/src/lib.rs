@@ -31,6 +31,7 @@ pub mod parts;
 pub mod partsums;
 pub mod people;
 pub mod resolver;
+pub mod search;
 pub mod server;
 pub mod source_registry;
 pub mod spellings;

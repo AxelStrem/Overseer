@@ -317,6 +317,32 @@ curl -H "$A" -G $B/v1/node --data-urlencode document=$D \
 Every answer below has this shape: the `address` it describes, the `node` there with its
 subtree, and `child_addresses`, the address of each of its children.
 
+## Searching a list: `GET /v1/search`
+
+The entries of a list that hold a text, the closest first - for a program that looks one thing up
+in a large list, such as a food in a catalogue, and wants that entry rather than the whole list
+to search itself:
+
+```bash
+curl -H "$A" -G $B/v1/search --data-urlencode document=weight_tracker/foods.os \
+     --data-urlencode address=food_catalog/Catalog --data-urlencode 'q=chick'
+# {"address":"food_catalog/Catalog","total":1,
+#  "entries":[{"address":"food_catalog/Catalog/[chicken_wrap]","key":"chicken_wrap",
+#              "node":{...},"child_addresses":[...]}]}
+```
+
+Every word of `q` has to be found, case aside and in any order, in the entry's key or one of its
+fields holding text - `string`, `text`, `enum` and `tags`. `by` names the fields to look in
+instead, comma-separated as a box that narrows a list writes them (`by=name, labels`); a list or a
+div named is searched through, numbers in it too. Handlers and buttons are never searched.
+
+An entry whose field, or key, says exactly `q` comes first, then one with a field starting with
+it, then one with a word starting with it, then one holding it anywhere, and last one holding each
+word somewhere; entries that match as closely keep the list's order. `limit` says how many to send,
+20 when it is left out and 200 at most; `total` counts every entry that matched. Each entry comes
+as `/v1/node` gives it, with its address and, in a keyed list, its key. An address that is not a
+list is refused with 400, and `q` holding nothing to look for too.
+
 ## Reading the text: `GET /v1/source`
 
 ```bash
@@ -632,7 +658,7 @@ guide first. The tools are the routes above, under the key's account:
 | `read_source` | as `GET /v1/source`: a JSON line with the document and its version, then the text as it is |
 | `create_document` | as `PUT /v1/source` with `If-None-Match: *`: makes the document, never over one that is there, and refuses text that cannot be read, naming the lines |
 | `replace_source` | as `PUT /v1/source` with `If-Match`: the version read is required |
-| `read_node`, `set_value`, `append`, `remove`, `press`, `undo` | as `/v1/node`, `/v1/append`, `/v1/remove`, `/v1/event`, `/v1/undo` |
+| `read_node`, `search`, `set_value`, `append`, `remove`, `press`, `undo` | as `/v1/node`, `/v1/search`, `/v1/append`, `/v1/remove`, `/v1/event`, `/v1/undo` |
 | `put_file` | as `PUT /v1/file`, the file given as `text` or `base64` |
 
 Values go with their type, as everywhere here. A refusal comes back as the tool's result with

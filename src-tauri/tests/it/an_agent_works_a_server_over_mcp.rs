@@ -220,7 +220,7 @@ fn an_agent_learns_the_language_and_makes_and_changes_a_document() {
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for tool in [
         "guide", "whoami", "list_documents", "read_source", "create_document", "replace_source", "read_node",
-        "set_value", "append", "remove", "press", "undo", "put_file",
+        "search", "set_value", "append", "remove", "press", "undo", "put_file",
     ] {
         assert!(names.contains(&tool), "{} is not listed: {:?}", tool, names);
     }
@@ -246,6 +246,8 @@ fn an_agent_learns_the_language_and_makes_and_changes_a_document() {
     done(port, &ap31, "set_value", json!({ "document": "lists/shopping.os", "address": "shopping/note", "value": { "String": "before noon" } }));
     let node = done(port, &ap31, "read_node", json!({ "document": "lists/shopping.os", "address": "shopping/List/[milk]/amount" }));
     assert!(node[0].contains("\"Integer\":2"), "{:?}", node);
+    let found = done(port, &ap31, "search", json!({ "document": "lists/shopping.os", "list": "shopping/List", "text": "MIL" }));
+    assert!(found[0].contains("\"total\":1") && found[0].contains("shopping/List/[milk]"), "{:?}", found);
     assert!(std::fs::read_to_string(root.join("ap31/lists/shopping.os")).unwrap().contains("before noon"));
     done(port, &ap31, "undo", json!({ "document": "lists/shopping.os" }));
     assert!(!std::fs::read_to_string(root.join("ap31/lists/shopping.os")).unwrap().contains("before noon"));

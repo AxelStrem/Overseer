@@ -1056,6 +1056,38 @@ async fn read_at(
     Ok(Json(json!(view)))
 }
 
+/// What `GET /v1/search` is asked: the list, the text, and optionally the fields to look in and
+/// how many entries to answer with.
+#[derive(serde::Deserialize)]
+struct SearchQuery {
+    document: String,
+    address: String,
+    q: String,
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// The entries of a list that match a text - see `DocumentRoot::search`. A client looking one
+/// thing up in a large catalogue is sent the few entries that match, not the whole list.
+async fn search_at(
+    State(service): State<Service>,
+    Extension(caller): Extension<Caller>,
+    axum::extract::Query(asked): axum::extract::Query<SearchQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let documents = service.documents.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        documents.as_asker(caller.asker(), || {
+            documents.search(&asked.document, &asked.address, &asked.q, asked.by.as_deref(), asked.limit)
+        })
+    })
+        .await
+        .map_err(|e| respond(RequestError::Failed(format!("searching panicked: {}", e))))?
+        .map_err(respond)?;
+    Ok(Json(json!(found)))
+}
+
 #[derive(serde::Deserialize)]
 struct SourceQuery {
     document: String,
@@ -1905,6 +1937,7 @@ async fn serve() {
         )
         // The document API: a subtree is named by an address that survives a resolve.
         .route("/v1/node", get(read_at).post(set_at))
+        .route("/v1/search", get(search_at))
         .route("/v1/append", post(append_at))
         .route("/v1/remove", post(remove_at))
         .route("/v1/event", post(run_event))
@@ -1995,6 +2028,7 @@ async fn serve() {
                     post(command).layer(axum::extract::DefaultBodyLimit::max(API_MOST_BYTES)),
                 )
                 .route("/v1/node", get(read_at))
+                .route("/v1/search", get(search_at))
                 .route("/v1/watch", get(watch))
                 .route("/v1/source", get(read_source))
                 .route("/v1/file", get(read_file))

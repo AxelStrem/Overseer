@@ -2351,6 +2351,10 @@ picked when the field holds tags, and any of them when it holds one value - an `
 `string` such as a key. A list narrowed by several boxes shows the entries every one of them lets
 through.
 
+A program reading a document through the server searches a list the same way, without a box:
+`GET /v1/search` answers with the entries holding every word of a text, the closest first (see
+API.md).
+
 On a list drawn as a tree, a box that says `branch=true` brings everything under an entry it
 matches along with it, at every depth: given an entry's key, it shows that one branch of the tree.
 The other boxes then narrow within it.

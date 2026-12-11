@@ -235,6 +235,12 @@ async fn call(service: &Service, caller: &Caller, name: &str, arguments: Value) 
             let (document, address) = (string_arg(a, "document")?, string_arg(a, "address")?);
             as_json(&as_caller(service, caller, move |d| d.read_at(&document, &address)).await?)
         }
+        "search" => {
+            let (document, list, text) = (string_arg(a, "document")?, string_arg(a, "list")?, string_arg(a, "text")?);
+            let by: Option<String> = optional_arg(a, "by")?;
+            let limit: Option<usize> = optional_arg(a, "limit")?;
+            as_json(&as_caller(service, caller, move |d| d.search(&document, &list, &text, by.as_deref(), limit)).await?)
+        }
         "set_value" => {
             let (document, address) = (string_arg(a, "document")?, string_arg(a, "address")?);
             let value: overseer::types::OverseerValue = serde_json::from_value(
@@ -370,6 +376,18 @@ fn tools() -> Vec<Value> {
             "The node at an address, worked out, with its children and their addresses.",
             json!({ "document": document, "address": address_property("The node") }),
             &["document", "address"],
+        ),
+        tool(
+            "search",
+            "The entries of a list that hold a text, closest first: each word of it found, case aside, in the entry's key and its text fields, or in the fields `by` names. Each comes as read_node gives it. Rather than reading a large list whole to find one entry in it.",
+            json!({
+                "document": document,
+                "list": address_property("The list"),
+                "text": { "type": "string", "description": "What to look for, as a person would type it: \"chicken wrap\"." },
+                "by": { "type": "string", "description": "The fields to look in, comma-separated: \"name, labels\". A list or a div named searches every field under it. Left out, the key and every text field." },
+                "limit": { "type": "integer", "description": "How many entries to answer with; 20 if left out, 200 at most. `total` says how many matched in all." }
+            }),
+            &["document", "list", "text"],
         ),
         tool(
             "set_value",
