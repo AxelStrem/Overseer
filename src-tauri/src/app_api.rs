@@ -2470,6 +2470,39 @@ fn load_document_as_seen(content: String, document: &str, session: &str) -> Resu
     resolve_selective(content, addresses, Some(looking_at))
 }
 
+/// The document as one viewer sees it, lent to `look` - for a read that answers with a part of
+/// it, a search or one entry, and changes nothing.
+///
+/// Read where it is held, without a copy, when it can be as it is: this viewer has no guarded view
+/// of their own, nothing is being kept in view, and what is held was worked out as they see it and
+/// brought up to this minute - see `document_cache::current_nodes`. Otherwise worked out as
+/// `load_document_for` works it out, which brings what is held up to the minute, so the next read
+/// finds it current.
+pub fn with_document_for<R>(
+    content: String,
+    document: &str,
+    session: &str,
+    look: impl FnOnce(&[OverseerNode]) -> R,
+) -> Result<R> {
+    let mut phase = Phases::new("read");
+    let held = {
+        let _more = crate::viewstate::reading_more(session, document);
+        let _clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
+        let plain = crate::viewstate::overlay(session, document).is_empty()
+            && !resolver::is_keeping_anything_in_view();
+        if plain { crate::document_cache::current_nodes(&content, this_minute()) } else { None }
+    };
+    if let Some(held) = held {
+        let answer = look(&held);
+        phase.mark(&format!("{} held", document));
+        return Ok(answer);
+    }
+    let nodes = load_document_as_seen(content, document, session)?;
+    let answer = look(&nodes);
+    phase.mark(document);
+    Ok(answer)
+}
+
 /// The tab at an index path of the document a page shows, whole, for a tab it was sent as a stub
 /// - see `tab_stubs`. Worked out from the text the page holds - given, or named by its version -
 /// as this viewer sees it, so it fits what the page holds around it. Nothing when that text is no

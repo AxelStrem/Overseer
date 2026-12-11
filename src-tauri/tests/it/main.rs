@@ -164,6 +164,7 @@ mod a_page_is_told_what_its_viewer_may_do;
 mod a_parameter_list_keeps_its_shape;
 mod a_part_let_go_of_takes_its_snapshots_with_it;
 mod a_part_summary_outlives_the_server;
+mod a_read_borrows_the_held_document_when_it_is_current;
 mod a_pasted_image_is_saved_beside_its_document;
 mod a_path_after_at_ends_in_a_list_method;
 mod a_path_can_start_from_its_own_node;

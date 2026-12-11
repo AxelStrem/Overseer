@@ -228,6 +228,10 @@ knowing about because each has a cost:
   documents read none of that outside the copies of their contexts. The graph says whether one
   does: if not, the document worked out for one person is handed to another, with only its
   contexts worked out again as they see them.
+  A read of one part of a document - `/v1/node`, `/v1/search` - is lent the tree held, shared
+  rather than copied, when it was worked out as the reader sees it, with no guarded view of
+  theirs, and is up to the minute (`current_nodes`); otherwise it works the document out as an
+  open does. A write takes the tree out whole, and copies it only when a read is still reading it.
   What it lets go of for want of room is written to a folder (`OVERSEER_DISK_CACHE`, by default
   one under the system's temporary folder; empty turns it off) and read back for about a third
   of what working it out again costs. A file holds the text, the folder and the build it was worked out by,

@@ -26,6 +26,7 @@
 //! when next asked for, which costs about a third of working it out again - see `document_disk`.
 
 use crate::types::OverseerNode;
+use std::sync::Arc;
 
 /// How many bytes of worked-out documents to keep.
 ///
@@ -197,7 +198,9 @@ struct Entry {
     /// Kept while either is taken out to be worked on, since it says what the text produced.
     tree_leans: Option<Leans>,
     graph_leans: Option<Leans>,
-    nodes: Option<Vec<OverseerNode>>,
+    /// Shared rather than owned, so a read can be lent it after the store's lock is let go - see
+    /// `current_nodes`. Taken out whole when nobody is reading it - see `owned`.
+    nodes: Option<Arc<Vec<OverseerNode>>>,
     graph: Option<crate::dependencies::Graph>,
     bytes: usize,
     /// When this was last asked for, so the least useful entry is the one that goes - and, by the
@@ -526,7 +529,7 @@ fn let_go(entry: Entry) {
             entry.base,
             entry.seen,
             crate::document_disk::Held {
-                nodes,
+                nodes: owned(nodes),
                 graph,
                 mounts: entry.mounts,
                 libraries: entry.libraries,
@@ -592,6 +595,13 @@ fn as_they_see_it(mut nodes: Vec<OverseerNode>, as_it_stands: bool) -> Vec<Overs
         crate::resolver::see_contexts_as_asked(&mut nodes);
     }
     nodes
+}
+
+/// A held tree as one of its own: handed over when nothing is reading it, which is nearly always,
+/// and copied when a read lent it by `current_nodes` still is - a write meeting a read in the same
+/// moment pays the copy every write used to, and is no less right for it.
+fn owned(nodes: Arc<Vec<OverseerNode>>) -> Vec<OverseerNode> {
+    Arc::try_unwrap(nodes).unwrap_or_else(|shared| (*shared).clone())
 }
 
 /// Trees let go because a file their mounts were read from moved, kept a little longer for one
@@ -684,7 +694,7 @@ pub fn keep_superseded(text: &str, nodes: Vec<OverseerNode>) {
             entry.tree_bytes = footprint(&nodes);
         }
     }
-    entry.nodes = Some(nodes);
+    entry.nodes = Some(Arc::new(nodes));
     entry.used = now();
     entry.tree_leans = leans;
     entry.graph_leans = leans;
@@ -761,7 +771,7 @@ fn found(store: &mut Vec<Entry>, text: &str, want: &Want) -> Option<(usize, bool
     entry.tree_leans = Some(leans_of_tree(&held.nodes, &want.names));
     entry.graph_leans = Some(leans_of_graph(&held.graph, &want.names));
     entry.tree_bytes = footprint(&held.nodes);
-    entry.nodes = Some(held.nodes);
+    entry.nodes = Some(Arc::new(held.nodes));
     entry.graph = Some(held.graph);
     entry.used = now();
     entry.mounts = held.mounts;
@@ -819,7 +829,7 @@ pub fn nodes_for(text: &str) -> Option<Vec<OverseerNode>> {
     let found = with(|store| {
         let (found, as_it_stands) = found(store, text, &want)?;
         store[found].used = now();
-        store[found].nodes.clone().map(|nodes| (nodes, as_it_stands))
+        store[found].nodes.as_deref().cloned().map(|nodes| (nodes, as_it_stands))
     });
     found.map(|(nodes, as_it_stands)| as_they_see_it(nodes, as_it_stands))
 }
@@ -847,7 +857,30 @@ pub fn with_nodes<R>(text: &str, look: impl FnOnce(&[OverseerNode]) -> R) -> Opt
     let want = Want::a_tree();
     with(|store| {
         let (found, _) = found(store, text, &want)?;
-        store[found].nodes.as_deref().map(look)
+        store[found].nodes.as_deref().map(|nodes| look(nodes))
+    })
+}
+
+/// The document this text produced, shared rather than copied, when it can be read as it is held:
+/// held as whoever is asking sees it, with a graph to say what in it reads the clock, and either
+/// nothing does or it was brought up to `minute`. Nothing otherwise, and the caller works it out
+/// the way an open does, which brings what is held up to the minute for the next one.
+///
+/// For a read that answers with a part of a large document - a search, one entry: a copy of a
+/// catalogue of ten thousand entries cost most of the time such a read took. Shared rather than
+/// lent under the store's lock, so every other open and write goes on while it is read.
+pub fn current_nodes(text: &str, minute: i64) -> Option<Arc<Vec<OverseerNode>>> {
+    let want = Want::a_tree();
+    with(|store| {
+        let (found, as_it_stands) = found(store, text, &want)?;
+        let entry = &mut store[found];
+        let graph = entry.graph.as_ref().filter(|graph| !graph.is_empty())?;
+        let current = !graph.reads_the_clock() || entry.clock_minute == Some(minute);
+        if !as_it_stands || !current {
+            return None;
+        }
+        entry.used = now();
+        entry.nodes.clone()
     })
 }
 
@@ -865,7 +898,7 @@ pub fn take_nodes(text: &str) -> Option<(Vec<OverseerNode>, WorkedOutIn)> {
         let (found, as_it_stands) = found(store, text, &want)?;
         let entry = &mut store[found];
         entry.used = now();
-        let taken = entry.nodes.take();
+        let taken = entry.nodes.take().map(owned);
         let minute = entry.clock_minute.take();
         if taken.is_some() {
             entry.measure();
@@ -888,7 +921,7 @@ pub fn take_nodes(text: &str) -> Option<(Vec<OverseerNode>, WorkedOutIn)> {
     taken.map(|(nodes, minute, as_it_stands, as_held)| {
         if let Some(mut as_held) = as_held {
             if budget_bytes() > 0 && !crate::access::refused_any() {
-                as_held.nodes = Some(nodes.clone());
+                as_held.nodes = Some(Arc::new(nodes.clone()));
                 supersede(as_held);
             }
         }
@@ -904,7 +937,7 @@ pub fn copy_nodes(text: &str) -> Option<(Vec<OverseerNode>, WorkedOutIn)> {
         let (found, as_it_stands) = found(store, text, &want)?;
         store[found].used = now();
         let minute = store[found].clock_minute;
-        store[found].nodes.clone().map(|nodes| (nodes, minute, as_it_stands))
+        store[found].nodes.as_deref().cloned().map(|nodes| (nodes, minute, as_it_stands))
     });
     copied.map(|(nodes, minute, as_it_stands)| (as_they_see_it(nodes, as_it_stands), minute))
 }
@@ -981,7 +1014,7 @@ pub fn put_nodes(text: &str, nodes: &[OverseerNode], worked_out_in: WorkedOutIn)
     }
     put(text, true, |entry, want| {
         entry.measure_tree(nodes, &want.names);
-        entry.nodes = Some(nodes.to_vec());
+        entry.nodes = Some(Arc::new(nodes.to_vec()));
         entry.taken = None;
         entry.clock_minute = worked_out_in;
     });
@@ -1048,7 +1081,7 @@ fn own(text: &str, nodes: Vec<OverseerNode>, worked_out_in: WorkedOutIn, made: O
             }
             None => entry.measure_tree(&nodes, &want.names),
         }
-        entry.nodes = Some(nodes);
+        entry.nodes = Some(Arc::new(nodes));
         entry.taken = None;
         entry.clock_minute = worked_out_in;
     });

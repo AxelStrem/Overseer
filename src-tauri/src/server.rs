@@ -562,6 +562,22 @@ impl DocumentRoot {
         self.within(Some(path.clone()), || app_api::load_document_for(text, &full, session))
         .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {}", name, e)))
     }
+
+    /// The same, lent to `look` rather than handed over: read where it is held when it is current,
+    /// without a copy - see `app_api::with_document_for`.
+    pub fn with_opened_for<R>(
+        &self,
+        session: &str,
+        name: &str,
+        look: impl FnOnce(&[OverseerNode]) -> R,
+    ) -> std::result::Result<R, RequestError> {
+        let path = self.resolve(name)?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", name, e)))?;
+        let full = self.full_name(name);
+        self.within(Some(path.clone()), || app_api::with_document_for(text, &full, session, look))
+            .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {}", name, e)))
+    }
 }
 
 
@@ -2038,12 +2054,11 @@ impl DocumentRoot {
         name: &str,
         address: &str,
     ) -> std::result::Result<NodeView, RequestError> {
-        let nodes = self.opened_reaching(name, address)?;
-        let node = crate::addressing::find(&nodes, address)
-            .map(answered)
-            .ok_or_else(|| {
+        let node = self.reaching(name, address, |nodes| {
+            crate::addressing::find(nodes, address).map(answered).ok_or_else(|| {
                 RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name))
-            })?;
+            })
+        })?;
         Ok(NodeView {
             child_addresses: child_addresses(address, &node),
             address: address.to_string(),
@@ -2067,54 +2082,47 @@ impl DocumentRoot {
             .ok_or_else(|| RequestError::Rejected("'q' holds nothing to search for".into()))?;
         let limit = limit.unwrap_or(crate::search::DEFAULT_LIMIT).min(crate::search::MOST_LIMIT);
         let by = by.map(crate::search::fields_named).unwrap_or_default();
-        let nodes = self.opened_reaching(name, address)?;
-        let list = crate::addressing::find(&nodes, address)
-            .ok_or_else(|| RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name)))?;
-        if list.node_type != "list" {
-            return Err(RequestError::Rejected(format!("'{}' in '{}' is not a list", address, name)));
-        }
-        let children = crate::addressing::effective_children(list);
-        let (total, found) = crate::search::search(list, &children, &query, &by, limit);
-        let key = crate::addressing::key_field(list);
-        let entries = found
-            .into_iter()
-            .map(|found| {
-                let entry = children[found.place].1;
-                let segment = crate::addressing::segment_of(Some(list), &children, found.place);
-                let address = format!("{}/{}", address, segment);
-                SearchedEntry {
-                    key: key.and_then(|key| crate::addressing::key_of(entry, key)),
-                    child_addresses: child_addresses(&address, entry),
-                    address,
-                    node: answered(entry),
-                }
-            })
-            .collect();
-        Ok(Searched { address: address.to_string(), total, entries })
+        self.reaching(name, address, |nodes| {
+            search_in(nodes, name, address, &query, &by, limit)
+        })
     }
 
     /// The document opened so that what `address` names is in it worked out, whole if it is a
-    /// list - see `read_at`.
-    fn opened_reaching(
+    /// list, lent to `look` - see `read_at`. Read where it is held when what is held already has
+    /// it in view, and the document is current - see `with_opened_for`.
+    fn reaching<R>(
         &self,
         name: &str,
         address: &str,
-    ) -> std::result::Result<Vec<OverseerNode>, RequestError> {
-        let mut nodes = self.open(name)?;
-        // A read reaches what it names as a write does: an old day the window leaves out is
-        // answered worked out, not as it was written - see `resolver::keeping_in_view`. Opened
-        // again only then, since a document holding something in view is not the one cached.
-        let whole = reaches_unread_parts(&nodes, address);
-        if !wholly_in_view(&nodes, address) || whole {
-            if !could_be_brought_into_view(&nodes, address) {
-                return Err(RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name)));
+        look: impl FnOnce(&[OverseerNode]) -> std::result::Result<R, RequestError>,
+    ) -> std::result::Result<R, RequestError> {
+        let mut look = Some(look);
+        // Answered from the first opening when it reaches the address; otherwise what it says of
+        // the address: whether the list is to be read whole, and whether it can be brought in at all.
+        let first = self.with_opened_for("", name, |nodes| {
+            // A read reaches what it names as a write does: an old day the window leaves out is
+            // answered worked out, not as it was written - see `resolver::keeping_in_view`.
+            // Opened again only then, since a document holding something in view is not the
+            // one cached.
+            let whole = reaches_unread_parts(nodes, address);
+            if wholly_in_view(nodes, address) && !whole {
+                let look = look.take().expect("looked at once");
+                return Ok(look(nodes));
             }
-            // A list read is read whole: `*` is in it, and is no entry.
-            let wanted = if whole { format!("{}/{}", address, crate::resolver::WHOLE) } else { address.to_string() };
-            let _in_view = crate::resolver::keeping_in_view(&wanted);
-            nodes = self.open(name)?;
-        }
-        Ok(nodes)
+            Err((whole, could_be_brought_into_view(nodes, address)))
+        })?;
+        let whole = match first {
+            Ok(answer) => return answer,
+            Err((_, false)) => {
+                return Err(RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name)))
+            }
+            Err((whole, true)) => whole,
+        };
+        // A list read is read whole: `*` is in it, and is no entry.
+        let wanted = if whole { format!("{}/{}", address, crate::resolver::WHOLE) } else { address.to_string() };
+        let _in_view = crate::resolver::keeping_in_view(&wanted);
+        let look = look.take().expect("looked at once");
+        self.with_opened_for("", name, look)?
     }
 
     /// A document's text as it is written, and its version - for a program that reads documents
@@ -2451,4 +2459,38 @@ impl DocumentRoot {
             node,
         })
     }
+}
+
+/// The entries of the list at `address` that say what `query` asks for - see `DocumentRoot::search`.
+fn search_in(
+    nodes: &[OverseerNode],
+    name: &str,
+    address: &str,
+    query: &crate::search::Query,
+    by: &[String],
+    limit: usize,
+) -> std::result::Result<Searched, RequestError> {
+    let list = crate::addressing::find(nodes, address)
+        .ok_or_else(|| RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name)))?;
+    if list.node_type != "list" {
+        return Err(RequestError::Rejected(format!("'{}' in '{}' is not a list", address, name)));
+    }
+    let children = crate::addressing::effective_children(list);
+    let (total, found) = crate::search::search(list, &children, query, by, limit);
+    let key = crate::addressing::key_field(list);
+    let entries = found
+        .into_iter()
+        .map(|found| {
+            let entry = children[found.place].1;
+            let segment = crate::addressing::segment_of(Some(list), &children, found.place);
+            let address = format!("{}/{}", address, segment);
+            SearchedEntry {
+                key: key.and_then(|key| crate::addressing::key_of(entry, key)),
+                child_addresses: child_addresses(&address, entry),
+                address,
+                node: answered(entry),
+            }
+        })
+        .collect();
+    Ok(Searched { address: address.to_string(), total, entries })
 }
