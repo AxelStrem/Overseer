@@ -149,6 +149,14 @@ tab gallery (label="Templates") {
             - said = " (golden)"
         }
         - {
+            - title = "Calendar (golden)"
+            - about = "Events on a month or a week, coloured by kinds of your own, with birthdays and weekly things that come round by themselves, the next two weeks day by day, and the year at a glance. A tap on an event opens it to change. (golden)"
+            - base = "calendar/calendar_template.os/schedule (golden)"
+            - root = "schedule (golden)"
+            - path = "calendar.os"
+            - said = " (golden)"
+        }
+        - {
             - title = "Notes (golden)"
             - about = "Small thoughts, ideas and links kept for later, on shelves, with an old one brought back to the top once a day. (golden)"
             - base = "notes/notes.os/notes (golden)"
