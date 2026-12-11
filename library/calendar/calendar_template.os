@@ -175,7 +175,6 @@ tab schedule (label="Calendar", mutable=true) {
 
     }
 
-    // Outside the tabs, so that the month and the week each find it to draw its bars.
     div (hidden=true) {
         list Events (entry=<Event>, key="added", layout="vertical", spacing=6, padding=0, border-style=none, start="starts", end="ends",
                      sort-by=$(|x| x/starts + " " + x/time)) { }

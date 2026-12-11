@@ -176,6 +176,33 @@ export class TabMethods {
         return null
     }
 
+    /// The stubs a drawn path runs into: those on the way down to the node it names, and where a
+    /// step finds nothing, the stubs among the wrappers of that level - an unnamed tab sent as a
+    /// stub is passed through like any wrapper, and the step may be inside it. Empty when the path
+    /// meets none.
+    stubsOnPath(doc, path) {
+        let chain = []
+        let level = doc
+        for (let i = 0; i < (path || []).length; i++) {
+            const next = this.findNodeChainByPath(doc, path.slice(0, i + 1))
+            if (!next) {
+                const found = chain.filter(isStubTab)
+                const among = (nodes) => {
+                    for (const node of nodes || []) {
+                        if (!node || !this.isWrapperNode(node)) continue
+                        if (isStubTab(node)) found.push(node)
+                        else among(node.children)
+                    }
+                }
+                among(level)
+                return found
+            }
+            chain = next
+            level = chain[chain.length - 1].children || []
+        }
+        return chain.filter(isStubTab)
+    }
+
     stubsInDocument() {
         return stubsIn(this.app && this.app.currentDocument)
     }

@@ -35,6 +35,7 @@ export class CalendarEventsMethods {
         if (!element || !node) return
         for (const band of element.querySelectorAll(':scope > .calendar-events')) band.remove()
         if (!element.classList.contains('calendar-week') && !element.classList.contains('calendar-month')) return
+        if (this.readEventsWhole(element, node)) return
         const events = this.calendarEventsOf(node)
         if (!events) {
             delete element.dataset.calendarEvents
@@ -116,6 +117,26 @@ export class CalendarEventsMethods {
             else element.appendChild(band)
         }
         this.packCalendarEvents(element)
+    }
+
+    /// When the list a calendar draws is in a tab or a fold the page was sent as a stub - another
+    /// tab of the document, not shown - has it read whole, and the bars of every calendar drawing
+    /// from that list drawn once it is. The read tab stays hidden as it was. True while it is
+    /// being read, so that nothing is drawn from the stub meanwhile.
+    readEventsWhole(element, node) {
+        const of = this.getParameterValue(node, '_events_of')
+        const doc = this.app && this.app.currentDocument
+        if (typeof of !== 'string' || !of || !doc || typeof this.app.readTab !== 'function') return false
+        const path = of.split('/')
+        const stubs = this.stubsOnPath(doc, path)
+        if (!stubs.length) return false
+        element.dataset.calendarEvents = path.join('/')
+        for (const stub of stubs) {
+            Promise.resolve(this.app.readTab(stub))
+                .then((drawn) => { if (drawn) this.arrangeCalendarEventsTouching([path]) })
+                .catch(() => { /* the calendar stays without its bars */ })
+        }
+        return true
     }
 
     /// Puts the pieces of each week row of a calendar into lanes of that row; a piece a filter
