@@ -14,6 +14,7 @@
 mod an_action_reaches_the_page_only_as_far_as_the_page_reads_it;
 mod an_address_naming_nothing_is_refused_without_working_out_again;
 mod an_edited_entry_out_of_view_keeps_its_place_in_an_inherited_list;
+mod an_entry_reaches_the_page_with_only_what_differs_from_the_one_before;
 mod common;
 
 mod a_bar_or_pie_plot_over_a_list_draws_one_figure_per_entry;

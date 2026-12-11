@@ -168,14 +168,29 @@ impl OverseerNode {
 // paid on every open, over whatever connection the person happens to be on.
 impl Serialize for OverseerNode {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        self.write(None, serializer)
+    }
+}
+
+impl OverseerNode {
+    /// The node written as the page or the disk is given it; `against` is the node it is thinned
+    /// against in what the page is sent - see `Against`.
+    fn write<S: serde::Serializer>(&self, against: Option<Against<'_>>, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        struct Children<'a>(&'a Vec<OverseerNode>, bool);
+        struct Children<'a>(&'a Vec<OverseerNode>, bool, Option<Against<'a>>);
         impl Serialize for Children<'_> {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-                children_out(self.0, self.1, serializer)
+                children_out(self.0, self.1, self.2, serializer)
+            }
+        }
+        struct Thinned<'a>(&'a Params, &'a Params);
+        impl Serialize for Thinned<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                self.0.thinned_against(self.1, serializer)
             }
         }
         let page = writing_for_the_page();
+        let against = against.filter(|_| page && THINNED.with(|on| on.get()));
         let cut = page && cut_for_the_page(self);
         let template = self.template();
         let raw_value_literal = self.raw_value_literal().filter(|_| !page);
@@ -184,6 +199,13 @@ impl Serialize for OverseerNode {
         let source_fingerprint = self.source_fingerprint().filter(|_| !page);
         let children = (!no_children_or_a_square(&self.children) || leads_with_copies(&self.children))
             && !(page && actions_the_page_does_not_read(self));
+        // Whether the reader has to be told the node is transparent: against a node that says
+        // the same, it is not.
+        let transparent = match &against {
+            Some(a) => (self.is_hierarchy_transparent != a.node.is_hierarchy_transparent).then_some(self.is_hierarchy_transparent),
+            None => self.is_hierarchy_transparent.then_some(true),
+        };
+        let thin = against.as_ref().is_some_and(|a| a.entry);
         let param_order = !self.param_order.is_empty() && !page;
         let authored_dash = self.authored_dash && !page;
         let leading_blank_lines = self.leading_blank_lines != 0 && !page;
@@ -191,7 +213,8 @@ impl Serialize for OverseerNode {
             + [
                 template.is_some(),
                 children,
-                self.is_hierarchy_transparent,
+                transparent.is_some(),
+                thin,
                 param_order,
                 raw_value_literal.is_some(),
                 authored_dash,
@@ -211,16 +234,24 @@ impl Serialize for OverseerNode {
             Some(t) => out.serialize_field("template", t)?,
             None => out.skip_field("template")?,
         }
-        out.serialize_field("parameters", &self.parameters)?;
+        match &against {
+            Some(a) => out.serialize_field("parameters", &Thinned(&self.parameters, &a.node.parameters))?,
+            None => out.serialize_field("parameters", &self.parameters)?,
+        }
+        if thin {
+            out.serialize_field("thin", &true)?;
+        } else {
+            out.skip_field("thin")?;
+        }
         if children {
-            out.serialize_field("children", &Children(&self.children, cut))?;
+            let within = against.filter(|a| a.sends_children());
+            out.serialize_field("children", &Children(&self.children, cut, within))?;
         } else {
             out.skip_field("children")?;
         }
-        if self.is_hierarchy_transparent {
-            out.serialize_field("is_hierarchy_transparent", &true)?;
-        } else {
-            out.skip_field("is_hierarchy_transparent")?;
+        match transparent {
+            Some(said) => out.serialize_field("is_hierarchy_transparent", &said)?,
+            None => out.skip_field("is_hierarchy_transparent")?,
         }
         if param_order {
             out.serialize_field("param_order", &self.param_order)?;
@@ -958,23 +989,40 @@ impl From<HashMap<String, OverseerValue>> for Params {
 impl Serialize for Params {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         if writing_for_the_page() {
-            // Of the marks held as bits only `_template_type` is for the page, so the rest are
-            // not named to be passed over.
-            let template_type = given_of(marks::TEMPLATE_TYPE)
-                .and_then(|of| self.given_position(of))
-                .map(|at| (template_name(&self.listed[at].0), &self.listed[at].1));
-            return serializer.collect_map(
-                self.own()
-                    .filter(|(k, _)| !only_for_writing_back(k) && !only_for_the_parts(k))
-                    .chain(template_type)
-                    .map(|(k, v)| (k, self.for_the_page(k, v))),
-            );
+            return serializer.collect_map(self.page_entries());
         }
         serializer.collect_map(self.iter())
     }
 }
 
 impl Params {
+    /// The parameters as the page is sent them.
+    ///
+    /// Of the marks held as bits only `_template_type` is for the page, so the rest are not
+    /// named to be passed over.
+    fn page_entries(&self) -> impl Iterator<Item = (&Name, PageParam<'_>)> {
+        let template_type = given_of(marks::TEMPLATE_TYPE)
+            .and_then(|of| self.given_position(of))
+            .map(|at| (template_name(&self.listed[at].0), &self.listed[at].1));
+        self.own()
+            .filter(|(k, _)| !only_for_writing_back(k) && !only_for_the_parts(k))
+            .chain(template_type)
+            .map(|(k, v)| (k, self.for_the_page(k, v)))
+    }
+
+    /// The parameters the page is sent of a node written against another - see `Against`: those
+    /// that differ from the other's, and `null` for each the other has and this one has not.
+    fn thinned_against<S: serde::Serializer>(&self, other: &Params, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mine: Vec<_> = self.page_entries().collect();
+        let theirs: Vec<_> = other.page_entries().collect();
+        let differ = mine
+            .iter()
+            .filter(|(k, v)| !theirs.iter().any(|(tk, tv)| tk == k && tv == v))
+            .map(|(k, v)| (*k, Some(v)));
+        let gone = theirs.iter().filter(|(tk, _)| !mine.iter().any(|(k, _)| k == tk)).map(|(tk, _)| (*tk, None));
+        serializer.collect_map(differ.chain(gone))
+    }
+
     /// A formula whose value is worked out beside it goes to the page as `{"Formula": true}`:
     /// the page draws the `_computed_` value and only asks whether there is a formula, and reads
     /// its text (`read_overseer_formula`) when a person opens it to edit. One the engine left
@@ -991,6 +1039,7 @@ impl Params {
 }
 
 /// A parameter as the page is sent it - see `Params::for_the_page`.
+#[derive(PartialEq)]
 enum PageParam<'a> {
     Said(&'a OverseerValue),
     Computed,
@@ -1065,6 +1114,11 @@ fn writing_for_the_page() -> bool {
 }
 
 thread_local! {
+    /// Whether what is written for the page thins its entries - see `ForAReader`.
+    static THINNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
     static WRITING_A_SQUARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1088,16 +1142,13 @@ fn leads_with_copies(children: &[OverseerNode]) -> bool {
 /// A node's children, each marked as a square or not while it is written. The mark is on the
 /// child, and what decides whether its children are written is the child's own field, so the
 /// parent says which it is writing; nothing is written under a square to reach the mark after it.
-fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, cut: bool, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, cut: bool, against: Option<Against<'_>>, serializer: S) -> std::result::Result<S::Ok, S::Error> {
     if !writing_for_the_page() {
         return children.serialize(serializer);
     }
-    let sent = if WRITING_A_SQUARE.with(|on| on.get()) {
-        children.iter().take_while(|c| crate::contexts::is_copy(c)).count()
-    } else {
-        children.len()
-    };
-    struct Child<'a>(&'a OverseerNode, bool);
+    let sent = sent_among(children, WRITING_A_SQUARE.with(|on| on.get()), cut);
+    let theirs = against.map(|a| a.sent_children()).unwrap_or_default();
+    struct Child<'a>(&'a OverseerNode, bool, Option<Against<'a>>);
     impl Serialize for Child<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
             struct Restore(bool, bool);
@@ -1112,10 +1163,91 @@ fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, cut: bool, s
                 WRITING_A_SQUARE.with(|on| on.replace(square)),
                 IN_AN_ENTRY_CUT.with(|on| on.replace(self.1)),
             );
-            self.0.serialize(serializer)
+            self.0.write(self.2, serializer)
         }
     }
-    serializer.collect_seq(children[..sent].iter().filter(|c| !cut || kept_out_of_view(c)).map(|c| Child(c, cut)))
+    let thinned = THINNED.with(|on| on.get());
+    serializer.collect_seq(sent.iter().enumerate().map(|(at, c)| {
+        if !thinned {
+            return Child(c, cut, None);
+        }
+        let entry = at
+            .checked_sub(1)
+            .map(|before| sent[before])
+            .filter(|before| an_entry_after(c, before))
+            .map(|before| Against::of(before, cut, true));
+        let counterpart = || {
+            let a = against?;
+            theirs
+                .get(at)
+                .filter(|other| other.name == c.name && other.node_type == c.node_type)
+                .map(|other| Against::of(other, a.cut, false))
+        };
+        Child(c, cut, entry.or_else(counterpart))
+    }))
+}
+
+/// The children of a node the page is sent, in their order: under a square only the copies of
+/// contexts that lead them, and under a cut entry only its fields and their wrappers.
+fn sent_among(children: &[OverseerNode], square: bool, cut: bool) -> Vec<&OverseerNode> {
+    let sent = if square {
+        children.iter().take_while(|c| crate::contexts::is_copy(c)).count()
+    } else {
+        children.len()
+    };
+    children[..sent].iter().filter(|c| !cut || kept_out_of_view(c)).collect()
+}
+
+/// Whether an entry is sent to the page thinned against the one before it: both made from a
+/// template, and of the same type.
+fn an_entry_after(entry: &OverseerNode, before: &OverseerNode) -> bool {
+    let made = |n: &OverseerNode| matches!(n.parameters.get(marks::FROM_TEMPLATE), Some(OverseerValue::Boolean(true)));
+    entry.node_type == before.node_type && made(entry) && made(before)
+}
+
+/// The node, as the page was sent it, that a node is sent to the page thinned against: what an
+/// entry shares with the one before it - its template's labels, layout, types and marks - was a
+/// fifth to a half of an open, repeated on every entry of every list.
+///
+/// An entry made from a template, after one of the same type, is written against that one, and
+/// says so (`thin`). Under a node written against another, a child at the same place among the
+/// children sent, of the same name and type, is written against that one's child there, without
+/// saying so. A node written against another sends only the parameters that differ - `null` for
+/// one it has not - and `is_hierarchy_transparent` only when it differs; its children are all
+/// sent. Each answer stands alone: the first entry of a list, and a node sent by itself, go whole.
+/// The page fills them in as it reads the answer - see `fillThinned` in `src/renderer/shared.js`.
+#[derive(Clone, Copy)]
+struct Against<'a> {
+    node: &'a OverseerNode,
+    /// Whether the page was sent this node's children cut down - see `cut_for_the_page`.
+    cut: bool,
+    /// Whether the node written against it is the entry after it, which says so.
+    entry: bool,
+}
+
+impl<'a> Against<'a> {
+    /// `node`, among the children of a parent sent cut or not, as `children_out` writes it.
+    fn of(node: &'a OverseerNode, parent_cut: bool, entry: bool) -> Self {
+        let cut = crate::resolver::out_of_view(node) || (parent_cut && crate::addressing::is_wrapper(node));
+        Against { node, cut, entry }
+    }
+
+    fn square(&self) -> bool {
+        crate::resolver::drawn_by_style(self.node)
+    }
+
+    /// Whether the page was sent this node's children at all, as `OverseerNode::write` decides.
+    fn sends_children(&self) -> bool {
+        let children = &self.node.children;
+        ((!children.is_empty() && !self.square()) || leads_with_copies(children)) && !actions_the_page_does_not_read(self.node)
+    }
+
+    fn sent_children(&self) -> Vec<&'a OverseerNode> {
+        if !self.sends_children() {
+            return Vec::new();
+        }
+        sent_among(&self.node.children, self.square(), self.cut)
+    }
 }
 
 /// Whether an `on` block goes to the page without its actions. The page runs no action itself:
@@ -1178,15 +1310,31 @@ pub struct ForThePage<T>(pub T);
 
 impl<T: Serialize> Serialize for ForThePage<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        struct Restore(bool);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                FOR_THE_PAGE.with(|on| on.set(self.0));
-            }
-        }
-        let _restore = Restore(FOR_THE_PAGE.with(|on| on.replace(true)));
-        self.0.serialize(serializer)
+        page_form(&self.0, true, serializer)
     }
+}
+
+/// A value written as the page is sent it, but with every node whole - none thinned against the
+/// one before it (see `Against`) - for a reader that is not the page, which fills them in: an
+/// open by `GET /doc/<name>`, as the page draws it.
+pub struct ForAReader<T>(pub T);
+
+impl<T: Serialize> Serialize for ForAReader<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        page_form(&self.0, false, serializer)
+    }
+}
+
+fn page_form<T: Serialize, S: serde::Serializer>(value: &T, thinned: bool, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    struct Restore(bool, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FOR_THE_PAGE.with(|on| on.set(self.0));
+            THINNED.with(|on| on.set(self.1));
+        }
+    }
+    let _restore = Restore(FOR_THE_PAGE.with(|on| on.replace(true)), THINNED.with(|on| on.replace(thinned)));
+    value.serialize(serializer)
 }
 
 impl OverseerNode {
@@ -2140,12 +2288,12 @@ thread_local! {
     static READING_FROM_THE_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A page answer read back: what `ForThePage` wrote, its plain values bare and a computed
-/// formula as one without its text. For whatever checks
+/// A page answer read back: what `ForThePage` wrote, its plain values bare, a computed formula
+/// as one without its text, and its thinned nodes filled in (`fill_thinned`). For whatever checks
 /// what the page is sent - the tests, a tool measuring an open; no door reads one.
 pub struct FromThePage<T>(pub T);
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for FromThePage<T> {
+impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for FromThePage<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         struct Restore(bool);
         impl Drop for Restore {
@@ -2153,9 +2301,89 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for FromThePage<T> {
                 READING_FROM_THE_PAGE.with(|on| on.set(self.0));
             }
         }
+        let mut answer = serde_json::Value::deserialize(deserializer)?;
+        fill_thinned(&mut answer);
         let _restore = Restore(READING_FROM_THE_PAGE.with(|on| on.replace(true)));
-        T::deserialize(deserializer).map(FromThePage)
+        T::deserialize(answer).map(FromThePage).map_err(serde::de::Error::custom)
     }
+}
+
+/// A page answer with every node whole, as the page fills it in when it reads one - `fillThinned`
+/// in src/renderer/shared.js, which this mirrors; see `Against` for what is thinned.
+pub fn fill_thinned(answer: &mut serde_json::Value) {
+    use serde_json::Value;
+    fn within(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(within),
+            Value::Object(fields) => {
+                for (key, inside) in fields.iter_mut() {
+                    match (key.as_str(), inside) {
+                        ("parameters", _) => {}
+                        ("children", Value::Array(children)) => fill_children(children, None),
+                        (_, inside) => within(inside),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn fill_children(children: &mut [Value], against: Option<&[Value]>) {
+        for at in 0..children.len() {
+            let (before, rest) = children.split_at_mut(at);
+            let child = &mut rest[0];
+            let thin = child.get("thin") == Some(&Value::Bool(true));
+            let other = against.and_then(|a| a.get(at)).filter(|other| {
+                other.get("name") == child.get("name") && other.get("node_type") == child.get("node_type")
+            });
+            match (thin, before.last(), other) {
+                (true, Some(previous), _) => fill_node(child, previous),
+                (_, _, Some(other)) => fill_node(child, other),
+                _ => within(child),
+            }
+        }
+    }
+    fn fill_node(node: &mut Value, other: &Value) {
+        let Some(fields) = node.as_object_mut() else { return };
+        let own = match fields.remove("parameters") {
+            Some(Value::Object(own)) => own,
+            _ => serde_json::Map::new(),
+        };
+        let mut parameters = serde_json::Map::new();
+        if let Some(Value::Object(theirs)) = other.get("parameters") {
+            for (key, value) in theirs {
+                match own.get(key) {
+                    None => {
+                        parameters.insert(key.clone(), value.clone());
+                    }
+                    Some(Value::Null) => {}
+                    Some(mine) => {
+                        parameters.insert(key.clone(), mine.clone());
+                    }
+                }
+            }
+        }
+        for (key, value) in own {
+            if !value.is_null() && !parameters.contains_key(&key) {
+                parameters.insert(key, value);
+            }
+        }
+        fields.insert("parameters".into(), Value::Object(parameters));
+        match fields.get("is_hierarchy_transparent") {
+            None if other.get("is_hierarchy_transparent") == Some(&Value::Bool(true)) => {
+                fields.insert("is_hierarchy_transparent".into(), Value::Bool(true));
+            }
+            Some(Value::Bool(true)) | None => {}
+            Some(_) => {
+                fields.remove("is_hierarchy_transparent");
+            }
+        }
+        fields.remove("thin");
+        let theirs = other.get("children").and_then(|c| c.as_array()).map(|c| c.as_slice());
+        if let Some(Value::Array(children)) = fields.get_mut("children") {
+            fill_children(children, theirs);
+        }
+    }
+    within(answer)
 }
 
 /// JSON has no infinity and no NaN: serde would send them as `null`, and the page would show an

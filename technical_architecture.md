@@ -38,6 +38,14 @@ itself, the fold a button shows as pressed, and the clicks that open a document.
 as its event alone, with no children: the page asks only whether a node has it, and the server
 runs it from its own tree.
 
+An entry made from a template, after an entry of the same type, goes with only what differs from
+that one, and says so (`thin`); a child at the same place under it, of the same name and type as
+that one's child there, goes against that child without saying so. A parameter it lacks is sent
+`null`, and `is_hierarchy_transparent` only when it differs. Each answer stands alone - the first
+entry of a list, and a node sent by itself, go whole - and the page fills every answer in as it
+comes (`fillThinned`, from `ask`), so nothing that draws a node sees one thinned. `GET
+/doc/<name>`, read by others than the page, sends every entry whole (`types::ForAReader`).
+
 ## The pipeline
 
 ```

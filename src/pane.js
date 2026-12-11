@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { OverseerApp } from './main.js'
-import { PANE_CLASS, paneOpened, paneClosed } from './renderer.js'
+import { PANE_CLASS, paneOpened, paneClosed, fillThinned } from './renderer.js'
 
 /**
  * A second document drawn on the page, beside the one open: the drawer's.
@@ -38,7 +38,7 @@ export class DocumentPane extends OverseerApp {
         const headers = { 'Overseer-Document': encodeURIComponent(this._opening || this.currentFile || '') }
         const beside = this.host && this.host.currentFile
         if (beside) headers['Overseer-Open'] = encodeURIComponent(String(beside))
-        return invoke(cmd, args || {}, { headers })
+        return Promise.resolve(invoke(cmd, args || {}, { headers })).then(fillThinned)
     }
 
     /// Open a document in the pane, and watch its file.

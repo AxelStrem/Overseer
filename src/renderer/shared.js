@@ -379,6 +379,70 @@ export const isWrapperNode = (node) => !!(node && node.is_hierarchy_transparent 
         || String(node.name).toLowerCase()
            === String(node.node_type || node.type || '').toLowerCase()))
 
+/// An answer of the server's with every node in it whole, filled in where it came thinned: an
+/// entry made from a template, after one of the same type, is sent with only what differs from
+/// that one, and says so (`thin`); a child at the same place under it, of the same name and type
+/// as the other's child there, is sent against that child, without saying so. A parameter sent
+/// `null` is one the node has not; `is_hierarchy_transparent` is sent only when it differs. See
+/// `Against` in src-tauri/src/types.rs, which decides the same. Changed in place, and given back.
+///
+/// Every answer goes through here as it comes - `OverseerApp.ask` and `DocumentPane.ask` - so
+/// nothing that reads a node ever sees one thinned. An answer with nothing thinned is unchanged.
+export const fillThinned = (answer) => {
+    fillWithin(answer)
+    return answer
+}
+
+const fillWithin = (value) => {
+    if (!value || typeof value !== 'object') return
+    if (Array.isArray(value)) {
+        for (const item of value) fillWithin(item)
+        return
+    }
+    for (const key in value) {
+        // A node's parameters hold values, never nodes.
+        if (key === 'parameters') continue
+        const inside = value[key]
+        if (key === 'children' && Array.isArray(inside)) fillChildren(inside, null)
+        else fillWithin(inside)
+    }
+}
+
+const fillChildren = (children, against) => {
+    for (let at = 0; at < children.length; at += 1) {
+        const child = children[at]
+        if (!child || typeof child !== 'object') continue
+        const other = against && against[at]
+        if (child.thin === true && at > 0) fillNode(child, children[at - 1])
+        else if (other && other.name === child.name && other.node_type === child.node_type) fillNode(child, other)
+        else fillWithin(child)
+    }
+}
+
+// A value an entry takes from the one before it is its own copy: the page changes some values in
+// place, and one object held by every entry would change them all.
+const copyOf = (v) => (v && typeof v === 'object' ? structuredClone(v) : v)
+
+const fillNode = (node, other) => {
+    const own = node.parameters || {}
+    const parameters = {}
+    for (const key in other.parameters || {}) {
+        if (!(key in own)) parameters[key] = copyOf(other.parameters[key])
+        else if (own[key] !== null) parameters[key] = own[key]
+    }
+    for (const key in own) {
+        if (own[key] !== null && !(key in parameters)) parameters[key] = own[key]
+    }
+    node.parameters = parameters
+    if (!('is_hierarchy_transparent' in node)) {
+        if (other.is_hierarchy_transparent === true) node.is_hierarchy_transparent = true
+    } else if (node.is_hierarchy_transparent !== true) {
+        delete node.is_hierarchy_transparent
+    }
+    delete node.thin
+    if (Array.isArray(node.children)) fillChildren(node.children, Array.isArray(other.children) ? other.children : null)
+}
+
 /// A value as the server sends it, made plain: a string, number or boolean as it is - the page is
 /// sent those bare, the node's type saying which - and one still in its tag, `{String: "milk"}`,
 /// `{Integer: 2}`, taken out of it, as the page builds values itself and as tests write them.
@@ -451,7 +515,7 @@ let drawingFor = null
 // Another module cannot assign this binding, so `drawingHere` sets it through here.
 const setDrawingFor = (app) => { drawingFor = app }
 const appDrawing = () => drawingFor || (typeof window !== 'undefined' ? window.app : null)
-const askFor = (app, ...command) => (app && typeof app.ask === 'function' ? app.ask(...command) : invoke(...command))
+const askFor = (app, ...command) => (app && typeof app.ask === 'function' ? app.ask(...command) : Promise.resolve(invoke(...command)).then(fillThinned))
 
 // What a page reads as for `view="preview"`: its title and its picture's address, or null for a
 // page the server could not read (or will not read for this viewer). Asked once an address for

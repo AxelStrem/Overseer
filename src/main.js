@@ -21,7 +21,7 @@ const DEBUG_MODE = (() => {
 // Quiet belongs at the call site, where you can see it. Replacing a global takes the console
 // away from someone who has not agreed to give it up.
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, isWrapperNode, plainOf } from './renderer.js'
+import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, isWrapperNode, plainOf, fillThinned } from './renderer.js'
 import { FileManager } from './file-manager.js'
 import { Drawer } from './drawer.js'
 import { Account } from './account.js'
@@ -118,7 +118,7 @@ export class OverseerApp {
     /// A command about this document. The page's own goes as it always has; a pane's names its
     /// own document - see `DocumentPane.ask`.
     ask(...command) {
-        return invoke(...command)
+        return Promise.resolve(invoke(...command)).then(fillThinned)
     }
 
     // Adopt a new document while preserving the original root array reference if possible so
@@ -2040,7 +2040,7 @@ tab Main {
         const target = document.getElementById(into)
         if (!target || !this.renderer || typeof this.renderer.renderPage !== 'function') return false
         try {
-            const nodes = pageInMode(page)
+            const nodes = pageInMode(fillThinned(page))
             for (const [name, value] of Object.entries(values)) {
                 const field = pageField(nodes, name)
                 if (!field) continue

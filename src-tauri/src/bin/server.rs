@@ -1510,13 +1510,14 @@ async fn document(
         .await
         .map_err(|e| respond(RequestError::Failed(format!("resolving panicked: {}", e))))?
         .map_err(respond)?;
-    // As the page has it, without what only writing the document back needs - see `ForThePage`.
+    // As the page draws it, without what only writing the document back needs, and every entry
+    // whole - see `ForAReader`.
     #[derive(serde::Serialize)]
     struct Opened<T> {
         nodes: T,
     }
     let since = std::time::Instant::now();
-    let bytes = serde_json::to_vec(&Opened { nodes: overseer::types::ForThePage(resolved) })
+    let bytes = serde_json::to_vec(&Opened { nodes: overseer::types::ForAReader(resolved) })
         .map_err(|e| respond(RequestError::Failed(format!("could not encode the answer: {}", e))))?;
     if overseer::resolver::profile_enabled() {
         eprintln!("[PHASE] open serialised {:.1} ms, {} bytes", since.elapsed().as_secs_f64() * 1000.0, bytes.len());
