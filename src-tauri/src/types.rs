@@ -182,7 +182,8 @@ impl Serialize for OverseerNode {
         let child_original_index = self.child_original_index().filter(|_| !page);
         let source_id = if page { None } else { self.source_id() };
         let source_fingerprint = self.source_fingerprint().filter(|_| !page);
-        let children = !no_children_or_a_square(&self.children) || leads_with_copies(&self.children);
+        let children = (!no_children_or_a_square(&self.children) || leads_with_copies(&self.children))
+            && !(page && actions_the_page_does_not_read(self));
         let param_order = !self.param_order.is_empty() && !page;
         let authored_dash = self.authored_dash && !page;
         let leading_blank_lines = self.leading_blank_lines != 0 && !page;
@@ -1115,6 +1116,24 @@ fn children_out<S: serde::Serializer>(children: &Vec<OverseerNode>, cut: bool, s
         }
     }
     serializer.collect_seq(children[..sent].iter().filter(|c| !cut || kept_out_of_view(c)).map(|c| Child(c, cut)))
+}
+
+/// Whether an `on` block goes to the page without its actions. The page runs no action itself:
+/// it asks whether a node has an `on <event>` at all, and reads the actions only of a press it
+/// works out alone - folds and narrowings (`localFoldsOf`, `foldTargetOf`) - of a click that
+/// opens a document (`opensADocument`, a `call`), and of an old handler that holds its `button`
+/// (`renderEventControls`). Any other block is the server's to run, and its actions were a tenth
+/// of an open.
+///
+/// Decided by the block alone, so a change that sends it again sends it the same way.
+fn actions_the_page_does_not_read(node: &OverseerNode) -> bool {
+    fn read_by_the_page(node: &OverseerNode) -> bool {
+        matches!(
+            node.node_type.as_str(),
+            "fold" | "unfold" | "toggle_fold" | "narrow" | "call" | "button"
+        ) || node.children.iter().any(read_by_the_page)
+    }
+    node.node_type == "on" && !node.children.iter().any(read_by_the_page)
 }
 
 thread_local! {

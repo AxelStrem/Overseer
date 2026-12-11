@@ -37,6 +37,14 @@ const SHOP: &str = r#"tab shop (label="Shop", mutable=true) {
             set (path="../total") = $(../total + 1)
         }
     }
+
+    button more (label="More") {
+        on click {
+            if (cond=$(../total > 1)) {
+                unfold (path="../Extra")
+            }
+        }
+    }
 }
 "#;
 
@@ -79,9 +87,10 @@ fn a_computed_formula_is_sent_to_the_page_as_a_mark_and_its_value() {
     assert_eq!(total["parameters"]["value"], json!({ "Formula": true }));
     assert_eq!(total["parameters"]["_computed_value"], json!(5));
 
-    // An action's formula has no value worked out beside it, and keeps its text.
+    // An action's formula has no value worked out beside it, and keeps its text - in a block
+    // the page reads; one it does not goes without its actions at all.
     let text = answer.to_string();
-    assert!(text.contains("../total + 1"), "the action's formula keeps its text");
+    assert!(text.contains("../total > 1"), "the action's formula keeps its text");
     assert!(!text.contains("Items.sum"), "no computed formula's text is sent");
     assert!(!text.contains("price * 2"), "nor one an entry takes from its template");
 }

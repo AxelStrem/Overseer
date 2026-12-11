@@ -32,6 +32,12 @@ person opens such a field to edit, the editor asks `read_overseer_formula` for t
 from the resolved document at the field's path, and keeps it on the mark. A formula with no
 value beside it - an action's - keeps its text.
 
+An `on` block goes with its actions only when the page reads them: a `fold`, `unfold`,
+`toggle_fold`, `narrow`, `call` or `button` somewhere in it, for the presses the page works out
+itself, the fold a button shows as pressed, and the clicks that open a document. Any other goes
+as its event alone, with no children: the page asks only whether a node has it, and the server
+runs it from its own tree.
+
 ## The pipeline
 
 ```
