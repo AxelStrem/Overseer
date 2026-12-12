@@ -291,9 +291,11 @@ fn keys_read_by_a_document(port: u16, session: &str) -> String {
     let body = r#"{"document":"keys.os","args":{"content":"string names = $(me/keys.count() + \" \" + me/keys.first()/name)\n"}}"#;
     let answer = ask(port, "POST", "/api/parse_overseer_content", &[cookie(session)], json(body));
     assert_eq!(answer.status, 200, "{}", answer.body);
+    // A plain value is sent bare, `"_computed_value":"2 desktop bot"`; the body is read as it came,
+    // chunked, so it is searched rather than parsed.
     answer
         .body
-        .split("\"_computed_value\":{\"String\":\"")
+        .split("\"_computed_value\":\"")
         .nth(1)
         .and_then(|rest| rest.split('"').next())
         .unwrap_or_else(|| panic!("no names in {}", answer.body))

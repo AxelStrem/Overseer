@@ -143,6 +143,7 @@ struct Sandbox(PathBuf);
 impl Drop for Sandbox {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        overseer::document_disk::set_override(None);
     }
 }
 
@@ -154,6 +155,9 @@ fn sandbox(tag: &str, document: &str) -> (Sandbox, DocumentRoot) {
     std::fs::write(root.join("log.parts/History/2026-W43.os"), OLDEST).unwrap();
     std::fs::write(root.join("log.parts/History/2026-W44.os"), OLDER).unwrap();
     std::fs::write(root.join("log.parts/History/2026-W45.os"), THIS_WEEK).unwrap();
+    // Summaries another test, or an earlier run, left in the disk cache would stand in for the
+    // ones these tests count being made.
+    overseer::document_disk::set_override(Some(None));
     overseer::app_api::forget_baseline();
     overseer::app_api::forget_dependencies();
     overseer::viewstate::forget_all();
