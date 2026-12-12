@@ -482,9 +482,16 @@ export class FieldMethods {
             if (player) this.askForTranscription(value, node, player, Boolean(e.detail && e.detail.wanted))
         })
 
-        // A task's box, or a selector's or a vote's option, is the control's alone: the press does
-        // not reach the entry the text is in.
+        // A task's box, a selector's or a vote's option, or a code block's copy button, is the
+        // control's alone: the press does not reach the entry the text is in.
         value.addEventListener('click', (e) => {
+            const copy = e.target && e.target.closest ? e.target.closest('.ov-copy') : null
+            if (copy && value.contains(copy)) {
+                e.preventDefault()
+                e.stopPropagation()
+                this.pressCopyButton(copy)
+                return
+            }
             const control = e.target && e.target.closest ? e.target.closest('.ov-task, .ov-choice, .ov-vote') : null
             if (!control || !value.contains(control)) return
             e.preventDefault()
@@ -494,8 +501,9 @@ export class FieldMethods {
 
         // Make it editable on double-click (respect mutable)
         value.addEventListener('dblclick', (e) => {
-            // Two quick clicks on a vote are two votes, not a wish to edit the text.
-            if (e && e.target && e.target.closest && e.target.closest('.ov-task, .ov-choice, .ov-vote')) return
+            // Two quick clicks on a vote are two votes, and on a copy button two copies, not a wish to
+            // edit the text.
+            if (e && e.target && e.target.closest && e.target.closest('.ov-task, .ov-choice, .ov-vote, .ov-copy')) return
             const mode = this.getEffectiveMutableMode(node, value)
             if (mode === 'false') return
             if (this.passesItsTapsOn(value, node)) return

@@ -9,6 +9,7 @@ import {
     chipMarkAtCaret, vocabularyMatches, runTextCommand, replaceIn, caretPlaceIn, TEXT_VIEW_MEMORY,
     textViewWanted, TextSurface
 } from './text_surface.js'
+import { copyText } from '../clipboard.js'
 
 // Markdown: drawing it, editing it, and the controls in a text.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -397,6 +398,7 @@ export class MarkdownMethods {
     /// stand, which is the order `withChoiceMade` and `withVoteAdded` count them in.
     wakeControls(element, node) {
         if (!element || !element.querySelector) return
+        this.addCopyButtons(element)
         const controls = element.querySelectorAll('.ov-task, .ov-choice, .ov-vote')
         if (!controls.length) return
         element.querySelectorAll('.ov-choice').forEach((option, i) => { option.dataset.choiceIndex = String(i) })
@@ -404,6 +406,41 @@ export class MarkdownMethods {
         const open = !!this.rewritableText(element, node)
         for (const control of controls) control.disabled = !open
         this.drawSignatures(element, node)
+    }
+
+    /// A copy button in the corner of each fenced code block of a drawn text, where agents leave
+    /// commands to paste. The block goes into a holder the button stands in, so it stays in its
+    /// corner while a wide block scrolls. Redrawn text is new HTML, so no block gets two.
+    addCopyButtons(element) {
+        for (const pre of element.querySelectorAll('pre')) {
+            if (!pre.querySelector('code') || pre.parentElement.classList.contains('ov-code-block')) continue
+            const holder = document.createElement('div')
+            holder.className = 'ov-code-block'
+            pre.replaceWith(holder)
+            holder.appendChild(pre)
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.className = 'ov-copy'
+            button.title = 'Copy'
+            button.setAttribute('aria-label', 'Copy')
+            button.textContent = 'Copy'
+            holder.appendChild(button)
+        }
+    }
+
+    /// A click on a code block's copy button: what the block shows goes on the clipboard, and
+    /// the status line says so, since a clipboard shows nothing of what went onto it.
+    async pressCopyButton(button) {
+        const code = button.parentElement && button.parentElement.querySelector('pre code')
+        const what = code ? code.textContent.replace(/\r?\n$/, '') : ''
+        const app = this.app && (this.app.host || this.app)
+        const say = (message, kind) => { try { app && app.setStatus && app.setStatus(message, '', kind) } catch (_) { /* copied all the same */ } }
+        try {
+            await copyText(what)
+            say('Copied.', 'info')
+        } catch (_) {
+            say('Could not copy: the browser refused.', 'error')
+        }
     }
 
     /// The person chips a task, a selector's option or a vote's ends with - who ticked, chose or

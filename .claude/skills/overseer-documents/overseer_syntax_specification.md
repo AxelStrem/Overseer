@@ -3668,7 +3668,8 @@ text PlainContent = "This is plain text without markdown formatting"
 A fenced block - between lines of three backticks - is drawn as a box of code, coloured as the
 language named after the opening fence (```` ```rust ````, ```` ```python ````), or as the one it
 looks most like when none is named. ```` ```text ```` keeps it plain, as does a language the page
-does not know.
+does not know. A copy button in the box's corner, shown on hover, puts what the box holds on the
+clipboard; neither it nor a double-click on it opens the text for editing.
 
 Markdown is the only markup a text field has. HTML written in one is shown as the text it is, never
 drawn - a field may hold what an agent quoted from a page, and the page holds the server's token. A

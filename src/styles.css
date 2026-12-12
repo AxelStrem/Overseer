@@ -3651,12 +3651,53 @@ body.ov-backdrop-moving {
     tab-size: 4;
 }
 
-.markdown-enabled > pre:first-child {
+.markdown-enabled > pre:first-child,
+.markdown-enabled > .ov-code-block:first-child > pre {
     margin-top: 0;
 }
 
-.markdown-enabled > pre:last-child {
+.markdown-enabled > pre:last-child,
+.markdown-enabled > .ov-code-block:last-child > pre {
     margin-bottom: 0;
+}
+
+/* A code block's copy button stands in its corner, outside the block's own scroll, and shows
+   when the block is pointed at - always on a screen that cannot point. */
+.markdown-enabled .ov-code-block {
+    position: relative;
+}
+
+.markdown-enabled .ov-copy {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    padding: 2px 8px;
+    font-family: var(--ov-mono);
+    font-size: 0.75em;
+    line-height: 1.4;
+    color: var(--code-text);
+    background: var(--code-bg);
+    border: 1px solid var(--code-border);
+    border-radius: 4px;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s;
+}
+
+.markdown-enabled .ov-code-block:hover .ov-copy,
+.markdown-enabled .ov-copy:focus-visible {
+    opacity: 0.85;
+}
+
+.markdown-enabled .ov-copy:hover {
+    opacity: 1;
+    border-color: var(--ov-accent);
+}
+
+@media (hover: none) {
+    .markdown-enabled .ov-copy {
+        opacity: 0.85;
+    }
 }
 
 :is(.markdown-enabled, .markdown-preview) pre code {

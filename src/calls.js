@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { docAddress, fullName, accessOf } from './account.js'
+import { copyText } from './clipboard.js'
 
 /**
  * What a document's `call` asks of the page: one operation of a fixed set, run once the press is
@@ -172,7 +173,7 @@ export const OPERATIONS = {
     }),
     async copy({ text: what, link }, app) {
         const line = link === undefined || link === null ? text(what) : linkTo(text(link), app)
-        await navigator.clipboard.writeText(line)
+        await copyText(line)
         return 'Copied.'
     },
     async fold_drawer({ folded }, app) {

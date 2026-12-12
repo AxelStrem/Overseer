@@ -304,8 +304,8 @@ export class PressMethods {
         }
         if (tag === 'BUTTON') {
             if (el.disabled) return false
-            // A vote's option in a text is drawn by no node of its own.
-            if (el.classList.contains('ov-vote')) return true
+            // A vote's option in a text, or a code block's copy button, is drawn by no node of its own.
+            if (el.classList.contains('ov-vote') || el.classList.contains('ov-copy')) return true
             // A document's button with nothing to do is as inert as a label.
             const declared = this.nodeDrawnBy(el)
             return declared ? (this.declaresEvent(declared, 'click') || this.declaresEvent(declared, 'hold')) : true
