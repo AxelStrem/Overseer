@@ -37,6 +37,7 @@ vi.mock('chart.js', () => {
     CategoryScale: stub, LinearScale: stub, PointElement: stub, LineElement: stub,
     LineController: stub, ArcElement: stub, PieController: stub, DoughnutController: stub,
     BarElement: stub, BarController: stub, Title: stub, Tooltip: stub, Legend: stub,
+    Interaction: { modes: {} },
   }
 })
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))

@@ -3312,6 +3312,10 @@ A plot of fewer than three points is drawn straight.
 without a point takes no more room than a day between two. The axis still says the real values,
 and a trend is fitted to the points as they are drawn.
 
+Hovering a line chart shows, for each plot whose points reach as far as the cursor, its point
+nearest the cursor's x - the slice of the chart under it. `hover="point"` on the chart shows only
+the one point nearest the cursor instead.
+
 `domain-x-min`, `domain-x-max`, `domain-y-min` and `domain-y-max` fix the axes; without them the
 axes fit the points. A time on the x axis is drawn as a date.
 
@@ -3996,7 +4000,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Values**: `precision`, `format` (`date`, `time`, `datetime`, `iso`, `elapsed`, `remaining`, on a `timestamp`), `clock` (`seconds`, `hh:mm:ss`, `mm:ss`, `long`, on an `elapsed` or `remaining` timestamp), `prefix`, `suffix`, `shown`, `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`; `color`, on a `string` or `textbox`; `secret`, on a `textbox`), `limit`, `color`
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
 - **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`), `events` (a list whose entries are drawn over the days), `start` and `end` (their date fields)
-- **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
+- **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `hover`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
 - **Lists**: `entry`, `key`, `key-precision`, `window`, `parts`, `sort-by`, `view` (`table`, `board`, `canvas`, `timeline`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `start` and `end` (a timeline's date fields), `from`, `to`, `period` and `at` (the days a timeline shows), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`
 - **Arrays**: `entry`, `length`, `header`, `layout`

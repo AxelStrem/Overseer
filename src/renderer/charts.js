@@ -1,6 +1,6 @@
 import {
     Chart, CategoryScale, LinearScale, PointElement, LineElement, LineController, ArcElement,
-    PieController, DoughnutController, BarElement, BarController, Title, Tooltip, Legend
+    PieController, DoughnutController, BarElement, BarController, Title, Tooltip, Legend, Interaction
 } from 'chart.js'
 import { DEBUG_MODE, textWithoutIcons } from './shared.js'
 
@@ -25,6 +25,37 @@ Chart.register(
     Tooltip,
     Legend
 );
+
+// How far past a plot's first or last point, in pixels, the cursor still finds that point.
+const SLICE_REACH = 8
+
+// What hovering a line chart finds by default: each shown plot's point nearest the cursor's x.
+// Chart.js's own `index` mode takes the point at the same place in every plot's data, which is
+// the same x only when every plot has a point at every x; ours each have their own. A plot whose
+// points do not reach the cursor is left out, and so is a line fitted to a trend, which has no
+// points of its own to say anything about.
+Interaction.modes.slice = function (chart, e, _options, useFinalPosition) {
+    const items = []
+    for (const meta of chart.getSortedVisibleDatasetMetas()) {
+        if (chart.data.datasets[meta.index].trendOf !== undefined) continue
+        let nearest = -1, distance = Infinity, first = Infinity, last = -Infinity
+        meta.data.forEach((element, index) => {
+            if (element.skip) return
+            const x = element.getProps ? element.getProps(['x'], useFinalPosition).x : element.x
+            if (!Number.isFinite(x)) return
+            first = Math.min(first, x)
+            last = Math.max(last, x)
+            if (Math.abs(x - e.x) < distance) {
+                distance = Math.abs(x - e.x)
+                nearest = index
+            }
+        })
+        if (nearest >= 0 && e.x >= first - SLICE_REACH && e.x <= last + SLICE_REACH) {
+            items.push({ element: meta.data[nearest], datasetIndex: meta.index, index: nearest })
+        }
+    }
+    return items
+}
 
 const DEFAULT_COLOR = '#4A90E2'
 const OVER_COLOR = '#e63e11'
@@ -560,6 +591,7 @@ export class ChartMethods {
         // one that joins nothing: the points are dots, and a line is fitted to them.
         const chartCurve = this.getParameterValue(node, 'curve')
         const chartSmoothing = this.getParameterValue(node, 'smoothing')
+        const hover = (this.getParameterValue(node, 'hover') ?? '').toString().toLowerCase()
 
         const datasets = []
         const allDataPoints = []
@@ -621,6 +653,13 @@ export class ChartMethods {
         const xValues = allDataPoints.map(p => p.x)
         const xLooksLikeTime = xValues.length > 0 && xValues.every(x => Math.abs(x) > 1e10)
 
+        // A point's x as a tooltip says it.
+        const sayX = (item) => {
+            const x = item.raw && item.raw.at !== undefined ? item.raw.at : item.parsed.x
+            if (xLooksLikeTime) return new Date(x).toLocaleString()
+            return evenX ? String(x) : (item.label || String(x))
+        }
+
         const config = {
             type: 'line',
             data: {
@@ -629,10 +668,11 @@ export class ChartMethods {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                interaction: {
-                    intersect: false,
-                    mode: 'index'
-                },
+                // `hover="point"` finds the one point nearest the cursor, else a slice of the
+                // plots under it.
+                interaction: hover === 'point'
+                    ? { mode: 'nearest', axis: 'xy', intersect: false }
+                    : { mode: 'slice', intersect: false },
                 plugins: {
                     legend: {
                         display: true,
@@ -664,16 +704,18 @@ export class ChartMethods {
                         borderWidth: 1,
                         // A fitted line has no points of its own to say anything about.
                         filter: (item) => item.dataset.trendOf === undefined,
+                        // The plots of a slice each have their points at their own xs, so the
+                        // title says the x only when the points share it, and each line says
+                        // its own when they do not.
                         callbacks: {
                             title: function(tooltipItems) {
-                                const item = tooltipItems[0]
-                                if (!item) return ''
-                                const x = item.raw && item.raw.at !== undefined ? item.raw.at : item.parsed.x
-                                if (xLooksLikeTime) {
-                                    // Format timestamp as readable date
-                                    return new Date(x).toLocaleString()
-                                }
-                                return evenX ? x : (item.label || x)
+                                const xs = new Set(tooltipItems.map(sayX))
+                                return xs.size === 1 ? [...xs][0] : ''
+                            },
+                            label: function(item) {
+                                const said = `${item.dataset.label}: ${item.formattedValue}`
+                                const all = this.dataPoints || [item]
+                                return new Set(all.map(sayX)).size > 1 ? `${said} (${sayX(item)})` : said
                             }
                         }
                     }
