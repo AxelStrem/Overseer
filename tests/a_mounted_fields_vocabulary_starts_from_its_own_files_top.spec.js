@@ -98,7 +98,22 @@ describe('a mounted field\'s vocabulary', () => {
     expect(named(renderer, box.children[1])).toEqual([['A', 'Alpha', '#22c55e']])
   })
 
-  it('names nothing for a list of its own file the mount did not bring in', () => {
+  it('reads a list of its own file the mount did not bring in from the records on what it brought in', () => {
+    const box = Object.assign(base('box', 'div'), {
+      parameters: {
+        _mount_vocabularies: { String: JSON.stringify({ 'cat/Kinds': [{ key: 'A', name: 'Alpha', color: '#22c55e', icon: 'star' }] }) },
+      },
+      children: [pick('/cat/Kinds')],
+    })
+    const renderer = render(host(box, 'cat/box'))
+    expect(named(renderer, box.children[0])).toEqual([['A', 'Alpha', '#22c55e']])
+    const known = renderer.tagVocabulary(box.children[0]).get('A')
+    expect(known.icon).toBe('star')
+    expect(known.offered).toBe(true)
+    expect(known.reach).toBe(null)
+  })
+
+  it('names nothing for a list of its own file the mount did not bring in and the server said nothing of', () => {
     const box = Object.assign(base('box', 'div'), { children: [pick('/cat/Kinds')] })
     const renderer = render(host(box, 'cat/box'))
     expect(named(renderer, box.children[0])).toEqual([])

@@ -4,6 +4,10 @@ import {
 } from './shared.js'
 import { nameAsText } from './text_surface.js'
 
+// Between a mounted node's drawn path and a list's path in its own file, for a list of that file
+// outside what the mount brought in - see `listsInOwnFile`. No address holds it.
+const OUTSIDE_MOUNT = '|'
+
 // Vocabularies, chips and the picker that offers them.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
 export class ChipMethods {
@@ -61,7 +65,10 @@ export class ChipMethods {
      * not the host's: `/items/Rarities` in a catalogue mounted into a tracker is found under
      * the node the mount brought in, whose place in its own file the mount says as
      * `_mount_path`. A list of that file outside what the mount brought in is not in the page
-     * at all, and names nothing here. A field of the document itself keeps its paths as they are.
+     * at all: its chips are drawn from the records the server put on the node the mount brought
+     * in (`_mount_vocabularies`), and such a list is named here as that node's drawn path and
+     * the list's path in its own file, `host/cat/box|cat/Kinds` - see `readVocabulary`. A field
+     * of the document itself keeps its paths as they are.
      * A `context vocabulary` is the host's, and its paths are the host's too - see
      * `vocabularyInContexts`.
      */
@@ -80,8 +87,10 @@ export class ChipMethods {
         const at = [...this.drawnPathOf(mount), brought.name]
         return lists.split(',').map(s => s.trim()).filter(Boolean)
             .map(path => path.split('/').filter(Boolean))
-            .filter(steps => steps.length >= own.length && own.every((step, i) => steps[i] === step))
-            .map(steps => [...at, ...steps.slice(own.length)].join('/'))
+            .filter(steps => steps.length > 0)
+            .map(steps => steps.length >= own.length && own.every((step, i) => steps[i] === step)
+                ? [...at, ...steps.slice(own.length)].join('/')
+                : `${at.join('/')}${OUTSIDE_MOUNT}${steps.join('/')}`)
             .join(', ')
     }
 
@@ -245,6 +254,10 @@ export class ChipMethods {
         const lists = String(where).split(',').map(s => s.trim()).filter(Boolean)
         lists.forEach((path, at) => {
             try {
+                if (path.includes(OUTSIDE_MOUNT)) {
+                    this.readOutsideMount(path, at === 0, found)
+                    return
+                }
                 const segments = path.split('/').filter(Boolean)
                 const list = this.findNodeByPath(this.app.currentDocument, segments)
                 const key = String((list && this.getParameterValue(list, 'key')) || 'tag')
@@ -296,6 +309,36 @@ export class ChipMethods {
             } catch (_) { /* a field with no readable vocabulary just has no colours */ }
         })
         return found
+    }
+
+    /// The chips of a list outside what a mount brought in, `path` as `listsInOwnFile` names it:
+    /// from the records the server read for it from the mounted file. None of them is in the
+    /// page, and none can be read back, so a press on one goes nowhere.
+    readOutsideMount(path, offered, found) {
+        const [drawn, own] = path.split(OUTSIDE_MOUNT)
+        const brought = this.findNodeByPath(this.app.currentDocument, drawn.split('/').filter(Boolean))
+        const raw = brought?.parameters?._mount_vocabularies
+        const text = (raw && typeof raw === 'object') ? raw.String : raw
+        let records = []
+        try {
+            const said = typeof text === 'string' && text ? JSON.parse(text) : null
+            if (said && Array.isArray(said[own])) records = said[own].filter(r => r && typeof r === 'object')
+        } catch (_) { /* none read */ }
+        for (const record of records) {
+            const tag = record.key
+            if (tag === undefined || tag === null || tag === '' || found.has(String(tag))) continue
+            found.set(String(tag), {
+                name: record.name || String(tag),
+                named: Boolean(record.name),
+                colour: record.color || record.colour || null,
+                icon: record.icon || null,
+                shape: record.shape || null,
+                hover: record.title || null,
+                offered,
+                at: null,
+                reach: null,
+            })
+        }
     }
 
     /// Draw again what holds a chip of any of these keys, whose records changed under it - see

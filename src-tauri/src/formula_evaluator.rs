@@ -1075,6 +1075,111 @@ impl FormulaEvaluator {
             .collect()
     }
 
+    /// For each node a mount brought into `root` from part of a file, the chip records of the
+    /// lists its fields' `vocabulary` names in that file outside the part - see
+    /// `marks::MOUNT_VOCABULARIES` - as that parameter's text, or `None` when it names none. Each
+    /// node by its path in `root`, as `addressing::node_at_path` takes it.
+    ///
+    /// Such a list is not in the host at all: the page has nothing to draw the chips from but
+    /// these, read from the file as the mount read it.
+    pub fn vocabularies_outside_mounts(root: &[OverseerNode]) -> Vec<(String, Option<String>)> {
+        fn text(node: &OverseerNode) -> Option<String> {
+            [marks::COMPUTED_VALUE, "value"]
+                .into_iter()
+                .filter_map(|key| node.parameters.get(key))
+                .find(|value| !matches!(value, OverseerValue::Formula(_) | OverseerValue::Null))
+                .map(FormulaEvaluator::value_to_string)
+                .filter(|s| !s.is_empty())
+        }
+        // The vocabularies the fields in what a mount brought in name; a mount within is read in
+        // its own file, and its fields' lists are that file's.
+        fn named(nodes: &[OverseerNode], out: &mut Vec<String>) {
+            for node in nodes {
+                if let Some(OverseerValue::String(said)) = node.parameters.get(crate::contexts::VOCABULARY) {
+                    for path in said.split(',') {
+                        let path = crate::contexts::unmarked(path).trim_matches('/').to_string();
+                        if !path.is_empty() && !out.contains(&path) {
+                            out.push(path);
+                        }
+                    }
+                }
+                if node.node_type != "mount" {
+                    named(&node.children, out);
+                }
+            }
+        }
+        fn records(list: &OverseerNode) -> Vec<serde_json::Value> {
+            let key = match list.parameters.get("key") {
+                Some(OverseerValue::String(key)) if !key.is_empty() => key.as_str(),
+                _ => "tag",
+            };
+            let template = crate::partsums::template_of(list).map(|(_, template)| template);
+            let field = |entry: &OverseerNode, name: &str| {
+                FormulaEvaluator::accessible_child(entry, name).and_then(text).or_else(|| {
+                    template.as_ref().and_then(|t| FormulaEvaluator::accessible_child(t, name)).and_then(text)
+                })
+            };
+            let mut out: Vec<serde_json::Value> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for entry in &list.children {
+                let Some(keyed) = field(entry, key) else { continue };
+                if !seen.insert(keyed.clone()) {
+                    continue;
+                }
+                let mut record = serde_json::Map::new();
+                record.insert("key".to_string(), serde_json::Value::String(keyed));
+                for name in FormulaEvaluator::VOCABULARY_FIELDS {
+                    if name == key {
+                        continue;
+                    }
+                    if let Some(value) = field(entry, name) {
+                        record.insert(name.to_string(), serde_json::Value::String(value));
+                    }
+                }
+                out.push(serde_json::Value::Object(record));
+            }
+            // The entries of its parts not read, as the file's own resolution gave them.
+            if let Some(OverseerValue::String(said)) = list.parameters.get(marks::PARTS_VOCABULARY) {
+                if let Ok(serde_json::Value::Array(unread)) = serde_json::from_str::<serde_json::Value>(said) {
+                    for record in unread {
+                        let keyed = record.get("key").and_then(|k| k.as_str()).map(str::to_string);
+                        if keyed.is_some_and(|k| seen.insert(k)) {
+                            out.push(record);
+                        }
+                    }
+                }
+            }
+            out
+        }
+        Self::boundaries_in(root)
+            .into_iter()
+            .filter_map(|boundary| {
+                let at = boundary.at.join("/");
+                let brought = crate::addressing::node_at_path(root, &at)?;
+                let mut paths = Vec::new();
+                named(std::slice::from_ref(brought), &mut paths);
+                let own = boundary.source.join("/");
+                paths.retain(|path| !(path == &own || path.starts_with(&format!("{own}/"))));
+                if paths.is_empty() {
+                    return Some((at, None));
+                }
+                let (reading, file) = crate::actions::ActionExecutor::mounted_reading(&boundary.file)?;
+                // Read from the reading the mount brought in, or left as it was.
+                if boundary.stamp.rsplit('|').next() != Some(reading.to_string().as_str()) {
+                    return None;
+                }
+                let mut lists = serde_json::Map::new();
+                for path in paths {
+                    if let Some(list) = crate::addressing::find(&file, &path).filter(|n| n.node_type == "list") {
+                        lists.insert(path, serde_json::Value::Array(records(list)));
+                    }
+                }
+                let said = (!lists.is_empty()).then(|| serde_json::Value::Object(lists).to_string());
+                Some((at, said))
+            })
+            .collect()
+    }
+
     /// Whether a node's values are all worked out as its parameters stand - the reading of a
     /// mounted file holds it so, unless a window left it out or it asks to be frozen.
     pub fn worked_out_whole(node: &OverseerNode) -> bool {

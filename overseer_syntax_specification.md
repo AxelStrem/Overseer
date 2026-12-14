@@ -3867,8 +3867,10 @@ in which case that file is left as it is.
 What a mount brings in is worked out in the file it comes from. A formula there reads that file:
 its absolute paths start from the file's own top, a name looked for above the mounted node is
 looked for in the file, and the file's own mounts are its own, their `source` relative to it. A
-plot's `source` and its lambdas are read the same way, and so is a field's `vocabulary`. The page
-can only name a chip from a vocabulary list that the mount brought in. So
+plot's `source` and its lambdas are read the same way, and so is a field's `vocabulary`. A
+vocabulary list of the file outside the part the mount brought in still names its chips and is
+offered by the picker, read from the file; its entries are not in the host, so pressing such a
+chip goes nowhere. So
 a weight document can mount the food tracker's history and read a day's calories, which are a sum
 over its meals, each looked up in the catalogue the tracker mounts:
 

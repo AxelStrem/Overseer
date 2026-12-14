@@ -155,6 +155,13 @@ pub const MOUNT_WITHIN: &str = "_mount_within";
 /// `formula_evaluator`'s `Frame`.
 pub const MOUNT_PATH: &str = "_mount_path";
 
+/// On a node a mount brought in from part of a file: the chip records of the lists its fields'
+/// `vocabulary` names in that file outside the part, which the host does not hold - a JSON object
+/// from each list's path in its own file to an array of records shaped as `PARTS_VOCABULARY`'s,
+/// `{"cat/Kinds": [{"key": "a", "name": "..."}]}`. See
+/// `FormulaEvaluator::vocabularies_outside_mounts`.
+pub const MOUNT_VOCABULARIES: &str = "_mount_vocabularies";
+
 pub const MOUNT_STATUS: &str = "_mount_status";
 
 pub const MOUNT_ERROR: &str = "_mount_error";

@@ -1789,6 +1789,7 @@ pub fn resolve_values(nodes: &mut Vec<OverseerNode>) {
 
     let t = std::time::Instant::now();
     reads_reach(|| compute_chart_series(nodes));
+    name_mounted_vocabularies(nodes);
     if profiling {
         eprintln!("[PHASE]   charts {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
     }
@@ -1925,6 +1926,7 @@ fn resolve_document_once(nodes: &mut Vec<OverseerNode>) {
     // After formulas, compute chart series for charts/plots (MVP)
     let t = std::time::Instant::now();
     reads_reach(|| compute_chart_series(nodes));
+    name_mounted_vocabularies(nodes);
     if profiling {
         eprintln!("[PHASE]   charts {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
     }
@@ -1947,6 +1949,24 @@ fn resolve_document_once(nodes: &mut Vec<OverseerNode>) {
 
     // Phase 1: initialize and validate mount nodes (lazy placeholders only)
     initialize_and_validate_mount_nodes(nodes);
+}
+
+/// Give each node a mount brought in from part of a file the chip records of the lists outside
+/// that part its fields' vocabularies name, and take them from one that names none - see
+/// `FormulaEvaluator::vocabularies_outside_mounts`. Nothing for a document that mounts nothing.
+fn name_mounted_vocabularies(nodes: &mut Vec<OverseerNode>) {
+    for (at, said) in FormulaEvaluator::vocabularies_outside_mounts(nodes) {
+        let Some(indices) = crate::addressing::indices_at_path(nodes, &at) else { continue };
+        let Some(node) = crate::addressing::node_at_indices_mut(nodes, &indices) else { continue };
+        match said {
+            Some(said) => {
+                node.parameters.insert(crate::marks::MOUNT_VOCABULARIES.to_string(), OverseerValue::String(said));
+            }
+            None => {
+                node.parameters.remove(crate::marks::MOUNT_VOCABULARIES);
+            }
+        }
+    }
 }
 
 pub use crate::marks::PARTS_VOCABULARY as UNREAD_VOCABULARY;
@@ -2176,6 +2196,7 @@ pub fn resolve_specific_fields(
     // tracker_v2's calendar spent twice.
     let charts_started = std::time::Instant::now();
     reads_reach(|| compute_chart_series(nodes));
+    name_mounted_vocabularies(nodes);
     if profile_enabled() {
         eprintln!("[PHASE]   selective charts {:.1} ms", charts_started.elapsed().as_secs_f64() * 1000.0);
     }
