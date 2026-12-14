@@ -49,8 +49,51 @@ export class ChipMethods {
     vocabularyFor(node, mark = '#') {
         const own = this.getParameterValue(node, 'vocabulary')
         const lists = own ? listsMarked(own, mark) : ''
-        if (lists) return lists
+        if (lists) return this.listsInOwnFile(node, lists)
         return this.vocabularyInContexts(node, mark) || null
+    }
+
+    /**
+     * The lists a field's own `vocabulary` names, as paths in the document the page holds.
+     *
+     * A vocabulary's paths start from the top of the file the field is written in, as its
+     * formulas' do. For a field a mount brought in that is the mounted file's top, which is
+     * not the host's: `/items/Rarities` in a catalogue mounted into a tracker is found under
+     * the node the mount brought in, whose place in its own file the mount says as
+     * `_mount_path`. A list of that file outside what the mount brought in is not in the page
+     * at all, and names nothing here. A field of the document itself keeps its paths as they are.
+     * A `context vocabulary` is the host's, and its paths are the host's too - see
+     * `vocabularyInContexts`.
+     */
+    listsInOwnFile(node, lists) {
+        let brought = node
+        let mount = this.parentOf(node)
+        while (mount && !((mount.node_type || mount.type) === 'mount'
+            && this.getParameterValue(mount, '_mount_path') !== undefined)) {
+            brought = mount
+            mount = this.parentOf(mount)
+        }
+        if (!mount) return lists
+        const own = String(this.getParameterValue(mount, '_mount_path') || brought.name || '')
+            .split('/').filter(Boolean)
+        if (own.length === 0) return lists
+        const at = [...this.drawnPathOf(mount), brought.name]
+        return lists.split(',').map(s => s.trim()).filter(Boolean)
+            .map(path => path.split('/').filter(Boolean))
+            .filter(steps => steps.length >= own.length && own.every((step, i) => steps[i] === step))
+            .map(steps => [...at, ...steps.slice(own.length)].join('/'))
+            .join(', ')
+    }
+
+    /// A node's path as the page draws it: the one it was last drawn at, or else the names of
+    /// the nodes above it, the wrappers that are no step of an address left out.
+    drawnPathOf(node) {
+        if (Array.isArray(node.__overseer_path)) return node.__overseer_path
+        const path = []
+        for (let at = node; at; at = this.parentOf(at)) {
+            if (!this.isWrapperNode(at)) path.unshift(at.name)
+        }
+        return path
     }
 
     /**

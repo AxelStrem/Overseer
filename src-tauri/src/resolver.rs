@@ -2408,7 +2408,7 @@ unsafe fn initialize_and_validate_mount_nodes_rec(node_ptr: *mut OverseerNode) {
 /// it runs on every edit.
 pub fn compute_chart_series(nodes: &mut Vec<OverseerNode>) {
     let root: *mut [OverseerNode] = nodes.as_mut_slice();
-    unsafe {
+    FormulaEvaluator::reading_mounts_over(root as *const [OverseerNode], || unsafe {
         let first = root as *mut OverseerNode;
         let mut top = crate::addressing::Level::default();
         for i in 0..root.len() {
@@ -2423,6 +2423,28 @@ pub fn compute_chart_series(nodes: &mut Vec<OverseerNode>) {
                 level,
             );
         }
+    })
+}
+
+/// The context a plot's lambda is worked out in for one entry it draws: the chart's document,
+/// at the entry's place in it.
+///
+/// Made outright rather than with `EvaluationContext::new_with_current_and_parent`, which works
+/// out a node a mount brought in in its own file: the lambdas are the chart's formulas, not the
+/// entry's, and a tracker's chart over the people it mounts reads its own `/project/History` for
+/// each of them.
+fn plotted_entry<'a>(
+    item: &'a OverseerNode,
+    list: Option<&'a OverseerNode>,
+    item_path: Vec<String>,
+    document_root: &'a [OverseerNode],
+) -> EvaluationContext<'a> {
+    EvaluationContext {
+        current_node: item,
+        parent_node: list,
+        document_root,
+        node_path: item_path,
+        var_bindings: std::collections::HashMap::new(),
     }
 }
 
@@ -2480,10 +2502,17 @@ unsafe fn recursively_compute_chart_series(
                 kind.is_some_and(|k| matches!(k.to_lowercase().as_str(), "bar" | "pie" | "doughnut"))
             };
 
+            // The document the chart's plots read, and the chart's place in it: for a chart a
+            // mount brought in, its own file's frame - see `FormulaEvaluator::reading_mounts_over`
+            // - so `source=$(/items/Rarities)` starts from that file's top, as a formula does, and
+            // its lambdas are worked out there for each entry - see `plotted_entry`.
+            let own = EvaluationContext::new(current_path.clone(), document_root);
+            let (document_root, chart_path): (&[OverseerNode], &[String]) = (own.document_root, &own.node_path);
+
             // Iterate plot children
             for (plot_at, plot) in node.children.iter().enumerate().filter(|(_, c)| c.node_type == "plot") {
                 // Build an evaluation context for source resolution
-                let ctx = EvaluationContext::new(current_path.clone(), document_root);
+                let ctx = EvaluationContext::new(chart_path.to_vec(), document_root);
 
                 // Resolve source: support plain path string OR a processed list via method chain
                 enum SourceItems<'a> {
@@ -2491,13 +2520,13 @@ unsafe fn recursively_compute_chart_series(
                     FromList(Vec<String>, Vec<&'a OverseerNode>),
                 }
                 let source_items: Option<SourceItems> = match plot.parameters.get("source") {
-                    Some(OverseerValue::String(s)) => resolve_path_from(document_root, current_path, s)
+                    Some(OverseerValue::String(s)) => resolve_path_from(document_root, chart_path, s)
                         .map(|(p, n)| SourceItems::FromPath(p, n)),
                     Some(OverseerValue::Formula(f)) => {
                         // Try to evaluate to a string path first
                         match FormulaEvaluator::evaluate_formula(f, &ctx) {
                             Ok(OverseerValue::String(s)) => {
-                                resolve_path_from(document_root, current_path, &s)
+                                resolve_path_from(document_root, chart_path, &s)
                                     .map(|(p, n)| SourceItems::FromPath(p, n))
                             }
                             _ => {
@@ -2545,12 +2574,7 @@ unsafe fn recursively_compute_chart_series(
                         // Build item path for context
                         let mut item_path = source_path_vec.clone();
                         item_path.push(item.name.clone());
-                        let ctx = EvaluationContext::new_with_current_and_parent(
-                            item,
-                            source_ref_opt,
-                            item_path,
-                            document_root,
-                        );
+                        let ctx = plotted_entry(item, source_ref_opt, item_path, document_root);
 
                         let x_val = FormulaEvaluator::evaluate_lambda_on_item(&x_src, &ctx, item).ok();
                         let y_val = FormulaEvaluator::evaluate_lambda_on_item(&y_src, &ctx, item).ok();
@@ -2633,7 +2657,7 @@ unsafe fn recursively_compute_chart_series(
         source_ref: Option<&OverseerNode>,
         document_root: &[OverseerNode],
     ) -> String {
-        use crate::formula_evaluator::{EvaluationContext, FormulaEvaluator};
+        use crate::formula_evaluator::FormulaEvaluator;
         enum Figure {
             Lambda(crate::formula_evaluator::FormulaExpression),
             Shared(Option<OverseerValue>),
@@ -2661,7 +2685,7 @@ unsafe fn recursively_compute_chart_series(
         for item in items {
             let mut item_path = source_path.to_vec();
             item_path.push(item.name.clone());
-            let ctx = EvaluationContext::new_with_current_and_parent(item, source_ref, item_path, document_root);
+            let ctx = plotted_entry(item, source_ref, item_path, document_root);
             let on_entry = |f: &Figure| -> Option<OverseerValue> {
                 match f {
                     Figure::Lambda(expr) => FormulaEvaluator::evaluate_parsed_lambda_on_item(expr, &ctx, item).ok(),

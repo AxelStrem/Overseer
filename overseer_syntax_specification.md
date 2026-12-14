@@ -3866,7 +3866,9 @@ in which case that file is left as it is.
 
 What a mount brings in is worked out in the file it comes from. A formula there reads that file:
 its absolute paths start from the file's own top, a name looked for above the mounted node is
-looked for in the file, and the file's own mounts are its own, their `source` relative to it. So
+looked for in the file, and the file's own mounts are its own, their `source` relative to it. A
+plot's `source` and its lambdas are read the same way, and so is a field's `vocabulary`. The page
+can only name a chip from a vocabulary list that the mount brought in. So
 a weight document can mount the food tracker's history and read a day's calories, which are a sum
 over its meals, each looked up in the catalogue the tracker mounts:
 

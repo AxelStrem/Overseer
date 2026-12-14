@@ -879,6 +879,42 @@ impl FormulaEvaluator {
         read()
     }
 
+    /// Work out `read` with `root` as the pass's document when it holds anything a mount brought
+    /// in, so a context made for a node of a mounted file is made in that file's frame - see
+    /// `Boundary`. For the charts, whose series are worked out after the passes: a plot in a
+    /// mounted node reads its `source=` and its lambdas in its own file, as its formulas do, or
+    /// `/items/Rarities` was looked for at the host's top. `root` is written only where `read`
+    /// writes its results, never the nodes a boundary is made of; a document that mounts nothing
+    /// is read as before, without a pass root.
+    pub fn reading_mounts_over<R>(root: *const [OverseerNode], read: impl FnOnce() -> R) -> R {
+        struct LetGo;
+        impl Drop for LetGo {
+            fn drop(&mut self) {
+                FormulaEvaluator::forget_pass_root();
+            }
+        }
+        // SAFETY: the caller's document, which nothing writes while it is looked through here.
+        let whole: &[OverseerNode] = unsafe { &*root };
+        if Self::boundaries_in(whole).is_empty() {
+            return read();
+        }
+        let set = Self::with_pass_root_if_free(|slot| {
+            if slot.is_some() {
+                return false;
+            }
+            *slot = Some(PassRoot {
+                root: whole.as_ptr(),
+                len: whole.len(),
+                paths: None,
+                boundaries: None,
+            });
+            true
+        })
+        .unwrap_or(false);
+        let _let_go = set.then_some(LetGo);
+        read()
+    }
+
     /// Where a formula at `path` in `root` is to be worked out: in the frame of the mounted file
     /// it is in, at its place there - see `Boundary`. `None` when it is the pass's document's own,
     /// or the root is not the pass's document.
