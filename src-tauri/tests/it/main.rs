@@ -180,6 +180,7 @@ mod a_preview_becomes_real;
 mod a_project_can_have_tabs_of_its_own;
 mod a_project_item_holds_a_conversation;
 mod a_project_item_is_claimed_once;
+mod a_quick_add_request_is_claimed_once;
 mod a_project_item_moves_through_stages;
 mod a_project_of_120_items_for_the_page;
 mod a_project_reads_its_definition_through_a_mount;
