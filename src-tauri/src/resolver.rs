@@ -8388,6 +8388,34 @@ mod tests {
     }
 
     #[test]
+    fn a_plot_source_draws_the_days_of_a_calendar() {
+        let series = series_of_the_plot(
+            r#"
+        div Root {
+            div (hidden=true) {
+                div Day {
+                    int n = 0
+                    int twice = $(n * 2)
+                }
+            }
+            calendar Days (entry=<Day>, from="2026-11-01", to="2026-11-04") {
+                - 2026-11-02 {
+                    - n = 3
+                }
+                - 2026-11-04 {
+                    - n = 5
+                }
+            }
+            chart C {
+                plot P (source=$(/Root/Days.cells().filter(|d| d/n > 0)), x=$(|d| d/n), y=$(|d| d/twice))
+            }
+        }
+        "#,
+        );
+        assert_eq!(series, vec![(3.0, 6.0), (5.0, 10.0)]);
+    }
+
+    #[test]
     fn a_plot_source_gives_the_logical_path_of_its_list() {
         let input = r#"
         div Root {
