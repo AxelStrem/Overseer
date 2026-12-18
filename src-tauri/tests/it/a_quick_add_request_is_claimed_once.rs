@@ -28,8 +28,10 @@ fn written(tag: &str) -> String {
         "    - name = \"Editor\"\n    - Inbox {{\n        - {{\n            - added = \"{}\"\n            - text = \"fix the save button\"\n        }}\n        - {{\n            - added = \"{}\"\n            - text = \"add a dark theme\"\n        }}\n    }}\n",
         FIRST, SECOND
     );
-    let document = EXAMPLE.replacen("    - name = \"Editor\"\n", &inbox, 1);
-    assert_ne!(document, EXAMPLE, "the example no longer names its project as expected");
+    // A Windows checkout may give the example CRLF endings, which the spliced lines would miss.
+    let example = EXAMPLE.replace("\r\n", "\n");
+    let document = example.replacen("    - name = \"Editor\"\n", &inbox, 1);
+    assert_ne!(document, example,"the example no longer names its project as expected");
     let root = std::env::temp_dir().join(format!("overseer_request_claim_{}_{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
