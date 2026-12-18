@@ -761,17 +761,34 @@ export class ChartMethods {
             }
         }
 
-        // An axis takes its bounds only when both ends are known.
-        const { xmin, xmax, ymin, ymax } = this.chartDomain(node, toAxis, evenX)
+        // An axis takes its bounds only when both ends are known. Ends that meet - one point, or
+        // points that all share an x or a y - are moved apart, since Chart.js widens such a range
+        // only when it found the ends itself, and given them it draws an axis of no width.
+        let { xmin, xmax, ymin, ymax } = this.chartDomain(node, toAxis, evenX)
         if (!isNaN(xmin) && !isNaN(xmax)) {
+            const pad = evenX ? 1 : xLooksLikeTime ? 86400000 : Math.max(1, Math.abs(xmin) * 0.05)
+            ;[xmin, xmax] = this.chartApart(node, 'x', xmin, xmax, pad)
             config.options.scales.x.min = xmin
             config.options.scales.x.max = xmax
         }
         if (!isNaN(ymin) && !isNaN(ymax)) {
+            ;[ymin, ymax] = this.chartApart(node, 'y', ymin, ymax, Math.max(1, Math.abs(ymin) * 0.05))
             config.options.scales.y.min = ymin
             config.options.scales.y.max = ymax
         }
         return config
+    }
+
+    // The two ends of an axis, moved `pad` apart from where they meet. An end the chart states
+    // with `domain-*` stays where it is, unless both are stated.
+    chartApart(node, axis, min, max, pad) {
+        if (min !== max) return [min, max]
+        const stated = (end) => !isNaN(parseFloat(this.getParameterValue(node, `domain-${axis}-${end}`)))
+        const keepMin = stated('min') && !stated('max')
+        const keepMax = stated('max') && !stated('min')
+        if (keepMin) return [min, max + pad]
+        if (keepMax) return [min - pad, max]
+        return [min - pad, max + pad]
     }
 
     // A line chart into its box: its background, the first-time animation, the theme's colours
