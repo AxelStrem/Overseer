@@ -939,7 +939,7 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
     }
     node.set_template(template_path);
     if let Some((param_map, order)) = parameters_with_order {
-        node.param_order = order;
+        node.param_order = order.into();
         node.parameters = param_map;
     }
     if let Some(stack) = stacked_on_the_dash {

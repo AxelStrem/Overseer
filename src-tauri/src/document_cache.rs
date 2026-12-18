@@ -133,14 +133,25 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
             total += node.name.capacity();
             total += node.extras_bytes();
             // The marks the parameters hold in a few bytes take no slot - see `types::Params`.
-            total += node.parameters.slots().len() * entry;
+            // The slots a node shares with the other copies of it are counted once, as the
+            // snapshots are.
+            let own = node.parameters.own_slots();
+            let shared = node
+                .parameters
+                .shared_slots()
+                .filter(|block| seen.insert(block.as_ptr() as *const u8 as usize));
             total += snapshot(node, seen, texts);
             // A parameter's name is held once for the whole process (`interned::Name`), so a
             // node pays only for the slot that points at it.
-            for (_, value) in node.parameters.slots() {
-                total += of_value(value);
+            for (_, value) in own.iter().chain(shared.iter().flat_map(|block| block.iter())) {
+                total += entry + of_value(value);
             }
-            total += node.param_order.len() * std::mem::size_of::<crate::types::Name>();
+            if node.param_order.shared_at().is_some_and(|at| seen.insert(at)) {
+                // The names, and the shared pointer's counts and the list it points at.
+                total += node.param_order.len() * std::mem::size_of::<crate::types::Name>()
+                    + 16
+                    + std::mem::size_of::<Vec<crate::types::Name>>();
+            }
             total += walk(&node.children, seen, texts);
         }
         total
@@ -466,9 +477,18 @@ impl Entry {
 
 impl Entry {
     fn measure(&mut self) {
+        let graph = self.graph.as_ref().map_or(0, |g| g.footprint());
         self.bytes = self.text.capacity()
             + if self.nodes.is_some() { self.tree_bytes } else { 0 }
-            + self.graph.as_ref().map_or(0, |g| g.footprint());
+            + graph;
+        // What the cache weighs the document at, for measuring a change to what a document holds.
+        if crate::resolver::profile_enabled() {
+            eprintln!(
+                "[PROFILE] held: tree {} bytes, graph {} bytes",
+                if self.nodes.is_some() { self.tree_bytes } else { 0 },
+                graph
+            );
+        }
     }
 }
 

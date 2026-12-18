@@ -34,8 +34,9 @@ pub struct OverseerNode {
     pub authored_plus: bool,
     // Number of blank (empty) lines that preceded this node in the source
     pub leading_blank_lines: u8,
-    // Parameter insertion order as authored (list of keys) - used to preserve ordering fidelity
-    pub param_order: Vec<Name>,
+    // Parameter insertion order as authored (list of keys) - used to preserve ordering fidelity.
+    // Shared by the copies a template makes - see `ParamOrder`.
+    pub param_order: ParamOrder,
     // A fingerprint of the source the node was read from. A fingerprint of 0 is held as none: the
     // node is then taken for changed and written out from its value, which is always correct.
     pub(crate) source_fingerprint: Option<std::num::NonZeroU64>,
@@ -54,6 +55,57 @@ pub struct OverseerNode {
     // string is an allocation on each copy. Behind the `extras` box it was two, and a cold open of
     // a large tracker took 5% longer; held as numbers it is none.
     pub(crate) source_key: Option<(std::num::NonZeroU64, u64)>,
+}
+
+/// The order a node's parameters were written in, by name: for writing them back in that order.
+///
+/// Held behind one shared pointer, which every copy of the node shares - every entry of a list
+/// copies its template's nodes, and as a list of its own each copy held the template's order
+/// again, 1.7 MB of a catalogue of 1,000 foods - and none at all when nothing was written, as for
+/// most nodes made rather than read. Read as the list of names it is.
+#[derive(Clone, Default)]
+pub struct ParamOrder(Option<std::sync::Arc<Vec<Name>>>);
+
+impl ParamOrder {
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    /// Where the names are held, for a memory sum that counts what copies share once.
+    pub fn shared_at(&self) -> Option<usize> {
+        self.0.as_ref().map(|order| std::sync::Arc::as_ptr(order) as usize)
+    }
+}
+
+impl std::ops::Deref for ParamOrder {
+    type Target = [Name];
+    fn deref(&self) -> &[Name] {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+}
+
+impl From<Vec<Name>> for ParamOrder {
+    fn from(order: Vec<Name>) -> Self {
+        ParamOrder((!order.is_empty()).then(|| std::sync::Arc::new(order)))
+    }
+}
+
+impl PartialEq for ParamOrder {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl std::fmt::Debug for ParamOrder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl Serialize for ParamOrder {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
 }
 
 /// The fields of a node that few nodes set: on a worked-out tracker, none of the template paths
@@ -333,7 +385,7 @@ impl<'de> Deserialize<'de> for OverseerNode {
             parameters: read.parameters,
             children: read.children,
             is_hierarchy_transparent: read.is_hierarchy_transparent,
-            param_order: read.param_order,
+            param_order: read.param_order.into(),
             authored_dash: read.authored_dash,
             authored_plus: read.authored_plus,
             leading_blank_lines: read.leading_blank_lines,
@@ -382,8 +434,133 @@ impl<'de> Deserialize<'de> for OverseerNode {
 /// parameter `_template_<key>`.
 #[derive(Clone, Default)]
 pub struct Params {
-    listed: Vec<(Name, OverseerValue)>,
+    listed: Listed,
     held: Held,
+}
+
+/// The parameters `Params` lists, in order: first those it shares with the other copies of the
+/// same node, then its own.
+///
+/// Every entry of a list is a copy of its template's nodes, and nearly every parameter of such a
+/// copy is one its template gave and it kept - a label, a suffix, a precision, a width - so a
+/// catalogue of 10,000 foods held 1.8 million slots, 86 MB, most of them the same forty nodes'
+/// parameters over again. A copy made to be handed out many times over (`Params::share`) holds
+/// them once, behind an `Arc` its copies share; what a copy is given after it - a value worked out
+/// for it, a mark - is listed as its own, after the shared ones. A change to one of the shared
+/// slots makes the copy its own list first, as `Arc::make_mut` would, so no other copy sees it.
+///
+/// Read by place as one list, so `Params` and its bits of what a template gave count places the
+/// same whichever part a slot is in.
+#[derive(Clone, Default)]
+struct Listed {
+    shared: Option<std::sync::Arc<[(Name, OverseerValue)]>>,
+    own: Vec<(Name, OverseerValue)>,
+}
+
+type ListedIter<'a> =
+    std::iter::Chain<std::slice::Iter<'a, (Name, OverseerValue)>, std::slice::Iter<'a, (Name, OverseerValue)>>;
+
+impl Listed {
+    fn shared(&self) -> &[(Name, OverseerValue)] {
+        self.shared.as_deref().unwrap_or(&[])
+    }
+
+    fn len(&self) -> usize {
+        self.shared().len() + self.own.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn iter(&self) -> ListedIter<'_> {
+        self.shared().iter().chain(self.own.iter())
+    }
+
+    /// Its own list, the shared slots copied into it first.
+    fn make_own(&mut self) -> &mut Vec<(Name, OverseerValue)> {
+        if let Some(shared) = self.shared.take() {
+            let mut all = Vec::with_capacity(shared.len() + self.own.len());
+            all.extend(shared.iter().cloned());
+            all.append(&mut self.own);
+            self.own = all;
+        }
+        &mut self.own
+    }
+
+    fn push(&mut self, slot: (Name, OverseerValue)) {
+        self.own.push(slot);
+    }
+
+    fn extend(&mut self, slots: impl IntoIterator<Item = (Name, OverseerValue)>) {
+        self.own.extend(slots);
+    }
+
+    fn remove(&mut self, at: usize) -> (Name, OverseerValue) {
+        let shared = self.shared().len();
+        if at >= shared {
+            return self.own.remove(at - shared);
+        }
+        self.make_own().remove(at)
+    }
+
+    fn clear(&mut self) {
+        self.shared = None;
+        self.own.clear();
+    }
+
+    /// Keeps the slots whose place `keep` says, sharing on what it shares if it keeps all of that.
+    fn keep_places(&mut self, keep: &[bool]) {
+        let shared = self.shared().len();
+        let (list, from) = if keep[..shared].iter().all(|&k| k) {
+            (&mut self.own, shared)
+        } else {
+            (self.make_own(), 0)
+        };
+        let mut at = from;
+        list.retain(|_| {
+            at += 1;
+            keep[at - 1]
+        });
+    }
+
+    /// Everything listed, shared from now on: a copy of this one shares it rather than copying it.
+    fn share(&mut self) {
+        if self.own.is_empty() {
+            return;
+        }
+        let own = std::mem::take(&mut self.own);
+        let all: std::sync::Arc<[(Name, OverseerValue)]> =
+            self.shared().iter().cloned().chain(own).collect();
+        self.shared = Some(all);
+    }
+
+    fn into_vec(mut self) -> Vec<(Name, OverseerValue)> {
+        std::mem::take(self.make_own())
+    }
+}
+
+impl std::ops::Index<usize> for Listed {
+    type Output = (Name, OverseerValue);
+    fn index(&self, at: usize) -> &(Name, OverseerValue) {
+        let shared = self.shared();
+        if at < shared.len() {
+            &shared[at]
+        } else {
+            &self.own[at - shared.len()]
+        }
+    }
+}
+
+/// A slot to change in place: one of the shared ones makes the list its own first.
+impl std::ops::IndexMut<usize> for Listed {
+    fn index_mut(&mut self, at: usize) -> &mut (Name, OverseerValue) {
+        let shared = self.shared().len();
+        if at >= shared {
+            return &mut self.own[at - shared];
+        }
+        &mut self.make_own()[at]
+    }
 }
 
 /// The marks `Params` holds in `Held` rather than in its list, in the order `Held` keeps them.
@@ -497,6 +674,27 @@ impl Held {
     }
 }
 
+/// The parameters listed, shared and own - see `Params::slots`.
+pub struct Slots<'a> {
+    inner: ListedIter<'a>,
+    left: usize,
+}
+
+impl<'a> Iterator for Slots<'a> {
+    type Item = (&'a Name, &'a OverseerValue);
+    fn next(&mut self) -> Option<Self::Item> {
+        let (key, value) = self.inner.next()?;
+        self.left -= 1;
+        Some((key, value))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.left, Some(self.left))
+    }
+}
+
+impl ExactSizeIterator for Slots<'_> {}
+
 /// The marks held in `Held`, as parameters.
 #[derive(Clone)]
 pub struct HeldIter<'a> {
@@ -523,7 +721,7 @@ impl<'a> Iterator for HeldIter<'a> {
 /// with the value of `key`.
 #[derive(Clone)]
 pub struct GivenIter<'a> {
-    listed: &'a [(Name, OverseerValue)],
+    listed: &'a Listed,
     left: u32,
 }
 
@@ -543,7 +741,7 @@ impl<'a> Iterator for GivenIter<'a> {
 /// The parameters listed, and then the marks held in `Held`.
 type OwnIter<'a> = std::iter::Chain<
     std::iter::Map<
-        std::slice::Iter<'a, (Name, OverseerValue)>,
+        ListedIter<'a>,
         fn(&'a (Name, OverseerValue)) -> (&'a Name, &'a OverseerValue),
     >,
     HeldIter<'a>,
@@ -585,17 +783,40 @@ impl Params {
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
-        Params { listed: Vec::with_capacity(capacity), held: Held::default() }
+        Params {
+            listed: Listed { shared: None, own: Vec::with_capacity(capacity) },
+            held: Held::default(),
+        }
     }
 
+    /// The room its own list has; the slots it shares take none of it.
     pub fn capacity(&self) -> usize {
-        self.listed.capacity()
+        self.listed.own.capacity()
     }
 
     /// The parameters that take a slot of the list, the marks held in a few bytes left out: what
-    /// the parameters cost, for the memory sums.
-    pub fn slots(&self) -> impl ExactSizeIterator<Item = (&Name, &OverseerValue)> {
-        self.listed.iter().map(|(k, v)| (k, v))
+    /// the parameters cost, for the memory sums. The shared ones are among them - see
+    /// `shared_slots` for telling them apart.
+    pub fn slots(&self) -> Slots<'_> {
+        Slots { inner: self.listed.iter(), left: self.listed.len() }
+    }
+
+    /// The slots this node shares with the other copies of it, and the slots of its own: a
+    /// memory sum counts the shared ones once, by where they are, however many nodes hold them.
+    pub fn shared_slots(&self) -> Option<&std::sync::Arc<[(Name, OverseerValue)]>> {
+        self.listed.shared.as_ref()
+    }
+
+    pub fn own_slots(&self) -> &[(Name, OverseerValue)] {
+        &self.listed.own
+    }
+
+    /// Everything listed so far is shared from now on by every copy made of these parameters:
+    /// for a node about to be copied many times over, as a list's template is into each of its
+    /// entries. Reads, writes and comparisons are as they were; a write to one of the shared
+    /// parameters makes the copy that writes it its own list.
+    pub fn share(&mut self) {
+        self.listed.share();
     }
 
     fn position(&self, key: &str) -> Option<usize> {
@@ -644,7 +865,8 @@ impl Params {
     pub fn get_mut(&mut self, key: &str) -> Option<&mut OverseerValue> {
         self.list_held(key);
         self.list_given(key);
-        self.listed.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
+        let at = self.position(key)?;
+        Some(&mut self.listed[at].1)
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
@@ -695,6 +917,8 @@ impl Params {
                 self.listed.push((template_name(&key).clone(), before.clone()));
                 Some(before)
             }
+            // Set to what it holds, a shared slot stays shared.
+            Some(at) if self.listed[at].1 == value => Some(value),
             Some(at) => Some(std::mem::replace(&mut self.listed[at].1, value)),
             None => {
                 self.listed.push((key, value));
@@ -825,7 +1049,7 @@ impl Params {
     /// settling the paths of a template read from another file does, where a mark and its
     /// parameter are rewritten the same.
     pub fn rewrite_values(&mut self, mut rewrite: impl FnMut(&mut OverseerValue)) {
-        for (_, value) in self.listed.iter_mut() {
+        for (_, value) in self.listed.make_own().iter_mut() {
             rewrite(value);
         }
     }
@@ -849,28 +1073,30 @@ impl Params {
                     marks_kept |= 1 << at;
                 }
             }
-            let (mut at, mut kept, mut now_given) = (0usize, 0usize, 0u32);
+            // Asked of every slot first, and the answers applied after, so that slots shared with
+            // other copies stay shared when every one of them stays.
+            let keep_at: Vec<bool> = self.listed.iter().map(|(key, value)| keep(key, value)).collect();
+            let (mut kept, mut now_given) = (0usize, 0u32);
             let mut orphans = Vec::new();
-            self.listed.retain(|(key, value)| {
+            for (at, (key, value)) in self.listed.iter().enumerate() {
                 let marked = at < GIVEN_BITS && marks_kept & (1 << at) != 0;
-                at += 1;
-                if keep(key, value) {
+                if keep_at[at] {
                     if marked {
                         now_given |= 1 << kept;
                     }
                     kept += 1;
-                    true
-                } else {
-                    if marked {
-                        orphans.push((template_name(key).clone(), value.clone()));
-                    }
-                    false
+                } else if marked {
+                    orphans.push((template_name(key).clone(), value.clone()));
                 }
-            });
+            }
+            self.listed.keep_places(&keep_at);
             self.held.set_given(now_given);
             self.listed.extend(orphans);
         } else {
-            self.listed.retain(|(k, v)| keep(k, v));
+            let keep_at: Vec<bool> = self.listed.iter().map(|(key, value)| keep(key, value)).collect();
+            if keep_at.contains(&false) {
+                self.listed.keep_places(&keep_at);
+            }
         }
         for mark in 0..HELD.len() {
             if let Some(held) = self.held.value(mark) {
@@ -960,7 +1186,7 @@ impl IntoIterator for Params {
             .chain(self.given())
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        self.listed.into_iter().chain(held)
+        self.listed.into_vec().into_iter().chain(held)
     }
 }
 
@@ -1345,7 +1571,7 @@ impl OverseerNode {
             parameters: Params::new(),
             children: Vec::new(),
             is_hierarchy_transparent: false,
-            param_order: Vec::new(),
+            param_order: ParamOrder::default(),
             authored_dash: false,
             authored_plus: false,
             leading_blank_lines: 0,
@@ -1391,7 +1617,7 @@ impl OverseerNode {
             parameters: Params::new(),
             children: Vec::new(),
             is_hierarchy_transparent: is_transparent,
-            param_order: Vec::new(),
+            param_order: ParamOrder::default(),
             authored_dash: false,
             authored_plus: false,
             leading_blank_lines: 0,
@@ -1766,7 +1992,78 @@ mod tests {
     #[test]
     fn the_marks_held_beside_the_list_take_eight_bytes() {
         assert_eq!(std::mem::size_of::<Held>(), 8);
-        assert_eq!(std::mem::size_of::<Params>(), std::mem::size_of::<Vec<(Name, OverseerValue)>>() + 8);
+        assert_eq!(
+            std::mem::size_of::<Params>(),
+            std::mem::size_of::<Vec<(Name, OverseerValue)>>()
+                + std::mem::size_of::<Option<std::sync::Arc<[(Name, OverseerValue)]>>>()
+                + 8
+        );
+    }
+
+    fn label_and_width() -> Params {
+        let mut p = Params::new();
+        p.insert("label", OverseerValue::String("Fat".to_string()));
+        p.insert("width", OverseerValue::String("25%".to_string()));
+        p.insert(marks::TEMPLATE_NODE, OverseerValue::Boolean(true));
+        p.mark_given(|k| !k.starts_with('_'));
+        p
+    }
+
+    #[test]
+    fn shared_parameters_read_compare_and_iterate_as_their_own_did() {
+        let own = label_and_width();
+        let mut shared = own.clone();
+        shared.share();
+        assert!(shared.shared_slots().is_some() && shared.own_slots().is_empty());
+        assert_eq!(shared, own);
+        assert_eq!(shared.len(), own.len());
+        assert_eq!(shared.slots().len(), 2);
+        assert_eq!(shared.get("_template_label"), Some(&OverseerValue::String("Fat".to_string())));
+        assert_eq!(
+            shared.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>(),
+            own.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>()
+        );
+        assert_eq!(serde_json::to_string(&shared).unwrap(), serde_json::to_string(&own).unwrap());
+    }
+
+    #[test]
+    fn a_copy_of_shared_parameters_shares_them_and_what_it_is_given_after_is_its_own() {
+        let mut template = label_and_width();
+        template.share();
+        let mut copy = template.clone();
+        copy.insert("_computed_value", OverseerValue::Integer(3));
+        copy.insert("label", OverseerValue::String("Fat".to_string()));
+        assert!(std::sync::Arc::ptr_eq(copy.shared_slots().unwrap(), template.shared_slots().unwrap()));
+        assert_eq!(copy.own_slots().len(), 1);
+        copy.retain(|k, _| k != "_computed_value");
+        assert!(copy.shared_slots().is_some());
+        assert_eq!(copy, template);
+    }
+
+    #[test]
+    fn a_change_to_a_shared_parameter_is_the_changed_copys_alone() {
+        let mut template = label_and_width();
+        template.share();
+        let mut copy = template.clone();
+        copy.insert("label", OverseerValue::String("Sat. Fat".to_string()));
+        assert_eq!(template.get("label"), Some(&OverseerValue::String("Fat".to_string())));
+        assert_eq!(copy.get("label"), Some(&OverseerValue::String("Sat. Fat".to_string())));
+        // What the template gave is still known, now listed beside the changed value.
+        assert_eq!(copy.get("_template_label"), Some(&OverseerValue::String("Fat".to_string())));
+        assert_eq!(copy.get("_template_width"), Some(&OverseerValue::String("25%".to_string())));
+
+        let mut removed = template.clone();
+        removed.remove("width");
+        assert_eq!(removed.get("width"), None);
+        assert_eq!(removed.get("_template_width"), Some(&OverseerValue::String("25%".to_string())));
+        assert!(template.contains_key("width"));
+
+        let mut changed = template.clone();
+        *changed.get_mut("width").unwrap() = OverseerValue::String("50%".to_string());
+        assert_eq!(template.get("width"), Some(&OverseerValue::String("25%".to_string())));
+        changed.retain(|k, _| k != "label");
+        assert_eq!(changed.get("label"), None);
+        assert_eq!(template.get("label"), Some(&OverseerValue::String("Fat".to_string())));
     }
 
     #[test]

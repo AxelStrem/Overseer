@@ -171,9 +171,8 @@ fn flagging_a_cell_reaches_its_own_face_and_not_every_cell_on_the_board() {
     let mut mines: Vec<String> = graph
         .values()
         .into_iter()
-        .filter_map(|v| v.strip_suffix("/mine#_computed_value"))
+        .filter_map(|v| v.strip_suffix("/mine#_computed_value").map(str::to_string))
         .filter(|v| v.starts_with("game/Field/"))
-        .map(str::to_string)
         .collect();
     mines.sort();
     assert!(mines.len() > 1, "no cells found: {:?}", graph.values().iter().take(20).collect::<Vec<_>>());

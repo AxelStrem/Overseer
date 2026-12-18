@@ -30,7 +30,7 @@ fn a_stored_graph_comes_back_as_it_was() {
     assert_eq!(stored.len(), 2);
     assert_eq!(stored["t/empty"], HashSet::new());
     assert_eq!(Graph::from_stored(stored.clone()).into_reads(), stored);
-    assert_eq!(sorted(g.values().into_iter().map(str::to_string).collect()), vec!["t/empty", "t/total"]);
+    assert_eq!(sorted(g.values()), vec!["t/empty", "t/total"]);
 }
 
 #[test]

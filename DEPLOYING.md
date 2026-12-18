@@ -177,6 +177,10 @@ these are the settings to turn:
   Beside it the server keeps the parsed parts of lists, the mounted files worked out and the
   parsed bases, each up to a quarter of this budget and never less than 16 MB; past that, what
   was used least lately is read from its file again when next asked for.
+  A long list is what makes a document heavy: held worked out, each entry costs about 24 KB for
+  a template of forty nodes, the foods of `library/calories/foods_template.os`. So a catalogue of
+  1,000 foods (24 MB) is kept at the default, and one of 10,000 (240 MB) is not, and is read back
+  from the disk cache instead; keeping it in memory takes a budget of about 256.
 - `OVERSEER_DISK_CACHE` - the folder for what is let go, by default `overseer-cache` in the
   system's temporary folder. Set it empty to keep nothing on disk. It holds the summaries of a
   list's parts too, in `sums/`, which spare a server that has just started reading old parts.

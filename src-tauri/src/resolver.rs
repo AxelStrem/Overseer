@@ -3769,6 +3769,15 @@ fn make_entries_from_template(
     let style = style_of(node);
     let mut progress = false;
     let mut resolved_children = Vec::with_capacity(node.children.len());
+    // The template's copy is made once for all the entries when there are two or more to make,
+    // and only once one needs it: a list of one entry or none gains nothing from sharing.
+    let to_make = node
+        .children
+        .iter()
+        .filter(|item| !not_worked_out(item) && item.node_type == "-")
+        .take(2)
+        .count();
+    let mut shared_copy: Option<Vec<OverseerNode>> = None;
     for (idx, list_item) in node.children.iter().enumerate() {
         // Out of view: kept exactly as it was written, with no template copied onto it and
         // nothing under it touched. This is where the window earns most of what it saves - the
@@ -3783,21 +3792,26 @@ fn make_entries_from_template(
         let stacked = stack_of_entry(list_item)
             .map(|stack| with_stacked(&template_node, &stack, all_nodes, missed));
         let template = stacked.as_ref().map_or(&template_node, |stacked| &stacked.template);
+        let copy = if stacked.is_none() && to_make > 1 {
+            Some(shared_copy.get_or_insert_with(|| template_copy(&template_node)).as_slice())
+        } else {
+            None
+        };
         let mut made = OverseerNode {
             name: entry_name(list_item, &template.name, idx),
             ..Default::default()
         };
         if !list_item.children.is_empty() {
             made.parameters = list_item.parameters.clone();
-            instantiate(&mut made, template, Made::Entry(&style));
+            instantiate(&mut made, template, Made::Entry(&style), copy);
             if write_entry_block(&mut made, list_item, all_nodes, missed) {
                 progress = true;
             }
         } else if let Some(value) = list_item.parameters.get("value") {
             made.parameters.insert("value".to_string(), value.clone());
-            instantiate(&mut made, template, Made::Value(&style));
+            instantiate(&mut made, template, Made::Value(&style), copy);
         } else {
-            instantiate(&mut made, template, Made::Entry(&style));
+            instantiate(&mut made, template, Made::Entry(&style), copy);
         }
         infer_dash_types_from_template(&mut made, template);
         if let Some(stacked) = &stacked {
@@ -3962,7 +3976,10 @@ enum Made<'a> {
 /// own, each the template gave marked `_template_<key>`, and copies of the template's children
 /// marked as the template's - so the writer leaves out whatever was not written. The children
 /// it wrote are the caller's to merge in.
-fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
+///
+/// `copy` is the template's children as `template_copy` makes them, when the caller makes many
+/// nodes from the same template and has made it once for all of them.
+fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made, copy: Option<&[OverseerNode]>) {
     let marked = !matches!(kind, Made::Value(_));
     made.node_type = crate::types::Name::new(&template.name);
     let written = std::mem::take(&mut made.parameters);
@@ -3997,7 +4014,16 @@ fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
     );
     if marked {
         parameters.insert(marks::FROM_TEMPLATE.to_string(), OverseerValue::Boolean(true));
-        made.children = template.children.clone();
+        made.children = match copy {
+            Some(copy) => copy.to_vec(),
+            None => {
+                let mut children = template.children.clone();
+                for child in children.iter_mut() {
+                    mark_as_template_copy(child);
+                }
+                children
+            }
+        };
     }
     made.parameters = parameters;
     if let Made::Entry(style) | Made::Value(style) = kind {
@@ -4005,16 +4031,49 @@ fn instantiate(made: &mut OverseerNode, template: &OverseerNode, kind: Made) {
         made.adopt_template_snapshot(template);
         if made.source_snapshot.is_none() {
             made.synthesize_snapshot_with_style_recursive(style.0.clone(), style.1.clone());
+            // The children are marked as the template's before they come here, so the snapshots
+            // just made for them are made the template's too, as marking them after did.
+            for child in made.children.iter_mut() {
+                snapshots_as_template_clones(child);
+            }
         }
-    }
-    for child in made.children.iter_mut() {
-        mark_as_template_copy(child);
     }
     if let Made::Instance = kind {
         let style = style_of(made);
         for child in made.children.iter_mut().filter(|c| c.source_snapshot.is_none()) {
             child.synthesize_snapshot_with_style_recursive(style.0.clone(), style.1.clone());
         }
+    }
+}
+
+/// The template's children as each node made from it holds them: copies marked as the template's,
+/// with their parameters shared - see `Params::share` - so that every node made from this copy
+/// shares them rather than holding them over again. Made once for a list's entries, which are
+/// thousands of copies of the same few dozen nodes in a large catalogue.
+fn template_copy(template: &OverseerNode) -> Vec<OverseerNode> {
+    fn share(node: &mut OverseerNode) {
+        node.parameters.share();
+        for child in node.children.iter_mut() {
+            share(child);
+        }
+    }
+    let mut children = template.children.clone();
+    for child in children.iter_mut() {
+        mark_as_template_copy(child);
+        share(child);
+    }
+    children
+}
+
+/// What `mark_template_child_recursive` does to the snapshots of a node and of everything under it.
+fn snapshots_as_template_clones(node: &mut OverseerNode) {
+    if let Some(existing_snapshot) = node.source_snapshot.clone() {
+        let fingerprint = existing_snapshot.fingerprint;
+        node.source_snapshot = Some(NodeSourceSnapshot::template_clone_of(&existing_snapshot));
+        node.set_source_fingerprint(Some(fingerprint));
+    }
+    for child in node.children.iter_mut() {
+        snapshots_as_template_clones(child);
     }
 }
 
@@ -4076,7 +4135,7 @@ fn make_instance(
     let instantiating = found.as_ref().map(|_| key);
     if let Some(template_node) = found {
         let instance_children = std::mem::take(&mut node.children);
-        instantiate(node, &template_node, Made::Instance);
+        instantiate(node, &template_node, Made::Instance, None);
         // Preserve the original template path for serialization (<T> I { ... })
         node.parameters.insert(
             marks::TEMPLATE_ORIGIN.to_string(),

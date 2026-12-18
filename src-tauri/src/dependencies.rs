@@ -178,11 +178,49 @@ pub fn take_recording() -> Graph {
     let recorded = RECORDED.with(|r| std::mem::take(&mut *r.borrow_mut()));
     let names = NAMES.with(|n| std::mem::take(&mut *n.borrow_mut()));
 
-    // Back to names once, here, rather than millions of times while recording.
-    Graph::from_named(recorded.iter().filter_map(|(target, sources)| {
-        let target = names.get(target)?;
-        Some((target.as_str(), sources.iter().filter_map(|s| names.get(s).map(String::as_str)).collect()))
-    }))
+    // Back to names once, here, rather than millions of times while recording - and each name
+    // once, however many values read it: putting a path together from its steps costs a look-up
+    // a step - see `Paths`.
+    let mut graph = Graph::default();
+    let mut ids: HashMap<PathId, u32, std::hash::BuildHasherDefault<AlreadyHashed>> = HashMap::default();
+    let mut id_of = |graph: &mut Graph, path: &PathId| -> Option<u32> {
+        if let Some(&id) = ids.get(path) {
+            return Some(id);
+        }
+        let id = graph.intern(names.get(path)?);
+        ids.insert(*path, id);
+        Some(id)
+    };
+    for (target, sources) in &recorded {
+        let Some(target) = id_of(&mut graph, target) else { continue };
+        graph.mark_value(target);
+        let mut read: Vec<u32> = sources.iter().filter_map(|s| id_of(&mut graph, s)).collect();
+        read.sort_unstable();
+        read.dedup();
+        graph.reads[target as usize] = read;
+    }
+    graph.finish();
+    graph
+}
+
+/// A `PathId` is a hash already, so it is its own place in a table.
+#[derive(Default)]
+struct AlreadyHashed(u64);
+
+impl std::hash::Hasher for AlreadyHashed {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.rotate_left(8) ^ b as u64;
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 pub fn is_recording() -> bool {
@@ -415,19 +453,33 @@ pub fn entry_step<'a>(path: &'a str, list: &str) -> Option<(&'a str, &'a str)> {
 ///
 /// The same path is read by many values and reads many itself, and a graph used to keep its text
 /// once for every edge in each direction: on a generated tracker of a few hundred items that was
-/// 30 MB of graph for 5 MB of distinct paths. The text is held here once, all of it in one
-/// string, and everything else holds the path's number.
+/// 30 MB of graph for 5 MB of distinct paths. Everything else holds the path's number.
+///
+/// A path is held as the path above it and its last step, and each step's text once: the paths of
+/// a list's entries are the same few dozen steps below each entry's own, and held whole they were
+/// most of the graph - 71 MB of a catalogue of 10,000 foods, whose every path is
+/// `food_catalog/Catalog/[food_n]/...`. Steps are what a path holds between its slashes, so taking
+/// a path apart at them and joining the steps back gives the same text whatever it says.
 ///
 /// A path is never taken out: an entry followed out leaves its text behind, with nothing reading
 /// it and nothing it reads, and the next graph worked out from the text starts without it.
 #[derive(Debug, Default, Clone)]
 struct Paths {
-    text: String,
-    /// Where each path's text is in `text`: its start and its length.
-    spans: Vec<(u32, u32)>,
-    /// Every path's number, found by its text.
+    /// Every step's text, all in one string.
+    step_text: String,
+    /// Where each step's text is in `step_text`: its start and its length.
+    step_spans: Vec<(u32, u32)>,
+    /// Every step's number, found by its text.
+    step_ids: hashbrown::HashTable<u32>,
+    /// Each path: the number of the path above it - `TOP` for a path of one step - and of its
+    /// last step.
+    nodes: Vec<(u32, u32)>,
+    /// Every path's number, found by what it is made of.
     ids: hashbrown::HashTable<u32>,
 }
+
+/// What a path of one step has above it.
+const TOP: u32 = u32::MAX;
 
 /// The name a formula is recorded under: its node's path, a `$`, and a digest of its text.
 ///
@@ -452,42 +504,140 @@ fn text_of<'a>(text: &'a str, spans: &[(u32, u32)], id: u32) -> &'a str {
     &text[start as usize..(start + len) as usize]
 }
 
+/// A path's place in `Paths::ids`, by the path above it and its last step.
+fn hash_node(above: u32, step: u32) -> u64 {
+    // The table reads the high bits as well as the low, and a multiply spreads both halves over
+    // them.
+    (((above as u64) << 32) | step as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29)
+}
+
 impl Paths {
     fn len(&self) -> usize {
-        self.spans.len()
+        self.nodes.len()
     }
 
-    fn get(&self, id: u32) -> &str {
-        text_of(&self.text, &self.spans, id)
+    /// The path's text, put together from its steps.
+    fn get(&self, id: u32) -> String {
+        let mut out = String::new();
+        self.write(id, &mut out);
+        out
     }
 
-    fn find(&self, path: &str) -> Option<u32> {
-        self.ids
-            .find(hash_text(path), |&id| text_of(&self.text, &self.spans, id) == path)
+    fn write(&self, id: u32, out: &mut String) {
+        let (above, step) = self.nodes[id as usize];
+        if above != TOP {
+            self.write(above, out);
+            out.push('/');
+        }
+        out.push_str(text_of(&self.step_text, &self.step_spans, step));
+    }
+
+    /// Whether a step below the first starts with `*`: whether the text holds `/*`, without
+    /// putting it together.
+    fn has_every_entry_step(&self, id: u32) -> bool {
+        let (mut above, mut step) = self.nodes[id as usize];
+        while above != TOP {
+            if text_of(&self.step_text, &self.step_spans, step).starts_with('*') {
+                return true;
+            }
+            (above, step) = self.nodes[above as usize];
+        }
+        false
+    }
+
+    fn find_step(&self, step: &str) -> Option<u32> {
+        self.step_ids
+            .find(hash_text(step), |&id| text_of(&self.step_text, &self.step_spans, id) == step)
             .copied()
     }
 
-    fn intern(&mut self, path: &str) -> u32 {
-        let Paths { text, spans, ids } = self;
-        let hash = hash_text(path);
-        if let Some(&id) = ids.find(hash, |&id| text_of(text, spans, id) == path) {
+    fn find_node(&self, above: u32, step: u32) -> Option<u32> {
+        let nodes = &self.nodes;
+        self.ids.find(hash_node(above, step), |&id| nodes[id as usize] == (above, step)).copied()
+    }
+
+    fn find(&self, path: &str) -> Option<u32> {
+        let mut at = TOP;
+        for step in path.split('/') {
+            at = self.find_node(at, self.find_step(step)?)?;
+        }
+        Some(at)
+    }
+
+    fn intern_step(&mut self, step: &str) -> u32 {
+        let Paths { step_text: text, step_spans: spans, step_ids: ids, .. } = self;
+        let hash = hash_text(step);
+        if let Some(&id) = ids.find(hash, |&id| text_of(text, spans, id) == step) {
             return id;
         }
         let id = spans.len() as u32;
-        spans.push((text.len() as u32, path.len() as u32));
-        text.push_str(path);
+        spans.push((text.len() as u32, step.len() as u32));
+        text.push_str(step);
         ids.insert_unique(hash, id, |&other| hash_text(text_of(text, spans, other)));
         id
+    }
+
+    fn intern(&mut self, path: &str) -> u32 {
+        let mut at = TOP;
+        for step in path.split('/') {
+            at = self.intern_below(at, step);
+        }
+        at
+    }
+
+    /// The path that is `above` and then `step`.
+    fn intern_below(&mut self, above: u32, step: &str) -> u32 {
+        let step = self.intern_step(step);
+        if let Some(id) = self.find_node(above, step) {
+            return id;
+        }
+        let id = self.nodes.len() as u32;
+        self.nodes.push((above, step));
+        let nodes = &self.nodes;
+        self.ids.insert_unique(hash_node(above, step), id, |&other| {
+            let (above, step) = nodes[other as usize];
+            hash_node(above, step)
+        });
+        id
+    }
+
+    /// This table's number for each path of `other`, by `other`'s numbers, every one of them put
+    /// in here that was not. A path's own number is always above the number of the path above it,
+    /// which is put in first.
+    fn intern_all(&mut self, other: &Paths) -> Vec<u32> {
+        let mut ids: Vec<u32> = Vec::with_capacity(other.nodes.len());
+        for &(above, step) in &other.nodes {
+            let above = if above == TOP { TOP } else { ids[above as usize] };
+            ids.push(self.intern_below(above, text_of(&other.step_text, &other.step_spans, step)));
+        }
+        ids
+    }
+
+    /// Gives back the room growth left over.
+    fn shrink(&mut self) {
+        self.step_text.shrink_to_fit();
+        self.step_spans.shrink_to_fit();
+        self.nodes.shrink_to_fit();
+        let Paths { step_text, step_spans, step_ids, nodes, ids } = self;
+        step_ids.shrink_to_fit(|&id| hash_text(text_of(step_text, step_spans, id)));
+        ids.shrink_to_fit(|&id| {
+            let (above, step) = nodes[id as usize];
+            hash_node(above, step)
+        });
     }
 
     fn bytes(&self) -> usize {
         // A table of `n` buckets holds a number per bucket, a control byte per bucket and one
         // group's width more; it holds up to seven eighths of its buckets before it grows.
-        let capacity = self.ids.capacity();
-        let buckets = if capacity == 0 { 0 } else { (capacity * 8 / 7).next_power_of_two() };
-        self.text.capacity()
-            + self.spans.capacity() * std::mem::size_of::<(u32, u32)>()
-            + if buckets == 0 { 0 } else { buckets * (std::mem::size_of::<u32>() + 1) + 16 }
+        let table = |capacity: usize| {
+            let buckets = if capacity == 0 { 0 } else { (capacity * 8 / 7).next_power_of_two() };
+            if buckets == 0 { 0 } else { buckets * (std::mem::size_of::<u32>() + 1) + 16 }
+        };
+        self.step_text.capacity()
+            + self.step_spans.capacity() * std::mem::size_of::<(u32, u32)>()
+            + self.nodes.capacity() * std::mem::size_of::<(u32, u32)>()
+            + table(self.step_ids.capacity())
+            + table(self.ids.capacity())
     }
 }
 
@@ -531,11 +681,11 @@ pub struct Graph {
 impl Graph {
     fn intern(&mut self, path: &str) -> u32 {
         let id = self.paths.intern(path);
-        if id as usize == self.reads.len() {
-            self.is_value.push(false);
-            self.reads.push(Vec::new());
-            self.read_by.push(Vec::new());
-        }
+        // A new path may bring the paths above it in with it, each a number of its own.
+        let len = self.paths.len();
+        self.is_value.resize(len, false);
+        self.reads.resize_with(len, Vec::new);
+        self.read_by.resize_with(len, Vec::new);
         id
     }
 
@@ -580,10 +730,7 @@ impl Graph {
     /// lists by doubling, so up to half of each was room nothing would use: on the food tracker
     /// a graph of 6 MB of paths and edges held 10, and the cache decides what to keep by the 10.
     fn shrink(&mut self) {
-        self.paths.text.shrink_to_fit();
-        self.paths.spans.shrink_to_fit();
-        let Paths { text, spans, ids } = &mut self.paths;
-        ids.shrink_to_fit(|&id| hash_text(text_of(text, spans, id)));
+        self.paths.shrink();
         for list in self.reads.iter_mut().chain(self.read_by.iter_mut()) {
             list.shrink_to_fit();
         }
@@ -598,8 +745,8 @@ impl Graph {
         (0..self.reads.len() as u32)
             .filter(|&id| self.is_value[id as usize])
             .map(|id| {
-                let read = self.reads[id as usize].iter().map(|&s| self.paths.get(s).to_string()).collect();
-                (self.paths.get(id).to_string(), read)
+                let read = self.reads[id as usize].iter().map(|&s| self.paths.get(s)).collect();
+                (self.paths.get(id), read)
             })
             .collect()
     }
@@ -625,9 +772,8 @@ impl Graph {
 
     fn find_reads_of_every_entry(&mut self) {
         self.every_entry_of = (0..self.read_by.len() as u32)
-            .filter(|&id| !self.read_by[id as usize].is_empty())
-            .filter_map(|id| Self::every_entry_read_of(self.paths.get(id)))
-            .map(str::to_string)
+            .filter(|&id| !self.read_by[id as usize].is_empty() && self.paths.has_every_entry_step(id))
+            .filter_map(|id| Self::every_entry_read_of(&self.paths.get(id)).map(str::to_string))
             .collect();
     }
 
@@ -642,7 +788,7 @@ impl Graph {
 
     /// Every value that was recorded, for looking around a graph rather than asking it about a
     /// path you already knew.
-    pub fn values(&self) -> Vec<&str> {
+    pub fn values(&self) -> Vec<String> {
         (0..self.reads.len() as u32)
             .filter(|&id| self.is_value[id as usize])
             .map(|id| self.paths.get(id))
@@ -653,7 +799,7 @@ impl Graph {
     pub fn reads(&self, value: &str) -> Vec<String> {
         self.paths
             .find(value)
-            .map(|id| self.reads[id as usize].iter().map(|&s| self.paths.get(s).to_string()).collect())
+            .map(|id| self.reads[id as usize].iter().map(|&s| self.paths.get(s)).collect())
             .unwrap_or_default()
     }
 
@@ -728,7 +874,7 @@ impl Graph {
         };
         // Asked once a path rather than once an edge.
         let mut seen: Vec<Option<Option<usize>>> = vec![None; self.paths.len()];
-        let mut under_id = |id: u32| *seen[id as usize].get_or_insert_with(|| under(self.paths.get(id)));
+        let mut under_id = |id: u32| *seen[id as usize].get_or_insert_with(|| under(&self.paths.get(id)));
         let mut found = vec![false; names.len()];
         for value in 0..self.reads.len() as u32 {
             if !self.is_value[value as usize] || under_id(value).is_some() {
@@ -797,7 +943,11 @@ impl Graph {
     /// value worked out that did not need to be, which is time and never a wrong answer.
     pub fn merge(&mut self, newer: Graph) {
         // The newer graph's numbers, as this one numbers the same paths.
-        let ids: Vec<u32> = (0..newer.paths.len() as u32).map(|id| self.intern(newer.paths.get(id))).collect();
+        let ids = self.paths.intern_all(&newer.paths);
+        let len = self.paths.len();
+        self.is_value.resize(len, false);
+        self.reads.resize_with(len, Vec::new);
+        self.read_by.resize_with(len, Vec::new);
         let mut readers: HashMap<u32, Vec<u32>> = HashMap::new();
         for (value, read) in newer.reads.into_iter().enumerate() {
             if !newer.is_value[value] {
@@ -812,7 +962,8 @@ impl Graph {
             union_into(&mut self.reads[target as usize], read);
         }
         for (source, values) in readers {
-            if let Some(list) = Self::every_entry_read_of(self.paths.get(source)) {
+            let path = if self.paths.has_every_entry_step(source) { self.paths.get(source) } else { String::new() };
+            if let Some(list) = Self::every_entry_read_of(&path) {
                 if !self.every_entry_of.contains(list) {
                     self.every_entry_of.insert(list.to_string());
                 }
@@ -830,7 +981,6 @@ impl Graph {
             .filter(|&id| !self.read_by[id as usize].is_empty())
             .map(|id| self.paths.get(id))
             .filter(|path| entry_step(path, at).is_some())
-            .map(str::to_string)
             .collect()
     }
 
@@ -847,16 +997,18 @@ impl Graph {
         };
         // Asked once a path rather than once an edge.
         let mut seen: Vec<Option<bool>> = vec![None; self.paths.len()];
-        let mut within_id = |id: u32| *seen[id as usize].get_or_insert_with(|| within(self.paths.get(id)));
+        let mut within_id = |id: u32| *seen[id as usize].get_or_insert_with(|| within(&self.paths.get(id)));
         let mut found: Vec<String> = Vec::new();
-        let mut named: HashSet<&str> = HashSet::new();
+        let mut named: HashSet<String> = HashSet::new();
         for value in 0..self.reads.len() as u32 {
             if !self.is_value[value as usize] || within_id(value) {
                 continue;
             }
             if self.reads[value as usize].iter().any(|&source| within_id(source)) {
-                let node = Self::node_of(self.paths.get(value));
-                if named.insert(node) {
+                let path = self.paths.get(value);
+                let node = Self::node_of(&path);
+                if !named.contains(node) {
+                    named.insert(node.to_string());
                     found.push(node.to_string());
                 }
             }
@@ -875,7 +1027,6 @@ impl Graph {
             .filter(|&id| !self.read_by[id as usize].is_empty())
             .map(|id| self.paths.get(id))
             .filter(|path| path.match_indices('/').any(|(at, _)| ats.contains(&path[..at])))
-            .map(str::to_string)
             .collect()
     }
 
@@ -906,7 +1057,8 @@ impl Graph {
             if !self.is_value[i] && self.reads[i].is_empty() && self.read_by[i].is_empty() {
                 continue;
             }
-            let Some((step, rest)) = entry_step(self.paths.get(id), list) else {
+            let path = self.paths.get(id);
+            let Some((step, rest)) = entry_step(&path, list) else {
                 continue;
             };
             if gone.contains(step) {
@@ -976,12 +1128,15 @@ impl Graph {
     pub fn cascade(&self, changed: &[String]) -> Vec<String> {
         let mut seen = vec![false; self.paths.len()];
         let mut order: Vec<u32> = Vec::new();
-        let mut queue: VecDeque<&str> = changed.iter().map(String::as_str).collect();
-        let mut taken: HashSet<&str> = HashSet::new();
+        // Owned, since a path's text is put together from its steps when it is asked for - see
+        // `Paths`.
+        let mut queue: VecDeque<String> = changed.iter().cloned().collect();
+        let mut taken: HashSet<String> = HashSet::new();
         // The same for what read which entries a list holds, by the list's step.
-        let mut taken_entries: HashSet<&str> = HashSet::new();
+        let mut taken_entries: HashSet<String> = HashSet::new();
 
         while let Some(path) = queue.pop_front() {
+            let path = path.as_str();
             // The path, the node it belongs to, then that node's containers. A formula's key
             // carries its text, which has slashes of its own, so its containers are those of its
             // node.
@@ -1018,14 +1173,16 @@ impl Graph {
             // flag. Taken apart from the walk below, which can have passed the list on its way
             // up from an earlier change.
             for step in &steps[..if node != path { 2 } else { 1 }] {
-                if taken_entries.insert(step) {
+                if !taken_entries.contains(*step) {
+                    taken_entries.insert(step.to_string());
                     reach(&format!("{}{}", step, ENTRIES));
                 }
             }
             for (at, step) in steps.iter().enumerate() {
-                if !taken.insert(step) {
+                if taken.contains(*step) {
                     break;
                 }
+                taken.insert(step.to_string());
                 reach(step);
                 // What read the same field of every entry of a list above this step: from
                 // `meals/Meal__4/kcal`, the readers of `meals/*/kcal`.
@@ -1038,6 +1195,65 @@ impl Graph {
                 }
             }
         }
-        order.into_iter().map(|id| self.paths.get(id).to_string()).collect()
+        order.into_iter().map(|id| self.paths.get(id)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_graph_of_paths_whose_ancestors_were_never_read_still_answers() {
+        let graph = Graph::from_named([
+            ("t/Items/[a]/total#_computed_value", vec!["t/Items/[a]/parts/x", "t/Items/[a]/parts/y"]),
+            ("t/sum#_computed_value", vec!["t/Items/[a]/total"]),
+        ]);
+        assert_eq!(graph.len(), 2);
+        let mut values = graph.values();
+        values.sort();
+        assert_eq!(values, vec!["t/Items/[a]/total#_computed_value", "t/sum#_computed_value"]);
+        let again = graph.nodes_to_work_out_again(&["t/Items/[a]/parts/x".to_string()]);
+        assert!(again.contains(&"t/Items/[a]/total".to_string()), "{:?}", again);
+        assert!(again.contains(&"t/sum".to_string()), "{:?}", again);
+    }
+
+    #[test]
+    fn a_path_held_as_its_steps_reads_back_as_it_was_given() {
+        let given = [
+            "food_catalog/Catalog/[food_1]/per_portion/calories#_computed_value",
+            "food_catalog/Catalog/[food_2]/per_portion/calories#_computed_value",
+            "food_catalog/Catalog/[a/b]/name",
+            "food_catalog/Catalog",
+            "/at/the/top",
+            "trailing/",
+            "two//slashes",
+            "",
+            "one",
+            "t/total$0123456789abcdef",
+        ];
+        let mut paths = Paths::default();
+        let ids: Vec<u32> = given.iter().map(|p| paths.intern(p)).collect();
+        for (path, &id) in given.iter().zip(&ids) {
+            assert_eq!(paths.get(id), *path);
+            assert_eq!(paths.find(path), Some(id));
+            assert_eq!(paths.intern(path), id);
+        }
+        assert_eq!(paths.find("food_catalog/Catalog/[food_3]"), None);
+        assert_eq!(paths.find("food_catalog/Catalog/[food_1]/per_portion"), Some(paths.intern("food_catalog/Catalog/[food_1]/per_portion")));
+        // The steps the entries share are held once.
+        let before = paths.step_spans.len();
+        paths.intern("food_catalog/Catalog/[food_3]/per_portion/calories#_computed_value");
+        assert_eq!(paths.step_spans.len(), before + 1);
+        paths.shrink();
+        for (path, &id) in given.iter().zip(&ids) {
+            assert_eq!(paths.find(path), Some(id));
+        }
+        let mut other = Paths::default();
+        other.intern("food_catalog/Catalog/[food_9]/name");
+        let mapped = other.intern_all(&paths);
+        for (path, &id) in given.iter().zip(&ids) {
+            assert_eq!(other.get(mapped[id as usize]), *path);
+        }
     }
 }

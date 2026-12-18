@@ -119,6 +119,9 @@ struct Breakdown {
     /// Parameters the engine writes for itself, `_computed_value` and its kind.
     computed: Tally,
     snapshots_distinct: HashSet<usize>,
+    /// Blocks of parameters and parameter orders shared by the copies of a template's node,
+    /// counted once each.
+    shared_seen: HashSet<usize>,
     nodes_with_snapshot: usize,
     texts: HashSet<usize>,
     text_bytes: usize,
@@ -185,7 +188,7 @@ fn own_bytes(node: &OverseerNode) -> usize {
         + node.name.capacity()
         + node.extras_bytes()
         + node.parameters.slots().len() * entry
-        + node.param_order.capacity() * std::mem::size_of::<Name>();
+        + node.param_order.len() * std::mem::size_of::<Name>();
     // A parameter's name and the node's type are held once for the whole process, not by the node.
     for (_, v) in node.parameters.slots() {
         total += value_bytes(v);
@@ -235,7 +238,18 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
         if let Some(s) = node.raw_value_literal() {
             b.other_strings.add(s.len());
         }
-        for (k, v) in node.parameters.slots() {
+        let shared = node
+            .parameters
+            .shared_slots()
+            .filter(|block| b.shared_seen.insert(block.as_ptr() as *const u8 as usize));
+        let counted: Vec<(&Name, &OverseerValue)> = node
+            .parameters
+            .own_slots()
+            .iter()
+            .chain(shared.iter().flat_map(|block| block.iter()))
+            .map(|(k, v)| (k, v))
+            .collect();
+        for (k, v) in counted {
             b.param_entries.add(entry);
             b.param_keys.add(k, 0);
             let vb = value_bytes(v);
@@ -275,7 +289,9 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
                 *b.fields_set.entry(field).or_default() += 1;
             }
         }
-        b.order_entries.add(node.param_order.capacity() * std::mem::size_of::<Name>());
+        if node.param_order.shared_at().is_some_and(|at| b.shared_seen.insert(at)) {
+            b.order_entries.add(node.param_order.len() * std::mem::size_of::<Name>());
+        }
         if let Some(snap) = &node.source_snapshot {
             b.nodes_with_snapshot += 1;
             if b.snapshots_distinct.insert(std::sync::Arc::as_ptr(snap) as usize) {

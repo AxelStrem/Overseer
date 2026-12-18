@@ -124,7 +124,7 @@ fn the_graph_names_nodes_by_their_addresses() {
     let addresses: std::collections::HashSet<String> =
         overseer::addressing::addresses(&nodes).into_iter().collect();
     for value in graph.values() {
-        let node = Graph::node_of(value);
+        let node = Graph::node_of(&value);
         assert!(addresses.contains(node), "the graph names {} and no address does: {:?}", node, addresses);
     }
     let reached = graph.nodes_to_work_out_again(&["t/Box/n".to_string()]);
