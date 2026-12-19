@@ -67,6 +67,7 @@ side is text that doesn't read as a number.
 | `minutes_of_day(x)`, `millis_since_epoch(x)` | minutes since midnight; the moment as a number |
 | `random(seed, ..., n)` | 0 to n-1, fixed by its seed |
 | `pow(x, y)`, `exp(x)`, `ln(x)` | x to the power y; e to the power x; the natural logarithm - refused where there is no real result |
+| `length(x)` | characters of x's text, 0 when empty |
 | `quoted(x)` | x as a string literal, escaped as a save writes it - for composing a document's text |
 | `fresh_key(list, ...)` | a key that no entry of the given keyed lists holds |
 | `depth()` | an entry's depth in a tree list |

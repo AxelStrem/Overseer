@@ -2391,6 +2391,20 @@ impl FormulaEvaluator {
                 let escaped = crate::file_ops::FileOperations::escape_string(&Self::value_to_string(&val));
                 Ok(OverseerValue::String(format!("\"{}\"", escaped)))
             }
+            // Characters, not bytes: a comment in Cyrillic is as long as one in Latin letters.
+            "length" => {
+                if args.len() != 1 {
+                    return Err(OverseerError::FormulaError(
+                        "length(x) takes exactly 1 argument".to_string(),
+                    ));
+                }
+                let val = Self::evaluate_expression(&args[0], context)?;
+                let count = match val {
+                    OverseerValue::Null => 0,
+                    other => Self::value_to_string(&other).chars().count(),
+                };
+                Ok(OverseerValue::Integer(count as i64))
+            }
             "days_since" => {
                 if args.len() != 1 {
                     return Err(OverseerError::FormulaError(
@@ -5915,6 +5929,7 @@ impl FormulaEvaluator {
             "month_of",
             "millis_since_epoch",
             "minutes_of_day",
+            "length",
         ];
         let path_ok = |path: &[String], fields: &mut Vec<String>| {
             let Some(first) = path.first() else { return false };
