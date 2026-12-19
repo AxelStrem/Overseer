@@ -1,9 +1,9 @@
 use crate::numbers;
 use crate::source_registry::SourceRegistry;
 use crate::types::{
-    BorderStyle, Color, CssSize, NodeBodySnapshot, NodeHeaderSnapshot, NodeSourceSnapshot,
-    OverseerNode, OverseerValue, SnapshotOrigin, SourceSlice,
+    BorderStyle, Color, CssSize, NodeSourceSnapshot, OverseerNode, OverseerValue,
 };
+use crate::snapshot::ParsedLayout;
 use nom::{
     branch::alt,
     bytes::complete::{tag, take_until, take_while1},
@@ -33,7 +33,7 @@ struct ParserInputContext {
 
 thread_local! {
     static PARSER_CONTEXT_STACK: RefCell<Vec<ParserInputContext>> = RefCell::new(Vec::new());
-    /// The text being parsed, shared by every snapshot taken from it - see `SharedText`.
+    /// The text being parsed, shared by every snapshot taken from it - see `snapshot`.
     static PARSER_SOURCE_STACK: RefCell<Vec<std::sync::Arc<str>>> = RefCell::new(Vec::new());
 }
 
@@ -140,16 +140,6 @@ impl Drop for ParserContextGuard {
         PARSER_SOURCE_STACK.with(|stack| {
             stack.borrow_mut().pop();
         });
-    }
-}
-
-/// A view of the text being parsed, from `start` to `end` - see `SharedText`.
-fn shared_from_offsets(ctx: ParserInputContext, start: usize, end: usize) -> crate::types::SharedText {
-    match current_source(ctx) {
-        Some(source) if end > start && end <= ctx.len => {
-            crate::types::SharedText::view(source, start, end)
-        }
-        _ => crate::types::SharedText::from(slice_from_offsets(ctx, start, end)),
     }
 }
 
@@ -278,6 +268,9 @@ fn assign_snapshot(
     let Some(ctx) = current_parser_context() else {
         return;
     };
+    if ctx.len > crate::snapshot::LONGEST_DOCUMENT {
+        return;
+    }
     if start_ptr < ctx.base_ptr || end_ptr > ctx.base_ptr + ctx.len {
         return;
     }
@@ -345,129 +338,75 @@ fn assign_snapshot(
         None
     };
 
-    let full_text = shared_from_offsets(ctx, span_start, span_end);
-    let leading_trivia = if let Some((ls, le)) = leading_span {
-        slice_from_offsets(ctx, ls, le)
-    } else {
-        String::new()
+    let source = current_source(ctx).unwrap_or_else(|| std::sync::Arc::from(""));
+    let text_at = |span: Option<(usize, usize)>| -> &str {
+        span.and_then(|(start, end)| source.get(start..end)).unwrap_or("")
     };
-    let trailing_trivia = if let Some((ts, te)) = trailing_span {
-        slice_from_offsets(ctx, ts, te)
-    } else {
-        String::new()
+    let full_text = text_at(Some((span_start, span_end)));
+    let leading_trivia = text_at(leading_span);
+    // The newline a node is written with, found where it first appears: in its own text, or else
+    // in the trivia before it.
+    let newline = [(span_start, full_text), (leading_start, leading_trivia)]
+        .into_iter()
+        .find_map(|(at, text)| {
+            text.find("\r\n")
+                .map(|i| (at + i, at + i + 2))
+                .or_else(|| text.find('\n').map(|i| (at + i, at + i + 1)))
+        });
+    let indent_at = |at: usize, line: &str| -> Option<(usize, usize)> {
+        let length = line.len() - line.trim_start_matches([' ', '\t']).len();
+        (length > 0).then_some((at, at + length))
     };
-    let newline = if full_text.contains("\r\n") {
-        Some("\r\n".to_string())
-    } else if full_text.contains('\n') {
-        Some("\n".to_string())
-    } else if leading_trivia.contains("\r\n") {
-        Some("\r\n".to_string())
-    } else if leading_trivia.contains('\n') {
-        Some("\n".to_string())
-    } else {
-        None
-    };
-    let indent_from_full_text = full_text.lines().next().and_then(|line| {
-        let indent: String = line
-            .chars()
-            .take_while(|c| *c == ' ' || *c == '\t')
-            .collect();
-        if indent.is_empty() {
-            None
-        } else {
-            Some(indent)
-        }
-    });
+    let indent_from_full_text = full_text.lines().next().and_then(|line| indent_at(span_start, line));
     // A node read in the middle of a line - after `{ ` or after a sibling's `} ` - has no indent
     // of its own: the space before it is not one, and taken for one it set the indent the node,
     // its entries and the whole document were written at to that one space.
     let trivia_start = leading_span.map(|(ls, _)| ls).unwrap_or(span_start);
     let begins_its_line = trivia_start == 0 || byte_at(ctx, trivia_start - 1) == Some(b'\n');
-    let indent_from_leading = {
-        let tail = match leading_trivia.rsplit_once('\n') {
-            Some((_, tail)) => tail,
-            None if begins_its_line => leading_trivia.as_str(),
-            None => "",
-        };
-        let indent: String = tail
-            .chars()
-            .take_while(|c| *c == ' ' || *c == '\t')
-            .collect();
-        if indent.is_empty() {
-            None
-        } else {
-            Some(indent)
-        }
+    let indent_from_leading = match leading_trivia.rfind('\n') {
+        Some(i) => indent_at(leading_start + i + 1, &leading_trivia[i + 1..]),
+        None if begins_its_line => indent_at(leading_start, leading_trivia),
+        None => None,
     };
-    let indent_unit = indent_from_full_text.or(indent_from_leading);
+    let indent = indent_from_full_text.or(indent_from_leading);
 
     let mut hasher = XxHash64::with_seed(0);
     hasher.write(leading_trivia.as_bytes());
     hasher.write(full_text.as_bytes());
     let fingerprint = hasher.finish();
 
-    let make_slice = |span: Option<(usize, usize)>| -> Option<SourceSlice> {
-        span.and_then(|(s_ptr, e_ptr)| {
-            if e_ptr <= s_ptr {
-                return None;
-            }
-            let start = to_offset(s_ptr);
-            let end = to_offset(e_ptr);
-            if end <= start {
-                return None;
-            }
-            let text = slice_from_offsets(ctx, start, end);
-            Some(SourceSlice {
-                span: (start, end),
-                text,
-            })
-        })
+    let span_of = |span: Option<(usize, usize)>| -> Option<(usize, usize)> {
+        let (s_ptr, e_ptr) = span?;
+        if e_ptr <= s_ptr {
+            return None;
+        }
+        let start = to_offset(s_ptr);
+        let end = to_offset(e_ptr);
+        (end > start).then_some((start, end))
     };
 
-    let header_trailing = meta
-        .header_gap_span
-        .and_then(|(s_ptr, e_ptr)| {
-            if e_ptr <= s_ptr {
-                return None;
-            }
-            let start = to_offset(s_ptr);
-            let end = to_offset(e_ptr);
-            if end <= start {
-                return None;
-            }
-            Some(slice_from_offsets(ctx, start, end))
-        })
-        .unwrap_or_default();
-
-    let mut header_snapshot = NodeHeaderSnapshot::default();
-    header_snapshot.template = make_slice(meta.template_span);
-    header_snapshot.type_token = make_slice(meta.type_span);
-    header_snapshot.name = make_slice(meta.name_span);
-    header_snapshot.parameters = make_slice(meta.params_span);
-    header_snapshot.assignment_operator = make_slice(meta.assignment_span);
-    header_snapshot.trailing = header_trailing;
-
-    let mut body_snapshot = NodeBodySnapshot::default();
-    body_snapshot.value = make_slice(meta.value_span);
-    body_snapshot.child_envelope.open = make_slice(meta.block_open_span);
-    body_snapshot.child_envelope.close = make_slice(meta.block_close_span);
-
-    let snapshot = NodeSourceSnapshot {
-        span: (span_start, span_end),
-        leading_span,
-        header_span: (header_start, header_end),
-        body_span,
-        trailing_span,
-        full_text,
-        leading_trivia,
-        header: header_snapshot,
-        body: body_snapshot,
-        trailing_trivia,
-        indent_unit,
-        newline,
-        fingerprint,
-        origin: SnapshotOrigin::Parsed,
-    };
+    let snapshot = NodeSourceSnapshot::parsed(
+        source.clone(),
+        ParsedLayout {
+            span: (span_start, span_end),
+            leading_span,
+            header_span: (header_start, header_end),
+            body_span,
+            trailing_span,
+            header_trailing: span_of(meta.header_gap_span),
+            template: span_of(meta.template_span),
+            type_token: span_of(meta.type_span),
+            name: span_of(meta.name_span),
+            parameters: span_of(meta.params_span),
+            assignment_operator: span_of(meta.assignment_span),
+            value: span_of(meta.value_span),
+            open: span_of(meta.block_open_span),
+            close: span_of(meta.block_close_span),
+            indent,
+            newline,
+            fingerprint,
+        },
+    );
     // One copy, held by the node and the registry alike - see `OverseerNode::source_snapshot`.
     let snapshot = std::sync::Arc::new(snapshot);
     node.set_source_id(Some(SourceRegistry::register(&snapshot)));
@@ -531,11 +470,11 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
                 let mut leading_trivia_blanks = node
                     .source_snapshot
                     .as_ref()
-                    .map(|snap| count_blank_lines_in_trivia(&snap.leading_trivia))
+                    .map(|snap| count_blank_lines_in_trivia(snap.leading_trivia()))
                     .unwrap_or(0);
                 if let Some(snap) = node.source_snapshot.as_ref() {
                     let trimmed_start = snap
-                        .leading_trivia
+                        .leading_trivia()
                         .trim_start_matches(|c| c == '\r' || c == '\n');
                     if trimmed_start.trim_start().starts_with("//") && leading_trivia_blanks > 0 {
                         leading_trivia_blanks = leading_trivia_blanks.saturating_sub(1);
@@ -1221,11 +1160,11 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
                 let mut leading_trivia_blanks = node
                     .source_snapshot
                     .as_ref()
-                    .map(|snap| count_blank_lines_in_trivia(&snap.leading_trivia))
+                    .map(|snap| count_blank_lines_in_trivia(snap.leading_trivia()))
                     .unwrap_or(0);
                 if let Some(snap) = node.source_snapshot.as_ref() {
                     let trimmed_start = snap
-                        .leading_trivia
+                        .leading_trivia()
                         .trim_start_matches(|c| c == '\r' || c == '\n');
                     if trimmed_start.trim_start().starts_with("//") && leading_trivia_blanks > 0 {
                         leading_trivia_blanks = leading_trivia_blanks.saturating_sub(1);
@@ -1778,8 +1717,8 @@ mod tests {
             node.source_snapshot
                 .as_ref()
                 .expect("a snapshot")
-                .indent_unit
-                .clone()
+                .indent_unit()
+                .map(str::to_string)
         };
         let a = &nodes[0];
         let b = &a.children[0];
@@ -1814,58 +1753,58 @@ mod tests {
             .as_ref()
             .expect("root should have snapshot");
         assert_eq!(
-            root_snapshot.span.0, 0,
+            root_snapshot.span().0, 0,
             "root span should begin at start of document"
         );
-        assert!(root_snapshot.full_text.starts_with("div Root {"));
-        assert!(root_snapshot.full_text.contains("string child = \"Value\""));
-        assert!(root_snapshot.leading_trivia.is_empty());
-        assert!(root_snapshot.indent_unit.is_none());
-        assert!(root_snapshot.leading_span.is_none());
-        assert_eq!(root_snapshot.header_span.0, root_snapshot.span.0);
-        assert!(root_snapshot.header_span.1 <= root_snapshot.span.1);
-        assert!(root_snapshot.body_span.is_some());
-        assert!(root_snapshot.trailing_span.is_some());
-        assert!(root_snapshot.trailing_trivia.contains('\n'));
+        assert!(root_snapshot.full_text().starts_with("div Root {"));
+        assert!(root_snapshot.full_text().contains("string child = \"Value\""));
+        assert!(root_snapshot.leading_trivia().is_empty());
+        assert!(root_snapshot.indent_unit().is_none());
+        assert!(root_snapshot.leading_span().is_none());
+        assert_eq!(root_snapshot.header_span().0, root_snapshot.span().0);
+        assert!(root_snapshot.header_span().1 <= root_snapshot.span().1);
+        assert!(root_snapshot.body_span().is_some());
+        assert!(root_snapshot.trailing_span().is_some());
+        assert!(root_snapshot.trailing_trivia().contains('\n'));
         let root_id = root.source_id().expect("root should have source id");
         let fetched_root =
             SourceRegistry::get(&root_id).expect("root id should resolve in registry");
-        assert_eq!(fetched_root.full_text, root_snapshot.full_text);
+        assert_eq!(fetched_root.full_text(), root_snapshot.full_text());
 
         let child = root.children.get(0).expect("root should have child");
         let child_snapshot = child
             .source_snapshot
             .as_ref()
             .expect("child should have snapshot");
-        assert_eq!(child_snapshot.leading_trivia, "\n    ");
-        assert_eq!(child_snapshot.indent_unit.as_deref(), Some("    "));
+        assert_eq!(child_snapshot.leading_trivia(), "\n    ");
+        assert_eq!(child_snapshot.indent_unit().as_deref(), Some("    "));
         assert_eq!(
-            child_snapshot.full_text.trim_end(),
+            child_snapshot.full_text().trim_end(),
             "string child = \"Value\""
         );
         assert_eq!(
-            child_snapshot.span.0,
+            child_snapshot.span().0,
             src.find("string child").expect("child text present")
         );
         let child_leading_span = child_snapshot
-            .leading_span
+            .leading_span()
             .expect("child should record leading span");
         assert_eq!(
             child_leading_span.1 - child_leading_span.0,
-            child_snapshot.leading_trivia.len()
+            child_snapshot.leading_trivia().len()
         );
         let child_body_span = child_snapshot
-            .body_span
+            .body_span()
             .expect("child should have body span recorded");
         assert!(child_body_span.1 > child_body_span.0);
-        assert!(child_snapshot.trailing_span.is_some());
+        assert!(child_snapshot.trailing_span().is_some());
         let child_id = child
             .source_id()
             .expect("child should have source id");
         assert_ne!(child_id, root_id, "child and root should have distinct ids");
         let fetched_child =
             SourceRegistry::get(&child_id).expect("child id should resolve in registry");
-        assert_eq!(fetched_child.full_text, child_snapshot.full_text);
+        assert_eq!(fetched_child.full_text(), child_snapshot.full_text());
 
         let next = nodes.into_iter().next().expect("expected second node");
         assert_eq!(
@@ -1877,33 +1816,33 @@ mod tests {
             .as_ref()
             .expect("second node should have snapshot");
         assert!(next_snapshot
-            .full_text
+            .full_text()
             .starts_with("string next = \"Other\""));
-        assert!(next_snapshot.leading_trivia.starts_with("\n"));
+        assert!(next_snapshot.leading_trivia().starts_with("\n"));
         assert!(next_snapshot
-            .leading_trivia
+            .leading_trivia()
             .contains("// comment about next"));
-        assert!(next_snapshot.indent_unit.is_none());
+        assert!(next_snapshot.indent_unit().is_none());
         assert_eq!(
-            next_snapshot.span.0,
+            next_snapshot.span().0,
             src.find("string next").expect("second node text present")
         );
         let next_leading_span = next_snapshot
-            .leading_span
+            .leading_span()
             .expect("second node should record leading span");
         assert_eq!(
             next_leading_span.1 - next_leading_span.0,
-            next_snapshot.leading_trivia.len()
+            next_snapshot.leading_trivia().len()
         );
-        assert_eq!(next_snapshot.header_span.0, next_snapshot.span.0);
-        assert!(next_snapshot.body_span.is_some());
-        assert!(next_snapshot.trailing_trivia.ends_with('\n'));
+        assert_eq!(next_snapshot.header_span().0, next_snapshot.span().0);
+        assert!(next_snapshot.body_span().is_some());
+        assert!(next_snapshot.trailing_trivia().ends_with('\n'));
         let next_id = next
             .source_id()
             .expect("second node should have source id");
         let fetched_next =
             SourceRegistry::get(&next_id).expect("second node id should resolve in registry");
-        assert_eq!(fetched_next.full_text, next_snapshot.full_text);
+        assert_eq!(fetched_next.full_text(), next_snapshot.full_text());
 
         assert_eq!(
             SourceRegistry::len_for_document(&next_id),

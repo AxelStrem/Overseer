@@ -679,10 +679,10 @@ impl FileOperations {
 
     fn emit_trailing_trivia(snapshot: &Option<std::sync::Arc<NodeSourceSnapshot>>, output: &mut String) {
         if let Some(snap) = snapshot {
-            if snap.trailing_trivia.trim().is_empty() {
+            if snap.trailing_trivia().trim().is_empty() {
                 return;
             }
-            Self::push_trivia(output, &snap.trailing_trivia);
+            Self::push_trivia(output, snap.trailing_trivia());
         }
     }
 
@@ -709,20 +709,20 @@ impl FileOperations {
     /// The childless branch of the emitter then had nothing to write and produced a bodiless
     /// declaration, quietly dropping the braces from any empty block it reformatted.
     fn snapshot_block_verbatim(snapshot: &NodeSourceSnapshot) -> Option<String> {
-        let open = snapshot.body.child_envelope.open.as_ref()?;
-        let close = snapshot.body.child_envelope.close.as_ref()?;
-        let span_start = snapshot.span.0;
+        let open = snapshot.open()?;
+        let close = snapshot.close()?;
+        let span_start = snapshot.span().0;
         let rel_start = open.span.0.checked_sub(span_start)?;
         let rel_end = close.span.1.checked_sub(span_start)?;
-        if rel_start >= rel_end || rel_end > snapshot.full_text.len() {
+        if rel_start >= rel_end || rel_end > snapshot.full_text().len() {
             return None;
         }
-        if !snapshot.full_text.is_char_boundary(rel_start)
-            || !snapshot.full_text.is_char_boundary(rel_end)
+        if !snapshot.full_text().is_char_boundary(rel_start)
+            || !snapshot.full_text().is_char_boundary(rel_end)
         {
             return None;
         }
-        Some(snapshot.full_text[rel_start..rel_end].replace("\r\n", "\n"))
+        Some(snapshot.full_text()[rel_start..rel_end].replace("\r\n", "\n"))
     }
 
     /// Whether a block, braces and all, holds nothing but whitespace and comments.
@@ -747,20 +747,20 @@ impl FileOperations {
     }
 
     fn snapshot_block_inner(snapshot: &NodeSourceSnapshot) -> Option<String> {
-        let (body_start, body_end) = snapshot.body_span?;
+        let (body_start, body_end) = snapshot.body_span()?;
         if body_end <= body_start {
             return None;
         }
-        let span_start = snapshot.span.0;
+        let span_start = snapshot.span().0;
         let rel_start = body_start.saturating_sub(span_start);
         let rel_end = body_end.saturating_sub(span_start);
-        if rel_start >= snapshot.full_text.len()
-            || rel_end > snapshot.full_text.len()
+        if rel_start >= snapshot.full_text().len()
+            || rel_end > snapshot.full_text().len()
             || rel_start >= rel_end
         {
             return None;
         }
-        let slice = &snapshot.full_text[rel_start..rel_end];
+        let slice = &snapshot.full_text()[rel_start..rel_end];
         let first_newline = slice.find('\n')?;
         let last_newline = slice.rfind('\n')?;
         if last_newline <= first_newline {
@@ -822,14 +822,14 @@ impl FileOperations {
                 }
                 if let Some(snapshot) = FileOperations::snapshot_for(node) {
                     if indent.is_none() {
-                        if let Some(ind) = snapshot.indent_unit.clone() {
+                        if let Some(ind) = snapshot.indent_unit().map(str::to_string) {
                             if !ind.is_empty() {
                                 *indent = Some(ind);
                             }
                         }
                     }
                     if newline.is_none() {
-                        if let Some(nl) = snapshot.newline.clone() {
+                        if let Some(nl) = snapshot.newline().map(str::to_string) {
                             if !nl.is_empty() {
                                 *newline = Some(nl);
                             }
@@ -901,7 +901,7 @@ impl FileOperations {
 
         let leading_whitespace_only = snapshot
             .as_ref()
-            .map(|snap| !snap.leading_trivia.is_empty() && snap.leading_trivia.trim().is_empty())
+            .map(|snap| !snap.leading_trivia().is_empty() && snap.leading_trivia().trim().is_empty())
             .unwrap_or(false);
         // What lies before an entry that was read from the file - a comment, a blank line - is
         // the document's text, and is given back with it. Only an entry the writer made up has
@@ -929,8 +929,8 @@ impl FileOperations {
                     // depth of the entries around it.
                     let moved = Self::moved_from(snap, in_list_body, list_indent_hint);
                     let leading = match &moved {
-                        Some((was, now)) => Self::shift_lines(&snap.leading_trivia, was, now),
-                        None => snap.leading_trivia.clone(),
+                        Some((was, now)) => Self::shift_lines(snap.leading_trivia(), was, now),
+                        None => snap.leading_trivia().to_string(),
                     };
                     let emitted = !leading.is_empty()
                         && Self::emit_leading_trivia(
@@ -953,17 +953,17 @@ impl FileOperations {
                             output.truncate(line_start);
                         }
                         let own = snap
-                            .leading_trivia
+                            .leading_trivia()
                             .rsplit('\n')
                             .next()
-                            .filter(|last| snap.leading_trivia.contains('\n') && last.trim().is_empty())
+                            .filter(|last| snap.leading_trivia().contains('\n') && last.trim().is_empty())
                             .map(|last| last.trim_end_matches('\r').to_string());
                         output.push_str(
                             &own.unwrap_or_else(|| fallback_indent_unit.repeat(indent_level)),
                         );
                     }
                     let text = rewritten
-                        .unwrap_or_else(|| snap.full_text.replace("\r\n", "\n"));
+                        .unwrap_or_else(|| snap.full_text().replace("\r\n", "\n"));
                     match moved {
                         Some((_, now)) => output.push_str(&Self::at_indent(&text, now)),
                         None => output.push_str(&text),
@@ -978,14 +978,14 @@ impl FileOperations {
                 if matches!(snap.origin, SnapshotOrigin::Parsed)
                     && Self::children_match_snapshots(node)
                 {
-                    Self::replay(output, node, &snap.leading_trivia, &snap.full_text, allow_snapshot_trivia, at);
+                    Self::replay(output, node, snap.leading_trivia(), snap.full_text(), allow_snapshot_trivia, at);
                     return Ok(());
                 }
             }
         }
 
         if let (Some(snap), Some(patched_text)) = (snapshot.as_ref(), inline_patched.as_ref()) {
-            Self::replay(output, node, &snap.leading_trivia, patched_text, allow_snapshot_trivia, at);
+            Self::replay(output, node, snap.leading_trivia(), patched_text, allow_snapshot_trivia, at);
             return Ok(());
         }
 
@@ -995,12 +995,12 @@ impl FileOperations {
                     // An entry dragged here from another depth of a tree reads the same, and
                     // is given back at the depth of the entries around it.
                     if let Some((was, now)) = Self::moved_from(snap, in_list_body, list_indent_hint) {
-                        let text = Self::at_indent(&snap.full_text.replace("\r\n", "\n"), now);
-                        let leading = Self::shift_lines(&snap.leading_trivia, &was, now);
+                        let text = Self::at_indent(&snap.full_text().replace("\r\n", "\n"), now);
+                        let leading = Self::shift_lines(snap.leading_trivia(), &was, now);
                         Self::replay(output, node, &leading, &text, allow_snapshot_trivia, at);
                         return Ok(());
                     }
-                    Self::replay(output, node, &snap.leading_trivia, &snap.full_text, allow_snapshot_trivia, at);
+                    Self::replay(output, node, snap.leading_trivia(), snap.full_text(), allow_snapshot_trivia, at);
                     return Ok(());
                 }
             }
@@ -1010,7 +1010,7 @@ impl FileOperations {
         if let Some(snap) = snapshot.as_ref() {
             if Self::emit_leading_trivia(
                 output,
-                &snap.leading_trivia,
+                snap.leading_trivia(),
                 node,
                 allow_snapshot_trivia,
                 indent_level,
@@ -1045,7 +1045,7 @@ impl FileOperations {
 
         let snapshot_indent = snapshot
             .as_ref()
-            .and_then(|snap| snap.indent_unit.clone())
+            .and_then(|snap| snap.indent_unit().map(str::to_string))
             .filter(|ind| !ind.is_empty());
         let indent = snapshot_indent
             .clone()
@@ -1067,7 +1067,7 @@ impl FileOperations {
             // next save reflowed it and differed from the one before.
             if in_list_body {
                 let mut required_indent = snapshot.as_ref().and_then(|snap| {
-                    let text = snap.full_text.replace("\r\n", "\n");
+                    let text = snap.full_text().replace("\r\n", "\n");
                     for line in text.lines() {
                         if line.trim().is_empty() {
                             continue;
@@ -1145,7 +1145,7 @@ impl FileOperations {
                 let suppress_template_children = Self::writes_only_overrides(node);
                 for child in &node.children {
                     let child_indent = Self::snapshot_for(child)
-                        .and_then(|snap| snap.indent_unit.clone())
+                        .and_then(|snap| snap.indent_unit().map(str::to_string))
                         .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level + 1));
                     if suppress_template_children
                         && Self::write_instance_child(
@@ -1294,7 +1294,7 @@ impl FileOperations {
         // and all - since a change to the node's entries is no reason to reformat its header.
         let kept_params = snapshot
             .as_ref()
-            .and_then(|snap| snap.header.parameters.as_ref())
+            .and_then(|snap| snap.parameters())
             .filter(|slice| Self::params_said(&slice.text) == Self::params_now(node))
             .map(|slice| slice.text.replace("\r\n", "\n"));
         if let Some(params) = kept_params.or_else(|| Self::render_params(node)) {
@@ -1336,7 +1336,7 @@ impl FileOperations {
             } else if let Some(block) = authored {
                 let spacer = snapshot
                     .as_ref()
-                    .map(|snap| snap.header.trailing.as_str())
+                    .map(|snap| snap.header_trailing())
                     .filter(|t| !t.is_empty())
                     .unwrap_or(" ")
                     .replace("\r\n", "\n");
@@ -1351,13 +1351,13 @@ impl FileOperations {
             output.push('\n');
         } else {
             let mut header_trailing = if let Some(snap) = snapshot.as_ref() {
-                let trailing = if !snap.header.trailing.is_empty() {
-                    snap.header.trailing.replace("\r\n", "\n")
+                let trailing = if !snap.header_trailing().is_empty() {
+                    snap.header_trailing().replace("\r\n", "\n")
                 } else {
-                    let header_start = snap.header_span.0.saturating_sub(snap.span.0);
-                    let header_end = snap.header_span.1.saturating_sub(snap.span.0);
-                    if header_end <= snap.full_text.len() && header_start < header_end {
-                        let header_text = &snap.full_text[header_start..header_end];
+                    let header_start = snap.header_span().0.saturating_sub(snap.span().0);
+                    let header_end = snap.header_span().1.saturating_sub(snap.span().0);
+                    if header_end <= snap.full_text().len() && header_start < header_end {
+                        let header_text = &snap.full_text()[header_start..header_end];
                         let mut whitespace_start = header_text.len();
                         for (idx, ch) in header_text.char_indices().rev() {
                             if ch.is_whitespace() {
@@ -1398,7 +1398,7 @@ impl FileOperations {
             if assigned.is_none()
                 && snapshot
                     .as_ref()
-                    .is_some_and(|snap| snap.body.child_envelope.open.is_none())
+                    .is_some_and(|snap| snap.open().is_none())
             {
                 gap_after_block = Some(std::mem::replace(&mut header_trailing, " ".to_string()));
             }
@@ -1411,7 +1411,7 @@ impl FileOperations {
 
             let open_fragment = snapshot
                 .as_ref()
-                .and_then(|snap| snap.body.child_envelope.open.as_ref())
+                .and_then(|snap| snap.open())
                 .map(|slice| {
                     slice.text.replace("\r\n", "\n")
                 })
@@ -1443,29 +1443,29 @@ impl FileOperations {
             // closes on that line, and the closing brace is then not written a second time.
             let mut close_written_inline = false;
             if let Some(snap) = snapshot.as_ref() {
-                if let Some(open_slice) = snap.body.child_envelope.open.as_ref() {
-                    let open_end = open_slice.span.1.saturating_sub(snap.span.0);
-                    if open_end < snap.full_text.len() {
-                        let remainder = &snap.full_text[open_end..];
+                if let Some(open_slice) = snap.open() {
+                    let open_end = open_slice.span.1.saturating_sub(snap.span().0);
+                    if open_end < snap.full_text().len() {
+                        let remainder = &snap.full_text()[open_end..];
                         if let Some(newline_idx) = remainder.find('\n') {
                             if newline_idx > 0 {
                                 let inline_segment = &remainder[..newline_idx];
                                 if inline_segment.chars().any(|c| !c.is_whitespace()) {
-                                    let inline_start_abs = snap.span.0 + open_end;
+                                    let inline_start_abs = snap.span().0 + open_end;
                                     let inline_end_abs = (inline_start_abs + newline_idx + 1)
-                                        .min(snap.span.0 + snap.full_text.len());
-                                    let close_on_line = snap.body.child_envelope.close.as_ref().is_some_and(
+                                        .min(snap.span().0 + snap.full_text().len());
+                                    let close_on_line = snap.close().is_some_and(
                                         |close| close.span.0 >= inline_start_abs && close.span.0 < inline_end_abs,
                                     );
 
                                     let mut inline_child_records: Vec<(usize, std::sync::Arc<NodeSourceSnapshot>)> = Vec::new();
                                     for (idx, child) in node.children.iter().enumerate() {
                                         if let Some(child_snap) = Self::snapshot_for(child) {
-                                            let start = child_snap.span.0;
+                                            let start = child_snap.span().0;
                                             if start >= inline_end_abs {
                                                 break;
                                             }
-                                            let end = child_snap.span.1;
+                                            let end = child_snap.span().1;
                                             if start >= inline_start_abs && end <= inline_end_abs {
                                                 inline_child_records.push((idx, child_snap));
                                             } else {
@@ -1594,7 +1594,7 @@ impl FileOperations {
                     Self::trim_trailing_blank_lines(output);
                 }
                 let child_indent = Self::snapshot_for(child)
-                    .and_then(|snap| snap.indent_unit.clone())
+                    .and_then(|snap| snap.indent_unit().map(str::to_string))
                     .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level + 1));
                 let is_template_list_entry = node.node_type == "list"
                     && matches!(
@@ -1637,7 +1637,7 @@ impl FileOperations {
 
             let close_fragment = snapshot
                 .as_ref()
-                .and_then(|snap| snap.body.child_envelope.close.as_ref())
+                .and_then(|snap| snap.close())
                 .map(|slice| {
                     slice.text.replace("\r\n", "\n")
                 })
@@ -1698,8 +1698,8 @@ impl FileOperations {
             Some(OverseerValue::Boolean(true))
         ) && Self::snapshot_for(node).is_some_and(|snap| {
             matches!(snap.origin, SnapshotOrigin::Parsed)
-                && snap.body.child_envelope.open.is_some()
-                && snap.body.child_envelope.close.is_some()
+                && snap.open().is_some()
+                && snap.close().is_some()
         })
     }
 
@@ -1964,7 +1964,7 @@ impl FileOperations {
         list_indent_hint: Option<&'a str>,
     ) -> Option<(String, &'a str)> {
         let now = list_indent_hint.filter(|_| in_list_body)?;
-        let (_, was) = snap.leading_trivia.rsplit_once('\n')?;
+        let (_, was) = snap.leading_trivia().rsplit_once('\n')?;
         let was = was.trim_end_matches('\r');
         (was.trim().is_empty() && was != now).then(|| (was.to_string(), now))
     }
@@ -2016,7 +2016,7 @@ impl FileOperations {
         // the block could not be spliced, and neither could any block around it: the document
         // was written again from what it resolved to, and lost its root's name and the mount.
         if node.node_type == "mount" {
-            if let Some(header) = snap.header.parameters.as_ref() {
+            if let Some(header) = snap.parameters() {
                 if Self::params_said(&header.text) == Self::params_now(node) {
                     return Ok(Some(None));
                 }
@@ -2025,8 +2025,8 @@ impl FileOperations {
         // An override whose value has been taken back - a viewer's day, kept out of the file -
         // says nothing any more, and goes.
         if !unchanged_self
-            && snap.body.value.is_some()
-            && snap.body.child_envelope.open.is_none()
+            && snap.value().is_some()
+            && snap.open().is_none()
             && !node.parameters.contains_key("value")
         {
             return Ok(Some(Some(String::new())));
@@ -2069,11 +2069,11 @@ impl FileOperations {
             // The trivia around the node stays where it is in the block's text; only the node's
             // own text is replaced.
             let mut text = text.trim().to_string();
-            let leading = snap.leading_trivia.trim();
+            let leading = snap.leading_trivia().trim();
             if !leading.is_empty() && text.starts_with(leading) {
                 text = text[leading.len()..].trim_start().to_string();
             }
-            let trailing = snap.trailing_trivia.trim();
+            let trailing = snap.trailing_trivia().trim();
             if !trailing.is_empty() && text.ends_with(trailing) {
                 text = text[..text.len() - trailing.len()].trim_end().to_string();
             }
@@ -2082,8 +2082,8 @@ impl FileOperations {
 
         // Spliced in the text as it was read, whose spans these are; line ends are evened out
         // once the text is whole.
-        let full = snap.full_text.to_string();
-        let base = snap.span.0;
+        let full = snap.full_text().to_string();
+        let base = snap.span().0;
         let rel = |abs: usize| abs.checked_sub(base).filter(|r| *r <= full.len());
         let mut replacements: Vec<(usize, usize, String)> = Vec::new();
 
@@ -2102,7 +2102,7 @@ impl FileOperations {
             .iter()
             .find_map(|piece| match piece {
                 BlockPiece::Written(_, child) => Self::snapshot_for(child)
-                    .and_then(|s| rel(s.span.0))
+                    .and_then(|s| rel(s.span().0))
                     .map(|at| Self::line_indent_at(&full, at)),
                 BlockPiece::Added(..) => None,
             })
@@ -2113,7 +2113,7 @@ impl FileOperations {
             let Some(child_snap) = Self::snapshot_for(child) else {
                 return Ok(None);
             };
-            let (Some(s), Some(e)) = (rel(child_snap.span.0), rel(child_snap.span.1)) else {
+            let (Some(s), Some(e)) = (rel(child_snap.span().0), rel(child_snap.span().1)) else {
                 return Ok(None);
             };
             if s >= e || e > full.len() {
@@ -2138,8 +2138,8 @@ impl FileOperations {
             .collect();
         if !added.is_empty() {
             let (Some(open), Some(close)) = (
-                snap.body.child_envelope.open.as_ref(),
-                snap.body.child_envelope.close.as_ref(),
+                snap.open(),
+                snap.close(),
             ) else {
                 return Ok(None);
             };
@@ -2230,10 +2230,10 @@ impl FileOperations {
         snap: &NodeSourceSnapshot,
         replacements: &[(usize, usize, String)],
     ) -> Option<(usize, usize)> {
-        let base = snap.span.0;
+        let base = snap.span().0;
         let rel = |abs: usize| abs.checked_sub(base).filter(|r| *r <= full.len());
-        let open_end = rel(snap.body.child_envelope.open.as_ref()?.span.1)?;
-        let close_start = rel(snap.body.child_envelope.close.as_ref()?.span.0)?;
+        let open_end = rel(snap.open()?.span.1)?;
+        let close_start = rel(snap.close()?.span.0)?;
         if open_end > close_start || full[open_end..close_start].trim().is_empty() {
             return None;
         }
@@ -2278,12 +2278,12 @@ impl FileOperations {
         snap: &NodeSourceSnapshot,
         len: usize,
     ) -> Option<Vec<(usize, usize, String)>> {
-        let base = snap.span.0;
+        let base = snap.span().0;
         let rel = |abs: usize| abs.checked_sub(base).filter(|r| *r <= len);
         let mut replacements = Vec::new();
         // The header's parameters, when what they say has changed.
         let now = Self::render_params(node);
-        let was = snap.header.parameters.as_ref();
+        let was = snap.parameters();
         let said = was.map(|slice| Self::params_said(&slice.text));
         let current = Self::params_now(node);
         if said.as_ref() != Some(&current) && !(said.is_none() && current.is_empty()) {
@@ -2296,11 +2296,9 @@ impl FileOperations {
                 }
                 (None, Some(now)) => {
                     let after = snap
-                        .header
-                        .name
-                        .as_ref()
-                        .or(snap.header.type_token.as_ref())
-                        .or(snap.header.template.as_ref());
+                        .name()
+                        .or(snap.type_token())
+                        .or(snap.template());
                     let Some(at) = after.and_then(|slice| rel(slice.span.1)) else {
                         return None;
                     };
@@ -2310,7 +2308,7 @@ impl FileOperations {
             }
         }
         // The value, when it was written here and is no longer what was written.
-        if let (Some(slice), Some(value)) = (snap.body.value.as_ref(), node.parameters.get("value")) {
+        if let (Some(slice), Some(value)) = (snap.value(), node.parameters.get("value")) {
             if !node.parameters.contains_key(marks::TEMPLATE_VALUE) {
                 let text = Self::serialize_value_with_node(node, value);
                 if text != slice.text {
@@ -2336,12 +2334,12 @@ impl FileOperations {
     ) -> Result<Option<Option<String>>> {
         // Spliced in the text as it was read, whose spans these are; line ends are evened out
         // once the text is whole.
-        let full = snap.full_text.to_string();
-        let base = snap.span.0;
+        let full = snap.full_text().to_string();
+        let base = snap.span().0;
         let rel = |abs: usize| abs.checked_sub(base).filter(|r| *r <= full.len());
         let (Some(open), Some(close)) = (
-            snap.body.child_envelope.open.as_ref(),
-            snap.body.child_envelope.close.as_ref(),
+            snap.open(),
+            snap.close(),
         ) else {
             return Ok(None);
         };
@@ -2354,7 +2352,7 @@ impl FileOperations {
         let written_from = |child: &OverseerNode| {
             Self::snapshot_for(child)
                 .filter(|s| matches!(s.origin, SnapshotOrigin::Parsed))
-                .and_then(|s| Some((rel(s.span.0)?, rel(s.span.1)?)))
+                .and_then(|s| Some((rel(s.span().0)?, rel(s.span().1)?)))
         };
         let entry_indent = node
             .children
@@ -2643,8 +2641,8 @@ impl FileOperations {
                 continue;
             }
 
-            let span_result = if child_snap.span.0 == 0 && child_snap.span.1 == 0 {
-                match Self::locate_child_span_by_text(snapshot, &child_snap.full_text, text_search_offset) {
+            let span_result = if child_snap.span().0 == 0 && child_snap.span().1 == 0 {
+                match Self::locate_child_span_by_text(snapshot, child_snap.full_text(), text_search_offset) {
                     Some((start, end)) => (start, end),
                     None => {
                         if matches!(child_snap.origin, SnapshotOrigin::Synthetic(_)) {
@@ -2654,13 +2652,13 @@ impl FileOperations {
                     }
                 }
             } else {
-                let start = match child_snap.span.0.checked_sub(snapshot.span.0) {
+                let start = match child_snap.span().0.checked_sub(snapshot.span().0) {
                     Some(val) => val,
                     None => {
                         return None;
                     }
                 };
-                let end = match child_snap.span.1.checked_sub(snapshot.span.0) {
+                let end = match child_snap.span().1.checked_sub(snapshot.span().0) {
                     Some(val) => val,
                     None => {
                         return None;
@@ -2671,7 +2669,7 @@ impl FileOperations {
             let (rel_start, rel_end) = match span_result {
                 (start, end) => (start, end),
             };
-            if rel_start >= rel_end || rel_end > snapshot.full_text.len() {
+            if rel_start >= rel_end || rel_end > snapshot.full_text().len() {
                 return None;
             }
 
@@ -2691,7 +2689,7 @@ impl FileOperations {
             } else {
                 return None;
             };
-            let original_segment = &snapshot.full_text[rel_start..rel_end];
+            let original_segment = &snapshot.full_text()[rel_start..rel_end];
             let mut leading_end = 0;
             for (byte_idx, ch) in original_segment.char_indices() {
                 if ch.is_whitespace() {
@@ -2745,9 +2743,9 @@ impl FileOperations {
         }
 
         replacements.sort_by(|a, b| b.0.cmp(&a.0));
-        let mut patched_text = snapshot.full_text.to_string();
+        let mut patched_text = snapshot.full_text().to_string();
         for (start, end, replacement) in replacements {
-            if replacement.contains('\n') && snapshot.full_text[start..end].contains("\r\n") {
+            if replacement.contains('\n') && snapshot.full_text()[start..end].contains("\r\n") {
                 let normalized = replacement.replace('\n', "\r\n");
                 patched_text.replace_range(start..end, &normalized);
             } else {
@@ -2765,10 +2763,10 @@ impl FileOperations {
         if child_text.is_empty() {
             return None;
         }
-        if search_start > snapshot.full_text.len() {
+        if search_start > snapshot.full_text().len() {
             return None;
         }
-        let haystack = &snapshot.full_text[search_start..];
+        let haystack = &snapshot.full_text()[search_start..];
         match haystack.find(child_text) {
             Some(pos) => {
                 let abs_start = search_start + pos;
@@ -2940,10 +2938,10 @@ impl FileOperations {
         // It still parses, which is why the loss went unnoticed and compounded over saves.
         if let Some(snapshot) = Self::snapshot_for(node) {
             if let Some(block) = Self::snapshot_block_verbatim(&snapshot) {
-                let spacer = if snapshot.header.trailing.is_empty() {
+                let spacer = if snapshot.header_trailing().is_empty() {
                     " ".to_string()
                 } else {
-                    snapshot.header.trailing.replace("\r\n", "\n")
+                    snapshot.header_trailing().replace("\r\n", "\n")
                 };
                 out.push_str(&spacer);
                 out.push_str(&block);
@@ -2957,20 +2955,20 @@ impl FileOperations {
         node: &OverseerNode,
         snapshot: &NodeSourceSnapshot,
     ) -> Option<String> {
-        let value_slice = snapshot.body.value.as_ref()?;
+        let value_slice = snapshot.value()?;
         let value_param = node.parameters.get("value")?;
 
-        let rel_start = value_slice.span.0.checked_sub(snapshot.span.0)?;
-        let rel_end = value_slice.span.1.checked_sub(snapshot.span.0)?;
+        let rel_start = value_slice.span.0.checked_sub(snapshot.span().0)?;
+        let rel_end = value_slice.span.1.checked_sub(snapshot.span().0)?;
         if rel_start >= rel_end {
             return None;
         }
 
-        if rel_end > snapshot.full_text.len() {
+        if rel_end > snapshot.full_text().len() {
             return None;
         }
 
-        let mut updated_text = snapshot.full_text.to_string();
+        let mut updated_text = snapshot.full_text().to_string();
         if rel_end > updated_text.len() {
             return None;
         }
@@ -2992,8 +2990,8 @@ impl FileOperations {
             return None;
         }
 
-        let doc_start = snapshot.span.0;
-        if inline_start_abs < doc_start || inline_end_abs > doc_start + snapshot.full_text.len() {
+        let doc_start = snapshot.span().0;
+        if inline_start_abs < doc_start || inline_end_abs > doc_start + snapshot.full_text().len() {
             return None;
         }
         let mut cursor = inline_start_abs - doc_start;
@@ -3001,18 +2999,18 @@ impl FileOperations {
         let mut result = String::new();
 
         for (idx, child_snapshot) in inline_child_records {
-            let child_rel_start = child_snapshot.span.0.checked_sub(doc_start)?;
-            let child_rel_end = child_snapshot.span.1.checked_sub(doc_start)?;
+            let child_rel_start = child_snapshot.span().0.checked_sub(doc_start)?;
+            let child_rel_end = child_snapshot.span().1.checked_sub(doc_start)?;
             if child_rel_end > inline_end_rel || child_rel_start < cursor {
                 return None;
             }
 
-            if child_rel_start > snapshot.full_text.len() || child_rel_end > snapshot.full_text.len()
+            if child_rel_start > snapshot.full_text().len() || child_rel_end > snapshot.full_text().len()
             {
                 return None;
             }
 
-            let prefix = &snapshot.full_text[cursor..child_rel_start];
+            let prefix = &snapshot.full_text()[cursor..child_rel_start];
             result.push_str(&prefix.replace("\r\n", "\n"));
 
             let child_render = Self::serialize_inline_simple_field(&node.children[*idx])?;
@@ -3021,8 +3019,8 @@ impl FileOperations {
             cursor = child_rel_end;
         }
 
-        if cursor <= inline_end_rel && inline_end_rel <= snapshot.full_text.len() {
-            let suffix = &snapshot.full_text[cursor..inline_end_rel];
+        if cursor <= inline_end_rel && inline_end_rel <= snapshot.full_text().len() {
+            let suffix = &snapshot.full_text()[cursor..inline_end_rel];
             result.push_str(&suffix.replace("\r\n", "\n"));
         }
 
@@ -3114,7 +3112,7 @@ impl FileOperations {
             let written_multi_line = node
                 .source_snapshot
                 .as_ref()
-                .and_then(|snap| snap.body.value.as_ref())
+                .and_then(|snap| snap.value())
                 .is_some_and(|slice| slice.text.starts_with('"') && slice.text.contains('\n'));
             if written_multi_line {
                 return format!("\"{}\"", Self::escape_string_keeping_lines(s));

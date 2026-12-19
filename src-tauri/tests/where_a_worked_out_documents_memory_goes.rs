@@ -295,15 +295,11 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
         if let Some(snap) = &node.source_snapshot {
             b.nodes_with_snapshot += 1;
             if b.snapshots_distinct.insert(std::sync::Arc::as_ptr(snap) as usize) {
-                b.snapshot_strings += std::mem::size_of::<overseer::types::NodeSourceSnapshot>()
-                    + snap.leading_trivia.capacity()
-                    + snap.trailing_trivia.capacity()
-                    + snap.header.trailing.capacity()
-                    + snap.indent_unit.as_ref().map_or(0, |s| s.capacity())
-                    + snap.newline.as_ref().map_or(0, |s| s.capacity());
-                if let Some((at, len)) = snap.full_text.backing() {
-                    if b.texts.insert(at) {
-                        b.text_bytes += len;
+                b.snapshot_strings += std::mem::size_of::<overseer::types::NodeSourceSnapshot>();
+                let (text, own) = snap.backing();
+                for text in std::iter::once(text).chain(own) {
+                    if b.texts.insert(std::sync::Arc::as_ptr(text) as *const u8 as usize) {
+                        b.text_bytes += text.len();
                     }
                 }
             }

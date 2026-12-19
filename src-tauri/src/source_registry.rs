@@ -266,12 +266,11 @@ impl SourceRegistry {
         for data in scopes.values() {
             bytes += data.trailing.capacity();
             for snapshot in data.snapshots.values() {
-                bytes += std::mem::size_of::<NodeSourceSnapshot>()
-                    + snapshot.leading_trivia.capacity()
-                    + snapshot.trailing_trivia.capacity();
-                if let Some((at, len)) = snapshot.full_text.backing() {
-                    if texts.insert(at) {
-                        bytes += len;
+                bytes += std::mem::size_of::<NodeSourceSnapshot>();
+                let (text, own) = snapshot.backing();
+                for text in std::iter::once(text).chain(own) {
+                    if texts.insert(std::sync::Arc::as_ptr(text) as *const u8 as usize) {
+                        bytes += text.len();
                     }
                 }
             }
@@ -340,7 +339,7 @@ impl SourceRegistry {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             trailing.hash(&mut hasher);
             for (node, snapshot) in &snapshots {
-                (node, snapshot.fingerprint, snapshot.span, &snapshot.leading_trivia, &snapshot.trailing_trivia)
+                (node, snapshot.fingerprint, snapshot.span(), snapshot.leading_trivia(), snapshot.trailing_trivia())
                     .hash(&mut hasher);
             }
             hasher.finish()

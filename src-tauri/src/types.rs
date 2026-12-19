@@ -1716,10 +1716,10 @@ impl OverseerNode {
         indent_unit: Option<String>,
         newline: Option<String>,
     ) {
-        self.source_snapshot = Some(std::sync::Arc::new(NodeSourceSnapshot::synthetic_with_style(
-            indent_unit,
-            newline,
-        )));
+        self.source_snapshot = Some(NodeSourceSnapshot::shared_with_style(
+            indent_unit.as_deref(),
+            newline.as_deref(),
+        ));
         self.set_source_fingerprint(None);
         self.set_source_id(None);
     }
@@ -1742,33 +1742,7 @@ impl OverseerNode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct SourceSlice {
-    pub span: (usize, usize),
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct NodeHeaderSnapshot {
-    pub template: Option<SourceSlice>,
-    pub type_token: Option<SourceSlice>,
-    pub name: Option<SourceSlice>,
-    pub parameters: Option<SourceSlice>,
-    pub assignment_operator: Option<SourceSlice>,
-    pub trailing: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct NodeChildEnvelopeSnapshot {
-    pub open: Option<SourceSlice>,
-    pub close: Option<SourceSlice>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct NodeBodySnapshot {
-    pub value: Option<SourceSlice>,
-    pub child_envelope: NodeChildEnvelopeSnapshot,
-}
+pub use crate::snapshot::{NodeSourceSnapshot, SourceSlice};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum SnapshotOrigin {
@@ -1786,186 +1760,6 @@ impl Default for SnapshotOrigin {
 pub enum SyntheticSnapshotKind {
     TemplateClone,
     RuntimeConstructed,
-}
-
-/// A stretch of a document's text, held as a view into one shared copy of the whole.
-///
-/// A node's snapshot keeps the text it was parsed from, and that text includes everything nested
-/// in it - so a document held its own text once for every level of nesting, and the food tracker
-/// kept 3.6 MB of snapshot text for 110 KB of file. As views, they are the file once, and the
-/// spans say where each one is. Reads like a `str`; something that has to change the text takes
-/// a `String` of it first.
-#[derive(Clone, Default)]
-pub struct SharedText {
-    source: Option<std::sync::Arc<str>>,
-    start: usize,
-    end: usize,
-}
-
-impl SharedText {
-    /// The part of `source` from `start` to `end`.
-    pub fn view(source: std::sync::Arc<str>, start: usize, end: usize) -> Self {
-        let end = end.min(source.len());
-        let start = start.min(end);
-        SharedText { source: Some(source), start, end }
-    }
-
-    pub fn as_str(&self) -> &str {
-        match &self.source {
-            Some(source) => &source[self.start..self.end],
-            None => "",
-        }
-    }
-
-    /// The shared copy this is a view into, by identity and size - for counting what is held once.
-    pub fn backing(&self) -> Option<(usize, usize)> {
-        self.source
-            .as_ref()
-            .map(|source| (std::sync::Arc::as_ptr(source) as *const u8 as usize, source.len()))
-    }
-
-    /// The shared copy itself and where in it this view lies - for storing the copy once however
-    /// many views there are of it.
-    pub fn parts(&self) -> Option<(&std::sync::Arc<str>, usize, usize)> {
-        self.source.as_ref().map(|source| (source, self.start, self.end))
-    }
-}
-
-impl std::ops::Deref for SharedText {
-    type Target = str;
-    fn deref(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl From<String> for SharedText {
-    fn from(text: String) -> Self {
-        let end = text.len();
-        SharedText { source: Some(std::sync::Arc::from(text)), start: 0, end }
-    }
-}
-
-impl From<&str> for SharedText {
-    fn from(text: &str) -> Self {
-        SharedText::from(text.to_string())
-    }
-}
-
-impl PartialEq for SharedText {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
-    }
-}
-
-impl std::fmt::Debug for SharedText {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(self.as_str(), f)
-    }
-}
-
-impl std::fmt::Display for SharedText {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct NodeSourceSnapshot {
-    pub span: (usize, usize),
-    pub leading_span: Option<(usize, usize)>,
-    pub header_span: (usize, usize),
-    pub body_span: Option<(usize, usize)>,
-    pub trailing_span: Option<(usize, usize)>,
-    pub full_text: SharedText,
-    pub leading_trivia: String,
-    pub header: NodeHeaderSnapshot,
-    pub body: NodeBodySnapshot,
-    pub trailing_trivia: String,
-    pub indent_unit: Option<String>,
-    pub newline: Option<String>,
-    pub fingerprint: u64,
-    pub origin: SnapshotOrigin,
-}
-
-/// Trivia with its comment lines removed, and everything else left exactly as it was.
-///
-/// Only whole comment lines go. The rest is layout: the newline and indent that put a node
-/// where it belongs, and - on the trailing side - the indent before a closing brace. A line
-/// of pure whitespace looks blank and is not: dropping it as one unindents the brace.
-fn without_comments(trivia: &str) -> String {
-    trivia
-        .split('\n')
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-impl NodeSourceSnapshot {
-    pub fn synthetic_from_template(template: &NodeSourceSnapshot) -> Self {
-        let mut snapshot = template.clone();
-        snapshot.span = (0, 0);
-        snapshot.leading_span = None;
-        snapshot.header_span = (0, 0);
-        snapshot.body_span = snapshot.body_span.map(|_| (0, 0));
-        snapshot.trailing_span = None;
-        snapshot.indent_unit = None;
-        // A comment above a template explains the template. It is not part of what the
-        // template makes: carried along, every entry added to a list arrived with a
-        // copy, so a catalogue of forty foods held forty copies of the same remark
-        // about where the defaults live.
-        //
-        // Only the comments go. The rest of the trivia is layout - the newline and
-        // indent that put the node where it belongs, and on the trailing side the
-        // indent before a closing brace - and dropping that reflows the document.
-        snapshot.leading_trivia = without_comments(&snapshot.leading_trivia);
-        snapshot.trailing_trivia = without_comments(&snapshot.trailing_trivia);
-        snapshot.origin = SnapshotOrigin::Synthetic(SyntheticSnapshotKind::TemplateClone);
-        snapshot
-    }
-
-    /// What a node made from a template carries: the template's snapshot as `synthetic_from_template`
-    /// makes it, one copy shared by every node made from the same one.
-    ///
-    /// Each of a list's entries used to get a copy of its own, text and all, so a template with
-    /// forty entries held its text forty-one times. The copy is a function of the template's
-    /// snapshot alone, so it is made once per snapshot and handed out after - remembered by the
-    /// snapshot it came from, weakly, so a template that has gone cannot be mistaken for a new one
-    /// that happens to sit where it did. A copy of a copy is the copy: making one again changes
-    /// nothing.
-    pub fn template_clone_of(template: &std::sync::Arc<Self>) -> std::sync::Arc<Self> {
-        if matches!(template.origin, SnapshotOrigin::Synthetic(SyntheticSnapshotKind::TemplateClone)) {
-            return template.clone();
-        }
-        type Made = (std::sync::Weak<NodeSourceSnapshot>, std::sync::Arc<NodeSourceSnapshot>);
-        thread_local! {
-            static MADE: std::cell::RefCell<std::collections::HashMap<usize, Made>> =
-                std::cell::RefCell::new(std::collections::HashMap::new());
-        }
-        let key = std::sync::Arc::as_ptr(template) as usize;
-        MADE.with(|made| {
-            let mut made = made.borrow_mut();
-            if let Some((source, copy)) = made.get(&key) {
-                if source.upgrade().is_some_and(|alive| std::sync::Arc::ptr_eq(&alive, template)) {
-                    return copy.clone();
-                }
-            }
-            // Kept from growing without bound: what was made from templates since dropped goes.
-            if made.len() > 4096 {
-                made.retain(|_, (source, _)| source.strong_count() > 0);
-            }
-            let copy = std::sync::Arc::new(Self::synthetic_from_template(template));
-            made.insert(key, (std::sync::Arc::downgrade(template), copy.clone()));
-            copy
-        })
-    }
-
-    pub fn synthetic_with_style(indent_unit: Option<String>, newline: Option<String>) -> Self {
-        let mut snapshot = NodeSourceSnapshot::default();
-        snapshot.indent_unit = indent_unit;
-        snapshot.newline = newline;
-        snapshot.origin = SnapshotOrigin::Synthetic(SyntheticSnapshotKind::RuntimeConstructed);
-        snapshot
-    }
 }
 
 #[cfg(test)]

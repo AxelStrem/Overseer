@@ -3961,7 +3961,7 @@ impl ActionExecutor {
             let (indent_unit, newline) = template
                 .source_snapshot
                 .as_ref()
-                .map(|snap| (snap.indent_unit.clone(), snap.newline.clone()))
+                .map(|snap| (snap.indent_unit().map(str::to_string), snap.newline().map(str::to_string)))
                 .unwrap_or((None, None));
             node.synthesize_snapshot_with_style_recursive(indent_unit, newline);
         }
@@ -4037,7 +4037,7 @@ impl ActionExecutor {
             let (indent_unit, newline) = item
                 .source_snapshot
                 .as_ref()
-                .map(|snap| (snap.indent_unit.clone(), snap.newline.clone()))
+                .map(|snap| (snap.indent_unit().map(str::to_string), snap.newline().map(str::to_string)))
                 .unwrap_or((None, None));
             new_field.synthesize_snapshot_with_style_recursive(indent_unit, newline);
             item.children.push(new_field);
@@ -5485,7 +5485,7 @@ impl ActionExecutor {
             newline: list_node
                 .source_snapshot
                 .as_ref()
-                .and_then(|snap| snap.newline.clone()),
+                .and_then(|snap| snap.newline().map(str::to_string)),
             indent_unit: None,
         };
 
@@ -5500,14 +5500,14 @@ impl ActionExecutor {
         for child in iter {
             if guide.newline.is_none() {
                 if let Some(snap) = child.source_snapshot.as_ref() {
-                    if let Some(nl) = snap.newline.clone() {
+                    if let Some(nl) = snap.newline().map(str::to_string) {
                         guide.newline = Some(nl);
                     }
                 }
             }
             if guide.indent_unit.is_none() {
                 if let Some(snap) = child.source_snapshot.as_ref() {
-                    if let Some(ind) = snap.indent_unit.clone() {
+                    if let Some(ind) = snap.indent_unit().map(str::to_string) {
                         if !ind.is_empty() {
                             guide.indent_unit = Some(ind);
                         }
@@ -5564,11 +5564,11 @@ impl ActionExecutor {
         // The node's own copy from here on, since the one it has may be shared.
         match node.source_snapshot.as_mut().map(std::sync::Arc::make_mut) {
             Some(snapshot) => {
-                if let Some(indent) = style.indent_unit.clone() {
-                    snapshot.indent_unit = Some(indent);
+                if let Some(indent) = style.indent_unit.as_deref() {
+                    snapshot.set_indent_unit(Some(indent));
                 }
-                if snapshot.newline.is_none() {
-                    snapshot.newline = style.newline.clone();
+                if snapshot.newline().is_none() {
+                    snapshot.set_newline(style.newline.as_deref());
                 }
             }
             None => {
@@ -5831,7 +5831,7 @@ impl ActionExecutor {
                     let (indent_unit, newline) = target
                         .source_snapshot
                         .as_ref()
-                        .map(|snap| (snap.indent_unit.clone(), snap.newline.clone()))
+                        .map(|snap| (snap.indent_unit().map(str::to_string), snap.newline().map(str::to_string)))
                         .unwrap_or((None, None));
                     new_child.synthesize_snapshot_with_style(indent_unit.clone(), newline.clone());
                     for child in new_child.children.iter_mut() {

@@ -135,8 +135,8 @@ fn parsing_a_second_document_leaves_the_first_ones_snapshots_intact() {
         for (id, expected) in ids.iter().zip(before.iter()) {
             let now = overseer::source_registry::SourceRegistry::get(id);
             assert_eq!(
-                now.as_ref().map(|s| &s.full_text),
-                expected.as_ref().map(|s| &s.full_text),
+                now.as_ref().map(|s| s.full_text()),
+                expected.as_ref().map(|s| s.full_text()),
                 "snapshot for {} changed after parsing another document - the host would \
                  serialize using the other document's text",
                 id

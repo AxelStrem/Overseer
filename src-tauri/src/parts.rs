@@ -952,11 +952,11 @@ fn at_its_depth(entry: &OverseerNode) -> bool {
     if snapshot.origin != crate::types::SnapshotOrigin::Parsed {
         return true;
     }
-    let Some(unit) = snapshot.indent_unit.as_deref().filter(|u| !u.is_empty()) else { return false };
+    let Some(unit) = snapshot.indent_unit().filter(|u| !u.is_empty()) else { return false };
     // The braces open in the entry's text so far: its first line opens the entry itself.
     let mut depth: usize = 0;
     let mut in_string = false;
-    for (n, line) in snapshot.full_text.split('\n').enumerate() {
+    for (n, line) in snapshot.full_text().split('\n').enumerate() {
         let line = line.trim_end_matches('\r');
         let body = line.trim_start();
         if n > 0 && !in_string && !body.is_empty() {

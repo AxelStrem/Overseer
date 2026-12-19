@@ -3951,7 +3951,7 @@ type Style = (Option<String>, Option<String>);
 fn style_of(node: &OverseerNode) -> Style {
     node.source_snapshot
         .as_ref()
-        .map(|snap| (snap.indent_unit.clone(), snap.newline.clone()))
+        .map(|snap| (snap.indent_unit().map(str::to_string), snap.newline().map(str::to_string)))
         .unwrap_or((None, None))
 }
 
@@ -5961,7 +5961,7 @@ fn written_here(node: &OverseerNode) -> Option<usize> {
 fn writes_a_block(node: &OverseerNode) -> bool {
     node.source_snapshot
         .as_ref()
-        .is_some_and(|snapshot| snapshot.body.child_envelope.open.is_some())
+        .is_some_and(|snapshot| snapshot.open().is_some())
 }
 
 /// Whether an element of an override says `base=none`. A bare `none` reads as the border style of

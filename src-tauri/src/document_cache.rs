@@ -108,12 +108,11 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
         if !seen.insert(std::sync::Arc::as_ptr(held) as usize) {
             return 0;
         }
-        let mut total = std::mem::size_of::<crate::types::NodeSourceSnapshot>()
-            + held.leading_trivia.capacity()
-            + held.trailing_trivia.capacity();
-        if let Some((at, len)) = held.full_text.backing() {
-            if texts.insert(at) {
-                total += len;
+        let mut total = std::mem::size_of::<crate::types::NodeSourceSnapshot>();
+        let (text, own) = held.backing();
+        for text in std::iter::once(text).chain(own) {
+            if texts.insert(std::sync::Arc::as_ptr(text) as *const u8 as usize) {
+                total += text.len();
             }
         }
         total

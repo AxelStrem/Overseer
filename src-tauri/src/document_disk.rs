@@ -25,10 +25,8 @@
 
 use crate::dependencies::Graph;
 use crate::source_registry::SourceRegistry;
-use crate::types::{
-    NodeBodySnapshot, NodeHeaderSnapshot, NodeSourceSnapshot, OverseerNode, SharedText,
-    SnapshotOrigin,
-};
+use crate::snapshot::PIECES;
+use crate::types::{NodeSourceSnapshot, OverseerNode, SnapshotOrigin};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -176,22 +174,13 @@ struct StoredScope {
     snapshots: Vec<(u64, usize)>,
 }
 
-/// A `NodeSourceSnapshot` with its text named by where it lies in `Stored::sources` - the
+/// A `NodeSourceSnapshot` with its texts named by where they lie in `Stored::sources` - the
 /// snapshots of a document are views into one copy of it, and are stored that way.
 #[derive(Serialize, Deserialize)]
 struct StoredSnapshot {
-    span: (usize, usize),
-    leading_span: Option<(usize, usize)>,
-    header_span: (usize, usize),
-    body_span: Option<(usize, usize)>,
-    trailing_span: Option<(usize, usize)>,
-    full_text: Option<(usize, usize, usize)>,
-    leading_trivia: String,
-    header: NodeHeaderSnapshot,
-    body: NodeBodySnapshot,
-    trailing_trivia: String,
-    indent_unit: Option<String>,
-    newline: Option<String>,
+    text: usize,
+    own: Option<usize>,
+    pieces: [(u32, u32); PIECES],
     fingerprint: u64,
     origin: SnapshotOrigin,
 }
@@ -208,36 +197,31 @@ struct Snapshots {
 }
 
 impl Snapshots {
+    /// Where `text` lies in `sources`, written there the first time it is met.
+    fn source(&mut self, text: &Arc<str>) -> usize {
+        let key = Arc::as_ptr(text) as *const u8 as usize;
+        let next = self.sources.len();
+        let at = *self.source_at.entry(key).or_insert(next);
+        if at == next {
+            self.sources.push(text.to_string());
+        }
+        at
+    }
+
     fn add(&mut self, snapshot: &Arc<NodeSourceSnapshot>) -> usize {
         let key = Arc::as_ptr(snapshot) as usize;
         if let Some(&at) = self.stored_at.get(&key) {
             return at;
         }
-        let full_text = snapshot.full_text.parts().map(|(source, start, end)| {
-            let key = Arc::as_ptr(source) as *const u8 as usize;
-            let next = self.sources.len();
-            let at = *self.source_at.entry(key).or_insert(next);
-            if at == next {
-                self.sources.push(source.to_string());
-            }
-            (at, start, end)
-        });
-        let s = snapshot.as_ref();
+        let (text, own) = snapshot.backing();
+        let text = self.source(text);
+        let own = own.map(|own| self.source(own));
         self.stored.push(StoredSnapshot {
-            span: s.span,
-            leading_span: s.leading_span,
-            header_span: s.header_span,
-            body_span: s.body_span,
-            trailing_span: s.trailing_span,
-            full_text,
-            leading_trivia: s.leading_trivia.clone(),
-            header: s.header.clone(),
-            body: s.body.clone(),
-            trailing_trivia: s.trailing_trivia.clone(),
-            indent_unit: s.indent_unit.clone(),
-            newline: s.newline.clone(),
-            fingerprint: s.fingerprint,
-            origin: s.origin.clone(),
+            text,
+            own,
+            pieces: snapshot.pieces(),
+            fingerprint: snapshot.fingerprint,
+            origin: snapshot.origin.clone(),
         });
         self.kept.push(snapshot.clone());
         self.stored_at.insert(key, self.stored.len() - 1);
@@ -319,26 +303,17 @@ fn unpacked(stored: Stored) -> Option<Held> {
     let sources: Vec<Arc<str>> = stored.sources.into_iter().map(Arc::from).collect();
     let mut snapshots = Vec::with_capacity(stored.snapshots.len());
     for s in stored.snapshots {
-        let full_text = match s.full_text {
-            Some((at, start, end)) => SharedText::view(sources.get(at)?.clone(), start, end),
-            None => SharedText::default(),
+        let own = match s.own {
+            Some(at) => Some(sources.get(at)?.clone()),
+            None => None,
         };
-        snapshots.push(Arc::new(NodeSourceSnapshot {
-            span: s.span,
-            leading_span: s.leading_span,
-            header_span: s.header_span,
-            body_span: s.body_span,
-            trailing_span: s.trailing_span,
-            full_text,
-            leading_trivia: s.leading_trivia,
-            header: s.header,
-            body: s.body,
-            trailing_trivia: s.trailing_trivia,
-            indent_unit: s.indent_unit,
-            newline: s.newline,
-            fingerprint: s.fingerprint,
-            origin: s.origin,
-        }));
+        snapshots.push(Arc::new(NodeSourceSnapshot::from_pieces(
+            sources.get(s.text)?.clone(),
+            own,
+            s.pieces,
+            s.fingerprint,
+            s.origin,
+        )));
     }
     let mut renumbered: HashMap<u64, u64> = HashMap::new();
     for scope in stored.scopes {
