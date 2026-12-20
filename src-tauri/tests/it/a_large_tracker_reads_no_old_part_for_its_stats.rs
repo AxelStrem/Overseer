@@ -84,8 +84,9 @@ fn part(week: i64) -> String {
     format!("list History {{\n{}}}\n", entries)
 }
 
-/// The tracker, with its History written in it rather than in parts when `history` is given.
-fn tracker(history: &str) -> String {
+/// The tracker, with its History written in it rather than in parts when `history` is given, and
+/// `more` written into it after its items.
+fn tracker_with(history: &str, more: &str) -> String {
     format!(
         "<projects/project_template.os/project> project (label=\"P\") {{
     - name = \"P\"
@@ -127,11 +128,11 @@ fn tracker(history: &str) -> String {
             - points = 2
         }}
     }}
-    - History {{
+{}    - History {{
 {}    }}
 }}
 ",
-        history
+        more, history
     )
 }
 
@@ -160,6 +161,11 @@ impl Sandbox {
 /// The tracker and its people in a folder of their own, with a disk cache beside them; History in
 /// weekly parts when `parted`, else written whole in the tracker.
 fn sandbox(tag: &str, parted: bool) -> Sandbox {
+    sandbox_with(tag, parted, "")
+}
+
+/// `sandbox`, with `more` written into the tracker after its items.
+fn sandbox_with(tag: &str, parted: bool, more: &str) -> Sandbox {
     let root = std::env::temp_dir().join(format!("overseer_largetracker_{}_{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let sandbox = Sandbox(root);
@@ -168,13 +174,13 @@ fn sandbox(tag: &str, parted: bool) -> Sandbox {
     std::fs::write(documents.join("people.os"), PEOPLE).unwrap();
     std::fs::write(documents.join("ann/projects/p.project.os"), DEFINITION).unwrap();
     if parted {
-        std::fs::write(documents.join(TRACKER), tracker("")).unwrap();
+        std::fs::write(documents.join(TRACKER), tracker_with("", more)).unwrap();
         for week in 0..WEEKS {
             std::fs::write(sandbox.part_file(week), part(week)).unwrap();
         }
     } else {
         let whole: String = (0..WEEKS).flat_map(|w| (0..PER_WEEK).map(move |n| entry(w, n))).collect();
-        std::fs::write(documents.join(TRACKER), tracker(&whole)).unwrap();
+        std::fs::write(documents.join(TRACKER), tracker_with(&whole, more)).unwrap();
     }
     overseer::document_disk::set_override(Some(Some((sandbox.0.join("cache"), 256 * 1024 * 1024))));
     FormulaEvaluator::set_time_override(Some(now()));
@@ -450,4 +456,124 @@ fn the_summaries_on_disk_outlive_a_release_of_the_same_summariser() {
         "a summariser of another version reads none of them, and makes its own"
     );
     assert_eq!(worked_out(&nodes), first);
+}
+
+/// A chart of one point per finished item with agent work: when it was finished, and what the
+/// work on it cost.
+const PER_ITEM: &str = "    chart per_item (curve=\"trend\") {
+        plot cost (source=$(/project/History.filter(|x| x/status != \"cancelled\" && x/Agents/Work.count() > 0)),
+                   x=$(|x| x/finished_at), y=$(|x| x/Agents/Work.sum(|r| r/cost)))
+    }
+";
+
+/// The points a plot draws, in the order of their x.
+fn series(nodes: &[OverseerNode], address: &str) -> Vec<(f64, f64)> {
+    let mut points: Vec<(f64, f64)> = match overseer::addressing::find(nodes, address)
+        .and_then(|n| n.parameters.get("_computed_series"))
+    {
+        Some(OverseerValue::String(s)) => serde_json::from_str(s).expect("a series is JSON"),
+        other => panic!("no series at {address}: {other:?}"),
+    };
+    points.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    points
+}
+
+/// The points `PER_ITEM` draws, worked out from how the entries are written.
+fn expected_per_item() -> Vec<(f64, f64)> {
+    let mut points: Vec<(f64, f64)> = (0..WEEKS)
+        .flat_map(|week| (0..PER_WEEK).map(move |n| (week, n)))
+        .filter_map(|(week, n)| {
+            let i = week * PER_WEEK + n;
+            (i % 7 != 3 && i % 2 == 0).then(|| {
+                let at = now() - chrono::Duration::days(7 * week) - chrono::Duration::hours(n);
+                (at.timestamp_millis() as f64, (i % 3) as f64 + 0.5)
+            })
+        })
+        .collect();
+    points.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    points
+}
+
+#[test]
+fn a_plot_over_history_in_parts_draws_a_point_per_item_without_reading_an_old_part() {
+    let _serial = serial();
+    let whole = {
+        let sandbox = sandbox_with("plotwhole", false, PER_ITEM);
+        let (_documents, nodes) = reopen(&sandbox, true);
+        series(&nodes, "project/per_item/cost")
+    };
+    assert_eq!(whole, expected_per_item(), "read whole, the plot draws every finished item with work");
+
+    let sandbox = sandbox_with("plotparted", true, PER_ITEM);
+    let (_documents, nodes) = reopen(&sandbox, true);
+    assert_eq!(history_read_whole(&nodes), None, "History is not read whole for the plot");
+    assert_eq!(series(&nodes, "project/per_item/cost"), whole, "in parts, it draws the same points");
+
+    let parsed = overseer::parts::parts_parsed();
+    let (_documents, nodes) = reopen(&sandbox, true);
+    assert!(
+        overseer::parts::parts_parsed() - parsed <= 2,
+        "a server just started parses only the parts the window draws: {}",
+        overseer::parts::parts_parsed() - parsed
+    );
+    assert_eq!(series(&nodes, "project/per_item/cost"), whole);
+}
+
+#[test]
+fn an_old_part_changed_on_disk_changes_the_plot_drawn_from_its_summary() {
+    let _serial = serial();
+    let sandbox = sandbox_with("plotedit", true, PER_ITEM);
+    let (_documents, nodes) = reopen(&sandbox, true);
+    let before = series(&nodes, "project/per_item/cost");
+
+    std::fs::write(sandbox.part_file(10), part(10).replace("- cost = ", "- cost = 1")).unwrap();
+    let (_documents, nodes) = reopen(&sandbox, false);
+    assert_eq!(history_read_whole(&nodes), None);
+    let after = series(&nodes, "project/per_item/cost");
+    assert_eq!(after.len(), before.len());
+    let week_ten = |points: &[(f64, f64)]| -> f64 {
+        let (from, to) = (now() - chrono::Duration::days(71), now() - chrono::Duration::days(69));
+        points
+            .iter()
+            .filter(|(x, _)| *x > from.timestamp_millis() as f64 && *x < to.timestamp_millis() as f64)
+            .map(|(_, y)| y)
+            .sum()
+    };
+    let items = (10 * PER_WEEK..11 * PER_WEEK).filter(|i| i % 7 != 3 && i % 2 == 0).count() as f64;
+    assert!(items > 0.0);
+    assert_eq!(week_ten(&after) - week_ten(&before), 10.0 * items, "each of its items costs ten more");
+}
+
+#[test]
+fn a_plot_reading_beyond_its_entry_reads_history_whole_and_draws_the_same() {
+    let _serial = serial();
+    let beyond = PER_ITEM.replace("|r| r/cost)", "|r| r/cost) + /project/Items.count() - 2");
+    let sandbox = sandbox_with("plotbeyond", true, &beyond);
+    let (_documents, nodes) = reopen(&sandbox, true);
+    assert!(history_read_whole(&nodes).is_some(), "a y reading the document reads History whole");
+    assert_eq!(series(&nodes, "project/per_item/cost"), expected_per_item());
+}
+
+#[test]
+fn a_plot_draws_the_entries_its_window_leaves_out_of_a_part_it_read_once_each() {
+    let _serial = serial();
+    let sandbox = sandbox_with("plotheld", true, PER_ITEM);
+    // This week's part holds more than the window draws: the rest of it is held, not worked out.
+    let extra: String = (PER_WEEK..PER_WEEK + 4)
+        .map(|n| entry(0, n).replace(&format!("\"h{}\"", n), &format!("\"x{}\"", n)))
+        .collect();
+    let first = part(0);
+    std::fs::write(sandbox.part_file(0), first.replacen("list History {\n", &format!("list History {{\n{}", extra), 1))
+        .unwrap();
+    let (_documents, nodes) = reopen(&sandbox, true);
+    assert_eq!(history_read_whole(&nodes), None);
+    let mut expected = expected_per_item();
+    for n in PER_WEEK..PER_WEEK + 4 {
+        if n % 7 != 3 && n % 2 == 0 {
+            let at = now() - chrono::Duration::hours(n);
+            expected.push((at.timestamp_millis() as f64, (n % 3) as f64 + 0.5));
+        }
+    }
+    expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(series(&nodes, "project/per_item/cost"), expected);
 }

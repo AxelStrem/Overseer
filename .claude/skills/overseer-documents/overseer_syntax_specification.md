@@ -609,6 +609,19 @@ int tagged = $(/project/History.filter(|x| x/labels.filter(|t| t == ../tag).coun
 timestamp last = $(/project/History.map(|x| x/finished_at).max())
 ```
 
+A chart's plot over the list draws one point per entry without its parts read either, when its
+`source` is a chain of `filter`s over it and those filters and its `x` and `y` each read only the
+entry, as above. The parts not read give their points from a summary, and the
+entries the list holds are drawn as they are. A bar or pie plot, and a plot whose lambdas read
+anything beyond the entry, has every part read:
+
+```overseer
+chart per_task (curve="trend") {
+    plot cost (source=$(/project/History.filter(|x| x/status != "cancelled")),
+               x=$(|x| x/finished_at), y=$(|x| x/Agents/Work.sum(|r| r/cost)))
+}
+```
+
 Any other formula naming the list has every part read, and gives the same answer. A lambda that
 reads the clock, `.map(|h| minutes_since(h/done_at)).min()`, is the usual case: it can be written as
 `minutes_since(... .map(|h| h/done_at).max())`. The list then says which formula made it read

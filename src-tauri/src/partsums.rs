@@ -108,6 +108,10 @@ pub struct Summary {
     /// The same, for entries holding something other than a string there, which are compared
     /// one by one - equality across types is not something a map can stand in for.
     pub odd: Vec<(OverseerValue, OverseerValue)>,
+    /// For a chart's plot over the list: the `x` and `y` each entry the chain keeps gives, in the
+    /// order of the part - see `FormulaEvaluator::plot_from_summaries`.
+    #[serde(default)]
+    pub points: Vec<(OverseerValue, OverseerValue)>,
     /// Why the part cannot be summarised: a field the chain reads is worked out by a formula,
     /// which only the document can work out.
     pub cannot: Option<String>,
@@ -209,7 +213,7 @@ pub fn let_go_of_made_entries() {
 /// checked as it is read against the part's text, the chain's text, its template and the time
 /// zone. Kept by the build, every release threw all of them away, and the first open of each
 /// tracker after a deploy parsed every part of its History again - seconds on a small server.
-pub const SUMMARY_VERSION: u32 = 1;
+pub const SUMMARY_VERSION: u32 = 2;
 
 static PRETENDED_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 

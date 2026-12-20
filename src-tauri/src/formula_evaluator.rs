@@ -3774,6 +3774,9 @@ struct Summarised {
     fields: Vec<String>,
     /// The chain, as its summaries are kept under.
     name: String,
+    /// A chart's plot: the `x` and `y` lambdas each entry the chain keeps is drawn at, kept in
+    /// `Summary::points` - see `plot_from_summaries`.
+    plot: Option<(FormulaExpression, FormulaExpression)>,
 }
 
 #[derive(Debug, Clone)]
@@ -5860,7 +5863,7 @@ impl FormulaEvaluator {
             kept,
             projection
         );
-        Some(Summarised { keyed, steps: kept, projection, fields, name })
+        Some(Summarised { keyed, steps: kept, projection, fields, name, plot: None })
     }
 
     /// The entry's tags field and the reader's side of a condition asking whether that field
@@ -5986,9 +5989,7 @@ impl FormulaEvaluator {
         chain: &Summarised,
         context: &EvaluationContext,
     ) -> Result<Vec<OverseerValue>, String> {
-        let (template_key, template) =
-            crate::partsums::template_of(list).ok_or_else(|| "its entries' template is not known".to_string())?;
-        let kept_as = format!("{} | {}", template_key, chain.name);
+        let summaries = Self::unread_summaries(list, written, chain, context)?;
         let reader = match &chain.keyed {
             Some((_, side, ..)) => Some(Self::evaluate_expression(side, context).unwrap_or(OverseerValue::Null)),
             None => None,
@@ -6001,6 +6002,42 @@ impl FormulaEvaluator {
             };
             verdict.ok().and_then(|v| Self::value_to_bool(&v).ok()).unwrap_or(false)
         };
+        let mut out = Vec::new();
+        for summary in summaries {
+            match (&chain.keyed, &reader) {
+                (Some((_, _, on_left, _)), Some(wanted)) => {
+                    if let OverseerValue::String(wanted) = wanted {
+                        out.extend(summary.by_key.get(wanted).into_iter().flatten().cloned());
+                    } else {
+                        for (held, values) in &summary.by_key {
+                            if equal(&OverseerValue::String(held.clone()), wanted, *on_left) {
+                                out.extend(values.iter().cloned());
+                            }
+                        }
+                    }
+                    for (held, value) in &summary.odd {
+                        if equal(held, wanted, *on_left) {
+                            out.push(value.clone());
+                        }
+                    }
+                }
+                _ => out.extend(summary.values.iter().cloned()),
+            }
+        }
+        Ok(out)
+    }
+
+    /// The summaries `unread_values` reads: one of the `written` entries, if there are any, then
+    /// one for each part not read. An error says why one cannot be had.
+    fn unread_summaries(
+        list: &OverseerNode,
+        written: &[&OverseerNode],
+        chain: &Summarised,
+        context: &EvaluationContext,
+    ) -> Result<Vec<std::sync::Arc<crate::partsums::Summary>>, String> {
+        let (template_key, template) =
+            crate::partsums::template_of(list).ok_or_else(|| "its entries' template is not known".to_string())?;
+        let kept_as = format!("{} | {}", template_key, chain.name);
         // The entries are made from the template once for every chain over them, and each chain's
         // summary is then only its steps - see `partsums::made_entries`.
         let made_as = template_key.to_string();
@@ -6039,32 +6076,12 @@ impl FormulaEvaluator {
             .ok_or_else(|| "one of its parts cannot be read".to_string())?;
             summaries.push(summary);
         }
-        let mut out = Vec::new();
-        for summary in summaries {
+        for summary in &summaries {
             if let Some(why) = &summary.cannot {
                 return Err(why.clone());
             }
-            match (&chain.keyed, &reader) {
-                (Some((_, _, on_left, _)), Some(wanted)) => {
-                    if let OverseerValue::String(wanted) = wanted {
-                        out.extend(summary.by_key.get(wanted).into_iter().flatten().cloned());
-                    } else {
-                        for (held, values) in &summary.by_key {
-                            if equal(&OverseerValue::String(held.clone()), wanted, *on_left) {
-                                out.extend(values.iter().cloned());
-                            }
-                        }
-                    }
-                    for (held, value) in &summary.odd {
-                        if equal(held, wanted, *on_left) {
-                            out.push(value.clone());
-                        }
-                    }
-                }
-                _ => out.extend(summary.values.iter().cloned()),
-            }
         }
-        Ok(out)
+        Ok(summaries)
     }
 
     /// The summary of one part's entries for a chain: each entry, made from its template, run
@@ -6079,6 +6096,11 @@ impl FormulaEvaluator {
                 }
             }
             let Some(value) = Self::through_the_steps(entry, chain, context) else { continue };
+            if let Some((x, y)) = &chain.plot {
+                let at = |lambda| Self::eval_lambda(lambda, None, Some(entry), None, context).unwrap_or(OverseerValue::Null);
+                summary.points.push((at(x), at(y)));
+                continue;
+            }
             match &chain.keyed {
                 // A key that cannot be worked out leaves the entry out, as the walk's filter
                 // would when its comparison fails.
@@ -6152,6 +6174,101 @@ impl FormulaEvaluator {
         })
     }
 
+    /// The chain a chart's plot over a list with parts is drawn through from summaries: its
+    /// source's steps are filters, and they and its `x` and `y` lambdas read only the entry - see
+    /// `reads_only_its_entry`. `None` when the plot cannot be drawn so.
+    fn plotted(calls: &[MethodCall], x: &str, y: &str) -> Option<Summarised> {
+        let mut fields = Vec::new();
+        for step in calls {
+            let [FormulaExpression::Lambda { params, body }] = step.args.as_slice() else { return None };
+            if step.name != "filter" || params.len() != 1 || !Self::reads_only_its_entry(body, params, &mut fields) {
+                return None;
+            }
+        }
+        let mut drawn = |text: &str| {
+            let lambda = Self::parse_lambda(text).ok()?;
+            let FormulaExpression::Lambda { params, body } = &lambda else { return None };
+            (params.len() == 1 && Self::reads_only_its_entry(body, params, &mut fields)).then_some(())?;
+            Some(lambda)
+        };
+        let (x, y) = (drawn(x)?, drawn(y)?);
+        fields.sort();
+        fields.dedup();
+        Some(Summarised {
+            keyed: None,
+            name: format!("plot | {:?} | {:?} | {:?}", calls, x, y),
+            steps: calls.to_vec(),
+            projection: None,
+            fields,
+            plot: Some((x, y)),
+        })
+    }
+
+    /// Whether a chart's plot, its source `source` and its `x` and `y` lambdas, names the list
+    /// `name` other than as summaries of its parts can draw it - see `plot_from_summaries` and
+    /// `resolver::parts_wanted`. A source that is a chain of filters over the list, which with
+    /// the lambdas reads only each entry, does not.
+    pub fn plot_names_a_list_beyond_summaries(source: &str, x: Option<&str>, y: Option<&str>, name: &str) -> bool {
+        let Ok(expression) = Self::parse_expression(source.trim()) else { return true };
+        let (FormulaExpression::MethodChain { base, calls }, Some(x), Some(y)) = (&expression, x, y) else {
+            return Self::names_beyond_summaries(&expression, name);
+        };
+        let ends_in_it = match base.as_ref() {
+            FormulaExpression::PathReference(path) => {
+                path.last().is_some_and(|last| last == name)
+                    && !path[..path.len() - 1].iter().any(|s| s == name)
+            }
+            FormulaExpression::FieldReference(field) => field == name,
+            _ => false,
+        };
+        if ends_in_it && Self::plotted(calls, x, y).is_some() {
+            return false;
+        }
+        Self::names_beyond_summaries(&expression, name)
+    }
+
+    /// A chart's plot over a list with parts it has not read, drawn without reading them: where
+    /// the source is, the entries it holds that the source keeps, and the `x` and `y` of each
+    /// entry it keeps from the rest, from the summaries of the parts - see `plotted`. `None` when
+    /// the source is not a chain over such a list; an error says why it cannot be drawn so, and
+    /// the list is then to be read whole.
+    ///
+    /// The entries the list holds that nothing has worked out - the rest of a part read for its
+    /// window - are drawn from a summary too, as a total over the list draws them: reading one in
+    /// the tree would have the document worked out again with it held.
+    #[allow(clippy::type_complexity)]
+    pub fn plot_from_summaries<'a>(
+        source: &str,
+        x: &str,
+        y: &str,
+        context: &'a EvaluationContext,
+    ) -> Option<Result<(Vec<String>, Vec<&'a OverseerNode>, Vec<(OverseerValue, OverseerValue)>), (&'a OverseerNode, String)>>
+    {
+        let expression = Self::parse_expression(source.trim()).ok()?;
+        let FormulaExpression::MethodChain { base, calls } = &expression else { return None };
+        let (walked, list) = Self::named_node(base, context)?;
+        if !crate::parts::leaves_parts_unread(list) {
+            return None;
+        }
+        let Some(chain) = Self::plotted(calls, x, y) else {
+            return Some(Err((list, "no summary draws the plot".to_string())));
+        };
+        // Any change to an entry reaches the series, as for a plot over the list itself.
+        crate::dependencies::note_read(&walked);
+        let (written, held): (Vec<&OverseerNode>, Vec<&OverseerNode>) = list
+            .get_accessible_children()
+            .into_iter()
+            .filter(|entry| !crate::contexts::is_context(entry))
+            .partition(|entry| crate::resolver::not_worked_out(entry));
+        let summaries = match Self::unread_summaries(list, &written, &chain, context) {
+            Ok(summaries) => summaries,
+            Err(why) => return Some(Err((list, why))),
+        };
+        let held = held.into_iter().filter(|entry| Self::through_the_steps(entry, &chain, context).is_some()).collect();
+        let points = summaries.iter().flat_map(|summary| summary.points.iter().cloned()).collect();
+        Some(Ok((walked, held, points)))
+    }
+
     /// The keys a list's parts not read hold, for `fresh_key`.
     fn unread_keys(list: &OverseerNode, key: &str, context: &EvaluationContext) -> Result<Vec<String>, String> {
         let x = "x".to_string();
@@ -6167,6 +6284,7 @@ impl FormulaEvaluator {
             projection: None,
             fields: vec![key.to_string()],
             name: format!("keys | {}", key),
+            plot: None,
         };
         Ok(Self::unread_values(list, &[], &chain, context)?.iter().map(Self::value_to_string).collect())
     }
@@ -6362,6 +6480,7 @@ impl FormulaEvaluator {
                 projection: None,
                 fields: vec![field.to_string()],
                 name: format!("vocabulary | {}", field),
+                plot: None,
             };
             let values = Self::unread_values(list, &[], &chain, context)?;
             kept.insert(field.to_string(), values.clone());

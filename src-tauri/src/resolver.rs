@@ -275,6 +275,9 @@ fn names_the_list(
         bases: &mut Vec<String>,
         found: &mut Option<String>,
         vocabulary: &mut Option<String>,
+        // Whether these are the plots of a chart drawn over axes, whose series may be drawn from
+        // summaries - see `FormulaEvaluator::plot_from_summaries`. A bar or a pie is not.
+        on_axes: bool,
     ) {
         for node in nodes {
             if found.is_some() || node.node_type == "on" {
@@ -302,10 +305,16 @@ fn names_the_list(
                 let a_path = matches!(key.as_str(), "vocabulary" | "link")
                     || node.node_type == "context" && key == "value";
                 match value {
-                    OverseerValue::Formula(text)
-                        if found.is_none()
-                            && says(text)
-                            && crate::formula_evaluator::FormulaEvaluator::names_a_list_beyond_summaries(text, name) =>
+                    OverseerValue::Formula(text) if found.is_none() && says(text) && {
+                        use crate::formula_evaluator::FormulaEvaluator;
+                        if on_axes && node.node_type == "plot" && key == "source" {
+                            let lambda = |key: &str| node.parameters.get(key).and_then(crate::entry_picker::lambda_of);
+                            let (x, y) = (lambda("x"), lambda("y"));
+                            FormulaEvaluator::plot_names_a_list_beyond_summaries(text, x.as_deref(), y.as_deref(), name)
+                        } else {
+                            FormulaEvaluator::names_a_list_beyond_summaries(text, name)
+                        }
+                    } =>
                     {
                         *found = Some(format!("$({})", text.split_whitespace().collect::<Vec<_>>().join(" ")));
                     }
@@ -322,10 +331,15 @@ fn names_the_list(
                     _ => {}
                 }
             }
-            walk(&node.children, name, says, bases, found, vocabulary);
+            let on_axes = node.node_type == "chart" && match node.parameters.get("kind") {
+                None => true,
+                Some(OverseerValue::String(kind)) => !matches!(kind.to_lowercase().as_str(), "bar" | "pie" | "doughnut"),
+                Some(_) => false,
+            };
+            walk(&node.children, name, says, bases, found, vocabulary, on_axes);
         }
     }
-    walk(nodes, name, &says, &mut bases, &mut found, vocabulary);
+    walk(nodes, name, &says, &mut bases, &mut found, vocabulary, false);
     if found.is_some() {
         return found;
     }
@@ -2532,8 +2546,44 @@ unsafe fn recursively_compute_chart_series(
 
             // Iterate plot children
             for (plot_at, plot) in node.children.iter().enumerate().filter(|(_, c)| c.node_type == "plot") {
+                // The series is the plot's, and what it reads is recorded against it too, as well as
+                // against the chart's bounds: an edit to an entry it draws reaches the plot.
+                let _plot_recording = (!plot.name.is_empty()).then(|| {
+                    crate::dependencies::WorkingOut::value(&format!(
+                        "{}/{}#{}",
+                        current_path.join("/"),
+                        plot.name,
+                        marks::COMPUTED_SERIES
+                    ))
+                });
                 // Build an evaluation context for source resolution
                 let ctx = EvaluationContext::new(chart_path.to_vec(), document_root);
+                let picked = |key: &str| plot.parameters.get(key).and_then(crate::entry_picker::lambda_of);
+
+                // Over a list with parts it has not read, the points of the entries it does not
+                // hold are had from the summaries of its parts, and the entries it holds are
+                // drawn as any - see `FormulaEvaluator::plot_from_summaries`. Tried before the
+                // source is worked out below, which would reach past what the list holds and
+                // have it read whole.
+                let mut from_parts: Vec<(OverseerValue, OverseerValue)> = Vec::new();
+                let mut drawn_from_parts = None;
+                if let (false, Some(OverseerValue::Formula(f)), Some(x), Some(y)) =
+                    (per_entry_chart, plot.parameters.get("source"), picked("x"), picked("y"))
+                {
+                    match FormulaEvaluator::plot_from_summaries(f, &x, &y, &ctx) {
+                        Some(Ok((path, held, points))) => {
+                            from_parts = points;
+                            drawn_from_parts = Some((path, held));
+                        }
+                        Some(Err((list, why))) => {
+                            if profile_enabled() {
+                                eprintln!("[PARTS] {} read whole: {}", list.name, why);
+                            }
+                            note_missed_under(list);
+                        }
+                        None => {}
+                    }
+                }
 
                 // Resolve source: support plain path string OR a processed list via method chain
                 enum SourceItems<'a> {
@@ -2541,6 +2591,9 @@ unsafe fn recursively_compute_chart_series(
                     FromList(Vec<String>, Vec<&'a OverseerNode>),
                 }
                 let source_items: Option<SourceItems> = match plot.parameters.get("source") {
+                    _ if drawn_from_parts.is_some() => {
+                        drawn_from_parts.take().map(|(path, held)| SourceItems::FromList(path, held))
+                    }
                     Some(OverseerValue::String(s)) => resolve_path_from(document_root, chart_path, s)
                         .map(|(p, n)| SourceItems::FromPath(p, n)),
                     Some(OverseerValue::Formula(f)) => {
@@ -2584,13 +2637,26 @@ unsafe fn recursively_compute_chart_series(
                         continue;
                     }
                     let mut series: Vec<(f64, f64)> = Vec::new();
+                    let mut draw = |xv: f64, yv: f64| {
+                        if xv.is_finite() && yv.is_finite() {
+                            global_min_x = Some(global_min_x.map_or(xv, |m| m.min(xv)));
+                            global_max_x = Some(global_max_x.map_or(xv, |m| m.max(xv)));
+                            global_min_y = Some(global_min_y.map_or(yv, |m| m.min(yv)));
+                            global_max_y = Some(global_max_y.map_or(yv, |m| m.max(yv)));
+                            series.push((xv, yv));
+                        }
+                    };
 
                     // Fetch x/y expressions
-                    let picked = |key: &str| plot.parameters.get(key).and_then(crate::entry_picker::lambda_of);
                     let (Some(x_src), Some(y_src)) = (picked("x"), picked("y")) else {
                         continue;
                     };
 
+                    for (xv, yv) in std::mem::take(&mut from_parts) {
+                        if let (Some(xv), Some(yv)) = (to_f64(Some(xv)), to_f64(Some(yv))) {
+                            draw(xv, yv);
+                        }
+                    }
                     for item in items {
                         // Build item path for context
                         let mut item_path = source_path_vec.clone();
@@ -2601,14 +2667,7 @@ unsafe fn recursively_compute_chart_series(
                         let y_val = FormulaEvaluator::evaluate_lambda_on_item(&y_src, &ctx, item).ok();
 
                         if let (Some(xv), Some(yv)) = (to_f64(x_val), to_f64(y_val)) {
-                            if xv.is_finite() && yv.is_finite() {
-                                // Update bounds
-                                global_min_x = Some(global_min_x.map_or(xv, |m| m.min(xv)));
-                                global_max_x = Some(global_max_x.map_or(xv, |m| m.max(xv)));
-                                global_min_y = Some(global_min_y.map_or(yv, |m| m.min(yv)));
-                                global_max_y = Some(global_max_y.map_or(yv, |m| m.max(yv)));
-                                series.push((xv, yv));
-                            }
+                            draw(xv, yv);
                         }
                     }
 
@@ -7320,11 +7379,17 @@ unsafe fn recursively_evaluate_node_formulas_selective(
         // 3,700 of each on the food tracker - stored as `_computed__template_*` for no one.
         // Nor a lambda - a list's `parts` or `sort-by` - which is applied to each entry where it
         // is used, and worked out alone is only an error stored on the list.
+        // Nor a plot's `source`, which the chart's series work out - see
+        // `recursively_compute_chart_series`. Worked out here as a value, a source over a list
+        // with parts reached past what the list holds, and had it read whole for nothing.
+        let plot = (*node_ptr).node_type == "plot";
         let formula_pairs: Vec<(crate::types::Name, std::sync::Arc<str>)> = (*node_ptr)
             .parameters
             .iter()
             .filter_map(|(k, v)| match v {
-                OverseerValue::Formula(s) if !marks::is_template_key(k) && !s.trim_start().starts_with('|') => {
+                OverseerValue::Formula(s)
+                    if !marks::is_template_key(k) && !s.trim_start().starts_with('|') && !(plot && k == "source") =>
+                {
                     Some((k.clone(), s.clone()))
                 }
                 _ => None,
