@@ -6265,7 +6265,15 @@ impl FormulaEvaluator {
             Err(why) => return Some(Err((list, why))),
         };
         let held = held.into_iter().filter(|entry| Self::through_the_steps(entry, &chain, context).is_some()).collect();
-        let points = summaries.iter().flat_map(|summary| summary.points.iter().cloned()).collect();
+        // In the list's order: the entries it holds come first, those nothing has worked out after
+        // the rest, and then its parts not read, which `unread_summaries` gives oldest first and
+        // the list reads newest first - see `parts::bring_in`.
+        let (of_held, of_parts) = summaries.split_at(usize::from(!written.is_empty()));
+        let points = of_held
+            .iter()
+            .chain(of_parts.iter().rev())
+            .flat_map(|summary| summary.points.iter().cloned())
+            .collect();
         Some(Ok((walked, held, points)))
     }
 

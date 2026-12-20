@@ -566,8 +566,11 @@ export class ChartMethods {
     // The bounds of a line chart's axes: the ones it states, else the ones the resolver worked
     // out from its plots, with x put on the axis as it is drawn. A bound not known is NaN.
     chartDomain(node, toAxis, evenX) {
+        // A date or a time stands on a time axis as its milliseconds, as the points' x do; read
+        // as a number it would be its year.
+        const asNumber = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v.trim()) ? Date.parse(v) : parseFloat(v)
         const bound = (name) => {
-            const said = parseFloat(this.getParameterValue(node, 'domain-' + name))
+            const said = asNumber(this.getParameterValue(node, 'domain-' + name))
             return isNaN(said) ? parseFloat(this.getParameterValue(node, '_computed_' + name.replace(/-/g, '_'))) : said
         }
         let xmin = bound('x-min')

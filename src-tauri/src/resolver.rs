@@ -2652,11 +2652,6 @@ unsafe fn recursively_compute_chart_series(
                         continue;
                     };
 
-                    for (xv, yv) in std::mem::take(&mut from_parts) {
-                        if let (Some(xv), Some(yv)) = (to_f64(Some(xv)), to_f64(Some(yv))) {
-                            draw(xv, yv);
-                        }
-                    }
                     for item in items {
                         // Build item path for context
                         let mut item_path = source_path_vec.clone();
@@ -2667,6 +2662,13 @@ unsafe fn recursively_compute_chart_series(
                         let y_val = FormulaEvaluator::evaluate_lambda_on_item(&y_src, &ctx, item).ok();
 
                         if let (Some(xv), Some(yv)) = (to_f64(x_val), to_f64(y_val)) {
+                            draw(xv, yv);
+                        }
+                    }
+                    // A list's parts come after the entries it holds, as reading it whole puts
+                    // them - see `parts::bring_in`.
+                    for (xv, yv) in std::mem::take(&mut from_parts) {
+                        if let (Some(xv), Some(yv)) = (to_f64(Some(xv)), to_f64(Some(yv))) {
                             draw(xv, yv);
                         }
                     }

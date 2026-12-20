@@ -3331,7 +3331,8 @@ nearest the cursor's x - the slice of the chart under it. `hover="point"` on the
 the one point nearest the cursor instead.
 
 `domain-x-min`, `domain-x-max`, `domain-y-min` and `domain-y-max` fix the axes; without them the
-axes fit the points. A time on the x axis is drawn as a date.
+axes fit the points. A time on the x axis is drawn as a date, and an end of it can be said as one -
+`domain-x-min=$(date_add_days(today(), -364))` shows the last year.
 
 A pie plot is one slice, its `amount` a number; a bar plot is one bar, its `amount` drawn as a
 share of its `limit`, with a line where the limit is, and `suffix` after the figures it shows. A

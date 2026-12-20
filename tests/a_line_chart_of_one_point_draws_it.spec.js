@@ -97,6 +97,14 @@ describe('a line chart of one point draws it', () => {
     expect(options.scales.y.max).toBeGreaterThan(2.29)
   })
 
+  it('reads an end of a time axis stated as a date or a timestamp as that time', () => {
+    const series = [[START + 10 * DAY, 1], [START + 20 * DAY, 3]]
+    const byDate = render(series, { 'domain-x-min': { Date: '2026-01-01' } })
+    expect(byDate.options.scales.x.min).toBe(START)
+    const byTime = render(series, { 'domain-x-max': { Timestamp: '2026-01-31T00:00:00+00:00' } })
+    expect(byTime.options.scales.x.max).toBe(START + 30 * DAY)
+  })
+
   it('widens an even axis of one x around its only rank', () => {
     const { options } = render([[START, 2.29]], { 'x-scale': { String: 'even' } })
     expect(options.scales.x.min).toBeLessThan(0)

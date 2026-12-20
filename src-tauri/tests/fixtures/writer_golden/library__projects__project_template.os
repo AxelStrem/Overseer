@@ -38,16 +38,6 @@ tab project (label=$(name), mutable=true) {
             float minutes = $(/project/History.filter(|x| day(x/finished_at) == ../day_key).sum(|x| x/Agents/Work.sum(|r| r/minutes)))
         }
 
-        div WorkMonth {
-            date day = $(date())
-            string month_key = $(month(date()))
-            bool first = $(day(date()) == month_key + "-01")
-            float cost = $(first ? /project/History.filter(|x| x/status != "cancelled" && month(x/finished_at) == ../month_key).sum(|x| x/Agents/Work.sum(|r| r/cost)) : 0)
-            int tasks = $(first ? /project/History.filter(|x| x/status != "cancelled" && month(x/finished_at) == ../month_key
-                && x/Agents/Work.count() > 0).count() : 0)
-            float average = $(tasks == 0 ? 0 : cost / tasks)
-        }
-
         div StatTile (margin=0, padding=14, alignment="near", border-radius=12, shadow="soft", background-color=$(theme/surface)) { }
 
         div StatCard (layout="vertical", spacing=4, padding=16, border-radius=12, shadow="soft",
@@ -1332,7 +1322,6 @@ tab project (label=$(name), mutable=true) {
             int busiest_day = $(Activity.cells().map(|d| d/points).max())
             timestamp work_since = $(date_add_days(today(), -29))
             calendar WorkDays (entry=<WorkDay>, from=$(date_add_days(today(), -29)), to=$(today())) { }
-            calendar WorkMonths (entry=<WorkMonth>, from=$(date_add_days(today(), -364)), to=$(today())) { }
             float work_minutes = $(/project/Items.sum(|x| x/Agents/Work.sum(|r| r/minutes))
                 + /project/History.sum(|x| x/Agents/Work.sum(|r| r/minutes)))
             float work_minutes_month = $(WorkDays.cells().sum(|d| d/minutes) + /project/Items.sum(|x|
@@ -1414,11 +1403,39 @@ tab project (label=$(name), mutable=true) {
             }
         }
 
-        <StatCard> {
-            text cost_per_task_header = "**$ per finished task, by month** (golden)"
-            chart cost_per_task (height=180px, width=100%, domain-y-min=0) {
-                plot average (label="$ per task", color=$(theme/accent), source=$(WorkMonths.cells().filter(|d| d/first && d/tasks > 0)),
-                              x=$(|d| d/day), y=$(|d| d/average))
+        text per_task_header = "**Each finished task, the last year** (golden)"
+        div (layout="flow", min-width=420px, spacing=12) {
+            <StatCard> {
+                text cost_per_task_header = "**$ spent** (golden)"
+                chart cost_per_task (curve="trend", height=180px, width=100%, domain-x-min=$(date_add_days(today(), -364)), domain-y-min=0) {
+                    plot cost (label="$", color=$(theme/accent), source=$(/project/History.filter(|x| x/status != "cancelled" && x/Agents/Work.count() > 0)),
+                               x=$(|x| x/finished_at), y=$(|x| x/Agents/Work.sum(|r| r/cost)))
+                }
+            }
+
+            <StatCard> {
+                text minutes_per_task_header = "**Minutes of work** (golden)"
+                chart minutes_per_task (curve="trend", height=180px, width=100%, domain-x-min=$(date_add_days(today(), -364)), domain-y-min=0) {
+                    plot minutes (label="minutes", color=$(theme/accent), source=$(/project/History.filter(|x| x/status != "cancelled" && x/Agents/Work.count() > 0)),
+                               x=$(|x| x/finished_at), y=$(|x| x/Agents/Work.sum(|r| r/minutes)))
+                }
+            }
+
+            <StatCard> {
+                text comments_per_task_header = "**Characters of comments** (golden)"
+                chart comments_per_task (curve="trend", height=180px, width=100%, domain-x-min=$(date_add_days(today(), -364)), domain-y-min=0) {
+                    plot characters (label="characters", color=$(theme/accent), source=$(/project/History.filter(|x| x/status != "cancelled" && x/Agents/Work.count() > 0)),
+                               x=$(|x| x/finished_at), y=$(|x| x/Talk/Comments.sum(|c| length(c/body))))
+                }
+            }
+
+            <StatCard> {
+                text cost_per_comment_header = "**$ per 1,000 characters of comments** (golden)"
+                chart cost_per_comment (curve="trend", height=180px, width=100%, domain-x-min=$(date_add_days(today(), -364)), domain-y-min=0) {
+                    plot ratio (label="$ per 1,000 characters", color=$(theme/accent),
+                               source=$(/project/History.filter(|x| x/status != "cancelled" && x/Agents/Work.count() > 0 && x/Talk/Comments.sum(|c| length(c/body)) > 0)),
+                               x=$(|x| x/finished_at), y=$(|x| x/Agents/Work.sum(|r| r/cost) * 1000 / x/Talk/Comments.sum(|c| length(c/body))))
+                }
             }
         }
 
