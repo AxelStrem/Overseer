@@ -107,6 +107,29 @@ const curveOptions = (curve) => {
     }
 }
 
+// A click on a plot's legend entry steps it through these: all drawn, its curve without the
+// points, and nothing.
+const LEGEND_STATES = ['all', 'curve', 'hidden']
+const POINT_SIZE = { pointRadius: 3, pointHoverRadius: 5 }
+
+// Whether the plot whose dots are `datasets[index]` draws a line the points can be taken from.
+// A plot with a single point, or one that draws no line, has only its points.
+const drawsCurve = (datasets, index) =>
+    datasets.some(d => d.trendOf === index) ||
+    (datasets[index].showLine !== false && datasets[index].data.length > 1)
+
+// Puts a plot in `state`: its dots and its fitted line are shown or not, and the dots are drawn
+// at their size or not at all. `visibility` is how the shown part is set: on a built chart it
+// goes through Chart.js, on a config it is the dataset's own `hidden`.
+const applyLegendState = (datasets, index, state, visibility) => {
+    const dots = datasets[index]
+    dots.legendState = state
+    Object.assign(dots, state === 'curve' ? { pointRadius: 0, pointHoverRadius: 0 } : POINT_SIZE)
+    datasets.forEach((dataset, i) => {
+        if (i === index || dataset.trendOf === index) visibility(i, state !== 'hidden')
+    })
+}
+
 // Where `value` stands in `from`, which is in order, said in the terms of `to`: in proportion
 // between two neighbours, and past either end at the end's own pace.
 const between = (from, to, value) => {
@@ -584,6 +607,13 @@ export class ChartMethods {
         return { xmin, xmax, ymin, ymax }
     }
 
+    // What a chart is known by from one render to the next.
+    chartKey(node) {
+        return Array.isArray(node.__overseer_path)
+            ? node.__overseer_path.join('/')
+            : (node.name || node.node_type || 'chart')
+    }
+
     // A line chart of its plots' series, or null when no plot has a point yet.
     lineChartConfig(node, plots) {
         const plotted = this.chartPlotted(plots)
@@ -596,9 +626,11 @@ export class ChartMethods {
         const chartSmoothing = this.getParameterValue(node, 'smoothing')
         const hover = (this.getParameterValue(node, 'hover') ?? '').toString().toLowerCase()
 
+        if (!this._legendStates) this._legendStates = new Map()
+        const chartKey = this.chartKey(node)
         const datasets = []
         const allDataPoints = []
-        for (const { plot, points } of plotted) {
+        for (const [place, { plot, points }] of plotted.entries()) {
             // On an even axis a point stands at its rank and keeps its real x in `at`, for the
             // tooltip.
             const data = evenX
@@ -619,6 +651,7 @@ export class ChartMethods {
                 trend = this.chartTrend(data, isNaN(said) ? 0.5 : Math.min(1, Math.max(0, said)))
             }
 
+            const index = datasets.length
             datasets.push({
                 label: label,
                 data: data,
@@ -628,8 +661,8 @@ export class ChartMethods {
                 fill: false,
                 ...curveOptions(curve),
                 ...(trend.length ? { showLine: false } : {}),
-                pointRadius: 3,
-                pointHoverRadius: 5
+                legendKey: chartKey + '|' + (plot.name || place),
+                ...POINT_SIZE
             })
             if (trend.length) {
                 // The fitted line is a dataset of its own, since Chart.js draws one line per
@@ -638,7 +671,7 @@ export class ChartMethods {
                 datasets.push({
                     label: label,
                     data: trend,
-                    trendOf: datasets.length - 1,
+                    trendOf: index,
                     borderColor: color,
                     borderWidth: 2,
                     fill: false,
@@ -649,6 +682,12 @@ export class ChartMethods {
                     pointHoverRadius: 0,
                     pointHitRadius: 0
                 })
+            }
+            // A plot comes back as it was left in the legend, since an edit anywhere in the
+            // document builds the chart anew.
+            const saved = this._legendStates.get(datasets[index].legendKey)
+            if (saved && saved !== 'all' && (saved !== 'curve' || drawsCurve(datasets, index))) {
+                applyLegendState(datasets, index, saved, (i, shown) => { datasets[i].hidden = !shown })
             }
         }
 
@@ -685,17 +724,25 @@ export class ChartMethods {
                             padding: 20,
                             color: '#cccccc',
                             // A plot drawn as a trend is listed once, by its dots.
-                            filter: (item, data) => data.datasets[item.datasetIndex].trendOf === undefined
+                            filter: (item, data) => data.datasets[item.datasetIndex].trendOf === undefined,
+                            // A plot shown by its curve alone is listed with a stroke where its
+                            // dot was.
+                            generateLabels: (chart) => Chart.defaults.plugins.legend.labels.generateLabels(chart)
+                                .map(item => chart.data.datasets[item.datasetIndex].legendState === 'curve'
+                                    ? { ...item, pointStyle: 'line' }
+                                    : item)
                         },
-                        // And a click on it hides or shows its fitted line with it.
+                        // A click steps the plot through all of it, its curve without the points
+                        // and none of it, taking its fitted line with it.
                         onClick: (_event, item, legend) => {
                             const chart = legend.chart
-                            const shown = chart.isDatasetVisible(item.datasetIndex)
-                            chart.data.datasets.forEach((dataset, i) => {
-                                if (i === item.datasetIndex || dataset.trendOf === item.datasetIndex) {
-                                    chart.setDatasetVisibility(i, !shown)
-                                }
-                            })
+                            const datasets = chart.data.datasets
+                            const index = item.datasetIndex
+                            const states = drawsCurve(datasets, index) ? LEGEND_STATES : ['all', 'hidden']
+                            const now = chart.isDatasetVisible(index) ? datasets[index].legendState || 'all' : 'hidden'
+                            const next = states[(states.indexOf(now) + 1) % states.length]
+                            applyLegendState(datasets, index, next, (i, shown) => chart.setDatasetVisibility(i, shown))
+                            this._legendStates.set(datasets[index].legendKey, next)
                             chart.update()
                         }
                     },
@@ -808,9 +855,7 @@ export class ChartMethods {
         // entry animation from scratch. That reads as a flourish on load and as a distraction
         // on every subsequent edit - including edits that change nothing the chart plots.
         try {
-            const chartKey = Array.isArray(node.__overseer_path)
-                ? node.__overseer_path.join('/')
-                : (node.name || node.node_type || 'chart')
+            const chartKey = this.chartKey(node)
             if (!this._animatedCharts) this._animatedCharts = new Set()
             if (this._animatedCharts.has(chartKey)) {
                 if (!config.options) config.options = {}

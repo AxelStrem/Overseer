@@ -3326,6 +3326,11 @@ A plot of fewer than three points is drawn straight.
 without a point takes no more room than a day between two. The axis still says the real values,
 and a trend is fitted to the points as they are drawn.
 
+A click on a plot's entry in a line chart's legend steps it through three states: all of it drawn,
+its curve alone without the points (so that points crowded in one place do not bury it), and
+nothing; a trend's fitted line goes with its points. A plot drawing no line skips the middle state.
+The chart keeps each plot's state while the document is edited.
+
 Hovering a line chart shows, for each plot whose points reach as far as the cursor, its point
 nearest the cursor's x - the slice of the chart under it. `hover="point"` on the chart shows only
 the one point nearest the cursor instead.

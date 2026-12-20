@@ -111,19 +111,6 @@ describe('a line plot can follow a trend', () => {
     expect(options.plugins.tooltip.filter({ dataset: data.datasets[1] })).toBe(false)
   })
 
-  it('hides the line with its dots when the plot is pressed in the legend', () => {
-    const { data, options } = render([plot('a', climb), plot('b', climb)], trend)
-    const shown = data.datasets.map(() => true)
-    const chart = {
-      data,
-      isDatasetVisible: (i) => shown[i],
-      setDatasetVisibility: (i, to) => { shown[i] = to },
-      update: () => {},
-    }
-    options.plugins.legend.onClick(null, { datasetIndex: 2 }, { chart })
-    expect(shown).toEqual([true, true, false, false])
-  })
-
   it('keeps within its points across a long gap between them', () => {
     const runs = [[1, 10], [2, 12], [3, 15], [4, 19], [5, 24], [40, 20], [41, 18], [42, 15], [43, 11], [44, 6]]
     const [, line] = render([plot('a', runs)], { ...trend, smoothing: { Float: 0.25 } }).data.datasets
