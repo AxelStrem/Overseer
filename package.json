@@ -1,6 +1,6 @@
 {
   "name": "overseer-frontend",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "description": "Frontend for Overseer personal data management app",
   "main": "index.js",
   "scripts": {
