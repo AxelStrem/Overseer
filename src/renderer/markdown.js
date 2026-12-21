@@ -130,9 +130,12 @@ export class MarkdownMethods {
         return close
     }
 
-    makeMarkdownFieldEditable(element, node) {
+    /// `startWith` is a text to open with other than the field's own - one whose write was
+    /// turned down, given back to be put right or saved again.
+    makeMarkdownFieldEditable(element, node, startWith = null) {
         // Get the raw markdown text from the node, not the rendered HTML
         const rawMarkdown = this.getNodeValue(node) || ''
+        const opening = typeof startWith === 'string' ? startWith : rawMarkdown
         
         // Create a container for the markdown editor
         const editorContainer = document.createElement('div')
@@ -172,13 +175,13 @@ export class MarkdownMethods {
         
         // Create textarea for editing
         const textarea = document.createElement('textarea')
-        textarea.value = rawMarkdown
+        textarea.value = opening
         textarea.className = 'markdown-editor'
         textarea.rows = 10
         textarea.placeholder = 'Enter markdown text...'
         editorContainer.appendChild(textarea)
         // The text, in whichever view shows it: everything below works on it, not on the textarea.
-        const editor = new TextSurface(textarea, rawMarkdown, {
+        const editor = new TextSurface(textarea, opening, {
             drawMark: (source) => this.drawnMark(source, node),
             // Signed as a click on the drawn text is - see `pressTextControl`.
             pressControl: (text, kind, line) => {
@@ -284,10 +287,12 @@ export class MarkdownMethods {
                 element.innerHTML = this.renderMarkdown(newValue, node)
                 this.wakeControls(element, node)
                 
-                await this.writeMarkdownText(element, node, newValue, () => {
+                const taken = await this.writeMarkdownText(element, node, newValue, () => {
                     element.style.display = displayBefore
                     editorContainer.remove()
                 })
+                // Given back in an editor of its own, which this one must not show the value beside.
+                if (taken === false) return
             }
             
             // Clean up
@@ -537,8 +542,10 @@ export class MarkdownMethods {
         // text was lost: a comment edited in a project tracker came back empty.
         if (this.declaresEvent(node, 'change') && this.app && this.app.currentFile) {
             beforeHandler()
-            try { await this.emitEvent(node, element, 'change', { String: newValue }) } catch(_) {}
-            return
+            let taken = true
+            try { taken = (await this.emitEvent(node, element, 'change', { String: newValue })) !== false } catch(_) { taken = false }
+            if (!taken) this.giveBackUnwritten(element, targetNode || node, was, newValue)
+            return taken
         }
 
         // Mark document as modified
@@ -575,6 +582,27 @@ try {
         await this.emitEvent(node, p, 'change')
     }
 } catch(_) {}
+    }
+
+    /// A text whose write was turned down - the entry it was written in gone from the file, or
+    /// the document saying no - is not lost with its editor: the field is shown as the file still
+    /// has it, and opened again with the text, beside the line that says why.
+    giveBackUnwritten(element, node, was, text) {
+        try { this.updateNodeValue(node, was ?? '') } catch (_) { /* shown as it was drawn */ }
+        const drawn = element && element.isConnected ? element
+            : (node && node.__uid ? this.scopedOne(`[data-uid="${node.__uid}"]`) : null)
+        const value = drawn && (drawn.classList.contains('field-value') || drawn.classList.contains('text-content')
+            ? drawn : drawn.querySelector('.field-value, .text-content'))
+        if (!value || !value.parentNode) return
+        value.innerHTML = this.renderMarkdown(String(was ?? ''), node)
+        const said = this._lastSaid
+        this.makeMarkdownFieldEditable(value, node, text)
+        // Said again under the editor: the field it was said beside may have been drawn again
+        // while the write was on its way.
+        const editor = value.nextElementSibling
+        if (said && editor && editor.classList.contains('markdown-editor-container')) {
+            this.sayRefused(editor, `${said.replace(/[.\s]*$/, "")}. The text is kept here.`)
+        }
     }
 
     renderMarkdown(text, node = null) {

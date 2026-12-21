@@ -1373,6 +1373,41 @@ const nameHtml = (name) =>
 /// with its icons, as a name always was.
 const NAME_MARKUP = /[*_~`\\]|<(?:color|motion)=/
 
+/// The field an entry of a keyed list is known by, looked for through the unnamed divs that lay
+/// the entry out, as the server looks for it.
+const keyFieldOf = (entry, name) => {
+    for (const child of (entry && Array.isArray(entry.children) ? entry.children : [])) {
+        if (!child) continue
+        if (child.name === name) return child
+        if (child.is_hierarchy_transparent && !child.name) {
+            const inside = keyFieldOf(child, name)
+            if (inside) return inside
+        }
+    }
+    return null
+}
+
+/// A key field's value as the server writes the key - the worked-out value first - or null when
+/// the page cannot be sure it would: a float, whose digits the two may write differently, or
+/// nothing there.
+const keyTextOf = (field) => {
+    if (!field || !field.parameters) return null
+    const said = field.parameters._computed_value ?? field.parameters.value
+    const kind = String(field.node_type || field.type || '').toLowerCase()
+    if (typeof said === 'string') return said
+    if (typeof said === 'boolean') return String(said)
+    if (typeof said === 'number') return kind === 'int' && Number.isInteger(said) ? String(said) : null
+    if (!said || typeof said !== 'object') return null
+    for (const k of ['String', 'Date', 'Timestamp', 'Integer', 'Boolean']) {
+        if (said[k] !== undefined && said[k] !== null) return String(said[k])
+    }
+    return null
+}
+
+/// A key written into a step of an address, `[key]`: what would end the step or start another
+/// escaped with a backslash, as the specification says.
+const escapeKey = (key) => String(key).replace(/[\\/\[\]]/g, (c) => `\\${c}`)
+
 export {
     DEBUG_MODE, refusalIn, failureIn, floatOf, escapeHtml, COLOR_VALUE, ICON_IN_TEXT, CHIP_IN_TEXT,
     CHIP_IN_HTML, MAY_HOLD_A_CHIP, PICKER_FINDS_FROM, PICKER_SHOWS, raiseToTopLayer, CANVAS_MIN_SIZE,
@@ -1384,5 +1419,6 @@ export {
     backdropIconText, sparkleSources, sparkleSignature, paintable, themeFonts, documentImageAddress,
     showDocumentImage, documentAudioAddress, audioPlayerHtml, SOUND_REQUESTED, SOUND_STOPS_AT,
     SOUND_BITS_PER_SECOND, megabytes, restartMarkdownCounts, iconAttributes, markIcons,
-    drawIconMarks, markColourTags, drawColourMarks, markdown, nameHtml, NAME_MARKUP
+    drawIconMarks, markColourTags, drawColourMarks, markdown, nameHtml, NAME_MARKUP, keyFieldOf, keyTextOf,
+    escapeKey
 }

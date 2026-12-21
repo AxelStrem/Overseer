@@ -74,7 +74,7 @@ describe('editing a note', () => {
     setupDOM()
     invoke.mockReset()
     invoke.mockImplementation((cmd) =>
-      cmd === 'write_overseer_values'
+      cmd === 'write_overseer_values' || cmd === 'run_overseer_event'
         ? Promise.resolve({ text: 'TEXT', changes: [], nodes: null })
         : Promise.resolve(null))
   })

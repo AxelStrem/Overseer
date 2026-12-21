@@ -1,4 +1,4 @@
-import { DEBUG_MODE, refusalIn, failureIn } from './shared.js'
+import { DEBUG_MODE, refusalIn, failureIn, keyFieldOf, keyTextOf, escapeKey } from './shared.js'
 
 /// How long a press runs before what was pressed is marked as working.
 const WORKING_AFTER_MS = 300
@@ -83,6 +83,43 @@ export class EventMethods {
             try { console.warn('[Overseer] making the preview real for a press went wrong', err) } catch(_) {}
             return null
         }
+    }
+
+    /// The path a write leaves the page with: each entry of a keyed list named by its key,
+    /// `Items/[parser]/body`, where the page names it by its place, `Items/Item__2/body`.
+    ///
+    /// The server finds the path in the file as the file is when the write arrives, and the page
+    /// may be behind it - it does not catch up while a field is open for editing. A place is
+    /// another entry once something before it has been added or taken away elsewhere, and a
+    /// comment typed meanwhile was written over the comment of the item next to it. A key is the
+    /// same entry wherever it now stands, and none at all once it has gone, so such a write is
+    /// refused rather than landing on another.
+    ///
+    /// An entry keeps its name when it has one of its own, and its place when its key cannot be
+    /// told for certain: no key or one shared with another entry, a key the page holds only as a
+    /// number it cannot write back as the file does, or the key field itself being written - the
+    /// page holds the new key by then, and the file the old one.
+    pathToSend(path) {
+        const doc = this.app && this.app.currentDocument
+        if (!Array.isArray(doc) || !Array.isArray(path) || path.includes('<phantom>')) return path
+        const target = this.findNodeByPath(doc, path)
+        const out = path.slice()
+        let parent = this.findNodeByPath(doc, path.slice(0, 1))
+        for (let i = 1; i < path.length && parent; i++) {
+            const node = this.findNodeByPath(doc, path.slice(0, i + 1))
+            const keyField = String(parent.node_type || parent.type || '').toLowerCase() === 'list'
+                ? this.getParameterValue(parent, 'key') : null
+            // Only an entry named by its place: one written with a name of its own keeps it.
+            if (node && keyField && /__\d+$/.test(String(path[i]))) {
+                const field = keyFieldOf(node, String(keyField))
+                const key = field && field !== target ? keyTextOf(field) : null
+                const shared = key !== null && (parent.children || [])
+                    .some((other) => other !== node && keyTextOf(keyFieldOf(other, String(keyField))) === key)
+                if (key !== null && !shared) out[i] = `[${escapeKey(key)}]`
+            }
+            parent = node
+        }
+        return out
     }
 
     /**
@@ -206,7 +243,7 @@ export class EventMethods {
                     const fresh = this._pathFromAnchor(anchor)
                     if (!fresh) {
                         console.warn('[Overseer] dropping an event whose target is gone', anchor)
-                        return
+                        return false
                     }
                     path = fresh
                 }
@@ -335,17 +372,19 @@ export class EventMethods {
             //
             // With whatever is typed into the textboxes: the backend has no other way to know, and
             // a form copied into a new entry is exactly a press that has to.
+            // By its keys, which still name the same entries in a file the page is behind.
+            const sent = this.app.currentFile ? this.pathToSend(path) : path
             const asAnInstruction = this.app.currentFile
                 ? {
                     path: this.app.currentFile,
                     ...this.app.showing?.(),
-                    node_path: path,
-                    nodePath: path,
+                    node_path: sent,
+                    nodePath: sent,
                     event_name: eventName,
                     eventName,
                     typed: this.typedText(),
                     // By the path as it is now, which a queued event has just found again.
-                    ...(withValue !== undefined ? { writing: [{ node_path: path, value: withValue }] } : {})
+                    ...(withValue !== undefined ? { writing: [{ node_path: sent, value: withValue }] } : {})
                 }
                 : null
             if (asAnInstruction || knownText !== null) {
@@ -466,7 +505,8 @@ export class EventMethods {
             const said = refusalIn(err)
             if (said !== null) {
                 this.sayRefused(element, said)
-                return
+                // Not taken, for a caller that has something to give back - see `writeMarkdownText`.
+                return false
             }
             try { console.warn('[Overseer] the press failed', failed ?? err, { eventName, path }) } catch(_) {}
             // Said beside it as a refusal is, or the press looks as though it never registered.

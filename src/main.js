@@ -1111,8 +1111,10 @@ tab Main {
                 ? {
                     path: this.currentFile,
                     ...this.showing(),
+                    // By their keys, which still name the same entries in a file the page is
+                    // behind - see `pathToSend`.
                     values: named.map((path) => ({
-                        node_path: path.split('/').filter(Boolean),
+                        node_path: this.renderer.pathToSend(path.split('/').filter(Boolean)),
                         value: changedValuesMap[path]
                     }))
                 }

@@ -432,6 +432,8 @@ export class FieldMethods {
     /// has moved on from it.
     sayRefused(element, sentence) {
         for (const shown of this.scopedAll('.overseer-refusal')) shown.remove()
+        // Kept for what is given back after the press - see `giveBackUnwritten`.
+        this._lastSaid = typeof sentence === 'string' ? sentence : null
         if (typeof sentence !== 'string' || !element || !element.isConnected) return
         const note = document.createElement('div')
         note.className = 'overseer-refusal'
