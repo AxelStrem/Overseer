@@ -69,6 +69,29 @@ export class ThemeMethods {
         return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) > 150
     }
 
+    /// The text colour that reads on `colour` painted over `under`, what is known to lie beneath
+    /// it: dark, light, or `inherit` where what shows through both decides.
+    ///
+    /// What lies beneath is the page's, and changes with its look while nothing is drawn again. So
+    /// it is not measured: the two are laid over black and over white, and where those want
+    /// different text, the text of what is around reads on the page already, and follows it.
+    textOn(colour, under = null) {
+        const clear = (c) => /^(inherit|transparent)$/i.test(String(c ?? '').trim())
+        // A named colour hides what is beneath it, though its shade is not known here.
+        if (!clear(colour) && !this.asChannels(colour)) return '#ffffff'
+        const layers = [under, colour].map((c) => this.asChannels(c)).filter(Boolean)
+        const darkTextOver = (page) => {
+            const seen = layers.reduce((below, c) => {
+                const mix = (over, beneath) => over * c.a + beneath * (1 - c.a)
+                return { r: mix(c.r, below.r), g: mix(c.g, below.g), b: mix(c.b, below.b) }
+            }, { r: page, g: page, b: page })
+            return this.wantsDarkText(`rgb(${seen.r}, ${seen.g}, ${seen.b})`)
+        }
+        const overBlack = darkTextOver(0)
+        if (overBlack !== darkTextOver(255)) return 'inherit'
+        return overBlack ? '#1a1a1a' : '#ffffff'
+    }
+
     /**
      * What a container sees of the theme, written where the browser hands it down: each key of the
      * `theme` copy among its children as an `--ov-<key>` variable on its element, and the `mode`

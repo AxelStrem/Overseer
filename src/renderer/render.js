@@ -548,6 +548,8 @@ export class RenderMethods {
             const base = ownColour || this.shiftedBy(sitsOn, 0.2)
             const hover = stated('hover-color') || this.shiftedBy(base, 0.12)
             const press = stated('press-color') || this.shiftedBy(base, -0.12)
+            const saidTheText = !!(node && node.parameters
+                && node.parameters['font-color'] !== undefined)
             if (base) {
                 // Through the stylesheet only: an inline background outranks its
                 // `:hover` and `:active`, and the button would never change colour.
@@ -555,10 +557,8 @@ export class RenderMethods {
                 element.style.setProperty('--overseer-button-bg', base)
                 // Readable on whatever it turned out to be, and only when the
                 // document has not said - the same rule the colour itself follows.
-                const saidTheText = !!(node && node.parameters
-                    && node.parameters['font-color'] !== undefined)
                 if (!saidTheText) {
-                    element.style.color = this.wantsDarkText(base) ? '#1a1a1a' : '#ffffff'
+                    element.style.color = this.textOn(base, handedBg)
                 } else {
                     element.dataset.ownText = '1'
                 }
@@ -571,6 +571,7 @@ export class RenderMethods {
             if (seeThrough) {
                 element.style.backgroundColor = ''
                 element.style.setProperty('--overseer-button-bg', 'transparent')
+                if (!saidTheText) element.style.color = this.textOn(sitsOn)
             }
             const wash = (share) => `color-mix(in srgb, currentColor ${share}%, transparent)`
             const hoverAs = hover || (seeThrough ? wash(15) : null)

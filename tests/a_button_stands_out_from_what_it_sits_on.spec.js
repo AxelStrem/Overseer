@@ -120,6 +120,44 @@ describe('a button stands out from what it sits on', () => {
     expect(onLight.style.color).toBe('rgb(26, 26, 26)')
   })
 
+  it('takes the text around it on a tint the page shows through', () => {
+    // What such a tint makes is the page's to say - brown on a dark one, peach on a light one -
+    // and the look can change with nothing drawn again, so no shade picked here holds.
+    for (const tint of ['#d9770640', '#2563eb40']) {
+      setupDOM()
+      expect(drawn(aDocumentWhere({}, tint)).style.color, `on ${tint}`).toBe('inherit')
+      setupDOM()
+      const itsOwn = drawn(aDocumentWhere({ 'background-color': { String: tint } }, 'inherit'))
+      expect(itsOwn.style.color, `painted ${tint} itself`).toBe('inherit')
+    }
+  })
+
+  it('picks its own text on a tint that hides nearly all of the page', () => {
+    expect(drawn(aDocumentWhere({}, '#2563ebf0')).style.color).toBe('rgb(255, 255, 255)')
+    setupDOM()
+    expect(drawn(aDocumentWhere({}, '#fde68af0')).style.color).toBe('rgb(26, 26, 26)')
+  })
+
+  it('counts an opaque colour under its own tint as what shows through it', () => {
+    const button = drawn(aDocumentWhere({ 'background-color': { String: '#2563eb40' } }, '#f5e6a8'))
+    expect(button.style.color).toBe('rgb(26, 26, 26)')
+  })
+
+  it('takes the text around it where it shows what is behind it', () => {
+    for (const through of ['inherit', 'transparent']) {
+      setupDOM()
+      expect(drawn(aDocumentWhere({}, through)).style.color, `on ${through}`).toBe('inherit')
+    }
+  })
+
+  it('keeps a stated text colour on a tint, and where it shows what is behind it', () => {
+    for (const behind of ['#d9770640', 'inherit']) {
+      setupDOM()
+      const button = drawn(aDocumentWhere({ 'font-color': { String: '#123456' } }, behind))
+      expect(button.style.color, `on ${behind}`).toBe('rgb(18, 52, 86)')
+    }
+  })
+
   it('leaves the text colour alone when the document states one', () => {
     const button = drawn(aDocumentWhere({ 'font-color': { String: '#123456' } }))
     expect(button.style.color).not.toBe('rgb(255, 255, 255)')
