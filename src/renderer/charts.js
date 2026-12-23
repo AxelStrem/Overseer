@@ -148,7 +148,7 @@ export class ChartMethods {
     }
 
     createChartElement(node) {
-        const { container, canvas, computeSize, ratio } = this.chartBox(node)
+        const { container, canvas, ratio } = this.chartBox(node)
         // Chart.js sizes the canvas from its box, or as half its width, unless told the ratio.
         const shaped = (config) => {
             if (config && ratio) Object.assign(config.options, { maintainAspectRatio: true, aspectRatio: ratio })
@@ -175,12 +175,12 @@ export class ChartMethods {
             this.applyNodeStyles(container, node)
             return container
         }
-        return this.drawChart(node, container, canvas, computeSize, config)
+        return this.drawChart(node, container, canvas, config)
     }
 
     // The chart's box and its canvas, sized by the chart's width, height and aspect ratio.
-    // `computeSize` sizes the canvas again, for when the box has changed. `ratio` is the aspect
-    // ratio when it decides the height: null without one, or when the chart states a height.
+    // `ratio` is the aspect ratio when it decides the height: null without one, or when the chart
+    // states a height. Once drawn, Chart.js sizes the canvas with the box.
     chartBox(node) {
         const container = document.createElement('div')
         container.className = 'overseer-chart'
@@ -201,51 +201,22 @@ export class ChartMethods {
         const rawH = asCss(this.getParameterValue(node, 'height'))
         const aspect = parseAspectRatio(this.getParameterValue(node, 'aspect-ratio')) // width/height
 
-        let width = 400, height = 200
+        // The box is not in the page yet, so a share of its width is taken of the window's, and a
+        // share of its height is not known: it starts at the height of a chart that states none.
+        const isPixelSize = (v) => v !== null && v !== undefined && !String(v).trim().endsWith('%')
+        const most = Math.max(10, document.documentElement.clientWidth || 0, window.innerWidth || 0)
+        const asked = parseDim(rawW, most, most)
+        const defaultH = aspect ? Math.max(10, Math.round(asked / aspect)) : Math.max(200, Math.round(asked * 0.5))
+        const width = Math.max(50, Math.min(asked, most))
+        const height = Math.max(50, isPixelSize(rawH) ? parseDim(rawH, 0, defaultH) : defaultH)
 
-        const computeSize = () => {
-            // Use the container's content box as the reference for percentage sizes
-            const rect = container.getBoundingClientRect()
-            const parentW = container.parentElement ? container.parentElement.clientWidth : 0
-            const viewportW = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0)
-            const pw = Math.max(10, Math.floor(container.clientWidth || parentW || rect.width || viewportW || 0))
-            const phMeasured = Math.max(0, Math.floor(container.clientHeight || rect.height || 0))
-
-            width = parseDim(rawW, pw, pw || 400)
-            const defaultH = aspect ? Math.max(10, Math.round(width / aspect)) : Math.max(200, Math.round(width * 0.5))
-
-            // If height is %, but parent height is 0/unknown, fall back to aspect/default
-            const isPercentH = typeof rawH === 'string' && rawH.trim().endsWith('%')
-            if (rawH === null || rawH === undefined) {
-                height = defaultH
-            } else if (isPercentH && phMeasured <= 1) {
-                height = defaultH
-            } else {
-                height = parseDim(rawH, phMeasured, defaultH)
-            }
-
-            // Cap width to container (avoid overflow on 100%) and enforce a sensible floor
-            width = Math.max(50, Math.min(width, pw))
-            // Only cap height if we have a measurable container height (non-zero)
-            if (phMeasured > 1) height = Math.max(50, Math.min(height, phMeasured))
-            else height = Math.max(50, height)
-
-            canvas.style.width = width + 'px'
-            canvas.style.height = height + 'px'
-        }
-
-        computeSize()
+        canvas.style.width = width + 'px'
+        canvas.style.height = height + 'px'
 
         // Said to the page as well: the stylesheet leaves a canvas's height to its shape, which
         // for an empty one, waiting for what draws it, would be 2:1.
         const ratio = rawH === null || rawH === undefined ? aspect : null
         if (ratio) canvas.style.aspectRatio = String(ratio)
-
-        // A chart given a size in pixels keeps it. The stylesheet stretches a canvas to its
-        // container, which is right for a chart that owns a row and wrong for one placed beside
-        // other things: in a horizontal group the container has no width of its own, so it
-        // collapses and takes the chart with it - a bordered box with nothing in it.
-        const isPixelSize = (v) => v !== null && v !== undefined && !String(v).trim().endsWith('%')
 
         // A height in percent is a share of what the chart stands in - beside a list, the list's
         // height. The box takes the height and the canvas follows the box, lying over it, so the
@@ -256,6 +227,10 @@ export class ChartMethods {
         const isPercent = (v) => v !== null && v !== undefined && String(v).trim().endsWith('%')
         if (isPercent(rawH)) container.classList.add('fills')
 
+        // A chart given a size in pixels keeps it. The stylesheet stretches a canvas to its
+        // container, which is right for a chart that owns a row and wrong for one placed beside
+        // other things: in a horizontal group the container has no width of its own, so it
+        // collapses and takes the chart with it - a bordered box with nothing in it.
         if (isPixelSize(rawW) || isPixelSize(rawH)) {
             container.classList.add('sized')
             container.style.flex = '0 0 auto'
@@ -263,11 +238,11 @@ export class ChartMethods {
             if (isPixelSize(rawH)) container.style.height = height + 'px'
         }
 
-        return { container, canvas, computeSize, ratio }
+        return { container, canvas, ratio }
     }
 
     // A pie or a bar chart, drawn as it is: unlike a line chart it has no first-time animation
-    // gate, theme colours, background, node styles or resize watcher. No config, nothing drawn.
+    // gate, theme colours, background or node styles. No config, nothing drawn.
     placeChart(container, canvas, config) {
         if (!config) return container
         this.whenChartsCanBeDrawn(container, canvas, (Chart) => {
@@ -839,8 +814,8 @@ export class ChartMethods {
     }
 
     // A line chart into its box: its background, the first-time animation, the theme's colours
-    // and a watcher that sizes it again with its box.
-    drawChart(node, container, canvas, computeSize, config) {
+    // taken once it is in the page.
+    drawChart(node, container, canvas, config) {
         const bgColor = this.getParameterValue(node, 'background-color')
         if (bgColor) {
             container.style.backgroundColor = this.convertColorValue(bgColor)
@@ -889,17 +864,16 @@ export class ChartMethods {
             chartInstance.update('none')
         }
 
+        // Tells when the chart is in the page. The size is Chart.js's own to follow: changed in this
+        // callback it would change the box being watched, which the browser reports as an error.
         // Kept on the box for its cleanup, as the chart is.
-        const watchSize = () => {
-            const resizeObserver = new ResizeObserver(() => {
+        const watchForThePage = () => {
+            const observer = new ResizeObserver(() => {
                 takeTheTheme()
-                computeSize()
-                if (chartInstance) {
-                    chartInstance.resize()
-                }
+                if (themed) observer.disconnect()
             })
-            resizeObserver.observe(container)
-            container._resizeObserver = resizeObserver
+            observer.observe(container)
+            container._resizeObserver = observer
         }
 
         this.whenChartsCanBeDrawn(container, canvas, (Chart) => {
@@ -911,7 +885,7 @@ export class ChartMethods {
                 return
             }
             container._chartInstance = chartInstance
-            watchSize()
+            watchForThePage()
         })
 
         this.applyNodeStyles(container, node)

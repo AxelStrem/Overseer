@@ -220,11 +220,37 @@ describe('every kind of chart is handed its whole config', () => {
     expect(drawn[0].options.animation).toBe(false)
   })
 
-  it('keeps a line chart and its resize watcher on its box', () => {
+  it('keeps a line chart and the watcher that themes it on its box', () => {
     render([series('a', [[1, 10], [2, 20]])], { 'background-color': { String: '#101010' } })
     expect(box()._chartInstance.config).toBe(drawn[0])
     expect(box()._resizeObserver).toBeDefined()
     expect(box().style.backgroundColor).toBe('rgb(16, 16, 16)')
+  })
+
+  // Chart.js sizes a chart with its box. A second hand on the size, from inside a watcher's own
+  // callback, moves the box being watched, and the browser reports a loop.
+  it('takes the theme once a line chart is in the page, and leaves its size to Chart.js', () => {
+    const watchers = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback) { this.callback = callback; watchers.push(this) }
+      observe(element) { this.watched = element }
+      disconnect() { this.watched = null }
+    })
+    render([series('a', [[1, 10], [2, 20]])], { width: { CssSize: { Pixels: 300 } } })
+    const watcher = watchers.find((w) => w.watched === box())
+    const chart = box()._chartInstance
+    const resize = vi.spyOn(chart, 'resize')
+    const canvas = box().querySelector('canvas')
+    canvas.style.width = '290px'
+    canvas.style.height = '145px'
+    box().style.setProperty('--ov-muted', '#123456')
+
+    watcher.callback()
+
+    expect(chart.options.scales.x.ticks.color).toBe('#123456')
+    expect(resize).not.toHaveBeenCalled()
+    expect([canvas.style.width, canvas.style.height]).toEqual(['290px', '145px'])
+    expect(watcher.watched).toBeNull()
   })
 
   it('keeps a width given in pixels', () => {
