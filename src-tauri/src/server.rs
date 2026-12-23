@@ -1630,6 +1630,13 @@ pub struct Source {
     pub tag: String,
 }
 
+/// What a reader who may hold a document's text already is told - see `DocumentRoot::source_unless`.
+pub enum SourceSince {
+    /// It holds the text as it is now, under this tag.
+    Unchanged(String),
+    Changed(Source),
+}
+
 /// What a write of a document's whole text expects to find - see `DocumentRoot::put_source`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expect {
@@ -2142,13 +2149,40 @@ impl DocumentRoot {
     /// the document's layout. Asked of the document alone, its mounts and bases are not read; the
     /// parts its lists keep their entries in are named, each to be read as a document of its own.
     pub fn source(&self, name: &str) -> std::result::Result<Source, RequestError> {
+        let (path, source) = self.source_unparsed(name)?;
+        Ok(self.with_bases(&path, source))
+    }
+
+    /// The same, for a reader who may hold the text already: `held` is asked whether a tag is one
+    /// it holds, and when it is, the tag is all it is told. A program asks this over and over, so
+    /// it is answered without parsing the text.
+    pub fn source_unless(
+        &self,
+        name: &str,
+        held: impl Fn(&str) -> bool,
+    ) -> std::result::Result<SourceSince, RequestError> {
+        let (path, source) = self.source_unparsed(name)?;
+        if held(&source.tag) {
+            return Ok(SourceSince::Unchanged(source.tag));
+        }
+        Ok(SourceSince::Changed(self.with_bases(&path, source)))
+    }
+
+    /// A source with its bases named, which takes parsing its text.
+    fn with_bases(&self, path: &Path, source: Source) -> Source {
+        let bases = self.base_names(path, &source.text);
+        Source { bases, ..source }
+    }
+
+    /// Where a document is, and all of its source that can be said without parsing it: everything
+    /// but its bases, which are left empty.
+    fn source_unparsed(&self, name: &str) -> std::result::Result<(PathBuf, Source), RequestError> {
         let path = self.resolve_for(name, crate::access::Need::ReadSource)?;
         let text = std::fs::read_to_string(&path)
             .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", name, e)))?;
         // A library's document is named as it was asked for, not in the asker's folder.
         let document = if name.starts_with(LIBRARY) { name.to_string() } else { self.named(name) };
         let version = crate::app_api::version_of(&text);
-        let bases = self.base_names(&path, &text);
         let beside = match document.rsplit_once('/') {
             Some((folder, _)) => format!("{}/", folder),
             None => String::new(),
@@ -2167,7 +2201,7 @@ impl DocumentRoot {
             let listing: Vec<&str> = parts.values().flatten().map(String::as_str).collect();
             format!("{}+{}", version, crate::app_api::version_of(&listing.join("\n")))
         };
-        Ok(Source { document, version, text, parts, bases, tag })
+        Ok((path, Source { document, version, text, parts, bases: Vec::new(), tag }))
     }
 
     /// Write a document's whole text, as given, making it if it is not there - `PUT /v1/source`.
@@ -2200,7 +2234,7 @@ impl DocumentRoot {
             }
             (Some(on_disk), Expect::Version(held)) => {
                 let version = crate::app_api::version_of(&on_disk);
-                let tag = self.source(name).map(|s| s.tag).unwrap_or_else(|_| version.clone());
+                let tag = self.source_unparsed(name).map(|(_, s)| s.tag).unwrap_or_else(|_| version.clone());
                 if !held.iter().any(|v| *v == version || *v == tag) {
                     return Err(RequestError::Stale(format!(
                         "'{}' has changed since that version; read it again and write onto what it says now",

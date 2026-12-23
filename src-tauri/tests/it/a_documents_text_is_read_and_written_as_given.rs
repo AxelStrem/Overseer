@@ -321,8 +321,12 @@ fn a_version_held_does_not_get_past_a_refusal() {
     .unwrap();
     let version = overseer::app_api::version_of(&text);
     let path = format!("/v1/source?document=ap31/private.os&since={}", version);
-    assert_eq!(ask(port, "GET", &path, &[key], None).status, 404);
+    assert_eq!(ask(port, "GET", &path, std::slice::from_ref(&key), None).status, 404);
     assert_eq!(ask(port, "GET", &path, &[], None).status, 401);
+    // Nor past one for its text alone, of a document shared to be seen in the page.
+    let seen = overseer::app_api::version_of("string entry = \"shown\"\r\n");
+    let path = format!("/v1/source?document=ap31/seen.os&since={}", seen);
+    assert_eq!(ask(port, "GET", &path, &[key], None).status, 403);
 }
 
 #[test]

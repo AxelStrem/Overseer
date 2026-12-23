@@ -36,7 +36,7 @@ use overseer::access::Asker;
 use overseer::accounts::{AccountError, Accounts, User};
 use overseer::server::{
     from_environment, is_loopback, is_switched_on, refuse_to_start, Access, DocumentRoot, Expect,
-    RequestError,
+    RequestError, SourceSince,
 };
 use serde_json::json;
 use std::net::SocketAddr;
@@ -1110,23 +1110,28 @@ async fn read_source(
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let documents = service.documents.clone();
     let document = which.document;
-    let source = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.source(&document))
+    let mut held: Vec<String> = Vec::new();
+    held.extend(which.since);
+    if let Some(value) = headers.get(header::IF_NONE_MATCH).and_then(|value| value.to_str().ok()) {
+        held.extend(value.split(',').map(str::to_string));
+    }
+    let is_held = move |tag: &str| {
+        held.iter().any(|version| version.trim().trim_start_matches("W/").trim_matches('"') == tag)
+    };
+    let since = tokio::task::spawn_blocking(move || {
+        documents.as_asker(caller.asker(), || documents.source_unless(&document, is_held))
     })
         .await
         .map_err(|e| respond(RequestError::Failed(format!("reading panicked: {}", e))))?
         .map_err(respond)?;
-    let tag = format!("\"{}\"", source.tag);
-    let held = |version: &str| version.trim().trim_start_matches("W/").trim_matches('"') == source.tag;
-    let unchanged = which.since.as_deref().is_some_and(held)
-        || headers
-            .get(header::IF_NONE_MATCH)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.split(',').any(held));
-    if unchanged {
-        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response());
-    }
-    Ok(([(header::ETAG, tag)], Json(json!(source))).into_response())
+    Ok(match since {
+        SourceSince::Unchanged(tag) => {
+            (StatusCode::NOT_MODIFIED, [(header::ETAG, format!("\"{}\"", tag))]).into_response()
+        }
+        SourceSince::Changed(source) => {
+            ([(header::ETAG, format!("\"{}\"", source.tag))], Json(json!(source))).into_response()
+        }
+    })
 }
 
 /// Write a document's whole text, the request's body - see `DocumentRoot::put_source`. What the

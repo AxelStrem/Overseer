@@ -7,7 +7,8 @@
 
 use crate::common::{serialised, shared};
 use overseer::app_api;
-use overseer::server::DocumentRoot;
+use overseer::server::{DocumentRoot, SourceSince};
+use overseer::source_registry::SourceRegistry;
 use overseer::types::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -450,6 +451,33 @@ fn the_source_of_a_document_names_its_parts_and_each_reads_as_its_text() {
         assert_eq!(again.version, source.version, "the host's text is as it was");
         assert_ne!(again.tag, source.tag, "but a new part is not hidden by an answer of 'unchanged'");
         assert_eq!(again.parts["History"].len(), 3);
+    });
+}
+
+#[test]
+fn a_source_already_held_is_answered_without_parsing_it() {
+    serialised(|| {
+        // A text of this test's own: snapshots are held by text.
+        let host = HOST.replace("Move a to this week", "Move a, held already");
+        let (sandbox, documents) = sandbox("source_held", &host);
+        let part = |name: &str| std::fs::write(sandbox.0.join("log.parts/History").join(name), THIS_WEEK).unwrap();
+        let changed = |held: &str| match documents.source_unless("log.os", |tag| tag == held).expect("read") {
+            SourceSince::Changed(source) => source,
+            SourceSince::Unchanged(tag) => panic!("told {} is unchanged, holding {}", tag, held),
+        };
+        let SourceSince::Unchanged(now) = documents.source_unless("log.os", |_| true).expect("read") else {
+            panic!("sent a text its reader holds");
+        };
+        assert!(!SourceRegistry::holds_text(&host), "nothing of it was parsed");
+
+        assert_eq!(changed("0-0").tag, now, "the full answer comes under the same tag");
+        assert!(SourceRegistry::holds_text(&host), "naming its bases takes a parse");
+
+        part("2026-W46.os");
+        let more = changed(&now);
+        assert_eq!(more.parts["History"].len(), 3, "a new part is answered in full");
+        std::fs::write(sandbox.0.join("log.os"), host.replace("held already", "changed now")).unwrap();
+        assert!(changed(&more.tag).text.contains("changed now"));
     });
 }
 
