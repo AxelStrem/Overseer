@@ -227,6 +227,10 @@ export class ChartMethods {
         const isPercent = (v) => v !== null && v !== undefined && String(v).trim().endsWith('%')
         if (isPercent(rawH)) container.classList.add('fills')
 
+        // A width in percent goes on the box, whatever the kind of chart, and the canvas follows it.
+        // Without it the box is as wide as its container, or in a row folds to nothing.
+        if (isPercent(rawW)) container.style.width = rawW
+
         // A chart given a size in pixels keeps it. The stylesheet stretches a canvas to its
         // container, which is right for a chart that owns a row and wrong for one placed beside
         // other things: in a horizontal group the container has no width of its own, so it

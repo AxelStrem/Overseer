@@ -134,6 +134,19 @@ describe('every kind of chart is handed its whole config', () => {
     expect(box()._resizeObserver).toBeUndefined()
   })
 
+  const plotsOf = (kind) => (kind === 'line' ? [series('a', [[1, 2], [2, 5]])] : three())
+
+  it.each(['pie', 'doughnut', 'bar', 'line'])('gives the box of a %s chart its width in percent', (kind) => {
+    render(plotsOf(kind), { kind: { String: kind }, width: { CssSize: { Percentage: 50 } } })
+    expect(box().style.width).toBe('50%')
+    expect(box().classList.contains('sized')).toBe(false)
+  })
+
+  it.each(['pie', 'doughnut', 'bar', 'line'])('gives the box of a %s chart that states no width none', (kind) => {
+    render(plotsOf(kind), { kind: { String: kind } })
+    expect(box().style.width).toBe('')
+  })
+
   it('draws bars without limits as the figures themselves, on an axis in their unit', () => {
     const config = render(
       [figure('mon', 3, { suffix: ' d' }), figure('tue', 5, { suffix: ' d', colour: '#123456' })],
