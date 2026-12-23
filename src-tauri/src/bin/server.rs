@@ -344,11 +344,6 @@ fn page_files(dir: &std::path::Path, kept: &'static str) -> Router {
             if status.is_success() || status == StatusCode::NOT_MODIFIED {
                 headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static(kept));
             }
-            // `ServeDir` does not say that a compressed copy is only for those who take it. The
-            // compression layer says so of what it compresses itself, so this is for the rest.
-            if headers.contains_key(header::CONTENT_ENCODING) {
-                headers.insert(header::VARY, header::HeaderValue::from_static("accept-encoding"));
-            }
             response
         }))
 }
@@ -1538,10 +1533,18 @@ async fn remove_at(
     axum::extract::Query(target): axum::extract::Query<Target>,
     // Optional, and optional on purpose: a list with a key addresses its entries by that key
     // and cannot go stale, so insisting would be noise. Sent, it is checked - see `remove_at`.
-    body: Option<Json<WriteBody>>,
+    // Taken as bytes, since an empty body is none whatever its headers call it, and one that
+    // cannot be read must not pass for none: the entry would go unchecked.
+    body: axum::body::Bytes,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let documents = service.documents.clone();
-    let expect = body.map(|Json(b)| b.fields).unwrap_or_default();
+    let expect = if body.is_empty() {
+        Default::default()
+    } else {
+        serde_json::from_slice::<WriteBody>(&body)
+            .map_err(|e| respond(RequestError::Rejected(format!("what the entry should hold cannot be read: {}", e))))?
+            .fields
+    };
     let outcome = tokio::task::spawn_blocking(move || {
         documents.as_asker(caller.asker(), || {
             documents.remove_at(&target.document, &target.address, &expect)
@@ -2185,11 +2188,11 @@ async fn serve() {
     let mut app = Router::new()
         .route("/documents", get(list))
         // A name may contain directories, so it is matched to the end of the path.
-        .route("/doc/*name", get(document_or_page))
+        .route("/doc/{*name}", get(document_or_page))
         // A pasted image travels as base64 inside the JSON, a third larger than the image, and
         // axum refuses bodies over 2 MB by default; this lets one as large as is kept through.
         .route(
-            "/api/:cmd",
+            "/api/{cmd}",
             post(command).layer(axum::extract::DefaultBodyLimit::max(API_MOST_BYTES)),
         )
         // The document API: a subtree is named by an address that survives a resolve.
@@ -2226,7 +2229,7 @@ async fn serve() {
         .route("/account/invite", post(invite))
         .route("/account/sharing", get(sharing_reach).post(start_sharing))
         .route("/account/keys", get(keys).post(make_key))
-        .route("/account/keys/:name", axum::routing::delete(revoke_key))
+        .route("/account/keys/{name}", axum::routing::delete(revoke_key))
         .route("/", get(index));
     if examples.is_none() {
         app = app
@@ -2289,7 +2292,7 @@ async fn serve() {
             };
             let examples_app = Router::new()
                 .route(
-                    "/api/:cmd",
+                    "/api/{cmd}",
                     post(command).layer(axum::extract::DefaultBodyLimit::max(API_MOST_BYTES)),
                 )
                 .route("/v1/node", get(read_at))
@@ -2297,7 +2300,7 @@ async fn serve() {
                 .route("/v1/watch", get(watch))
                 .route("/v1/source", get(read_source))
                 .route("/v1/file", get(read_file))
-                .route("/*name", get(example_or_page))
+                .route("/{*name}", get(example_or_page))
                 .layer(axum::middleware::from_fn(as_visitor))
                 .with_state(visiting);
             let mut app = app

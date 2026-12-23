@@ -724,6 +724,15 @@ mod on_disk {
     mod tests {
         use super::*;
 
+        /// Summaries and worked-out documents are kept on disk by these: were an update of the
+        /// hashing library to change them, what is kept would be taken for another's, or lost.
+        #[test]
+        fn a_fingerprint_is_the_same_from_one_release_to_the_next() {
+            let long = "a line longer than the thirty-two bytes that are hashed at a time";
+            assert_eq!(format!("{:016x}", hash(0, &["abc"])), "fa5741489fa85bff");
+            assert_eq!(format!("{:016x}", hash(7, &["Books", long, ""])), "9d3155d6790bf0df");
+        }
+
         #[test]
         fn a_panic_while_the_hashes_are_held_leaves_a_part_readable() {
             let file = std::env::temp_dir().join(format!("overseer_hashed_panic_{}.os", std::process::id()));

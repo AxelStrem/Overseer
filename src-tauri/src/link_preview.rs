@@ -330,7 +330,12 @@ fn client(allow_loopback: bool) -> Option<reqwest::Client> {
             attempt.follow()
         }
     });
+    // The roots built in, and not the system's, so a container needs no certificates installed.
+    let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .filter_map(|root| reqwest::Certificate::from_der(root).ok());
     reqwest::Client::builder()
+        .tls_certs_only(roots)
         .no_proxy()
         .redirect(policy)
         .dns_resolver(Arc::new(PublicOnly { allow_loopback }))

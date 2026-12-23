@@ -421,6 +421,34 @@ fn another_site_writes_nothing_to_a_server_open_to_this_machine() {
 }
 
 #[test]
+fn a_removal_is_checked_against_what_it_was_sent_and_never_goes_unchecked() {
+    let _shared = shared();
+    let server = start(47989, "removal", false);
+    let file = server.dir.join("documents/bob/own.os");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let remove = |body| ask(&server, "POST", "/v1/remove?document=bob/own.os&address=t/Rows/[one]", &[], body);
+    for wrong in [
+        (JSON, r#"{"fields":{"name":{"String":"two"}}}"#),
+        (JSON, r#"{"fields":{"name":"#),
+        (JSON, r#"{"fields":{"name":"one"}}"#),
+        // Sent as `curl -d` sends it unless told otherwise.
+        (FORM, r#"{"fields":{"name":{"String":"two"}}}"#),
+    ] {
+        let refused = remove(Some(wrong));
+        assert_eq!(refused.status, 400, "{:?}: {}", wrong, refused.body);
+        assert!(refused.body.starts_with(r#"{"error":""#), "{:?}: {}", wrong, refused.body);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "{:?}", wrong);
+    }
+    for right in [None, Some((JSON, "")), Some((JSON, r#"{"fields":{"name":{"String":"one"}}}"#))] {
+        let removed = remove(right);
+        assert_eq!(removed.status, 200, "{:?}: {}", right, removed.body);
+        assert_ne!(std::fs::read_to_string(&file).unwrap(), before, "{:?}", right);
+        assert_eq!(ask(&server, "POST", "/v1/undo?document=bob/own.os", &[], None).status, 200);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "{:?}", right);
+    }
+}
+
+#[test]
 fn a_document_not_there_to_replace_leaves_no_folder_behind() {
     let _shared = shared();
     let server = start(47988, "folders", true);
