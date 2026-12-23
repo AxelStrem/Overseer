@@ -5,7 +5,7 @@
 //! this machine without a token would publish a personal record to whoever finds the port.
 
 use crate::common::shared;
-use overseer::server::{from_environment, is_switched_on, refuse_to_start, Access};
+use overseer::server::{from_environment, is_switched_on, refuse_to_start, Access, KnownHosts};
 use std::net::IpAddr;
 
 const TOKEN: &str = "correct-horse-battery-staple";
@@ -85,6 +85,40 @@ fn asked_for_by_name_it_listens_beyond_this_machine_without_a_token() {
     );
     let refusal = refuse_to_start(&everywhere(), &Access::unrestricted(), false).unwrap();
     assert!(refusal.contains("--open"), "the refusal does not say how to serve open: {}", refusal);
+}
+
+#[test]
+fn an_address_or_localhost_is_a_name_anyone_may_use() {
+    let _shared = shared();
+    let hosts = KnownHosts::default();
+    for host in [
+        "localhost", "localhost:4747", "LocalHost:80", "localhost.", "docs.localhost:4747",
+        "127.0.0.1", "127.0.0.1:4747", "192.168.1.5:4747", "[::1]", "[::1]:4747",
+    ] {
+        assert!(hosts.expects(host), "'{}' was refused", host);
+    }
+    for host in [
+        "", ":4747", "evil.example", "evil.example:4747", "localhost.evil.example",
+        "127.0.0.1.evil.example", "notlocalhost", "[::1].evil.example", "[evil.example]",
+        "[::1", "localhost:evil.example", "localhost:80:80", "localhost@evil.example",
+    ] {
+        assert!(!hosts.expects(host), "'{}' was accepted", host);
+    }
+}
+
+#[test]
+fn a_listed_name_is_known_whole_and_on_any_port() {
+    let _shared = shared();
+    let hosts = KnownHosts::listed(" Docs.Example, tower:4747,, ").unwrap();
+    for host in ["docs.example", "DOCS.example:443", "docs.example.", "tower", "tower:80", "localhost"] {
+        assert!(hosts.expects(host), "'{}' was refused", host);
+    }
+    for host in ["example", "my.docs.example", "docs.example.evil.example", "tower2"] {
+        assert!(!hosts.expects(host), "'{}' was accepted", host);
+    }
+    for wrong in ["https://docs.example", "docs.example/overseer", "*.example"] {
+        assert_eq!(KnownHosts::listed(&format!("tower,{}", wrong)).unwrap_err(), wrong);
+    }
 }
 
 #[test]

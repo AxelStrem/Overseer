@@ -36,7 +36,7 @@ use overseer::access::Asker;
 use overseer::accounts::{AccountError, Accounts, User};
 use overseer::server::{
     from_environment, is_loopback, is_switched_on, refuse_to_start, Access, DocumentRoot, Expect,
-    RequestError, SourceSince,
+    KnownHosts, RequestError, SourceSince,
 };
 use serde_json::json;
 use std::net::SocketAddr;
@@ -409,6 +409,33 @@ fn cookie_named(headers: &HeaderMap, wanted: &str) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(name, _)| *name == wanted)
         .map(|(_, value)| value.to_string())
+}
+
+/// Refuse a request that calls the server by a name it does not go by - see `KnownHosts`.
+///
+/// Only `Host` is read. A forwarded name would be no evidence: a page that has made its own name
+/// point here may send any other header it likes. A request without `Host` is no browser's.
+async fn require_known_host(
+    State(hosts): State<Arc<KnownHosts>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let expected = request
+        .headers()
+        .get_all(header::HOST)
+        .iter()
+        .all(|host| host.to_str().is_ok_and(|host| hosts.expects(host)));
+    if !expected {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "this server does not go by that name: open it as localhost, or add the \
+                          name to OVERSEER_HOSTS (--hosts)"
+            })),
+        )
+            .into_response();
+    }
+    next.run(request).await
 }
 
 /// Let in what has presented the token or signed in, and say who it is; refuse the rest.
@@ -1780,6 +1807,7 @@ async fn serve() {
     let mut frontend_dir: Option<String> = None;
     let mut port: Option<String> = None;
     let mut bind: Option<String> = None;
+    let mut hosts: Option<String> = None;
     let mut open = false;
     let mut accounts_file: Option<String> = None;
     let mut admin: Option<String> = None;
@@ -1793,6 +1821,7 @@ async fn serve() {
             "--root" => root = args.next(),
             "--bind" => bind = args.next(),
             "--port" => port = args.next(),
+            "--hosts" => hosts = args.next(),
             "--frontend" => frontend_dir = args.next(),
             "--open" => open = true,
             "--accounts" => accounts_file = args.next(),
@@ -1812,7 +1841,7 @@ async fn serve() {
             other => {
                 eprintln!("unknown argument '{}'", other);
                 eprintln!(
-                    "usage: overseer-server [--root DIR] [--frontend DIR] [--bind ADDR] [--port N] [--token-file PATH] [--accounts PATH] [--admin NAME] [--examples DIR] [--open]"
+                    "usage: overseer-server [--root DIR] [--frontend DIR] [--bind ADDR] [--port N] [--hosts NAMES] [--token-file PATH] [--accounts PATH] [--admin NAME] [--examples DIR] [--open]"
                 );
                 std::process::exit(2);
             }
@@ -1857,6 +1886,16 @@ async fn serve() {
             Ok(p) => p,
             Err(_) => {
                 eprintln!("{} takes a number, got '{}'", from, value);
+                std::process::exit(2);
+            }
+        },
+    };
+    let hosts = match setting(hosts, "--hosts", &["OVERSEER_HOSTS"]) {
+        None => None,
+        Some((from, list)) => match KnownHosts::listed(&list) {
+            Ok(hosts) => Some(hosts),
+            Err(part) => {
+                eprintln!("{} takes names with commas between, such as docs.example, got '{}'", from, part);
                 std::process::exit(2);
             }
         },
@@ -2102,8 +2141,23 @@ async fn serve() {
             app
         }
     };
+    // With a token or accounts another site's page gets nowhere: the browser sends it none of this
+    // server's cookies. Beyond loopback the names a network has for this machine are not known
+    // here, so they are asked about only once they have been given.
+    let asks_nobody = !access.is_restricted() && accounts.is_none();
+    let known_hosts = if asks_nobody && (is_loopback(&bind) || hosts.is_some()) {
+        Some(Arc::new(hosts.unwrap_or_default()))
+    } else {
+        None
+    };
+    let app = app.with_state(state);
+    // Outside everything else, since the ways in, the examples and the page's own files are
+    // outside the access check.
+    let app = match known_hosts {
+        Some(hosts) => app.layer(axum::middleware::from_fn_with_state(hosts, require_known_host)),
+        None => app,
+    };
     let app = app
-        .with_state(state)
         .layer(tower_http::compression::CompressionLayer::new());
 
     let addr = SocketAddr::new(bind, port);

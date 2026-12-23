@@ -16,7 +16,9 @@ cargo run --release --features server --bin overseer-server -- --root ../example
 `../dist`; without it the API still works), `--port` the port (default `4747`), `--bind` the
 address (default `127.0.0.1`). The token comes from `OVERSEER_TOKEN` or `--token-file PATH`, never
 from the command line. Without a token the server answers anyone on this machine; bound anywhere
-but loopback, it refuses to start without one unless `--open` is given. Every flag can be set by
+but loopback, it refuses to start without one unless `--open` is given. On loopback without a token
+or accounts it answers only to `localhost` and to addresses such as `127.0.0.1`; a request that
+calls it by another name, in `Host`, gets `403` unless `--hosts` lists that name. Every flag can be set by
 environment instead - [DEPLOYING.md](DEPLOYING.md) lists them.
 
 With a token, every request carries it, as `Authorization: Bearer <token>` or as the

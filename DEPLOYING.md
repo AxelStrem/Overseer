@@ -40,6 +40,14 @@ documents. `--open` is what allows that: without a token the server refuses to l
 but `127.0.0.1` unless it is asked to by name, and it prints a warning when it is. Leave `--open`
 out and set `OVERSEER_TOKEN` instead to require a token on the network too.
 
+Without a token or accounts, a web page someone on the network visits could make its own name point
+at the server and read the documents through their browser. Give the names the server is opened by,
+as `--hosts tower,docs.example` or `OVERSEER_HOSTS`, and it refuses every other name. An address
+such as `192.168.1.5` and `localhost` always work and need no listing. Bound to `127.0.0.1` the server
+checks this without being told, so a name for it - one a reverse proxy on the same machine passes
+on, or `host.docker.internal` - has to be listed. With a token or accounts the names are not
+checked: a page of another site has no way to sign in.
+
 Or with the image, from the root of this repository:
 
 ```bash
@@ -299,6 +307,7 @@ A flag wins over its variable.
 | `--frontend DIR` | `OVERSEER_FRONTEND` | `../dist` (`/app/frontend` in the image) | the built page; without one only the API is served |
 | `--bind ADDR` | `OVERSEER_BIND` | `127.0.0.1` (`0.0.0.0` in the image) | the address to listen on |
 | `--port N` | `OVERSEER_PORT`, then `PORT` | `4747` | the port |
+| `--hosts NAMES` | `OVERSEER_HOSTS` | none | the names the server is opened by, commas between, when it has no token or accounts; `localhost` and addresses always work. Bound to `127.0.0.1` it refuses any other name; bound elsewhere, only once this is set |
 | `--token-file PATH` | `OVERSEER_TOKEN` | none | the token a request has to carry |
 | `--open` | `OVERSEER_OPEN=1` | off | serve beyond `127.0.0.1` without a token |
 | `--accounts PATH` | `OVERSEER_ACCOUNTS` | none | the file of accounts people sign in with; without it, nobody signs in |

@@ -59,9 +59,10 @@ fn refused_with(status: StatusCode, said: &str) -> Response {
 
 /// Whether a request that says where it comes from comes from this server's own pages.
 ///
-/// A web page anywhere can make a browser post to a server on the browser's own machine, and with
-/// DNS rebinding can even make it look same-site; MCP asks a server to refuse any `Origin` it does
-/// not expect. Agents' clients send none.
+/// A web page anywhere can make a browser post to a server on the browser's own machine; MCP asks a
+/// server to refuse any `Origin` it does not expect. Agents' clients send none. A page that makes
+/// its own name point here has an `Origin` that matches, and is refused by its `Host` instead - see
+/// `require_known_host`.
 fn from_here(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
         return true;

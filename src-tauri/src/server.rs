@@ -1268,6 +1268,62 @@ pub fn is_loopback(addr: &std::net::IpAddr) -> bool {
     addr.is_loopback()
 }
 
+/// The names a server that asks nobody who they are answers to.
+///
+/// A web page can make its own name point at this machine, and the browser then lets it read what
+/// the server answers as that page's own site (DNS rebinding). What it cannot change is the name
+/// itself, which the browser sends as `Host`. So any address will do, since only a name can be
+/// pointed elsewhere, and so will `localhost`, which browsers never look up; any other name has to
+/// be one the server was told of.
+#[derive(Debug, Clone, Default)]
+pub struct KnownHosts {
+    names: Vec<String>,
+}
+
+impl KnownHosts {
+    /// From a list with commas between, as `--hosts` and `OVERSEER_HOSTS` give it. The error is
+    /// the first part of it that is no name.
+    pub fn listed(list: &str) -> std::result::Result<Self, String> {
+        let mut names = Vec::new();
+        for part in list.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+            match host_name(part) {
+                Some(name) if !name.contains(['/', '*', ' ']) => names.push(name),
+                _ => return Err(part.to_string()),
+            }
+        }
+        Ok(Self { names })
+    }
+
+    /// Whether a request whose `Host` is this may be answered.
+    pub fn expects(&self, host: &str) -> bool {
+        let Some(name) = host_name(host) else { return false };
+        name.parse::<std::net::IpAddr>().is_ok()
+            || name == "localhost"
+            || name.ends_with(".localhost")
+            || self.names.contains(&name)
+    }
+}
+
+/// The name or address in a `Host`, in lower case, without its port, the brackets of an IPv6
+/// address or the dot a full name may end with. None when it is not written as a `Host` is.
+fn host_name(host: &str) -> Option<String> {
+    let host = host.trim();
+    let (name, after) = match host.strip_prefix('[') {
+        Some(rest) => {
+            let (address, after) = rest.split_once(']')?;
+            address.parse::<std::net::Ipv6Addr>().ok()?;
+            (address, after)
+        }
+        None => host.split_at(host.find(':').unwrap_or(host.len())),
+    };
+    let port = if after.is_empty() { "" } else { after.strip_prefix(':')? };
+    let name = name.strip_suffix('.').unwrap_or(name);
+    if name.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(name.to_ascii_lowercase())
+}
+
 /// Why a server may not start, if it may not.
 ///
 /// Reaching beyond this machine without a token would publish a personal record to whoever

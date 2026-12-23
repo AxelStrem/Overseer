@@ -202,6 +202,8 @@ mod a_save_cannot_discard_someone_elses_write;
 mod a_save_keeps_the_blank_line_between_top_level_tabs;
 mod a_save_keeps_how_a_document_ends;
 mod a_secret_textbox_is_never_sent_to_the_server;
+#[cfg(feature = "server")]
+mod a_server_with_no_token_answers_only_to_its_own_names;
 mod a_selective_pass_visits_only_the_targets_paths;
 mod a_sorted_list_keeps_its_order_after_an_edit;
 mod a_square_day_is_sent_without_what_is_under_it;
