@@ -708,7 +708,7 @@ mod on_disk {
 
     fn trim_now_and_then(folder: &Path, budget: usize) {
         static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        if WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % TRIM_EVERY == 0 {
+        if WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed).is_multiple_of(TRIM_EVERY) {
             crate::document_disk::trim(folder, budget);
         }
     }

@@ -26,7 +26,7 @@ jobs:
       - name: Keep line endings as committed
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -34,9 +34,9 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - uses: taiki-e/install-action@v2
@@ -47,11 +47,49 @@ jobs:
 
       # Each test in a process of its own, so the ones that need the process alone run side by side.
       - name: Rust tests
+        id: rust
         working-directory: src-tauri
-        run: cargo nextest run --features server --no-fail-fast
+        shell: bash
+        run: cargo nextest run --features server --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/rust-tests.log"
+
+      # As annotations, which a public run shows to anyone; the log needs signing in. GitHub keeps
+      # ten of a step, so the names share one.
+      - name: Name the Rust tests that failed
+        if: failure() && steps.rust.outcome == 'failure'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/rust-tests.log"
+          failed="$(sed -n '/^ *Summary \[/,$p' "$log" | grep -E '^ *[A-Z][A-Za-z0-9 -]* \[ *[0-9.]+s\]' | grep -v '^ *Summary' | sed 's/^ *//' | head -n 50 || true)"
+          # No summary: it did not get as far as running them.
+          [ -n "$failed" ] || failed="$(grep -E -A 4 '^error' "$log" | head -n 40 || true)"
+          [ -n "$failed" ] || failed="$(tail -n 20 "$log")"
+          failed="${failed//'%'/%25}"
+          failed="${failed//$'\r'/}"
+          echo "::error title=Rust tests (${{ matrix.os }})::${failed//$'\n'/%0A}"
 
       - name: Page tests
         run: npx vitest run -c tests/vitest.config.mjs
+
+  # Pinned to the oldest Rust the project builds with, `rust-version` in src-tauri/Cargo.toml: a
+  # new stable Rust brings new lints, and would fail this with nothing changed here. The tests run
+  # on stable, so this is also the run that shows `rust-version` is true. Raise the two together.
+  clippy:
+    name: Clippy, on the oldest Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@1.91
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --locked --features server --all-targets -- -D warnings
 
   # The desktop app is behind a feature the tests do not turn on, so they can pass while it no
   # longer builds. Windows is left out: its build needs the fixed WebView2 runtime, which is not
@@ -65,7 +103,7 @@ jobs:
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install the webview's system packages
         if: runner.os == 'Linux'
@@ -80,9 +118,9 @@ jobs:
           workspaces: src-tauri
           key: desktop
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       # The app embeds the built page, and will not compile without it.

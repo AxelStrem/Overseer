@@ -187,10 +187,9 @@ fn formula_bytes(text: &std::sync::Arc<str>) -> usize {
 /// The bytes a node owns itself, leaving out its children and what it shares with the other copies
 /// of the same template node: its snapshot, its order, and the parameters it took unchanged.
 fn own_bytes(node: &OverseerNode) -> usize {
-    let entry = std::mem::size_of::<(Name, OverseerValue)>();
     let mut total = std::mem::size_of::<OverseerNode>()
         + node.extras_bytes()
-        + node.parameters.own_slots().len() * entry;
+        + std::mem::size_of_val(node.parameters.own_slots());
     // A parameter's name, and the node's name and type, are held once for the whole process, not by the node.
     for (_, v) in node.parameters.own_slots() {
         total += value_bytes(v);
@@ -533,13 +532,13 @@ const COPIES: usize = 15;
 
 /// Copies a list of nodes over and over, and says what a copy costs: its bytes, its blocks, and
 /// the median times to make it and to let it go. Every press on a document makes one such copy.
-fn report_copy(what: &str, nodes: &Vec<OverseerNode>) {
+fn report_copy(what: &str, nodes: &[OverseerNode]) {
     let (mut made, mut dropped) = (Vec::new(), Vec::new());
     let (mut bytes, mut blocks) = (0, 0);
     for _ in 0..COPIES {
         let (held, asked) = (live(), BLOCKS.load(Ordering::Relaxed));
         let clock = std::time::Instant::now();
-        let copy = std::hint::black_box(nodes.clone());
+        let copy = std::hint::black_box(nodes.to_vec());
         made.push(clock.elapsed());
         bytes = live() - held;
         blocks = BLOCKS.load(Ordering::Relaxed) - asked;
@@ -563,7 +562,7 @@ fn report_copy(what: &str, nodes: &Vec<OverseerNode>) {
 /// each node owning its children. Each other shape is tried by taking from a copy of the tree what
 /// that shape would keep elsewhere. The node's struct stays its size in all of them, so what a
 /// smaller struct would save comes on top, and is given apart, by field.
-fn report_shape(nodes: &Vec<OverseerNode>) {
+fn report_shape(nodes: &[OverseerNode]) {
     #[derive(Default)]
     struct Shape {
         nodes: usize,
@@ -630,16 +629,16 @@ fn report_shape(nodes: &Vec<OverseerNode>) {
     println!("  a copy of the tree, and of it in other shapes (the struct's size unchanged):");
     // Each is measured on a copy, as the document cache keeps one: the tree a resolve leaves lies
     // scattered in memory, and is slower to read whatever its shape.
-    let other = nodes.clone();
+    let other = nodes.to_vec();
     report_copy("as it is", &other);
-    let mut other = nodes.clone();
+    let mut other = nodes.to_vec();
     each_node(&mut other, &mut |node| {
         node.source_snapshot = None;
         node.param_order.clear();
     });
     report_copy("snapshots and parameter orders held elsewhere", &other);
     let mut flat = Vec::with_capacity(s.nodes);
-    flattened(nodes.clone(), &mut flat);
+    flattened(nodes.to_vec(), &mut flat);
     report_copy("every node in one arena", &flat);
     for node in &mut flat {
         node.source_snapshot = None;

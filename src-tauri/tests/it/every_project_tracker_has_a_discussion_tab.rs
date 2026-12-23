@@ -83,7 +83,7 @@ fn a_topic_added_goes_on_top_with_when_and_whose() {
         let text = on_disk(&file);
         let at = text.find("- handle = \"release\"").expect("no topic written");
         let section = text.find("- Discussion {").expect("no Discussion section");
-        assert!(text[section..at].find("- handle = \"naming\"").is_none(), "the new topic is not on top");
+        assert!(!text[section..at].contains("- handle = \"naming\""), "the new topic is not on top");
         let entry = &text[text[..at].rfind("- {").unwrap()..];
         let entry = &entry[..entry.find('}').unwrap()];
         assert!(entry.contains("- title = \"When is the beta?\""), "{}", entry);

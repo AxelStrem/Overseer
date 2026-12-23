@@ -4,7 +4,7 @@
 
 - **Rust** — [rustup.rs](https://rustup.rs/). On Windows this also wants the MSVC build tools,
   which the rustup installer offers to fetch.
-- **Node 18 or later** — [nodejs.org](https://nodejs.org/).
+- **Node 24**, or 22.13 and later in 22 — [nodejs.org](https://nodejs.org/).
 
 Nothing else is installed globally. The Tauri CLI comes from `package.json`, and cargo fetches
 the Rust dependencies on the first build.
@@ -57,7 +57,7 @@ person to open the copy.
 session on Linux or macOS. The owner copies it into the project's definition as its setup tool.
 Without root, it installs these into the folder AgentLoop gives it, `AGENTLOOP_PROJECT_ENV`:
 - Rust stable, through rustup;
-- Node 22, unless the system already has it;
+- Node 24, unless the system already has it;
 - a headless Chrome.
 
 It then writes `session-env.txt` there, so every session gets them on its `PATH`, and `CHROME`
@@ -65,7 +65,7 @@ points `preview.mjs` at the browser. It skips whatever an earlier run installed.
 are not its to install: a C compiler and linker, `curl`, `tar`, and on Linux the libraries Chrome
 loads. AgentLoop's image has them all, and the script stops and names any that are missing.
 AgentLoop's image has no Node, though: there it comes from the repository's `Brewfile` -
-`node@22`, and `cargo-nextest` for the Rust suite - which AgentLoop installs before the script
+`node@24`, and `cargo-nextest` for the Rust suite - which AgentLoop installs before the script
 runs, so the script finds Node on the system and leaves it be. Where
 the container allows no unprivileged user namespaces, Chrome finds no sandbox and stops at once;
 `preview.mjs` then starts it again with `--no-sandbox`. By hand:
@@ -104,7 +104,10 @@ push the commit and the tag; the tag starts both workflows.
 cd src-tauri && cargo clippy --release --features server --all-targets
 ```
 
-It reports nothing about the code, and a change leaves it so. Where a lint is wrong for one place,
+It reports nothing about the code, and a change leaves it so: CI runs it, and a warning fails the run.
+The version that counts is the one CI runs it on, the `rust-version` in `src-tauri/Cargo.toml`
+(`rustup toolchain install 1.91 --component clippy`, then `cargo +1.91 clippy ...`); a newer one may
+report more. Where a lint is wrong for one place,
 allow it on that item with a `reason`, never for the whole crate. `rustup component add clippy`
 installs it. AgentLoop has it from the `rust` line of the `Brewfile`, which is left unlinked so that
 builds stay on rustup's toolchain. There, put `$(brew --prefix rust)/bin` first on `PATH`, and give

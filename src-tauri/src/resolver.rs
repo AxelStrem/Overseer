@@ -7472,7 +7472,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
             .iter()
             .filter_map(|(k, v)| match v {
                 OverseerValue::Formula(s)
-                    if !marks::is_template_key(k) && !s.trim_start().starts_with('|') && !(plot && k == "source") =>
+                    if !(marks::is_template_key(k) || s.trim_start().starts_with('|') || (plot && k == "source")) =>
                 {
                     Some((k.clone(), s.clone()))
                 }

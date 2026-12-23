@@ -47,7 +47,7 @@ fn entry(week: i64, n: i64) -> String {
     if !OWNERS[i % 3].is_empty() {
         text += &format!("            - owner = \"{}\"\n", OWNERS[i % 3]);
     }
-    if i % 5 != 0 {
+    if !i.is_multiple_of(5) {
         text += &format!("            - complexity = \"{}\"\n", COMPLEXITIES[i % 5]);
     }
     let (first, second) = (LABELS[i % 4], LABELS[(i / 4) % 4]);
@@ -63,7 +63,7 @@ fn entry(week: i64, n: i64) -> String {
             AUTHORS[i % 4]
         );
     }
-    if i % 2 == 0 {
+    if i.is_multiple_of(2) {
         text += &format!(
             "            div Agents {{\n                list Work {{\n                    - {{\n                        - at = \"{}\"\n                        - cost = {}.5\n                        - read = {}\n                        - minutes = 12.5\n                    }}\n                }}\n            }}\n",
             at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),

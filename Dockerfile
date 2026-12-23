@@ -14,7 +14,7 @@
 # recipe is the manifest and lock file with the crate's own version hidden, since every release
 # raises it, and copying Cargo.toml itself would lose the cached layer on each one. A changed
 # dependency, or a new Rust image, compiles them again.
-FROM lukemathwalker/cargo-chef:0.1.73-rust-1.91-slim-bookworm AS chef
+FROM lukemathwalker/cargo-chef:0.1.79-rust-1.100.1-slim-trixie AS chef
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/src-tauri
@@ -38,7 +38,7 @@ COPY .claude/skills/overseer-documents/reference.md /src/.claude/skills/overseer
 RUN cargo build --release --features server --bin overseer-server
 
 # --- the page -----------------------------------------------------------------------------
-FROM node:22-slim AS frontend
+FROM node:24-slim AS frontend
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -52,10 +52,12 @@ ENV OVERSEER_COMMIT=$OVERSEER_COMMIT
 RUN npm run build
 
 # --- what runs ----------------------------------------------------------------------------
-FROM debian:bookworm-slim
+# The same Debian as the server was built on: a binary needs a glibc as new as its own.
+FROM debian:trixie-slim
 # gosu for the privilege drop in the entrypoint; ca-certificates and tzdata so that a document
-# reading the date reads the one TZ names, rather than UTC.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gosu tzdata \
+# reading the date reads the one TZ names, rather than UTC. tzdata-legacy has the older names,
+# such as US/Eastern, which Debian keeps apart.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gosu tzdata tzdata-legacy \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

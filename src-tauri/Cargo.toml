@@ -5,8 +5,8 @@ edition = "2021"
 # The app. Naming it explicitly because the package also builds `overseer-server`, and
 # `cargo run` - which `tauri dev` uses - refuses to guess between two binaries.
 default-run = "overseer"
-# The oldest Rust that builds what is locked; the Dockerfile's image is this one. The resolver
-# makes an update keep to the versions that say they build with it.
+# The oldest Rust that builds what is locked: CI's Clippy job runs on it, and is raised with it.
+# The resolver makes an update keep to the versions that say they build with it.
 rust-version = "1.91"
 resolver = "3"
 description = "A minimalistic personal data management framework"

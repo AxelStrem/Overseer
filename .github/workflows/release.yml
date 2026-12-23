@@ -52,7 +52,7 @@ jobs:
     outputs:
       tag: ${{ steps.push.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: master
           fetch-depth: 0
@@ -125,10 +125,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest supported Ubuntu, so the binary runs on systems with an older glibc too.
-          - os: ubuntu-22.04
+          # Built in an older Ubuntu than the runner's, so the binary runs on systems with an older
+          # glibc (2.35) too. In a container, since GitHub removes its ubuntu-22.04 runner in April
+          # 2027.
+          - os: ubuntu-latest
+            container: ubuntu:22.04
             target: x86_64-unknown-linux-gnu
+          # No container: the job runs on the runner itself.
           - os: windows-latest
+            container: ''
             target: x86_64-pc-windows-msvc
           # macOS is left out for now; uncomment these two to build it again.
           # - os: macos-latest
@@ -136,11 +141,19 @@ jobs:
           # - os: macos-latest
           #   target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     env:
       # The tag being released, or empty on a run that publishes nothing.
       RELEASE_TAG: ${{ needs.bump.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     steps:
-      - uses: actions/checkout@v4
+      # The container has none of what a runner comes with. Before the checkout, which uses git.
+      - name: Install what the build needs
+        if: matrix.container != ''
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config
+
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.bump.outputs.tag || github.ref }}
 
@@ -151,7 +164,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          key: ${{ matrix.target }}
+          key: ${{ matrix.target }}-${{ matrix.container }}
           # No later tag can read a tag's cache. A run that raised the version runs on master, so
           # its cache is master's.
           save-if: ${{ github.ref_type != 'tag' }}
@@ -173,7 +186,7 @@ jobs:
             tar -czf "out/$name.tar.gz" -C "$bin" overseer-server
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: env.RELEASE_TAG != ''
         with:
           name: server-${{ matrix.target }}
@@ -188,13 +201,13 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.bump.outputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.bump.outputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - run: npm ci
@@ -205,7 +218,7 @@ jobs:
           mkdir -p out
           (cd dist && zip -r "../out/overseer-page-${RELEASE_TAG}.zip" .)
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: page
           path: out/*
@@ -216,14 +229,14 @@ jobs:
     if: ${{ !failure() && !cancelled() && (needs.bump.outputs.tag != '' || github.ref_type == 'tag') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
 
       # A run that raised the version runs on master, so the tag is named rather than taken from
       # the run's ref.
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.bump.outputs.tag || github.ref_name }}
           files: out/*

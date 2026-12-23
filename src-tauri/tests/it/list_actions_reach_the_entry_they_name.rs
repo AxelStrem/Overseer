@@ -172,7 +172,7 @@ fn many(parameters: &str, n: impl Fn(usize) -> Option<String>) -> String {
 #[test]
 fn a_windowed_list_is_sorted_by_a_field_its_entries_leave_to_the_template() {
     let _serial = serial();
-    let n = |i: usize| (i % 3 != 0).then(|| ((i * 7) % 60 + 1).to_string());
+    let n = |i: usize| (!i.is_multiple_of(3)).then(|| ((i * 7) % 60 + 1).to_string());
     let sort = r#"sort (list="../Items", by="n")"#;
     let whole = keys(items(&pressed(&many("", n), sort).unwrap()));
     assert!(whole.starts_with("k0 k3 k6 "), "{whole}");

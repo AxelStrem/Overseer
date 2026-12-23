@@ -3251,7 +3251,7 @@ impl ActionExecutor {
 
     /// `set_value`, once it is known where the value goes. `target` is how the action named it.
     fn set_value_at(
-        nodes: &mut Vec<OverseerNode>,
+        nodes: &mut [OverseerNode],
         indices: &[usize],
         target: &str,
         explicit_param: Option<String>,
@@ -6518,12 +6518,10 @@ impl ActionExecutor {
             } else {
                 entries.sort_by(|(ka, _ia, _xa), (kb, _ib, _xb)| cmp(ka, kb));
             }
+        } else if order == "desc" {
+            entries.sort_unstable_by(|(ka, _ia, _xa), (kb, _ib, _xb)| cmp(kb, ka));
         } else {
-            if order == "desc" {
-                entries.sort_unstable_by(|(ka, _ia, _xa), (kb, _ib, _xb)| cmp(kb, ka));
-            } else {
-                entries.sort_unstable_by(|(ka, _ia, _xa), (kb, _ib, _xb)| cmp(ka, kb));
-            }
+            entries.sort_unstable_by(|(ka, _ia, _xa), (kb, _ib, _xb)| cmp(ka, kb));
         }
 
         list_node.children.extend(entries.into_iter().map(|(_k, item, _i)| item));

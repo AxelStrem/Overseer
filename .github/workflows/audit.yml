@@ -1,0 +1,41 @@
+# Known vulnerabilities in what Overseer depends on, looked for once a week. A run that finds one
+# fails, which is the report: nothing waits on it, so it holds up neither a push nor a release. A
+# crate that is only unmaintained or unsound is printed, and fails nothing.
+
+name: Audit
+
+on:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: The Rust dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit
+        working-directory: src-tauri
+        run: cargo audit
+
+  page:
+    name: The page's dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Reads the lock file alone; nothing is installed.
+      - run: npm audit

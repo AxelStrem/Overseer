@@ -64,7 +64,7 @@ fn item(i: usize) -> String {
     if i % 4 == 1 {
         text += &format!("            - parent = \"i{}\"\n", i - 1);
     }
-    if i % 3 == 0 {
+    if i.is_multiple_of(3) {
         text += "            - stage = \"ready\"\n";
     }
     text += &format!("            - labels = \"{}\"\n            - points = {}\n", ["ui", "perf"][i % 2], 1 + i % 5);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Overseer's setup script for AgentLoop: the tools a session needs to build and check Overseer -
-# Rust, Node 22 and a headless Chrome for scripts/preview.mjs - installed without root into the
+# Rust, Node 24 and a headless Chrome for scripts/preview.mjs - installed without root into the
 # project's own folder, AGENTLOOP_PROJECT_ENV, on Linux or macOS. It leaves session-env.txt there
 # for AgentLoop to give every session, and skips what an earlier run installed, so it is safe to
 # run again.
@@ -9,7 +9,7 @@
 set -eu
 
 ENV_DIR="${AGENTLOOP_PROJECT_ENV:?AGENTLOOP_PROJECT_ENV names the folder to install into}"
-NODE_MAJOR=22
+NODE_MAJOR=24
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'setup failed: %s\n' "$*" >&2; exit 1; }

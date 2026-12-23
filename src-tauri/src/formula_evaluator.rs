@@ -1711,6 +1711,7 @@ impl FormulaEvaluator {
     }
 
     /// Evaluate a parsed FormulaExpression within the given context
+    #[allow(clippy::let_and_return, reason = "the debug-evaluator feature prints each result before it is returned")]
     fn evaluate_expression(
         expr: &FormulaExpression,
         context: &EvaluationContext,
