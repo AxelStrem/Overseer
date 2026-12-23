@@ -101,45 +101,49 @@ const openEditor = () => {
   textarea.setSelectionRange(0, 0)
   return { app, textarea }
 }
-const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms))
+const settle = () => new Promise((r) => setTimeout(r, 20))
+// A recording is read and only then saved, which takes as long as the machine is busy: a test waits
+// for the last thing it expects, so that no save arrives late and is counted in the next test.
+const until = (check) => vi.waitFor(check, { timeout: 4000, interval: 10 })
 const press = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }))
 const record = async () => {
+  const before = recorders.length
   press(document.querySelector('.record-btn'))
-  await settle()
-  return recorders[recorders.length - 1]
+  await until(() => {
+    expect(recorders).toHaveLength(before + 1)
+    expect(recorders[before].state).toBe('recording')
+  })
+  return recorders[before]
 }
 const note = () => document.querySelector('.overseer-recording-note')
 const control = (text) => Array.from(note().querySelectorAll('button, a')).find((c) => c.textContent === text)
 
 describe('a recording from the markdown editor', () => {
   it('is recorded at a voice rate, in slices', async () => {
-    openEditor()
+    const { textarea } = openEditor()
     const recorder = await record()
     expect(recorder.options.audioBitsPerSecond).toBe(32000)
     expect(recorder.slice).toBe(1000)
     recorder.stop()
-    await settle()
+    await until(() => expect(textarea.value).toBe('![](sounds/t/take-1.webm)See: here'))
   })
 
   it('refused, says why and how large, and can be sent again or downloaded', async () => {
     const { textarea } = openEditor()
     refuse = 'it is too large for the server to take'
+    await record()
     press(document.querySelector('.record-btn'))
-    await settle()
-    press(document.querySelector('.record-btn'))
-    await settle()
-    expect(note().textContent).toContain('The sound was not kept (0.0 MB): it is too large for the server to take')
+    await until(() => expect(note().textContent).toContain('The sound was not kept (0.0 MB): it is too large for the server to take'))
     expect(control('Download').getAttribute('href')).toMatch(/^blob:recording-/)
     expect(control('Download').getAttribute('download')).toMatch(/\.webm$/)
     expect(textarea.value).toBe('See: here')
 
     refuse = null
     press(control('Try again'))
-    await settle()
+    await until(() => expect(textarea.value).toBe('![](sounds/t/take-2.webm)See: here'))
     expect(saves).toHaveLength(2)
     expect(saves[1].data).toBe(saves[0].data)
     expect(saves[1].path).toBe('notes/t.os')
-    expect(textarea.value).toBe('![](sounds/t/take-2.webm)See: here')
     expect(note()).toBeNull()
   })
 
@@ -148,30 +152,30 @@ describe('a recording from the markdown editor', () => {
     await record()
     press(document.querySelector('.markdown-editor-container .save-btn') ||
       Array.from(document.querySelectorAll('.markdown-editor-container button')).find((b) => b.textContent === 'Save'))
-    await settle()
+    await until(() => {
+      expect(written.map((c) => c.newValue)).toEqual(['![](sounds/t/take-1.webm)See: here'])
+      expect(document.querySelector('textarea')).toBeNull()
+    })
     expect(saves).toHaveLength(1)
-    expect(written.map((c) => c.newValue)).toEqual(['![](sounds/t/take-1.webm)See: here'])
-    expect(document.querySelector('textarea')).toBeNull()
   })
 
   it('is dropped with a word when the edit is cancelled', async () => {
     openEditor()
     await record()
     press(Array.from(document.querySelectorAll('.markdown-editor-container button')).find((b) => b.textContent === 'Cancel'))
+    await until(() => expect(document.getElementById('status-message').textContent).toBe('The recording was dropped with the edit'))
     await settle()
     expect(saves).toHaveLength(0)
-    expect(document.getElementById('status-message').textContent).toBe('The recording was dropped with the edit')
   })
 
   it('stops by itself as it nears the most a sound may weigh, and is kept', async () => {
     const { textarea } = openEditor()
     const recorder = await record()
     recorder.emit(new Blob([new Uint8Array(16 * 1024 * 1024 - 512 * 1024)], { type: recorder.mimeType }))
-    await settle()
+    await until(() => expect(document.querySelector('.overseer-refusal').textContent).toBe('The recording reached the longest a sound may be, and was stopped and kept'))
     expect(recorder.state).toBe('inactive')
     expect(saves).toHaveLength(1)
     expect(textarea.value).toBe('![](sounds/t/take-1.webm)See: here')
-    expect(document.querySelector('.overseer-refusal').textContent).toBe('The recording reached the longest a sound may be, and was stopped and kept')
   })
 
   it('taken off the page by a drawing, is stopped and kept in the editor opened again on its field', async () => {
@@ -186,18 +190,16 @@ describe('a recording from the markdown editor', () => {
     reopened.setSelectionRange(0, 0)
     document.getElementById('content-display').appendChild(reopened)
     app.renderer._draftEditor = reopened
-    await settle(300)
+    await until(() => expect(reopened.value).toBe('![](sounds/t/take-1.webm)See: here'))
     expect(saves).toHaveLength(1)
-    expect(reopened.value).toBe('![](sounds/t/take-1.webm)See: here')
   })
 
   it('kept with no editor left for it, shows its reference to be put in by hand', async () => {
     const { textarea } = openEditor()
     await record()
     textarea.closest('.markdown-editor-container').remove()
-    await settle(300)
+    await until(() => expect(note().textContent).toContain('put ![](sounds/t/take-1.webm) into the text where it belongs'))
     expect(saves).toHaveLength(1)
-    expect(note().textContent).toContain('put ![](sounds/t/take-1.webm) into the text where it belongs')
     press(control('Dismiss'))
     expect(note()).toBeNull()
   })
