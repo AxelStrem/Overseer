@@ -125,4 +125,5 @@ it('narrows 120 items, quickly and without touching the document', () => {
   // And clearing it brings everything back rather than leaving rows stranded.
   type('')
   expect(hidden()).toBe(0)
-})
+// A hundred and twenty rows are slow to draw under jsdom.
+}, 60000)

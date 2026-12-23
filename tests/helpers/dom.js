@@ -26,6 +26,7 @@ export function bootstrapMinimalDom() {
   // has to come along with it.
   installTauriBridge(window)
   global.window = window
-  global.document = window.document
+  // The global `document` is vitest's own, with only a getter, so it is defined anew.
+  Object.defineProperty(global, 'document', { value: window.document, configurable: true, writable: true })
   return window
 }

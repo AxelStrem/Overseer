@@ -300,14 +300,14 @@ describe('every kind of chart is handed its whole config', () => {
         drawn.length = 0
         render(plots, { ...parameters, ...more })
         const { maintainAspectRatio, aspectRatio } = drawn[0].options
-        return [Number(box().querySelector('canvas').style.aspectRatio) || null, maintainAspectRatio, aspectRatio]
+        return [box().querySelector('canvas').style.aspectRatio, maintainAspectRatio, aspectRatio]
       }
       const ratio = { 'aspect-ratio': { String: '4:1' } }
-      expect(drawnWith(ratio)).toEqual([4, true, 4])
-      expect(drawnWith({ ...ratio, width: { CssSize: { Pixels: 300 } } })).toEqual([4, true, 4])
-      expect(drawnWith({})).toEqual([null, false, undefined])
-      expect(drawnWith({ ...ratio, height: { CssSize: { Pixels: 200 } } })).toEqual([null, false, undefined])
-      expect(drawnWith({ ...ratio, height: { CssSize: { Percentage: 50 } } })).toEqual([null, false, undefined])
+      expect(drawnWith(ratio)).toEqual(['4 / 1', true, 4])
+      expect(drawnWith({ ...ratio, width: { CssSize: { Pixels: 300 } } })).toEqual(['4 / 1', true, 4])
+      expect(drawnWith({})).toEqual(['', false, undefined])
+      expect(drawnWith({ ...ratio, height: { CssSize: { Pixels: 200 } } })).toEqual(['', false, undefined])
+      expect(drawnWith({ ...ratio, height: { CssSize: { Percentage: 50 } } })).toEqual(['', false, undefined])
     })
   }
 })

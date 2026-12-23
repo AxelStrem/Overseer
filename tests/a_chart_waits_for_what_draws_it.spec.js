@@ -39,7 +39,7 @@ describe('a chart drawn before what draws it is here', () => {
     const canvas = box.querySelector('canvas')
     expect(library.drawn).toEqual([])
     // Empty, it holds the place in the shape the chart will have.
-    expect(Number(canvas.style.aspectRatio)).toBe(4)
+    expect(canvas.style.aspectRatio).toBe('4 / 1')
 
     // As the page's cleanup does with whatever chart a box holds.
     dropped._chartInstance.destroy()

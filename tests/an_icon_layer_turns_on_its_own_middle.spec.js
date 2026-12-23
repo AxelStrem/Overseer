@@ -101,14 +101,20 @@ describe('an icon layer that turns', () => {
       block('glow', [key('kind', 'gradient'), key('from', 'red'), key('to', 'blue'), key('motion', 'turn')]),
     ])
     await layersOf(app.renderer, backdrop)
+    // jsdom drops a `calc()` given to `transform-origin`, so what the page gives it is read as it is given.
+    let styles = document.body.style
+    while (!Object.hasOwn(styles, 'transformOrigin')) styles = Object.getPrototypeOf(styles)
+    const origins = vi.spyOn(styles, 'transformOrigin', 'set')
     app.renderer.applyDocumentContexts([theme([backdrop])])
     await settle()
+    const given = (style) => origins.mock.calls.filter((_, i) => origins.mock.contexts[i] === style).at(-1)?.[0]
     const [glow, busy] = holderOf(document.body).children
     expect(busy.dataset.layer).toBe('busy')
     expect(busy.className).toBe('ov-backdrop-layer ov-backdrop-turn')
-    expect(busy.style.transformOrigin).toBe('calc(100px + 20px / 2) 50%')
+    expect(given(busy.style)).toBe('calc(100px + 20px / 2) 50%')
     expect(busy.style.getPropertyValue('--ov-backdrop-period')).toBe('3s')
-    expect(glow.style.transformOrigin).toBe('')
+    expect(given(glow.style) || '').toBe('')
+    origins.mockRestore()
   })
 
   it('takes a place written with calc, but nothing that could reach another layer', async () => {

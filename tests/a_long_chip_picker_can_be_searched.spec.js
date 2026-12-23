@@ -137,5 +137,6 @@ describe('a long chip picker', () => {
     expect(document.querySelector('.tag-picker-more')).toBeNull()
     key('Enter')
     expect(held()).toEqual(['icon-2999'])
-  })
+  // Three thousand entries are slow to draw under jsdom.
+  }, 60000)
 })

@@ -1227,20 +1227,27 @@ const safeUrl = (href) => {
     const bare = String(href ?? '').replace(/[\u0000- ]/g, '')
     return /^(https?:|mailto:)/i.test(bare) || !/^[^/?#]*:/.test(bare)
 }
+// What a link says. An address written as it stands is its own words, and nothing in it is markup.
+const linkWords = (parser, { tokens, text, autolink }) => autolink ? escapeHtml(text) : parser.parseInline(tokens)
 // A single line break inside a paragraph is a <br>, not a newline the page keeps with pre-wrap: pre-wrap
 // also kept the newlines marked puts between block tags, each a blank line of its own.
+//
+// marked hands each renderer a token: what is inside it is drawn with `this.parser`, and its texts are as
+// they were written, so each is escaped here.
 const markdown = new Marked({
     breaks: true,
     renderer: {
-        html(html, block) {
+        html({ text: html, block }) {
             if (!block && INLINE_COLOR.test(html.trim())) return html
             return block ? `<p>${escapeHtml(html)}</p>` : escapeHtml(html)
         },
-        link(href, title, text) {
+        link(token) {
+            const { href, title } = token
+            const text = linkWords(this.parser, token)
             if (!safeUrl(href)) return text
             return `<a href="${escapeHtml(href)}"${title ? ` title="${escapeHtml(title)}"` : ''}>${text}</a>`
         },
-        image(href, title, text) {
+        image({ href, title, text }) {
             const titled = `alt="${escapeHtml(text)}"${title ? ` title="${escapeHtml(title)}"` : ''}`
             // A path with no scheme and no leading `/` is an image beside the document, which
             // comes through the same door as the document itself.
@@ -1266,15 +1273,16 @@ const markdown = new Marked({
             // An image from elsewhere tells its server the page was opened; not where from.
             return `<img src="${escapeHtml(href)}" ${titled} referrerpolicy="no-referrer" loading="lazy">`
         },
-        codespan(text) {
-            return `<code>${writtenInCode(text)}</code>`
+        codespan({ text }) {
+            return `<code>${writtenInCode(escapeHtml(text))}</code>`
         },
         // A task's box is drawn shut: a text that may be changed opens its boxes once drawn
         // (see `wakeControls`), and a click rewrites the text rather than ticking the box.
-        checkbox(checked) {
-            return `<input type="checkbox" class="ov-task" data-task-index="${tasksDrawn++}" aria-label="Done"${checked ? ' checked' : ''} disabled>`
+        checkbox({ checked }) {
+            return `<input type="checkbox" class="ov-task" data-task-index="${tasksDrawn++}" aria-label="Done"${checked ? ' checked' : ''} disabled> `
         },
-        listitem(text, task, checked) {
+        listitem({ tokens, task, checked }) {
+            const text = this.parser.parse(tokens)
             // A selector's option and a vote's are numbered once the whole text is drawn (see
             // `wakeControls`): this runs on an item after the items nested in it.
             const choice = task ? null : DRAWN_CHOICE.exec(text)
@@ -1353,17 +1361,17 @@ const colourWaitingCode = (element) => {
 /// link is drawn as its text, since a press on a chip is the chip's, and an image as its alt.
 const chipMarkdown = new Marked({
     renderer: {
-        html(html) {
+        html({ text: html }) {
             return INLINE_COLOR.test(html.trim()) ? html : escapeHtml(html)
         },
-        link(href, title, text) {
-            return text
+        link(token) {
+            return linkWords(this.parser, token)
         },
-        image(href, title, text) {
+        image({ text }) {
             return escapeHtml(text)
         },
-        codespan(text) {
-            return `<code>${writtenInCode(text)}</code>`
+        codespan({ text }) {
+            return `<code>${writtenInCode(escapeHtml(text))}</code>`
         },
     },
 })
