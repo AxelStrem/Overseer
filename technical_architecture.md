@@ -145,6 +145,7 @@ theme it is based on changes, as for the files its mounts and bases read.
 | `contexts.rs` | what each container sees of the contexts declared above it |
 | `environment.rs` | the user's theme and mode, seen at the top of every document |
 | `formula_evaluator.rs` | `$(...)`: arithmetic, comparisons, and the `filter`/`map`/`sum` chains |
+| `formula_evaluator/` | its parts: `parse` reads a formula, `paths` follows its paths, `functions` and `methods` are what it calls, `values` its operators and conversions, `grids` the picks from a grid or a calendar, `indexes` and `summaries` the filters and chains answered without reading every entry, `vocabulary` how values are named and drawn, `pass` what one pass keeps, `frames` the mounted files' own documents |
 | `actions.rs` | what a button does: an event run, the dispatch on an action's name, and each action's parameters read. Its parts are in `actions/` |
 | `actions/` | `finding.rs`, a node by its path; `values.rs`, a field set, counted up, toggled or cleared; `entries.rs`, `overrides.rs`, `style.rs` and `order.rs`, a list's entries, what is written in them, how, and in what order; `entry_calls.rs`, what the server and the page ask of an entry; `mounts.rs`; `report.rs`, what was changed; `pressing.rs`, what a press under way keeps; `typed_text.rs`, text not written yet |
 | `addressing.rs` | stable addresses, so a thing read can be written afterwards |
