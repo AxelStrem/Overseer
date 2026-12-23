@@ -11,6 +11,7 @@ use super::calendar::drawn_by_style;
 use super::passes::collect_paths_below;
 use super::profile::profile_enabled;
 use super::reach::{is_held, not_reaching, note_reads_of, COLLECTING, REACHED, REACHING};
+use super::room;
 use super::templates::{brought_in_by, resolve_node_templates, BROUGHT_IN, INSTANTIATING, WALKED};
 
 /// Whether an entry is one its list's template gave - see `GIVEN_ENTRY`.
@@ -700,6 +701,7 @@ pub fn make_what_an_entry_holds(nodes: &mut [OverseerNode], at: &[usize], path: 
     };
     let segments: Vec<String> = path.split('/').map(str::to_string).collect();
     let walked = crate::scoped::put(&WALKED, (segments, vec![crate::addressing::Level::default()]));
+    let _counting = room::counting(std::slice::from_ref(&entry));
     let brought_in = crate::scoped::put(&BROUGHT_IN, brought_in);
     let inside = crate::scoped::put(&INSTANTIATING, made_from);
     // As many passes as a template made of others needs, as the whole document is given.
@@ -730,6 +732,7 @@ fn make_entries(node: &mut OverseerNode, names: &[String], root: &[OverseerNode]
     alone.parameters.remove("parts");
     let segments: Vec<String> = list.split('/').map(str::to_string).collect();
     let walked = crate::scoped::put(&WALKED, (segments, vec![crate::addressing::Level::default()]));
+    let _counting = room::counting(std::slice::from_ref(&alone));
     // As many passes as a template made of others needs, as the whole document is given.
     for _ in 0..10 {
         let mut missed = Vec::new();

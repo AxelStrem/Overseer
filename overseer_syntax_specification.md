@@ -1345,6 +1345,12 @@ An instance's type is its template's name, so a template cannot be named after a
 refused, saying why, as a reference to a missing node is: nothing is copied, and the instance is
 drawn as a div holding what it was written with.
 
+A document makes at most 200,000 nodes from templates, counting everything in every instance,
+entry, cell and day - a few lines can ask for far more, with a grid in each cell of a grid, or
+templates that each hold several of another. What would go past that is not made: a list, a grid
+or an instance is kept as written, a calendar keeps the days its block wrote, and each says so as
+a problem. The rest of the document works. A mounted document has a count of its own.
+
 #### How an instance is matched onto its template
 
 An instance - `<Card> c { ... }`, or an entry of a list with `entry=` - starts as a copy of its

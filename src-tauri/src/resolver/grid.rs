@@ -4,6 +4,7 @@ use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
 use super::GRID_MADE;
 use super::merge::merge_node;
+use super::room;
 use super::templates::{as_a_template, find_template_or_why, mark_as_template_copy, style_of};
 
 /// The most cells a grid or an array has. Every cell is made when the document is opened, so a
@@ -83,6 +84,9 @@ pub(super) fn make_grid_cells(
         Ok(None) => return false,
         Ok(Some(cell)) => cell_made_ready(node, &cell),
     };
+    if let Err(why) = room::take(columns * rows, &cell, &format!("{} '{}'", kind, node.name)) {
+        return refuse(node, why);
+    }
     let mut cells = Vec::with_capacity(columns * rows);
     for row in 0..rows {
         for column in 0..columns {

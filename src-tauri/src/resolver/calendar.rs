@@ -12,6 +12,7 @@ use super::layout::lay_out_within;
 use super::merge::{mark_written, merge_into_field, merge_node, written_here};
 use super::profile::profile_enabled;
 use super::reach::{is_held, note_reads_of};
+use super::room;
 use super::templates::{holds_mount, resolve_node_templates, WALKED, WORKING_OUT};
 use super::windows::{days_wanted_of, not_worked_out, paths_within};
 
@@ -560,7 +561,7 @@ pub(super) fn make_calendar_cells(
     };
     // Each view's days, with what its own `entry=` gives them - see `make_calendar_view`.
     type View = (String, Option<(chrono::NaiveDate, chrono::NaiveDate)>, Vec<(crate::types::Name, OverseerValue)>, bool);
-    let views: Vec<View> = views_of(&address, all_nodes)
+    let mut views: Vec<View> = views_of(&address, all_nodes)
         .into_iter()
         .map(|(at, view)| {
             let range = view_range(view, &at, all_nodes).ok();
@@ -586,6 +587,33 @@ pub(super) fn make_calendar_cells(
     // It is kept and not drawn: the range below says it is out of view.
     let asked_for = days_wanted_of(&address);
     wanted.extend(asked_for.iter().copied());
+    // The days it has no cell for yet. With no room for them it is made as one with nothing in
+    // view: the days its block wrote are kept as written, and what an interaction asks for is
+    // still there to be reached.
+    let there: std::collections::HashSet<chrono::NaiveDate> = node
+        .children
+        .iter()
+        .filter(|day| made && !not_worked_out(day))
+        .filter_map(|day| crate::addressing::date_of(&day.name))
+        .collect();
+    // The days it is about to let go, below, make room for the ones that come in their place.
+    if made {
+        for day in node.children.iter().filter(|day| {
+            crate::addressing::date_of(&day.name).is_some_and(|date| !wanted.contains(&date))
+                && !is_held(&address, &day.name)
+                && !set_or_written(day)
+        }) {
+            room::give_back(day);
+        }
+    }
+    let to_make = wanted.iter().filter(|day| !there.contains(day)).count();
+    let no_room = room::take(to_make, &cell, &format!("calendar '{}'", node.name)).err();
+    if no_room.is_some() {
+        wanted = asked_for.iter().copied().collect();
+        for (_, view_range, _, _) in views.iter_mut() {
+            *view_range = None;
+        }
+    }
     // A written day that no range holds, and that nothing reaches, is kept as it was written: no
     // template copied onto it and no formula of it worked out, as an entry out of a list's window.
     // A history grows a day at a time and is read a few days at a time, and working out every day
@@ -680,8 +708,8 @@ pub(super) fn make_calendar_cells(
     node.children
         .sort_by_key(|c| crate::addressing::date_of(&c.name).map_or((1, None), |day| (0, Some(day))));
     let (first, last) = match &range {
-        Ok((from, to)) => (Some(*from), Some(*to)),
-        Err(_) => (None, None),
+        Ok((from, to)) if no_room.is_none() => (Some(*from), Some(*to)),
+        _ => (None, None),
     };
     let own_year = draws_a_year(node);
     for child in node.children.iter_mut() {
@@ -742,6 +770,7 @@ pub(super) fn make_calendar_cells(
     if let Err(why) = &range {
         problems.push(why.clone());
     }
+    problems.extend(no_room);
     if !not_days.is_empty() {
         problems.push(format!(
             "calendar '{}' holds days, and {} is none",
@@ -1026,6 +1055,7 @@ pub(super) fn calendars_again(
             .map(|day| (day.name.to_string(), (in_full(day), view_marks(day))))
             .collect();
         let walked = crate::scoped::put(&WALKED, (segments.clone(), vec![crate::addressing::Level::default()]));
+        let _counting = room::counting(std::slice::from_ref(&calendar));
         let mut missed = Vec::new();
         make_calendar_cells(&mut calendar, nodes, &mut missed);
         // The days that came into view, made from the template as the working out's walk makes

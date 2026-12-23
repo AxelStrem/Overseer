@@ -403,6 +403,7 @@ mod the_page_sends_an_instruction;
 #[cfg(feature = "server")]
 mod the_pages_own_files_say_how_long_to_keep_them;
 mod the_viewers_day_stays_out_of_the_file;
+mod a_document_makes_only_so_many_nodes_from_templates;
 mod the_writer_rebuilds_every_example_the_same_way;
 mod tracker_records;
 mod undo_reaches_a_document_in_a_folder;

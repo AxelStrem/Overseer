@@ -6,6 +6,7 @@ use super::calendar::{is_layout_mark, make_calendar_cells};
 use super::grid::make_grid_cells;
 use super::layout::table_columns;
 use super::merge::{expand_unnamed_instances, is_unnamed, mark_template_child_recursive, merge_node};
+use super::room;
 use super::windows::{is_a_given_entry, not_worked_out, window_of, window_the_list, WINDOWED};
 
 thread_local! {
@@ -219,6 +220,7 @@ pub(crate) fn as_a_template(
         return template;
     }
     let working_out = crate::scoped::push(&WORKING_OUT, key);
+    let _for_a_moment = room::for_a_moment();
     let mut worked = template.clone();
     resolve_node_templates(&mut worked, all_nodes, missed);
     drop(working_out);
@@ -730,6 +732,21 @@ fn make_entries_from_template(
     };
     // What the parts it has not read are made from, for their summaries.
     crate::partsums::keep_template(node, &template_node);
+    // Asked for all of them before any is made: a list there is no room for is left as written,
+    // as one whose template cannot be had is. An entry with a stack is asked for by itself, below.
+    let list = format!("list '{}'", node.name);
+    let unmade = |item: &&OverseerNode| !not_worked_out(item) && item.node_type == "-";
+    let alike = node.children.iter().filter(unmade).filter(|item| stack_of_entry(item).is_none());
+    // One written as a value alone is not given the template's children.
+    let (values, blocks): (Vec<&OverseerNode>, Vec<&OverseerNode>) =
+        alike.partition(|item| item.children.is_empty() && item.parameters.contains_key("value"));
+    let (values, blocks) = (values.len(), blocks.len());
+    if let Err(why) = room::take(blocks, &template_node, &list).and_then(|()| room::take_nodes(values, &list)) {
+        node.parameters
+            .insert(crate::bases::ERROR.to_string(), OverseerValue::String(why));
+        return false;
+    }
+    let mut no_room = None;
     let style = style_of(node);
     let mut progress = false;
     let mut resolved_children = Vec::with_capacity(node.children.len());
@@ -756,6 +773,13 @@ fn make_entries_from_template(
         let stacked = stack_of_entry(list_item)
             .map(|stack| with_stacked(&template_node, &stack, all_nodes, missed));
         let template = stacked.as_ref().map_or(&template_node, |stacked| &stacked.template);
+        if stacked.is_some() {
+            if let Err(why) = room::take(1, template, &list) {
+                no_room = Some(why);
+                resolved_children.push(list_item.clone());
+                continue;
+            }
+        }
         let copy = if stacked.is_none() && to_make > 1 {
             Some(shared_copy.get_or_insert_with(|| template_copy(&template_node)).as_slice())
         } else {
@@ -788,6 +812,10 @@ fn make_entries_from_template(
             }
         }
         resolved_children.push(made);
+    }
+    if let Some(why) = no_room {
+        node.parameters
+            .insert(crate::bases::ERROR.to_string(), OverseerValue::String(why));
     }
     // Only claim progress if this actually changed something. Rebuilding a templated list
     // produces the same children once it has settled, and reporting that as progress meant the
@@ -1102,6 +1130,15 @@ fn make_instance(
         stack_errors = made.errors;
         stack_files = made.files;
         made.template
+    });
+    let what = format!("an instance of '{}'", template_name);
+    let found = found.and_then(|template_node| match room::take(1, &template_node, &what) {
+        Ok(()) => Some(template_node),
+        Err(why) => {
+            node.parameters
+                .insert(crate::bases::ERROR.to_string(), OverseerValue::String(why));
+            None
+        }
     });
     let instantiating = found.as_ref().map(|_| key);
     if let Some(template_node) = found {

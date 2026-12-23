@@ -16,6 +16,7 @@ mod merge;
 mod passes;
 mod profile;
 mod reach;
+mod room;
 mod selective;
 mod sort_keys;
 mod templates;
@@ -59,6 +60,7 @@ pub use reach::{
     Holding, Reaching, ReadingAs, forget_guesses, held_now, holding, note_reached, reading_as,
     reads_reach,
 };
+pub use room::make_at_most;
 pub use selective::{
     lands_in_what_copies_are_made_from, resolve_after_a_change_of_shape, resolve_specific_fields,
     selective_visits,
@@ -102,6 +104,8 @@ fn resolve_templates_multipass(nodes: &mut [OverseerNode]) {
     // begun in the middle of another's gives that one its place again.
     let _walked = crate::scoped::put(&WALKED, (Vec::new(), Vec::new()));
     let _brought_in = crate::scoped::put(&BROUGHT_IN, Vec::new());
+    // One count for all the passes: what one of them made, the next does not make again.
+    let _counting = room::counting(nodes);
     let mut pass = 0;
     let mut made_progress = true;
     let mut found_a_missed_template = true;
