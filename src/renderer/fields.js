@@ -4,6 +4,9 @@ import {
     iconAttributes, nameHtml, NAME_MARKUP, linkPreview
 } from './shared.js'
 
+// What `limit=` can ask of a number drawn as icons.
+const MOST_ICONS_IN_A_ROW = 100
+
 // A `create*Element` for each kind of field.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
 export class FieldMethods {
@@ -693,6 +696,16 @@ export class FieldMethods {
             track.addEventListener('dblclick', () => value.dispatchEvent(new MouseEvent('dblclick')))
             container.appendChild(track)
         }
+
+        // `view="icons"` draws it as a row of icons, beside the figure hidden the same way.
+        const asIcons = this.isIconRow(node)
+        if (asIcons) {
+            container.classList.add('icons-field')
+            value.classList.add('icons-figure')
+            const row = document.createElement('span')
+            row.className = 'number-icons'
+            container.appendChild(row)
+        }
         
     // Apply layout overrides (only explicit margins/padding; defaults handled for containers)
     this.applyLayoutStyles(container, node)
@@ -701,7 +714,60 @@ export class FieldMethods {
     this.applyFieldDefaultStyles(container, node)
         this.applyNodeStyles(container, node)
         if (this.isProgressBar(node)) this.paintProgress(container, node)
+        if (asIcons) this.paintIconRow(container, node)
         return container
+    }
+
+    /// Only an int: the nth icon stands for n, and a fraction would have none.
+    isIconRow(node) {
+        return String(node.node_type || node.type || '').toLowerCase() === 'int'
+            && String(this.getParameterValue(node, 'view') || '').toLowerCase() === 'icons'
+    }
+
+    /// Draw an icon field's row for the node's value: `limit=` icons, five unless it says, those up
+    /// to the value filled with `color=`. Pressing the nth writes n, as picking an enum's value does.
+    ///
+    /// Where the value may not be changed the icons are not buttons, so a press on them goes to
+    /// whatever they stand in. That is read here, for how the row is drawn, and again on the press.
+    paintIconRow(container, node) {
+        const row = container.querySelector(':scope > .number-icons')
+        if (!row) return
+        const stated = Math.floor(Number(this.getParameterValue(node, 'limit')))
+        // Bounded, so a limit mistyped or worked out wrong cannot fill the page.
+        const limit = stated >= 1 ? Math.min(stated, MOST_ICONS_IN_A_ROW) : 5
+        const icon = String(this.getParameterValue(node, 'icon') || '').trim() || 'star-filled'
+        const amount = Number(this.getNodeValue(node)) || 0
+        const editable = this.canBeChangedHere(node, container)
+        const colour = this.getParameterValue(node, 'color')
+        if (colour) row.style.setProperty('--icons-filled', this.convertColorValue(colour))
+        else row.style.removeProperty('--icons-filled')
+        const named = container.querySelector(':scope > label')
+        const name = named ? this.textOf(named).trim() : ''
+        row.setAttribute('role', editable ? 'group' : 'img')
+        row.setAttribute('aria-label', editable ? name : `${name} ${amount} of ${limit}`.trim())
+        row.classList.toggle('can-press', editable)
+        row.textContent = ''
+        for (let n = 1; n <= limit; n++) {
+            const one = document.createElement(editable ? 'button' : 'span')
+            one.className = 'number-icon'
+            one.classList.toggle('filled', n <= amount)
+            one.appendChild(this.createIconElement(icon))
+            if (editable) {
+                one.type = 'button'
+                one.setAttribute('aria-label', `${n} of ${limit}`)
+                one.setAttribute('aria-pressed', n === amount ? 'true' : 'false')
+                one.addEventListener('click', (event) => {
+                    event.stopPropagation()
+                    if (n === amount || !this.canBeChangedHere(node, container)) return
+                    const writing = this.writeEnumValue(node, this.buildNodePath(container), amount, n)
+                    this.paintIconRow(container, node)
+                    return writing
+                })
+                // Two quick presses are two presses, not a double tap on the entry around them.
+                one.addEventListener('dblclick', (event) => event.stopPropagation())
+            }
+            row.appendChild(one)
+        }
     }
 
     isProgressBar(node) {

@@ -379,7 +379,7 @@ export class TagEnumMethods {
 
     /**
      * Write one value into an enum field, as picking it does - from its chip, or by dropping its
-     * entry in another column of a board.
+     * entry in another column of a board - or into a number drawn as icons, as pressing one does.
      *
      * The value is put in the document here first, so whatever shows it can be drawn straight
      * away. Then, when the field has an `on change` and there is a file, the value and what its
@@ -396,7 +396,12 @@ export class TagEnumMethods {
         try { this.arrangeGrips() } catch (_) { /* never break a write over a view */ }
         if (this.declaresEvent(node, 'change') && this.app.currentFile) {
             try {
-                await this.emitEvent(node, { dataset: { path: JSON.stringify(path) } }, 'change', { String: after })
+                const taken = await this.emitEvent(node, { dataset: { path: JSON.stringify(path) } }, 'change',
+                    this.app.coerceToOverseerValue(node, after))
+                // Refused by the handler, and said: the value was not written either.
+                if (taken === false && typeof this._lastSaid === 'string') {
+                    this.app.takeBackRefused([{ path: path.join('/'), oldValue: before, newValue: after }], this._lastSaid)
+                }
             } catch (_) {}
             return
         }

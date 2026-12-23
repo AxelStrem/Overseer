@@ -9,7 +9,7 @@ is right. The section names below are the specification's, for reading further.
 | --- | --- |
 | `string`, `textbox` | one line of text; a textbox is a box to type into, with `placeholder`, `vocabulary`, `limit`, `view="secret"` |
 | `text` | several lines; `markdown=true` draws it as markdown |
-| `int`, `float` | numbers; `inf`, `-inf`, `nan` are floats; `view="progress"` draws a bar up to `limit` |
+| `int`, `float` | numbers; `inf`, `-inf`, `nan` are floats; `view="progress"` draws a bar up to `limit`, `view="icons"` an `int` as a row of icons to press |
 | `bool` | true / false, drawn as a checkbox |
 | `date`, `timestamp` | `"2026-10-18"`; RFC 3339 with an offset, `"2026-10-18T09:30:00+04:00"` |
 | `enum` | one handle from `vocabulary="/path/List"` ("Enum") |

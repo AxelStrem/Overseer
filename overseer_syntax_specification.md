@@ -148,6 +148,18 @@ int pages (label="Pages", view="progress", limit=412, color=#16a34a) = 120
 int level (view="progress", layout="vertical", height=120px) = 70
 ```
 
+`view="icons"` draws an `int` as a row of icons, filled up to its value - a rating, a difficulty, an
+energy level. Pressing the nth icon sets the number to n, as one change with whatever the field's
+`on change` does. `limit=` says how many there are, `5` unless it says and 100 at most, `icon=` which
+icon of the library, `star-filled` unless it says, and `color=` the colour of the filled ones, the
+theme's `warning` unless it says; `font-size` sizes them. A value past the limit fills them all, and
+one below 1 none. Where the field may not be changed the icons are drawn and cannot be pressed.
+
+```overseer
+int rating (label="Rated", view="icons") = 4
+int effort (label="Effort", view="icons", icon="bolt-filled", limit=3, color=#dc2626) = 2
+```
+
 #### Container Types:
 - `div`: Generic container for grouping and visual placement and styling
 - `list`: Collection with CRUD operations and two entry types:
@@ -4033,8 +4045,8 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Styling**: `background-color`, `font-size`, `font-weight`, `font-color`, `hide-labels`, `hover-text`, `width`, `height`, `overflow`, `overflow-x`, `overflow-y`, `shadow`, `motion`, `ease`, `value-padding`
 - **Borders**: `border-style`, `border-top`, `border-bottom`, `border-left`, `border-right`, `border-radius`
 - **Marks**: `type` (on a `mark`: `grip`, `separator`)
-- **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `link` and `phantom-materialize` (on a `div`: `none`, `append-on-edit`, `prepend-on-edit`, `append-on-access`, `prepend-on-access`), `icon` (on a `button`), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
-- **Values**: `precision`, `format` (`date`, `time`, `datetime`, `iso`, `elapsed`, `remaining`, on a `timestamp`), `clock` (`seconds`, `hh:mm:ss`, `mm:ss`, `long`, on an `elapsed` or `remaining` timestamp), `prefix`, `suffix`, `shown`, `view` (`progress`, on an `int` or `float`; `select` and `segments`, on an `enum`; `color`, on a `string` or `textbox`; `secret`, on a `textbox`), `limit`, `color`
+- **Content**: `label`, `markdown`, `hidden`, `mutable` (`true`, `false`, `guarded`), `placeholder`, `narrows`, `by` and `branch` (on a `textbox`), `limit` (on a `textbox` that picks), `foldable`, `folded`, `float` (on a `div`), `link` and `phantom-materialize` (on a `div`: `none`, `append-on-edit`, `prepend-on-edit`, `append-on-access`, `prepend-on-access`), `icon` (on a `button`, or an `int` drawn as icons), `freeze`, `fallback`, `default`, `hold` (how long a press is held for `on hold`), `tick` (how often `on tick` runs)
+- **Values**: `precision`, `format` (`date`, `time`, `datetime`, `iso`, `elapsed`, `remaining`, on a `timestamp`), `clock` (`seconds`, `hh:mm:ss`, `mm:ss`, `long`, on an `elapsed` or `remaining` timestamp), `prefix`, `suffix`, `shown`, `view` (`progress`, on an `int` or `float`; `icons`, on an `int`; `select` and `segments`, on an `enum`; `color`, on a `string` or `textbox`; `secret`, on a `textbox`), `limit`, `color`
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
 - **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`), `events` (a list whose entries are drawn over the days), `start` and `end` (their date fields)
 - **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `hover`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`

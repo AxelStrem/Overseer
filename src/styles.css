@@ -2177,6 +2177,60 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     width: 100%;
 }
 
+/* `view="icons"`: the number drawn as a row of icons, its figure hidden as a bar's is. The icons
+   take the field's `font-size`, and the room to press each is its padding. */
+.icons-field > .icons-figure {
+    display: none !important;
+}
+
+.icons-field.label-beside {
+    align-items: center;
+}
+
+.number-icons {
+    --icons-filled: var(--ov-warning);
+    --icons-empty: color-mix(in srgb, var(--ov-muted) 45%, transparent);
+    display: inline-flex;
+    flex: none;
+    white-space: nowrap;
+}
+
+.number-icon {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 1px;
+    border: none;
+    background: none;
+    color: var(--icons-empty);
+    font: inherit;
+    line-height: 1;
+}
+
+.number-icon.filled {
+    color: var(--icons-filled);
+}
+
+.number-icons.can-press > .number-icon {
+    cursor: pointer;
+}
+
+/* Under the pointer the row shows what a press would set. */
+@media (hover: hover) {
+    .number-icons.can-press:hover > .number-icon {
+        color: var(--icons-filled);
+    }
+
+    .number-icons.can-press > .number-icon:hover ~ .number-icon {
+        color: var(--icons-empty);
+    }
+}
+
+@media (pointer: coarse) {
+    .number-icons.can-press > .number-icon {
+        padding: 8px 2px;
+    }
+}
+
 .date-field .field-value {
     color: var(--ov-muted);
 }
