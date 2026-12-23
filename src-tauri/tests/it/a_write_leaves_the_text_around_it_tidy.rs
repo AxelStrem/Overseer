@@ -134,6 +134,11 @@ fn list(entries: &str) -> String {
     format!("    list L (entry=<Item>, key=\"k\") {{\n{entries}    }}\n")
 }
 
+/// The same list without a key, whose entries may be left without a `k`.
+fn keyless(entries: &str) -> String {
+    format!("    list L (entry=<Item>) {{\n{entries}    }}\n")
+}
+
 #[test]
 fn an_entry_taken_out_takes_its_own_comments_and_no_others() {
     let a = "        // above a\n        - { - k = \"a\" }  // beside a\n";
@@ -214,9 +219,9 @@ fn a_block_on_one_line_given_something_new_is_opened_up() {
         &list("        - {\n            - k = \"b\"\n            list Subs {\n                - { - k = \"a\" }\n            }\n        }\n"),
     );
     becomes(
-        &list("        - { - k = \"b\" }\n"),
-        Press("append (list=\"/t/L/[b]/Subs\") { - k = \"z\" }\n            clear (path=\"/t/L/[b]/k\")"),
-        &list("        - {\n            list Subs {\n                - {\n                    - k = \"z\"\n                }\n            }\n        }\n"),
+        &keyless("        - { - k = \"b\" }\n"),
+        Press("append (list=\"/t/L/Item__1/Subs\") { - k = \"z\" }\n            clear (path=\"/t/L/Item__1/k\")"),
+        &keyless("        - {\n            list Subs {\n                - {\n                    - k = \"z\"\n                }\n            }\n        }\n"),
     );
     becomes(
         &list("        - { - k = \"b\" list Subs { - { - k = \"c\" } - { - k = \"d\" } } }\n"),
@@ -235,9 +240,9 @@ fn a_block_on_one_line_stays_on_it_when_only_a_value_changes() {
 fn a_field_cleared_leaves_no_gap_and_its_comment_where_it_was() {
     for (field, left) in [("k", "- { - n = \"x\" }"), ("n", "- { - k = \"b\" }")] {
         becomes(
-            &list("        - { - k = \"b\" - n = \"x\" }\n"),
-            Press(&format!("clear (path=\"/t/L/[b]/{field}\")")),
-            &list(&format!("        {left}\n")),
+            &keyless("        - { - k = \"b\" - n = \"x\" }\n"),
+            Press(&format!("clear (path=\"/t/L/Item__1/{field}\")")),
+            &keyless(&format!("        {left}\n")),
         );
     }
     let subs = "            list Subs {\n                - { - k = \"c\" }\n            }\n        }\n";
