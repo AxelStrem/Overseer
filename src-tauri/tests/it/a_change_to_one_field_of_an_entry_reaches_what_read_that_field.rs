@@ -52,6 +52,8 @@ tab shop {
     float milk = $(Lines.find("milk")/price)
     float first = $(Lines.map(|x| x/price).first())
     float looked_up = $(Lines.filter(|x| x/item == "milk").map(|x| x/price).sum())
+    float dearest = $(Lines.max(|x| x/price))
+    float cheapest = $(Lines.min(|x| x/price))
 }
 "#;
 
@@ -60,7 +62,7 @@ fn a_change_to_a_field_no_lambda_read_reaches_nothing_that_ran_over_the_list() {
     let _shared = shared();
     let graph = graph_of(SHOP);
     let reached = reached(&graph, "shop/Lines/bread/note");
-    for value in ["shop/total", "shop/dear", "shop/lines", "shop/looked_up", "shop/first"] {
+    for value in ["shop/total", "shop/dear", "shop/lines", "shop/looked_up", "shop/first", "shop/dearest", "shop/cheapest"] {
         assert!(!reached.contains(&value.to_string()), "{} reached: {:?}", value, reached);
     }
 }
@@ -70,7 +72,7 @@ fn a_change_to_a_field_a_lambda_read_reaches_what_ran_over_the_list() {
     let _shared = shared();
     let graph = graph_of(SHOP);
     let reached = reached(&graph, "shop/Lines/bread/price");
-    for value in ["shop/total", "shop/dear", "shop/first", "shop/looked_up"] {
+    for value in ["shop/total", "shop/dear", "shop/first", "shop/looked_up", "shop/dearest", "shop/cheapest"] {
         assert!(reached.contains(&value.to_string()), "{} not reached: {:?}", value, reached);
     }
     assert!(!reached.contains(&"shop/lines".to_string()), "{:?}", reached);

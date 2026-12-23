@@ -45,6 +45,8 @@ const TOTALS: &str = r#"    int count (mutable=false) = $(History.count())
     int won (mutable=false) = $(History.filter(|x| x/status != "cancelled").map(|x| x/points).sum())
     timestamp latest (mutable=false) = $(History.map(|x| x/done_at).max())
     timestamp earliest (mutable=false) = $(History.map(|x| x/done_at).min())
+    timestamp last_done (mutable=false) = $(History.max(|x| x/done_at))
+    timestamp first_done (mutable=false) = $(History.min(|x| x/done_at))
     float mean (mutable=false) = $(History.avg(|x| x/points))
     string next (mutable=false) = $(fresh_key(Items, History))
 "#;
@@ -196,6 +198,8 @@ const ANSWERS: &[&str] = &[
     "log/won",
     "log/latest",
     "log/earliest",
+    "log/last_done",
+    "log/first_done",
     "log/mean",
     "log/next",
     "log/Items/[p]/kids",

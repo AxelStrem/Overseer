@@ -15,13 +15,11 @@ pub(super) struct Takes {
     most: Option<usize>,
     /// What the error adds after the count.
     hint: &'static str,
-    /// Whether arguments past `most` are ignored rather than refused.
-    ignores_extra: bool,
 }
 
 impl Takes {
     pub(super) const fn between(usage: &'static str, least: usize, most: usize) -> Self {
-        Takes { usage, least, most: Some(most), hint: "", ignores_extra: false }
+        Takes { usage, least, most: Some(most), hint: "" }
     }
 
     pub(super) const fn exactly(usage: &'static str, count: usize) -> Self {
@@ -29,20 +27,16 @@ impl Takes {
     }
 
     const fn at_least(usage: &'static str, least: usize) -> Self {
-        Takes { usage, least, most: None, hint: "", ignores_extra: false }
+        Takes { usage, least, most: None, hint: "" }
     }
 
     pub(super) const fn hint(self, hint: &'static str) -> Self {
         Takes { hint, ..self }
     }
 
-    pub(super) const fn ignoring_extra(self) -> Self {
-        Takes { ignores_extra: true, ..self }
-    }
-
     /// An error when this many arguments are too few or too many.
     pub(super) fn check(&self, given: usize) -> Result<(), OverseerError> {
-        let too_many = !self.ignores_extra && self.most.is_some_and(|most| given > most);
+        let too_many = self.most.is_some_and(|most| given > most);
         if given >= self.least && !too_many {
             return Ok(());
         }

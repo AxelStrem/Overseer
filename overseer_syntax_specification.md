@@ -476,18 +476,22 @@ fields; in a list of plain values `x` is the value.
 | `count()` | how many there are; it takes no lambda - `filter(...).count()` counts the ones that match |
 | `sum()`, `sum(\|x\| x/field)` | their sum, or the sum of what the lambda gives |
 | `avg()`, `average()`, and with a lambda | their mean |
-| `max()`, `min()` | the largest and smallest - numbers, dates, timestamps or text |
+| `max()`, `min()`, and with a lambda | the largest and smallest of them, or of what the lambda gives - numbers, dates, timestamps or text |
 | `reduce(start, \|acc, x\| expression)` | folds them into one value, from `start` |
 
 ```overseer
 int open = $(/project/Items.filter(|x| x/stage != "done").count())
 int points = $(/project/Items.sum(|x| x/points))
 float average = $(Readings.avg(|x| x/systolic))
-date latest = $(Readings.map(|x| x/day).max())
+date latest = $(Readings.max(|x| x/day))
 ```
 
-`sum`, `avg` and `average` also take an expression without a lambda, worked out with each entry
-as the node it is read from: `Tasks.average(priority)` is `Tasks.average(|x| x/priority)`.
+`sum`, `avg`, `average`, `max` and `min` also take an expression without a lambda, worked out with
+each entry as the node it is read from: `Tasks.average(priority)` is `Tasks.average(|x| x/priority)`.
+In it `x` is the entry, or the value in a list of plain values, `Scores.sum(x * 2)` - unless the
+entry has a field named `x`, which is then what `x` reads.
+
+An argument a method does not take is an error, as one it lacks is.
 
 What comes to nothing is empty, and joins as nothing: `first()`, `max()`, `min()` and `avg()` of
 no entries, a list that is not there, and what a `map` lambda gives for an entry it fails on.
@@ -605,7 +609,7 @@ read on the next open. Whatever reads the list as a whole still sees all of it:
 An append checks its key against the entries the list has read.
 
 A total over the list does not need its parts read. A chain of `filter` and `map` ending in
-`count()`, `sum`, `min()`, `max()` or `avg` is answered from the entries the list has read and from
+`count()`, `sum`, `min`, `max` or `avg` is answered from the entries the list has read and from
 a summary of each part it has not: what the chain makes of that part's entries. `fresh_key` reads
 the keys of the parts the same way. A summary is made the first time a part is needed, and made
 again only when the part changes, so an append to this week's part leaves the older ones' summaries

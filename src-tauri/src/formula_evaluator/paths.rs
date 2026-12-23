@@ -351,6 +351,10 @@ impl FormulaEvaluator {
                             continue;
                         }
                     }
+                    // Called with too many arguments or too few, it names nothing.
+                    if !Self::takes_as_many(call) {
+                        return None;
+                    }
                     match call.name.as_str() {
                         "find" => {
                             // Evaluate key value to match

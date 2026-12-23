@@ -71,10 +71,10 @@ const fn method(names: &'static [&'static str], does: Does) -> Method {
 
 /// Every method a list has in a formula.
 pub(super) static METHODS: &[Method] = &[
-    method(&["filter"], Does::Narrows(Takes::exactly("filter(lambda)", 1).ignoring_extra(), FormulaEvaluator::filter)),
-    method(&["map"], Does::Narrows(Takes::exactly("map(lambda)", 1).ignoring_extra(), FormulaEvaluator::map)),
-    method(&["find"], Does::Narrows(Takes::exactly("find(key)", 1).ignoring_extra(), FormulaEvaluator::find)),
-    method(&["first"], Does::Ends(Takes::between("first(default)", 0, 1).ignoring_extra(), FormulaEvaluator::first)),
+    method(&["filter"], Does::Narrows(Takes::exactly("filter(lambda)", 1), FormulaEvaluator::filter)),
+    method(&["map"], Does::Narrows(Takes::exactly("map(lambda)", 1), FormulaEvaluator::map)),
+    method(&["find"], Does::Narrows(Takes::exactly("find(key)", 1), FormulaEvaluator::find)),
+    method(&["first"], Does::Ends(Takes::between("first(default)", 0, 1), FormulaEvaluator::first)),
     // A condition belongs in `filter`; a lambda here was once taken and ignored, which gave the
     // whole length as if it held for every entry.
     method(
@@ -84,10 +84,10 @@ pub(super) static METHODS: &[Method] = &[
             FormulaEvaluator::count,
         ),
     ),
-    method(&["sum"], Does::Ends(Takes::between("sum(lambda)", 0, 1).ignoring_extra(), FormulaEvaluator::sum)),
-    method(&["avg", "average"], Does::Ends(Takes::between("avg(lambda)", 0, 1).ignoring_extra(), FormulaEvaluator::avg)),
-    method(&["max"], Does::Ends(Takes::exactly("max()", 0).ignoring_extra(), FormulaEvaluator::max)),
-    method(&["min"], Does::Ends(Takes::exactly("min()", 0).ignoring_extra(), FormulaEvaluator::min)),
+    method(&["sum"], Does::Ends(Takes::between("sum(lambda)", 0, 1), FormulaEvaluator::sum)),
+    method(&["avg", "average"], Does::Ends(Takes::between("avg(lambda)", 0, 1), FormulaEvaluator::avg)),
+    method(&["max"], Does::Ends(Takes::between("max(lambda)", 0, 1), FormulaEvaluator::max)),
+    method(&["min"], Does::Ends(Takes::between("min(lambda)", 0, 1), FormulaEvaluator::min)),
     method(&["reduce"], Does::Ends(Takes::exactly("reduce(start, lambda)", 2), FormulaEvaluator::reduce)),
     method(&["cells"], Does::OfAGrid),
     method(&["row"], Does::OfAGrid),
@@ -395,6 +395,16 @@ impl FormulaEvaluator {
         ))
     }
 
+    /// Whether a call gives its method a number of arguments it takes. A name that is no method, or
+    /// one of a grid's, which counts its own, is not this to say.
+    pub(super) fn takes_as_many(call: &MethodCall) -> bool {
+        let method = METHODS.iter().find(|method| method.names.contains(&call.name.as_str()));
+        match method.map(|method| &method.does) {
+            Some(Does::Narrows(takes, _) | Does::Ends(takes, _)) => takes.check(call.args.len()).is_ok(),
+            Some(Does::OfAGrid) | None => true,
+        }
+    }
+
     /// What a lambda, or an expression of `x`, gives for one item of the chain's list.
     fn given(chain: &Chain<'_>, lambda: &FormulaExpression, item: &ListItem) -> Result<OverseerValue, OverseerError> {
         match item {
@@ -607,35 +617,44 @@ impl FormulaEvaluator {
         Ok(acc)
     }
 
+    /// What the argument of `sum`, `avg`, `max` or `min` gives for one item: a lambda, or an
+    /// expression that is none, `sum(pages)`, which is read from inside the entry, its fields by
+    /// name. In one, `x` is the entry as in `map`, unless the entry has a field of that name -
+    /// a bound name is found before a field, and `sum(x)` is then the sum of that field.
+    fn projected(
+        chain: &Chain<'_>,
+        projection: &FormulaExpression,
+        item: &ListItem,
+    ) -> Result<OverseerValue, OverseerError> {
+        let n = match (projection, item) {
+            (FormulaExpression::Lambda { .. }, _) | (_, ListItem::Value(_)) => {
+                return Self::given(chain, projection, item)
+            }
+            (_, ListItem::Node(n)) => *n,
+        };
+        let context = chain.context;
+        let mut path = context.node_path.clone();
+        path.push(chain.base_node.name.to_string());
+        path.push(n.name.to_string());
+        let inside =
+            EvaluationContext::new_with_current_and_parent(n, Some(chain.base_node), path, context.document_root);
+        if Self::accessible_child(n, "x").is_some() {
+            return Self::evaluate_expression(projection, &inside);
+        }
+        // Not with the list it is an entry of: the list is read whole for such an expression -
+        // see `reads_entries_one_by_one`.
+        Self::evaluate_expression(projection, &inside.with_var("x", BoundValue::Node(n, None)))
+    }
+
     /// Hands `each` the numbers `sum` and `avg` add up: the items' own, or what `projection` gives
     /// for each. One that is no finite number is passed over.
-    ///
-    /// A projection that is no lambda, `sum(pages)`, is read from inside the entry, its fields by
-    /// name; for a plain value, `x` is the value.
     fn each_number(chain: &Chain<'_>, projection: Option<&FormulaExpression>, mut each: impl FnMut(f64)) {
-        let context = chain.context;
         for item in &chain.list {
             let number = match projection {
                 None => Self::item_to_number(item),
-                Some(projection) => match (projection, item) {
-                    (FormulaExpression::Lambda { .. }, _) | (_, ListItem::Value(_)) => {
-                        Self::given(chain, projection, item)
-                    }
-                    (_, ListItem::Node(n)) => {
-                        let mut path = context.node_path.clone();
-                        path.push(chain.base_node.name.to_string());
-                        path.push(n.name.to_string());
-                        let inside = EvaluationContext::new_with_current_and_parent(
-                            n,
-                            Some(chain.base_node),
-                            path,
-                            context.document_root,
-                        );
-                        Self::evaluate_expression(projection, &inside)
-                    }
+                Some(projection) => {
+                    Self::projected(chain, projection, item).and_then(|v| Self::value_to_number(&v)).ok()
                 }
-                .and_then(|v| Self::value_to_number(&v))
-                .ok(),
             };
             if let Some(number) = number.filter(|n| n.is_finite()) {
                 each(number);
@@ -644,10 +663,8 @@ impl FormulaEvaluator {
     }
 
     fn sum(chain: &mut Chain<'_>, call: &MethodCall) -> Result<OverseerValue, OverseerError> {
-        // With more than the one argument it takes, none is used.
-        let projection = call.args.first().filter(|_| call.args.len() == 1);
         let mut total: f64 = 0.0;
-        Self::each_number(chain, projection, |n| total += n);
+        Self::each_number(chain, call.args.first(), |n| total += n);
         let res = Self::normalize_number(total);
         debug_evaluator!("[EVAL] sum => {:?}", res);
         Ok(res)
@@ -675,13 +692,18 @@ impl FormulaEvaluator {
         Ok(res)
     }
 
-    /// The value that compares as `wanted` with every other: the largest or the smallest. By
-    /// `compare_values`, so that timestamps, dates and text work as numbers do.
+    /// The value that compares as `wanted` with every other: the largest or the smallest of the
+    /// items' own, or of what `projection` gives for each - empty where it fails, as `map` has it.
+    /// By `compare_values`, so that timestamps, dates and text work as numbers do.
     ///
     /// What is empty is passed over, as `sum` and `avg` pass over it: compared as text it comes
     /// before everything, and one entry without a date would be the earliest of them. It is the
     /// answer only when nothing else is there.
-    fn extreme(chain: &Chain<'_>, wanted: std::cmp::Ordering) -> OverseerValue {
+    fn extreme(
+        chain: &Chain<'_>,
+        projection: Option<&FormulaExpression>,
+        wanted: std::cmp::Ordering,
+    ) -> OverseerValue {
         let empty = |value: &OverseerValue| match value {
             OverseerValue::Null => true,
             OverseerValue::String(s) | OverseerValue::Date(s) | OverseerValue::Timestamp(s) => s.is_empty(),
@@ -690,7 +712,12 @@ impl FormulaEvaluator {
         chain
             .list
             .iter()
-            .filter_map(Self::item_to_value)
+            .filter_map(|item| match projection {
+                None => Self::item_to_value(item),
+                Some(projection) => {
+                    Some(Self::projected(chain, projection, item).unwrap_or(OverseerValue::Null))
+                }
+            })
             .reduce(|best, v| {
                 if empty(&v) {
                     return best;
@@ -706,12 +733,12 @@ impl FormulaEvaluator {
             .unwrap_or(OverseerValue::Null)
     }
 
-    fn max(chain: &mut Chain<'_>, _call: &MethodCall) -> Result<OverseerValue, OverseerError> {
-        Ok(Self::extreme(chain, std::cmp::Ordering::Greater))
+    fn max(chain: &mut Chain<'_>, call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        Ok(Self::extreme(chain, call.args.first(), std::cmp::Ordering::Greater))
     }
 
-    fn min(chain: &mut Chain<'_>, _call: &MethodCall) -> Result<OverseerValue, OverseerError> {
-        Ok(Self::extreme(chain, std::cmp::Ordering::Less))
+    fn min(chain: &mut Chain<'_>, call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        Ok(Self::extreme(chain, call.args.first(), std::cmp::Ordering::Less))
     }
 
     /// first(default): the first item's value, or the default when there are none.
@@ -741,7 +768,7 @@ impl FormulaEvaluator {
                 // Values from here on, each worked out by the lambda from its entry.
                 "map" | "count" => return true,
                 "reduce" => return lambda(call.args.get(1)),
-                "sum" | "avg" | "average" => return call.args.len() == 1 && lambda(call.args.first()),
+                "sum" | "avg" | "average" | "max" | "min" => return lambda(call.args.first()),
                 _ => return false,
             }
         }

@@ -48,7 +48,9 @@ impl FormulaEvaluator {
         let projection = match (last.name.as_str(), last.args.as_slice()) {
             ("count", []) => None,
             ("sum" | "avg" | "average", []) | ("min" | "max", []) if mapped => None,
-            ("sum" | "avg" | "average", [lambda @ FormulaExpression::Lambda { params, .. }]) if params.len() == 1 => {
+            ("sum" | "avg" | "average" | "min" | "max", [lambda @ FormulaExpression::Lambda { params, .. }])
+                if params.len() == 1 =>
+            {
                 Some(lambda.clone())
             }
             _ => return None,

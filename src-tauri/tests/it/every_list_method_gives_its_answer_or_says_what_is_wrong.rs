@@ -22,6 +22,10 @@ const DOC: &str = r#"tab t (label="T") {
             string note = ""
             int minutes = 0
         }
+        div Dot {
+            int x = 0
+            int y = 0
+        }
     }
 
     list Tasks (entry=<Task>, key="title") {
@@ -64,6 +68,16 @@ const DOC: &str = r#"tab t (label="T") {
         - {
             - title = "Dune"
             - pages = 412
+        }
+    }
+    list Dots (entry=<Dot>) {
+        - {
+            - x = 2
+            - y = 3
+        }
+        - {
+            - x = 5
+            - y = 4
         }
     }
     list Nobody (entry=<Book>, key="title") { }
@@ -219,9 +233,12 @@ fn sum_adds_up_what_is_a_number() {
         ("Books.sum(pages - read)", "Integer(874)"),
         ("Scores.map(|x| x).sum(x * 2)", "Integer(120)"),
         ("Words.map(|x| length(x)).sum(x + 1)", "Integer(13)"),
-        // Only what happens today: a list's plain values are entries of it, for which `x` is
-        // nothing here, though `Scores.map(x * 2)` reads them.
-        ("Scores.sum(x * 2)", "Integer(0)"),
+        ("Scores.sum(x * 2)", "Integer(120)"),
+        ("Books.sum(x/pages)", "Integer(1088)"),
+        // A field named `x` is the entry's own, read by its name as any other.
+        ("Dots.sum(x)", "Integer(7)"),
+        ("Dots.sum(x * y)", "Integer(26)"),
+        ("Dots.sum(|x| x/x)", "Integer(7)"),
     ]);
 }
 
@@ -239,8 +256,8 @@ fn avg_and_average_are_the_mean_of_what_is_a_number() {
             (format!("Books.{name}(|x| days_since(x/title))"), "Null"),
             (format!("Books.{name}(read * 3)"), "Float(214.0)"),
             (format!("Scores.map(|x| x).{name}(x * 2)"), "Float(40.0)"),
-            // Only what happens today, as for `sum`.
-            (format!("Scores.{name}(x * 2)"), "Null"),
+            (format!("Scores.{name}(x * 2)"), "Float(40.0)"),
+            (format!("Dots.{name}(x)"), "Float(3.5)"),
         ];
         let rows: Vec<(&str, &str)> = rows.iter().map(|(formula, answer)| (formula.as_str(), *answer)).collect();
         holds(&rows);
@@ -260,6 +277,22 @@ fn max_and_min_are_the_largest_and_the_smallest() {
         ("Books.min()", "Null"),
         ("Silence.max()", "Null"),
         ("Silence.min()", "Null"),
+        ("Books.max(|x| x/pages)", "Integer(474)"),
+        ("Books.min(|x| x/pages)", "Integer(202)"),
+        ("Books.max(|x| x/title)", r#"String("Ubik")"#),
+        ("Books.filter(|x| x/pages < 450).max(|x| x/pages - x/read)", "Integer(400)"),
+        ("Scores.max(|x| 0 - x)", "Integer(-10)"),
+        ("Scores.min(|x| 0 - x)", "Integer(-30)"),
+        ("Scores.map(|x| x).max(|x| 0 - x)", "Integer(-10)"),
+        ("Nobody.max(|x| x/pages)", "Null"),
+        ("Nobody.min(|x| x/pages)", "Null"),
+        ("Books.max(|x| days_since(x/title))", "Null"),
+        // With no lambda, as `sum` reads it.
+        ("Books.max(pages)", "Integer(474)"),
+        ("Books.min(pages - read)", "Integer(0)"),
+        ("Scores.max(x * 2)", "Integer(60)"),
+        ("Dots.max(x)", "Integer(5)"),
+        ("Dots.min(x)", "Integer(2)"),
     ]);
 }
 
@@ -274,6 +307,10 @@ fn max_and_min_pass_over_what_is_empty() {
         (r#"Tasks.map(|x| x/minutes > 0 ? 0 - x/minutes : "").max()"#, "Integer(-5)"),
         // Nothing for an entry the lambda fails on.
         ("Tasks.map(|x| day(x/due)).min()", r#"String("2026-08-10")"#),
+        // The same through a lambda of their own.
+        ("Tasks.min(|x| x/due)", r#"String("2026-08-10")"#),
+        ("Tasks.max(|x| x/due)", r#"String("2026-08-12")"#),
+        ("Tasks.min(|x| day(x/due))", r#"String("2026-08-10")"#),
         // Zero is a value.
         ("Tasks.map(|x| x/minutes).min()", "Integer(0)"),
         // With nothing else there, what is empty is the answer.
@@ -282,21 +319,17 @@ fn max_and_min_pass_over_what_is_empty() {
     ]);
 }
 
-/// Only what happens today: an argument a method does not take goes unread.
 #[test]
-fn an_argument_too_many_is_ignored() {
+fn an_argument_too_many_is_refused() {
     holds(&[
-        ("Books.max(|x| x/pages)", "Null"),
-        ("Books.min(|x| x/pages)", "Null"),
-        ("Scores.max(|x| 0 - x)", "Integer(30)"),
-        ("Scores.min(|x| 0 - x)", "Integer(10)"),
-        ("Scores.sum(|x| x, 1)", "Integer(60)"),
-        ("Books.sum(|x| x/pages, 1)", "Integer(0)"),
-        ("Scores.avg(|x| x * 2, 1)", "Float(40.0)"),
-        ("Scores.map(|x| x, 1).count()", "Integer(3)"),
-        ("Scores.filter(|x| x > 10, 1).count()", "Integer(2)"),
-        (r#"Books.find("Emma", 1).count()"#, "Integer(1)"),
-        ("Silence.first(5, 6)", "Integer(5)"),
+        ("Books.max(|x| x/pages, 1)", "Formula error: max(lambda) takes at most 1 argument"),
+        ("Books.min(|x| x/pages, 1)", "Formula error: min(lambda) takes at most 1 argument"),
+        ("Scores.sum(|x| x, 1)", "Formula error: sum(lambda) takes at most 1 argument"),
+        ("Scores.avg(|x| x * 2, 1)", "Formula error: avg(lambda) takes at most 1 argument"),
+        ("Scores.map(|x| x, 1).count()", "Formula error: map(lambda) takes exactly 1 argument"),
+        ("Scores.filter(|x| x > 10, 1).count()", "Formula error: filter(lambda) takes exactly 1 argument"),
+        (r#"Books.find("Emma", 1).count()"#, "Formula error: find(key) takes exactly 1 argument"),
+        ("Silence.first(5, 6)", "Formula error: first(default) takes at most 1 argument"),
     ]);
 }
 
@@ -422,6 +455,10 @@ fn a_path_after_a_chain_called_wrongly_has_no_base() {
         (r#"Books.find(days_since("soon"))/pages"#, nothing),
         ("Books.map(|x| x)/pages", nothing),
         ("Books.last()/pages", nothing),
+        (r#"Books.find("Emma", 1)/pages"#, nothing),
+        (r#"Books.filter(|x| x/title == "Emma", 1)/pages"#, nothing),
+        ("Books.first(5, 6)/pages", nothing),
+        ("Nobody.first(5, 6)/pages", nothing),
         ("Board.at(3, 0)/n", nothing),
         ("Nowhere.first()/pages", nothing),
     ]);
