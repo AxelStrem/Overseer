@@ -1348,11 +1348,11 @@ An instance's type is its template's name, so a template cannot be named after a
 refused, saying why, as a reference to a missing node is: nothing is copied, and the instance is
 drawn as a div holding what it was written with.
 
-A document makes at most 200,000 nodes from templates, counting everything in every instance,
-entry, cell and day - a few lines can ask for far more, with a grid in each cell of a grid, or
-templates that each hold several of another. What would go past that is not made: a list, a grid
-or an instance is kept as written, a calendar keeps the days its block wrote, and each says so as
-a problem. The rest of the document works. A mounted document has a count of its own.
+A document holds at most 200,000 nodes made from templates or brought in by mounts, counting
+everything in every instance, entry, cell, day and mount - a few lines can ask for far more, with
+a grid in each cell of a grid, or templates that each hold several of another. What would go past
+that is not made: a list, a grid or an instance is kept as written, a calendar keeps the days its
+block wrote, a mount holds nothing, and each says so as a problem. The rest of the document works.
 
 #### How an instance is matched onto its template
 
@@ -4014,6 +4014,9 @@ leaves out is worked out there once the host reads it, as an entry of the host's
 mounted calendar's day nobody wrote reads as the template in its own file, and a mounted view's
 `of=` names a calendar of that file, so `FOOD/Days.at(date)` reads every day as the file does. Two
 files that mount each other open, the mount that comes round refused.
+
+Every mount holds a copy of its own, and all of them count toward the nodes one document may hold
+(see "Templates and Inheritance"). A mount there is no room for says so and holds nothing.
 
 A template can declare a mount, and its `source` is then read from each document made from the
 template, not from the template's file. A template that cannot know the file leaves it to the

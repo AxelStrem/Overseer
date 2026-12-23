@@ -61,6 +61,7 @@ pub use reach::{
     reads_reach,
 };
 pub use room::make_at_most;
+pub(crate) use room::{counting, take_for_mount};
 pub use selective::{
     lands_in_what_copies_are_made_from, resolve_after_a_change_of_shape, resolve_specific_fields,
     selective_visits,

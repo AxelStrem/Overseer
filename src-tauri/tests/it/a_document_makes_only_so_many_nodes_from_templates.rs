@@ -9,7 +9,7 @@ use overseer::file_ops::FileOperations;
 use overseer::resolver::make_at_most;
 use overseer::types::*;
 
-const WHY: &str = "past 1000 nodes made from templates";
+const WHY: &str = "past 1000 nodes made from templates or brought in by mounts";
 
 fn doc(templates: &str, uses: &str) -> String {
     format!(

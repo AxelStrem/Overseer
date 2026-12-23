@@ -413,41 +413,78 @@ impl ActionExecutor {
             truthy(p.get("lazy").or_else(|| p.get(marks::COMPUTED_LAZY))) == Some(false)
         }
 
-        fn collect(nodes: &[OverseerNode], trail: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
-            for n in nodes {
+        /// The mounts to bring in: where they stand, by child indices, and by the names of an
+        /// address for those that say themselves what loading does.
+        #[derive(Default)]
+        struct Wanting {
+            names: Vec<String>,
+            indices: Vec<usize>,
+            plain: Vec<Vec<usize>>,
+            handled: Vec<Vec<String>>,
+        }
+
+        fn collect(nodes: &[OverseerNode], out: &mut Wanting) {
+            for (at, n) in nodes.iter().enumerate() {
                 // A wrapper is no step of the path the mount is found by again, as of an address:
                 // a mount in an unnamed tab was looked for under a node called `tab`, and never
                 // brought in.
-                if crate::addressing::is_wrapper(n) {
-                    collect(&n.children, trail, out);
-                    continue;
+                let named = !crate::addressing::is_wrapper(n);
+                out.indices.push(at);
+                if named {
+                    out.names.push(n.name.to_string());
                 }
-                trail.push(n.name.to_string());
-                if n.node_type == "mount" && wants_preload(n) {
+                let mut within = true;
+                if n.node_type == "mount" {
                     let already_loaded = matches!(
                         n.parameters.get(marks::MOUNT_STATUS),
                         Some(OverseerValue::String(s)) if s == "loaded"
                     ) && !n.children.is_empty();
-                    if !already_loaded {
-                        out.push(trail.clone());
+                    if wants_preload(n) && !already_loaded {
+                        if n.children.iter().any(|c| c.node_type == "on" && c.name == "load") {
+                            out.handled.push(out.names.clone());
+                        } else {
+                            out.plain.push(out.indices.clone());
+                        }
+                        // What it holds is about to be replaced.
+                        within = false;
                     }
+                    // The mounts of another file are that file's, read from its folder when it
+                    // was: one refused there would be looked for beside this document.
+                    within &= !n.parameters.contains_key(MOUNT_FILE);
                 }
-                collect(&n.children, trail, out);
-                trail.pop();
+                if within {
+                    collect(&n.children, out);
+                }
+                if named {
+                    out.names.pop();
+                }
+                out.indices.pop();
             }
         }
 
-        let mut targets = Vec::new();
-        collect(nodes, &mut Vec::new(), &mut targets);
-        let loaded_any = !targets.is_empty();
+        let mut wanting = Wanting::default();
+        collect(nodes, &mut wanting);
+        if wanting.plain.is_empty() && wanting.handled.is_empty() {
+            return false;
+        }
         let _restore_when_done = MountResolveSuspended(RESOLVE_AFTER_MOUNT.with(|flag| flag.replace(false)));
-        for path in targets {
-            // Errors are already surfaced on the node itself by the load routine.
+        let _counting = resolver::counting(nodes);
+        // Errors are already surfaced on the node itself by the load routine.
+        //
+        // By its place, since finding one by its path walks the document, and there can be
+        // thousands. Before those whose own actions run, which may add and remove nodes.
+        if !wanting.plain.is_empty() {
+            super::report::note_structural();
+        }
+        for indices in wanting.plain {
+            let _ = Self::perform_load_mount_on_owner(nodes, &indices, &[]);
+        }
+        for path in wanting.handled {
             let _ = Self::execute_event(nodes, &path, "load");
         }
         // Tells the caller whether anything was brought in. A document with no mounts needs
         // no second resolve, and that resolve is a full pass over every node in it.
-        loaded_any
+        true
     }
 
     pub(super) fn perform_load_mount_on_owner(
@@ -540,6 +577,7 @@ impl ActionExecutor {
         let mut mounts = Vec::new();
         collect(nodes, files, &mut Vec::new(), &mut mounts);
         let _restore_when_done = MountResolveSuspended(RESOLVE_AFTER_MOUNT.with(|flag| flag.replace(false)));
+        let _counting = resolver::counting(nodes);
         for indices in mounts {
             let _ = Self::perform_load_mount_on_owner(nodes, &indices, &[]);
         }
@@ -569,6 +607,7 @@ impl ActionExecutor {
     /// document read again from its text, which says of none of them that it was open.
     pub(crate) fn bring_in_mounts_at(nodes: &mut Vec<OverseerNode>, places: &[Vec<usize>]) {
         let _restore_when_done = MountResolveSuspended(RESOLVE_AFTER_MOUNT.with(|flag| flag.replace(false)));
+        let _counting = resolver::counting(nodes);
         for indices in places {
             let mut at: &[OverseerNode] = nodes;
             let mut found = None;
@@ -821,10 +860,22 @@ impl ActionExecutor {
             None => nodes,
         };
         // Found as a write back into the file finds it - see `node_at_names`.
-        let target_node_opt = node_at_names_ref(loaded_roots, &internal_path).cloned();
-        if target_node_opt.is_none() && load_error.is_none() && !loaded_roots.is_empty() {
+        let found = node_at_names_ref(loaded_roots, &internal_path);
+        if found.is_none() && load_error.is_none() && !loaded_roots.is_empty() {
             load_error = Some(format!("mount internal path not found: {}", internal_path.join("/")));
         }
+        // Asked before it is copied. Those that bring in many count once for all of them.
+        let _counting = RESOLVE_AFTER_MOUNT.with(|flag| flag.get()).then(|| resolver::counting(nodes));
+        let named = format!("{}/{}", read_from.as_ref().map_or("", |(file, _)| file), internal_path.join("/"));
+        let room = Self::get_node_ref_by_indices(nodes, &target_indices)
+            .map_or(Ok(()), |mount| resolver::take_for_mount(mount, &named, found));
+        let target_node_opt = match room {
+            Ok(()) => found.cloned(),
+            Err(why) => {
+                load_error = Some(why);
+                None
+            }
+        };
         // Mutate the mount node and set status
         let mount_node =
             Self::get_node_mut_by_indices(nodes, &target_indices).ok_or_else(|| {
