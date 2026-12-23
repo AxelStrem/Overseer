@@ -9,6 +9,7 @@
 
 use crate::common::shared;
 use overseer::app_api;
+use overseer::file_ops::FileOperations;
 use overseer::types::*;
 use std::path::Path;
 
@@ -73,6 +74,118 @@ fn what_cannot_be_read_stays_in_the_file() {
     let _shared = shared();
     let text = "div Page {\n    string a = \"ok\"\n    ??? junk here\n    int b = 2\n}\n";
     assert_eq!(app_api::canonicalize_document(text), text);
+}
+
+/// `body` with a button after it that adds one to the field at `address`, pressed and saved: all
+/// that may differ is `was`, written as `now`. Saved a second time, it is what it was.
+fn a_press_changes_only(body: &str, address: &str, was: &str, now: &str) {
+    let text = format!(
+        "{body}tab t (mutable=true) {{\n    int n = 0\n    button go {{\n        on click {{\n            \
+         inc (path=\"{address}\") = 1\n        }}\n    }}\n}}\n"
+    );
+    assert_eq!(text.matches(was).count(), 1, "the test says which text changes: {text}");
+    let mut nodes = app_api::load_document(text.clone()).expect("opens");
+    app_api::execute_event(&mut nodes, &["t".to_string(), "go".to_string()], "click").expect("pressed");
+    let saved = FileOperations::serialize_nodes(&nodes).expect("saved").replace("\r\n", "\n");
+    assert_eq!(saved, text.replace("\r\n", "\n").replace(was, now));
+    let again = app_api::load_document(saved.clone()).expect("opens again");
+    assert_eq!(FileOperations::serialize_nodes(&again).expect("saved again"), saved);
+}
+
+const GRID: &str = "    grid Cells (entry=int, columns=2, rows=1) { }\n";
+const BROKEN: &str = "    int broken (from=2026-12-01) = 3\n";
+
+/// A div that is written again from its nodes, since a grid's made cells have no text.
+fn beside_a_grid(lines: &str) {
+    a_press_changes_only(&format!("div A {{\n{lines}}}\n"), "../n", "int n = 0", "int n = 1");
+}
+
+#[test]
+fn a_line_that_cannot_be_read_is_kept_beside_a_grid() {
+    let _shared = shared();
+    beside_a_grid(&format!("{GRID}{BROKEN}"));
+    beside_a_grid(&format!("{BROKEN}{GRID}"));
+    beside_a_grid(&format!("{GRID}\n{BROKEN}\n    int b = 2\n"));
+    beside_a_grid(&format!("{GRID}    calendar Cal (entry=int, from=2026-12-01, to=2026-12-05) {{ }}\n"));
+    beside_a_grid(&format!("{GRID}    ??? junk here\n    int b = 2\n"));
+    beside_a_grid(&format!("{GRID}\n\n    ??? junk here\n\n    int b = 2\n"));
+    beside_a_grid(&format!("    ??? junk here\n{GRID}"));
+    beside_a_grid(&format!("{GRID}    int b = 2 ??? !!!\n    int c = 3\n"));
+    beside_a_grid(&format!("{GRID}    ??? junk here and there\n    more junk here ???\n    int c = 3\n"));
+}
+
+#[test]
+fn a_line_that_cannot_be_read_is_kept_before_a_closing_brace() {
+    let _shared = shared();
+    beside_a_grid(&format!("{GRID}    ??? !!!\n"));
+    beside_a_grid(&format!("{GRID}\n    ??? !!!\n    ??? ???\n"));
+    beside_a_grid(&format!("{GRID}    int b = 2 ??? !!!\n"));
+}
+
+#[test]
+fn comments_beside_text_that_cannot_be_read_are_kept_with_it() {
+    let _shared = shared();
+    beside_a_grid(&format!("{GRID}    ??? junk here // why\n    int b = 2\n"));
+    beside_a_grid(&format!("    // above\n    ??? junk here\n    // below\n{GRID}"));
+    beside_a_grid(&format!("{GRID}    ??? !!! // why\n    // last\n"));
+    beside_a_grid(&format!("{GRID}    ??? junk !!! // why\n    // last\n    int b = 2\n"));
+    beside_a_grid(&format!("    int b = 2 // two\n    ??? junk here\n{GRID}"));
+}
+
+#[test]
+fn a_line_that_cannot_be_read_is_kept_in_a_crlf_document() {
+    let _shared = shared();
+    for lines in [format!("{GRID}{BROKEN}"), format!("{GRID}    ??? junk here\n    int b = 2\n    ??? !!!\n")] {
+        beside_a_grid(&lines.replace('\n', "\r\n"));
+    }
+}
+
+#[test]
+fn lines_that_cannot_be_read_are_kept_in_and_between_a_lists_entries() {
+    let _shared = shared();
+    let list = "div (hidden=true) {\n    div Row {\n        int m = 0\n        int k = 0\n    }\n}\n\
+                list A (entry=<Row>) {\n    - {\n        - k = 1\n        ??? junk\n        - m = 3\n    }\n    \
+                ??? between\n    - {\n        - m = 5\n    }\n    ??? !!!\n}\n";
+    a_press_changes_only(list, "/A/Row__1/m", "- m = 3", "- m = 4");
+    // `between` reads as a node, and is counted.
+    a_press_changes_only(list, "/A/Row__3/m", "- m = 5", "- m = 6");
+}
+
+#[test]
+fn a_moved_entry_takes_the_unread_line_above_it() {
+    let _shared = shared();
+    let text = "div (hidden=true) {\n    div Row {\n        string h = \"\"\n    }\n}\n\
+                list A (entry=<Row>, key=\"h\") {\n    - {\n        - h = \"a\"\n    }\n    ??? !!!\n    - {\n        \
+                - h = \"b\"\n    }\n}\n";
+    let mut nodes = app_api::load_document(text.to_string()).expect("opens");
+    let list = nodes.iter_mut().find(|n| n.name == "A").expect("the list");
+    list.children.swap(0, 1);
+    list.set_source_fingerprint(None);
+    let saved = FileOperations::serialize_nodes(&nodes).expect("saved");
+    let (head, _) = text.split_once("    - {").unwrap();
+    assert_eq!(
+        saved,
+        format!("{head}    ??? !!!\n    - {{\n        - h = \"b\"\n    }}\n    - {{\n        - h = \"a\"\n    }}\n}}\n")
+    );
+}
+
+#[test]
+fn a_templates_unread_line_is_not_written_into_what_is_made_from_it() {
+    let _shared = shared();
+    let head = "div (hidden=true) {\n    div Row {\n        int k = 0\n        ??? !!!\n        int m = 0\n    }\n    \
+                ??? !!!\n    div Other {\n        int m = 0\n    }\n}\n";
+    for made in ["<Row> a", "<Other> a"] {
+        a_press_changes_only(&format!("{head}{made} {{\n    - m = 7\n}}\n"), "/a/m", "- m = 7", "- m = 8");
+        a_press_changes_only(&format!("{head}{made}\n"), "/a/m", &format!("{made}\n"), &format!("{made} {{\n    - m = 1\n}}\n"));
+    }
+}
+
+#[test]
+fn a_line_that_cannot_be_read_at_the_top_is_kept_in_one_piece() {
+    let _shared = shared();
+    let broken = BROKEN.trim_start();
+    a_press_changes_only(&format!("int m = 0\n{broken}??? !!!\n"), "/m", "int m = 0", "int m = 1");
+    a_press_changes_only(&format!("{broken}\nint m = 0\n"), "/m", "int m = 0", "int m = 1");
 }
 
 fn os_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

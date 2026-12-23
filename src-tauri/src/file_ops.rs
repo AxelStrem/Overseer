@@ -223,6 +223,31 @@ impl FileOperations {
         output.push('\n');
     }
 
+    /// What stands before a node as the file has it, from the end of what is written before the
+    /// node, when text that could not be read is part of it or on the node's line, or when the
+    /// node before took its layout. It goes back as it was, line ends and all, since where a line
+    /// that could not be read breaks is not for the writer to say.
+    fn before_as_written(node: &OverseerNode, leading: &str) -> Option<String> {
+        let snap = Self::snapshot_for(node).filter(|snap| matches!(snap.origin, SnapshotOrigin::Parsed))?;
+        // The node before may have taken the space after it into its own text.
+        let before = match snap.leading_span() {
+            Some(_) if Self::own_leading(&snap).len() < snap.leading_trivia().len() => "",
+            Some((start, _)) => snap.backing().0.get(..start)?,
+            None => snap.backing().0.get(..snap.span().0)?,
+        };
+        let space = &before[before.trim_end().len()..];
+        // The indent of a comment, or the blank lines before this node, would be lost with it.
+        let layout_taken = space.contains('\n')
+            && (leading.is_empty() || !leading.trim().is_empty() && space.ends_with([' ', '\t']));
+        if !node.parameters.contains_key(marks::PIECE_OF_A_LINE)
+            && Self::holds_only_trivia(leading)
+            && !layout_taken
+        {
+            return None;
+        }
+        Some(format!("{space}{leading}").replace("\r\n", "\n"))
+    }
+
     /// What of a block's text comes after the last node in it and the comments beside that.
     fn after_the_nodes(text: &str) -> Option<&str> {
         if Self::holds_only_trivia(text) {
@@ -231,13 +256,16 @@ impl FileOperations {
         const OPEN: &str = "div probe {\n";
         let probe = format!("{}{}\n}}\n", OPEN, text);
         let (_, nodes) = crate::parser::parse_document(&probe).ok()?;
-        let snap = Self::snapshot_for(nodes.first()?.children.last()?)?;
+        // Text no node can be read in comes after them all.
+        let Some(last) = nodes.first()?.children.last() else { return Some(text) };
+        let snap = Self::snapshot_for(last)?;
         let end = snap.span().0 + snap.full_text().trim_end().len();
         text.get((end + Self::comments_beside(&probe, end).len()).checked_sub(OPEN.len())?..)
     }
 
-    /// The comments between the last node of a block, as it was read, and its closing brace, with
-    /// the lines before them. They come before no node, so nothing else holds them.
+    /// The comments and the text that could not be read between the last node of a block, as it
+    /// was read, and its closing brace, with the lines before them. They come before no node, so
+    /// nothing else holds them.
     fn comments_closing(node: &OverseerNode, snap: &NodeSourceSnapshot) -> Option<String> {
         if !matches!(snap.origin, SnapshotOrigin::Parsed) {
             return None;
@@ -260,22 +288,33 @@ impl FileOperations {
             .unwrap_or(open);
         let from = from + Self::comments_beside(source, from).len();
         let between = source.get(from..close)?;
-        if !between.contains("//") && !between.contains("/*") {
+        if between.trim().is_empty() {
             return None;
         }
-        let tail = Self::after_the_nodes(between)?.trim_end();
-        (!tail.is_empty()).then(|| tail.replace("\r\n", "\n"))
+        let after = Self::after_the_nodes(between)?;
+        let tail = after.trim_end();
+        // On one line with the brace, text that could not be read keeps the space before it: it
+        // may be the brace of its own `{ }` that closed the block.
+        let layout = &after[tail.len()..];
+        let tail = if layout.contains('\n') || Self::holds_only_trivia(tail) { tail } else { after };
+        (!tail.trim().is_empty()).then(|| tail.replace("\r\n", "\n"))
     }
 
-    /// Write the comments that stood before a block's closing brace, on lines of their own.
+    /// Write what `comments_closing` finds before a block's closing brace: comments on lines of
+    /// their own, text that could not be read as it stood.
     fn write_closing_comments(node: &OverseerNode, snap: Option<&NodeSourceSnapshot>, output: &mut String, indent: &str) {
         let Some(comments) = snap.and_then(|snap| Self::comments_closing(node, snap)) else { return };
         output.truncate(output.trim_end().len());
-        if !comments.starts_with('\n') {
+        if !comments.starts_with('\n') && Self::holds_only_trivia(&comments) {
             output.push('\n');
             output.push_str(indent);
+            output.push_str(comments.trim_start_matches([' ', '\t']));
+        } else {
+            output.push_str(&comments);
+            if comments.ends_with([' ', '\t']) {
+                return;
+            }
         }
-        output.push_str(comments.trim_start_matches([' ', '\t']));
         output.push('\n');
     }
 
@@ -326,6 +365,11 @@ impl FileOperations {
         in_list_body: bool,
         unit: &str,
     ) -> bool {
+        if let Some(text) = Self::before_as_written(node, trivia).filter(|text| allow && !text.is_empty()) {
+            output.truncate(output.trim_end().len());
+            output.push_str(&text);
+            return true;
+        }
         if !allow || trivia.is_empty() {
             return false;
         }
@@ -2671,13 +2715,15 @@ impl FileOperations {
                 let Some(text) = entry_text(child, *span)? else {
                     return Ok(None);
                 };
-                // Each with the comments above it and beside it.
+                // Each with what stands above it and beside it.
                 let above = Self::snapshot_for(child)
                     .filter(|_| span.is_some())
-                    .map(|s| Self::own_leading(&s).trim_end().to_string())
+                    .map(|s| Self::own_leading(&s).to_string())
                     .unwrap_or_default();
-                body.push_str(&above);
-                body.push_str(&format!("\n{}{}", entry_indent, text));
+                match Self::before_as_written(child, &above) {
+                    Some(above) => body.push_str(&format!("{}{}", above, text)),
+                    None => body.push_str(&format!("{}\n{}{}", above.trim_end(), entry_indent, text)),
+                }
                 body.push_str(&span.and_then(|_| Self::comments_beside_node(child)).unwrap_or_default());
             }
             body.push_str(&Self::comments_closing(node, snap).unwrap_or_default());

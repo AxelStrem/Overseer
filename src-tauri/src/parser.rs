@@ -212,6 +212,16 @@ struct Unread {
     /// Lines already said. Passing over a line a character at a time can read a word of it as a
     /// node and then pass over the rest, and the line is still one line that could not be read.
     said: Vec<usize>,
+    /// Where each line with text passed over starts in the document.
+    lines: Vec<usize>,
+    /// Where text was last passed over, so that a long line is not searched back through for its
+    /// start at every character of it.
+    noted: usize,
+}
+
+/// Where the line `offset` stands on starts.
+fn line_start(source: &str, offset: usize) -> usize {
+    source.get(..offset).and_then(|before| before.rfind('\n')).map_or(0, |i| i + 1)
 }
 
 impl Unread {
@@ -232,6 +242,40 @@ impl Unread {
             say_unread(node, why);
         }
         self.last_end = Some(end);
+    }
+
+    /// Note the line `ptr` stands on as one with text passed over.
+    fn note_line(&mut self, ptr: usize) {
+        let Some(ctx) = current_parser_context() else { return };
+        let (Some(offset), Some(source)) = (ptr.checked_sub(ctx.base_ptr), current_source(ctx)) else { return };
+        let same_line = !self.lines.is_empty()
+            && source.get(self.noted..offset).is_some_and(|between| !between.contains('\n'));
+        self.noted = offset;
+        if same_line {
+            return;
+        }
+        let start = line_start(&source, offset);
+        if self.lines.last() != Some(&start) {
+            self.lines.push(start);
+        }
+    }
+
+    /// Mark the nodes that begin on a line with text passed over. `int broken (from=2026-12-01)`
+    /// reads as `int broken`, `from=2026-` and `12-` with the rest passed over, and a writer that
+    /// gives each node a line of its own would break the line up.
+    fn mark_pieces(&self, nodes: &mut [OverseerNode]) {
+        if self.lines.is_empty() {
+            return;
+        }
+        for node in nodes {
+            let on_such_a_line = node.source_snapshot.as_ref().is_some_and(|snap| {
+                self.lines.contains(&line_start(snap.backing().0, snap.span().0))
+            });
+            if on_such_a_line {
+                node.parameters
+                    .insert(crate::marks::PIECE_OF_A_LINE.to_string(), OverseerValue::Boolean(true));
+            }
+        }
     }
 }
 
@@ -492,6 +536,7 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
                 if !after_comments.trim().is_empty() && last_passed_over != Some(at) {
                     last_passed_over = Some(at);
                     unread.passed_over(&mut nodes, at);
+                    unread.note_line(at);
                 }
                 // Failed to parse a node; consume one physical line from original cursor to avoid infinite loop
                 if let Some(pos) = cur.find('\n') {
@@ -503,6 +548,7 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
         }
     }
     SourceRegistry::set_document_trailing(&input[last_node_end - input.as_ptr() as usize..]);
+    unread.mark_pieces(&mut nodes);
     // Nothing read after it: said on what came before. A document of which nothing at all could
     // be read has nowhere to say it, and opens empty.
     if let Some(last) = nodes.last_mut() {
@@ -1117,6 +1163,9 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
     // Inside a block the parser passes over what it cannot read a character at a time, until
     // something reads again; the run is said once, from where it began.
     let mut passing_over: Option<usize> = None;
+    // Where what stands before the next node begins, once text has been passed over: the text is
+    // part of it, as a comment is, or the writer would have nowhere to give it back from.
+    let mut passed_from: Option<usize> = None;
 
     loop {
         let (after_comments, _) = match skip_comments_and_whitespace(cursor) {
@@ -1124,7 +1173,7 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
             Err(_) => (cursor, ()),
         };
         let cursor_ptr = cursor.as_ptr() as usize;
-        let leading_ptr = cursor_ptr.saturating_sub(pending_whitespace_bytes);
+        let leading_ptr = passed_from.unwrap_or(cursor_ptr.saturating_sub(pending_whitespace_bytes));
         pending_whitespace_bytes = 0;
         let node_start_ptr = after_comments.as_ptr() as usize;
 
@@ -1132,6 +1181,7 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
             if let Some(at) = passing_over.take() {
                 unread.passed_over(&mut children, at);
             }
+            unread.mark_pieces(&mut children);
             for (idx, ch) in children.iter_mut().enumerate() {
                 ch.set_child_original_index(Some(idx));
             }
@@ -1155,6 +1205,7 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
                 if let Some(at) = passing_over.take() {
                     unread.passed_over(&mut children, at);
                 }
+                passed_from = None;
                 let mut node = finalize_parsed_node(parsed, leading_ptr, node_start_ptr);
                 unread.read(&mut node, own_end);
                 let mut leading_trivia_blanks = node
@@ -1179,13 +1230,16 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
                 if cursor.is_empty() {
                     break;
                 }
-                if passing_over.is_none() && !after_comments.trim().is_empty() {
-                    passing_over = Some(node_start_ptr);
+                passed_from = Some(leading_ptr);
+                if !after_comments.is_empty() {
+                    passing_over.get_or_insert(node_start_ptr);
+                    unread.note_line(node_start_ptr);
                 }
                 // One character on, not one byte: a byte inside a character of several (an
                 // accented letter in a name nothing could read) is no place to cut the text.
-                let step = cursor.chars().next().map_or(1, char::len_utf8);
-                cursor = &cursor[step..];
+                // On from after the comments, whose words would else be read as nodes.
+                let step = after_comments.chars().next().map_or(0, char::len_utf8);
+                cursor = &after_comments[step..];
             }
         }
     }

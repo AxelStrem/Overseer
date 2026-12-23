@@ -366,7 +366,12 @@ impl NodeSourceSnapshot {
         // Only the comments go. The rest of the trivia is layout - the newline and
         // indent that put the node where it belongs, and on the trailing side the
         // indent before a closing brace - and dropping that reflows the document.
-        let leading = without_comments(snapshot.leading_trivia());
+        // Nor does text above it that could not be read, of which the last line's indent is kept.
+        let mut leading = without_comments(snapshot.leading_trivia());
+        if !leading.trim().is_empty() {
+            let layout = leading.len() - leading.trim_end().len();
+            leading = leading[leading.len() - layout..].to_string();
+        }
         if leading != snapshot.leading_trivia() {
             snapshot.leading = snapshot.own_piece(&leading);
         }

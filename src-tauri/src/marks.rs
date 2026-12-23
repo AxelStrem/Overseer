@@ -187,6 +187,10 @@ pub const CONTEXT_COPY: &str = "_context_copy";
 /// Where the parser keeps why it passed over text it could not read - see `unread_at`.
 pub const PARSE_ERROR: &str = "_parse_error";
 
+/// On a node read out of a line with text on it that could not be read. The line may have been
+/// read as several nodes, and the writer keeps them on it - see `Unread::mark_pieces`.
+pub const PIECE_OF_A_LINE: &str = "_piece_of_a_line";
+
 // Lists kept in parts - the names the notes give are `parts`'s.
 
 /// On an entry: the key of the part it was read from, or is to be written to. Never written.
