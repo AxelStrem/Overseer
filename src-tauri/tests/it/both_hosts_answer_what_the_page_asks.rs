@@ -36,12 +36,15 @@ fn asked_for() -> BTreeSet<String> {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    // The renderer's parts, one file each.
-    let parts = std::fs::read_dir(repo().join("src/renderer")).expect("could not list src/renderer");
-    for entry in parts {
-        let name = entry.expect("could not read src/renderer").file_name().to_string_lossy().into_owned();
-        if name.ends_with(".js") {
-            sources.push(format!("src/renderer/{}", name));
+    // The app's parts and the renderer's, one file each.
+    for dir in ["src/app", "src/renderer"] {
+        let parts = std::fs::read_dir(repo().join(dir))
+            .unwrap_or_else(|e| panic!("could not list {}: {}", dir, e));
+        for entry in parts {
+            let name = entry.expect("could not read a part").file_name().to_string_lossy().into_owned();
+            if name.ends_with(".js") {
+                sources.push(format!("{}/{}", dir, name));
+            }
         }
     }
     for source in &sources {

@@ -162,6 +162,11 @@ is a class of its own in `src/renderer/`, and `renderer.js` copies their methods
 `OverseerRenderer`, so `this` in any of them is the renderer. What they share, outside the class,
 is in `src/renderer/shared.js`; `renderer.js` exports whatever the rest of the page imports.
 
+The app around it, `OverseerApp` in `src/main.js` - which opens a document, sends its edits, follows
+its file and runs its clock - is written the same way, with its parts in `src/app/` and what they
+share in `src/app/shared.js`. `src/install_parts.js` copies the methods for both classes, and
+refuses a name defined twice.
+
 The page can draw a second document beside the open one, in the drawer: a pane (`src/pane.js`),
 an app of its own with a renderer of its own, which finds only the elements it drew and writes
 its theme on its own element rather than the page's root. Every command it sends names its

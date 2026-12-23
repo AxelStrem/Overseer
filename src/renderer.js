@@ -1,3 +1,4 @@
+import { installParts } from './install_parts.js'
 import { PANE_CLASS, panesOpen, drawingFor, setDrawingFor, askFor } from './renderer/shared.js'
 import { MutabilityMethods } from './renderer/mutability.js'
 import { PhantomMethods } from './renderer/phantoms.js'
@@ -118,7 +119,7 @@ export class OverseerRenderer {
 // Each part of the renderer is written as a class of its own in src/renderer/, and its methods
 // are copied onto OverseerRenderer here, descriptors and all, so `this` in any of them is the
 // renderer and they call each other as before.
-for (const part of [
+installParts(OverseerRenderer, [
     MutabilityMethods,
     PhantomMethods,
     RenderMethods,
@@ -149,12 +150,4 @@ for (const part of [
     MarkdownMethods,
     EventMethods,
     UpdateMethods,
-]) {
-    for (const name of Object.getOwnPropertyNames(part.prototype)) {
-        if (name === 'constructor') continue
-        if (Object.prototype.hasOwnProperty.call(OverseerRenderer.prototype, name)) {
-            throw new Error(`${name} is defined by two parts of the renderer`)
-        }
-        Object.defineProperty(OverseerRenderer.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name))
-    }
-}
+], 'the renderer')

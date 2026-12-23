@@ -2846,7 +2846,7 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
 }
 
 /* The page's own pages - loading, an error - are documents drawn into a `.page-display` of their
-   screen (see `drawPage` in main.js), and fill the window below the bar as a document whose top
+   screen (see `drawPage` in app/screens.js), and fill the window below the bar as a document whose top
    says `height=1fr` does. */
 #main:has(.screen.active > .page-display, #welcome-screen.active) {
     display: flex;

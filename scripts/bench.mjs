@@ -338,7 +338,7 @@ function timed(url, init = {}) {
 const openDoc = (server, name) =>
     timed(`${server.base}/doc/${name.split('/').map(encodeURIComponent).join('/')}`, { headers: { Accept: 'application/json' } })
 
-// The open as the page makes it, with no tab asked for whole - see `loadFile` in src/main.js and
+// The open as the page makes it, with no tab asked for whole - see `loadFile` in src/app/files.js and
 // the bridge in src-tauri/src/bridge.js.
 async function openAsThePage(server, name) {
     return timed(`${server.base}/api/open_overseer_document`, {
