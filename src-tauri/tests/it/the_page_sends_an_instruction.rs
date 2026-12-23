@@ -83,14 +83,14 @@ fn press(service: &DocumentRoot, session: &str, button: &str) -> serde_json::Val
 
 /// What the answer shows the caller: its text, or the text its version names when it carries a
 /// described change - see `app_api::for_the_page`.
-fn text_of(answer: &serde_json::Value) -> String {
+fn text_of(root: &std::path::Path, answer: &serde_json::Value) -> String {
     if let Some(text) = answer.get("text").and_then(|t| t.as_str()) {
         return text.to_string();
     }
     answer
         .get("version")
         .and_then(|v| v.as_str())
-        .and_then(|version| overseer::app_api::text_of_version("", version))
+        .and_then(|version| overseer::app_api::text_of_version(&root.join("day.os").to_string_lossy(), version))
         .unwrap_or_default()
 }
 
@@ -136,7 +136,7 @@ fn the_page_is_told_what_to_repaint() {
         let answer = set(&service, "alice", &["day", "recorded"], 4);
         let changes = answer.get("changes").and_then(|c| c.as_array());
         assert!(changes.is_some_and(|c| !c.is_empty()), "nothing to repaint: {}", answer);
-        assert!(text_of(&answer).contains("= 4"), "the answer did not carry the new document");
+        assert!(text_of(&root, &answer).contains("= 4"), "the answer did not carry the new document");
     });
 }
 
@@ -214,7 +214,7 @@ fn two_viewers_keep_their_own_day() {
         let alice = press(&service, "alice", "back");
         press(&service, "bob", "back");
         let bob = press(&service, "bob", "back");
-        assert_ne!(text_of(&alice), text_of(&bob), "both viewers were shown the same day");
+        assert_ne!(text_of(&root, &alice), text_of(&root, &bob), "both viewers were shown the same day");
     });
 }
 
@@ -336,8 +336,8 @@ fn reusing_the_worked_out_document_answers_the_same() {
             "the two ways wrote different files"
         );
         assert_eq!(
-            text_of(&cold_answer),
-            text_of(&warm_answer),
+            text_of(&cold_root, &cold_answer),
+            text_of(&warm_root, &warm_answer),
             "the two ways showed the caller different documents"
         );
         assert!(
@@ -347,10 +347,10 @@ fn reusing_the_worked_out_document_answers_the_same() {
         );
         // `doubled` is $(recorded * 2), and it is the graph that has to say so on the short way.
         assert!(
-            text_of(&warm_answer).contains("int doubled = 10")
+            text_of(&warm_root, &warm_answer).contains("int doubled = 10")
                 || warm_answer.to_string().contains("\"_computed_value\":10"),
             "what derives from the change was not worked out:\n{}",
-            text_of(&warm_answer)
+            text_of(&warm_root, &warm_answer)
         );
     });
 }

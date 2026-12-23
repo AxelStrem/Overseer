@@ -138,6 +138,7 @@ theme it is based on changes, as for the files its mounts and bases read.
 | --- | --- |
 | `parser.rs` | text to nodes |
 | `types.rs` | `OverseerNode`, `OverseerValue` — what everything else passes around |
+| `scoped.rs` | what a thread is told for the length of one piece of work, put back when it is over |
 | `interned.rs` | `Name`, a parameter's name held once for the whole process and shared by every node that has it |
 | `resolver.rs` | templates, layout, multipass, and which slice of a list is in view |
 | `contexts.rs` | what each container sees of the contexts declared above it |
@@ -155,6 +156,13 @@ theme it is based on changes, as for the files its mounts and bases read.
 | `app_api.rs` | the entry points both front ends call |
 | `page_commands.rs` | the page's commands, their arguments read the same way for both front ends |
 | `server.rs`, `bin/server.rs` | the same, over HTTP |
+
+Much of what a request needs - who is asking, which document, what a pass has under way - is kept in
+thread-locals. The server runs requests side by side on threads it uses again, and one that panics is
+caught and answered with an error, so none of these is cleared by a line after the work: it is held
+by a guard, from `scoped.rs` or one of its own, which puts back what was there however the work ends.
+What is kept for the whole process is keyed by the file or the person it is for, or is the desktop
+app's alone, which has one document open and one person at it.
 
 The page draws a document with one class, `OverseerRenderer` in `src/renderer.js`, written in
 parts: each part of what it does - tabs, lists, canvases, charts, themes, editing and the rest -

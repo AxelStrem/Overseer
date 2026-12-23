@@ -757,17 +757,15 @@ impl FormulaEvaluator {
                 std::cell::RefCell::new(std::collections::HashSet::new());
         }
         let key = (path.join("/"), which);
-        let fresh = IN_FLIGHT.with(|f| f.borrow_mut().insert(key.clone()));
-        if !fresh {
+        let Some(_in_flight) = crate::scoped::enter(&IN_FLIGHT, &key) else {
             CIRCLES_CUT.with(|c| c.set(c.get() + 1));
             Self::doubt_about(|| format!("circle at {}#{}", key.0, key.1));
             return None;
-        }
+        };
         // What it reads, it reads from where it is - see `resolver::read_from_inside`.
         let reader = crate::resolver::reading_as(|| key.0.clone());
         let outcome = work();
         drop(reader);
-        IN_FLIGHT.with(|f| f.borrow_mut().remove(&key));
         Some(outcome.unwrap_or_else(|_| OverseerValue::String("invalid formula error".to_string())))
     }
 
@@ -840,11 +838,14 @@ impl FormulaEvaluator {
         PASS_ROOT.with(|cell| f(&mut cell.borrow_mut()))
     }
 
-    /// Say which document the pass about to run reads from. `end_pass_memo` forgets it.
+    /// Say which document the pass about to run reads from, until the guard is dropped: a pointer
+    /// left behind by a pass that panicked would be read by the next one on this thread, once the
+    /// document it points into is gone.
     ///
     /// By pointer, because it is the document being written: a reference held for the pass would
     /// be one into what the pass writes between the nodes it works out.
-    pub fn begin_pass_over(root: *const [OverseerNode]) {
+    pub fn begin_pass_over(root: *const [OverseerNode]) -> PassHeld {
+        let held = PassHeld;
         Self::begin_pass_memo();
         Self::forget_pass_root();
         Self::with_pass_root(|slot| {
@@ -856,6 +857,7 @@ impl FormulaEvaluator {
             })
         });
         Self::let_go_of_stale_frames(false);
+        held
     }
 
     /// Work out `read` with `root` as the document a node reached without its path is found in,
@@ -1435,7 +1437,7 @@ impl FormulaEvaluator {
         Self::with_pass_root(|slot| {
             let held = slot.as_mut()?;
             // SAFETY: set by `begin_pass_over` from the document the pass reads, and cleared by
-            // `end_pass_memo` before the pass lets go of it. Asked only while a node's formulas are
+            // its guard before the pass lets go of it. Asked only while a node's formulas are
             // worked out, when nothing is written; the pass writes between, when nothing asks.
             let root: &'static [OverseerNode] =
                 unsafe { std::slice::from_raw_parts(held.root, held.len) };
@@ -1513,14 +1515,14 @@ impl FormulaEvaluator {
     }
 
     /// Start caching. Call once per pass; the previous contents are discarded.
-    pub fn begin_pass_memo() {
+    fn begin_pass_memo() {
         Self::with_memo(|slot| *slot = Some(std::collections::HashMap::new()));
         Self::with_index_cache(|slot| *slot = Some(std::collections::HashMap::new()));
         crate::addressing::hold_step_indexes();
     }
 
     /// Stop caching. Anything evaluated after this is computed fresh.
-    pub fn end_pass_memo() {
+    fn end_pass_memo() {
         Self::with_memo(|slot| *slot = None);
         Self::with_index_cache(|slot| *slot = None);
         crate::addressing::let_go_of_step_indexes();
@@ -1663,30 +1665,19 @@ impl FormulaEvaluator {
 
         // Cycle guard: if this (path,formula) is already in progress, short-circuit to Null
         let key = Self::guard_key(&context.node_path, formula);
-        let in_progress = Self::EVAL_GUARD.with(|set| {
-            let mut set = set.borrow_mut();
-            if set.contains(&key) {
-                true
-            } else {
-                set.insert(key.clone());
-                false
-            }
-        });
-        if in_progress {
+        let Some(_in_progress) = crate::scoped::enter(&Self::EVAL_GUARD, &key) else {
             debug_evaluator!("[EVAL] Cycle detected for key {}, returning Null", key);
             // A circle cut, like any other - see `circles_cut`. Uncounted, the Null it stands in
             // with was kept in the memo by whatever was working it out.
             CIRCLES_CUT.with(|c| c.set(c.get() + 1));
             Self::doubt_about(|| format!("circle in formula {}", key));
             return Ok(OverseerValue::Null);
-        }
+        };
 
         // Evaluate the parsed expression
+        // Named for the line below, which only a debugging build has.
+        #[allow(clippy::let_and_return)]
         let result = Self::evaluate_expression(&expression, context);
-        // Clear guard for this key
-        Self::EVAL_GUARD.with(|set| {
-            set.borrow_mut().remove(&key);
-        });
         debug_evaluator!(
             "[EVAL] End evaluate_formula at path {:?}: result = {:?}",
             context.node_path,
@@ -3815,6 +3806,17 @@ struct Summarised {
 pub(crate) enum ListItem<'a> {
     Node(&'a OverseerNode),
     Value(OverseerValue),
+}
+
+/// A pass over a document - see `FormulaEvaluator::begin_pass_over`. What it kept and the document
+/// it read are let go of when this is dropped.
+#[must_use]
+pub struct PassHeld;
+
+impl Drop for PassHeld {
+    fn drop(&mut self) {
+        FormulaEvaluator::end_pass_memo();
+    }
 }
 
 /// Keeps the indexes `FormulaEvaluator::indexes_while_unchanged` began, and lets them go when
@@ -7796,5 +7798,35 @@ mod tests {
             d2.parameters.get(marks::COMPUTED_VALUE),
             Some(&OverseerValue::Date("2024-07-31".to_string()))
         );
+    }
+}
+
+#[cfg(test)]
+mod after_a_panic {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    #[test]
+    fn a_pass_leaves_no_pointer_to_the_document_it_read() {
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            let nodes = [OverseerNode::new("a".to_string())];
+            let _pass = FormulaEvaluator::begin_pass_over(&nodes[..]);
+            assert!(FormulaEvaluator::with_pass_root(|slot| slot.is_some()));
+            panic!("on purpose");
+        }));
+        assert!(outcome.is_err());
+        assert!(FormulaEvaluator::with_pass_root(|slot| slot.is_none()), "the pass's document is still read");
+        assert!(FormulaEvaluator::with_memo(|slot| slot.is_none()), "the pass's answers are still given");
+    }
+
+    #[test]
+    fn a_value_that_was_being_worked_out_is_no_circle_to_the_next_request() {
+        let path = ["a".to_string(), "b".to_string()];
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            FormulaEvaluator::work_out_once(&path, "value", || panic!("on purpose"))
+        }));
+        assert!(outcome.is_err());
+        let again = FormulaEvaluator::work_out_once(&path, "value", || Ok(OverseerValue::Integer(7)));
+        assert!(matches!(again, Some(OverseerValue::Integer(7))), "{again:?}");
     }
 }

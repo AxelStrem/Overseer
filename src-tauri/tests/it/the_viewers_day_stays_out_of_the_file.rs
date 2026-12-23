@@ -84,12 +84,12 @@ fn set(service: &DocumentRoot, session: &str, field: &str, value: &str) {
 
 /// What the answer shows the caller: its text, or the text its version names when it carries a
 /// described change - see `app_api::for_the_page`.
-fn shown(answer: &serde_json::Value) -> String {
+fn shown(root: &std::path::Path, answer: &serde_json::Value) -> String {
     if let Some(text) = answer.get("text").and_then(|t| t.as_str()) {
         return text.to_string();
     }
     let version = answer.get("version").and_then(|v| v.as_str()).expect("neither a text nor a version");
-    overseer::app_api::text_of_version("", version).expect("the version names no text")
+    overseer::app_api::text_of_version(&root.join("d.os").to_string_lossy(), version).expect("the version names no text")
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn the_viewer_still_sees_the_day_they_moved_to() {
         let service = DocumentRoot::new(&root).expect("open the root");
         press(&service, "alice", "back");
         let answer = press(&service, "alice", "record");
-        let shown = &shown(&answer);
+        let shown = &shown(&root, &answer);
         assert!(
             !shown.contains("= $(today())"),
             "the viewer was put back to today by their own write"
@@ -158,7 +158,7 @@ fn one_viewers_day_does_not_reach_another_through_the_file() {
         press(&service, "alice", "record");
 
         let bob = press(&service, "bob", "record");
-        let shown = &shown(&bob);
+        let shown = &shown(&root, &bob);
         assert!(
             shown.contains("= $(today())"),
             "Bob was moved to the day Alice was looking at:\n{}",

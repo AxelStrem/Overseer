@@ -116,14 +116,14 @@ struct Values {
 pub fn write_values(args: &serde_json::Value, path: &str, document: &str, session: &str) -> Result<ResolvedUpdate> {
     let Values { values, shown } = read("write_overseer_values", args)?;
     let _showing = shown.apply();
-    app_api::write_values_at(path, document, values, session).map(app_api::for_the_page)
+    app_api::write_values_at(path, document, values, session).map(|update| app_api::for_the_page(path, update))
 }
 
 /// What the page should show now that something else wrote the file - see `app_api::catch_up_at`.
 pub fn catch_up(args: &serde_json::Value, path: &str, document: &str, session: &str) -> Result<ResolvedUpdate> {
     let Nothing { shown } = read("catch_up_overseer_document", args)?;
     let _showing = shown.apply();
-    app_api::catch_up_at(path, document, session).map(app_api::for_the_page)
+    app_api::catch_up_at(path, document, session).map(|update| app_api::for_the_page(path, update))
 }
 
 /// What the document says to do when it is opened, for this viewer alone - see
@@ -131,7 +131,7 @@ pub fn catch_up(args: &serde_json::Value, path: &str, document: &str, session: &
 pub fn run_on_load(args: &serde_json::Value, path: &str, document: &str, session: &str) -> Result<ResolvedUpdate> {
     let Nothing { shown } = read("run_overseer_on_load", args)?;
     let _showing = shown.apply();
-    app_api::run_on_load_at(path, document, session).map(app_api::for_the_page)
+    app_api::run_on_load_at(path, document, session).map(|update| app_api::for_the_page(path, update))
 }
 
 #[derive(Deserialize)]
@@ -147,7 +147,7 @@ struct Tick {
 pub fn run_tick(args: &serde_json::Value, path: &str, document: &str, session: &str) -> Result<ResolvedUpdate> {
     let Tick { owners, shown } = read("run_overseer_tick", args)?;
     let _showing = shown.apply();
-    app_api::run_on_tick_at(path, document, session, &owners).map(app_api::for_the_page)
+    app_api::run_on_tick_at(path, document, session, &owners).map(|update| app_api::for_the_page(path, update))
 }
 
 #[derive(Deserialize)]
@@ -171,7 +171,7 @@ pub fn show_more(args: &serde_json::Value, path: &str, document: &str, session: 
     }
     let _showing = shown.apply();
     app_api::show_more_at(path, document, list_path, session, until.as_deref(), whole_tabs.as_deref())
-        .map(app_api::for_the_page)
+        .map(|update| app_api::for_the_page(path, update))
 }
 
 #[derive(Deserialize)]
@@ -278,7 +278,7 @@ struct Ensure {
 pub fn ensure_entry(args: &serde_json::Value, path: &str, document: &str, session: &str) -> Result<ResolvedUpdate> {
     let Ensure { wanted, shown } = read("ensure_overseer_entry", args)?;
     let _showing = shown.apply();
-    app_api::ensure_entry_at(path, document, wanted, session).map(app_api::for_the_page)
+    app_api::ensure_entry_at(path, document, wanted, session).map(|update| app_api::for_the_page(path, update))
 }
 
 #[derive(Deserialize)]
@@ -300,7 +300,7 @@ pub fn move_entry(args: &serde_json::Value, path: &str, document: &str, session:
     let Placing { entry_path, to_list_path, before, setting, shown } = read("move_overseer_entry", args)?;
     let _showing = shown.apply();
     app_api::move_entry_at(path, document, entry_path, to_list_path, before, setting, session)
-        .map(app_api::for_the_page)
+        .map(|update| app_api::for_the_page(path, update))
 }
 
 /// Put a copy of an entry at a place in a list, as a drag with the copy key held asks.
@@ -308,7 +308,7 @@ pub fn copy_entry(args: &serde_json::Value, path: &str, document: &str, session:
     let Placing { entry_path, to_list_path, before, setting, shown } = read("copy_overseer_entry", args)?;
     let _showing = shown.apply();
     app_api::copy_entry_at(path, document, entry_path, to_list_path, before, setting, session)
-        .map(app_api::for_the_page)
+        .map(|update| app_api::for_the_page(path, update))
 }
 
 /// Several entries as one change, or one entry's fields: the page sends `entries` for cards
@@ -337,7 +337,7 @@ pub fn set_entry_fields(args: &serde_json::Value, path: &str, document: &str, se
         }
     };
     let _showing = shown.apply();
-    app_api::set_in_entries_at(path, document, entries, session).map(app_api::for_the_page)
+    app_api::set_in_entries_at(path, document, entries, session).map(|update| app_api::for_the_page(path, update))
 }
 
 #[derive(Deserialize)]
@@ -368,7 +368,7 @@ pub fn run_event(args: &serde_json::Value, path: &str, document: &str, session: 
         typed.unwrap_or_default(),
         writing.unwrap_or_default(),
     )
-    .map(app_api::for_the_page)
+    .map(|update| app_api::for_the_page(path, update))
 }
 
 #[derive(Deserialize)]

@@ -223,6 +223,32 @@ impl std::hash::Hasher for AlreadyHashed {
     }
 }
 
+/// Work something out and take what it read, as names.
+pub fn recorded<T>(work: impl FnOnce() -> T) -> (T, Graph) {
+    // Stopped on the way out of a panic too, or this thread goes on recording whatever it runs next.
+    struct Stop;
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                take_recording();
+            }
+        }
+    }
+    let _stop = Stop;
+    start_recording();
+    let out = work();
+    (out, take_recording())
+}
+
+/// The same when `record` says so, and only the work otherwise.
+pub fn recorded_if<T>(record: bool, work: impl FnOnce() -> T) -> (T, Option<Graph>) {
+    if !record {
+        return (work(), None);
+    }
+    let (out, graph) = recorded(work);
+    (out, Some(graph))
+}
+
 pub fn is_recording() -> bool {
     RECORDING.with(|on| *on.borrow())
 }

@@ -145,6 +145,16 @@ thread_local! {
 /// Lets go of the file being read, on the way out of an error too.
 struct ReadingFile;
 
+/// Whether a circle was met around the file being read. Once it is read, or could not be, one met
+/// inside it was met around it too.
+struct CircleMet(bool);
+
+impl Drop for CircleMet {
+    fn drop(&mut self) {
+        CIRCLE_MET.with(|met| met.set(self.0 || met.get()));
+    }
+}
+
 impl Drop for ReadingFile {
     fn drop(&mut self) {
         READING.with(|reading| reading.borrow_mut().pop());
@@ -767,6 +777,23 @@ pub fn start_reporting() {
     CALLER_SETTLES.with(|it| it.set(false));
     FOLLOWING.with(|f| *f.borrow_mut() = None);
     REPORT.with(|r| *r.borrow_mut() = Some(Changed::default()));
+}
+
+/// Held by whoever starts reporting, so that a change that fails before its report is taken leaves
+/// none behind: the next one on this thread would find itself reported, or think its caller
+/// settles it.
+#[must_use]
+pub fn reporting_ends_here() -> ReportingEnds {
+    ReportingEnds
+}
+
+pub struct ReportingEnds;
+
+impl Drop for ReportingEnds {
+    fn drop(&mut self) {
+        CALLER_SETTLES.with(|it| it.set(false));
+        let _report = REPORT.with(|r| r.borrow_mut().take());
+    }
 }
 
 /// Say that the document these actions change is the one worked out for this text, as the cache
@@ -3648,7 +3675,7 @@ impl ActionExecutor {
         }
         READING.with(|reading| reading.borrow_mut().push(key.clone()));
         let _reading = ReadingFile;
-        let outer_circle = CIRCLE_MET.with(|met| met.replace(false));
+        let circle = CircleMet(CIRCLE_MET.with(|met| met.replace(false)));
 
         let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed to read mount file '{}': {}", path, e))?;
@@ -3690,7 +3717,8 @@ impl ActionExecutor {
 
         // Not kept when a mount inside it was refused for a circle: read from elsewhere, the same
         // file may well open whole.
-        let circle_met = CIRCLE_MET.with(|met| met.replace(outer_circle || met.get()));
+        let circle_met = CIRCLE_MET.with(std::cell::Cell::get);
+        drop(circle);
         // Held once, by the cache and by whoever asked: those who only look share it, and the one
         // that writes into it copies it for itself.
         let ext_nodes = std::sync::Arc::new(ext_nodes);

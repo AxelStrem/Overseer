@@ -354,10 +354,8 @@ fn scoped<T, V: Clone>(
     value: Option<V>,
     f: impl FnOnce() -> T,
 ) -> T {
-    let previous = slot.with(|held| held.replace(value));
-    let result = f();
-    slot.with(|held| *held.borrow_mut() = previous);
-    result
+    let _held = crate::scoped::put(slot, value);
+    f()
 }
 
 /// Work under this settings file.
@@ -417,10 +415,8 @@ pub fn beside<T>(open: Option<Open>, f: impl FnOnce() -> T) -> T {
 
 /// Work out a document with no environment of its own - a mounted one.
 pub fn without<T>(f: impl FnOnce() -> T) -> T {
-    let previous = LEFT_OUT.with(|off| off.replace(true));
-    let result = f();
-    LEFT_OUT.with(|off| off.set(previous));
-    result
+    let _off = crate::scoped::put_value(&LEFT_OUT, true);
+    f()
 }
 
 /// The settings file in force, if any is.

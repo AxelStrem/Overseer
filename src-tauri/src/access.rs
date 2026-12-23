@@ -91,18 +91,10 @@ thread_local! {
 
 /// Work as `asker`, whose documents are in folders under `root`.
 pub fn within<T>(asker: Asker, root: &Path, f: impl FnOnce() -> T) -> T {
-    let previous = ASKING.with(|held| {
-        held.replace(Some(Asking {
-            asker,
-            root: root.to_path_buf(),
-            read: RefCell::default(),
-        }))
-    });
-    let refused_before = REFUSED.with(|r| r.replace(false));
-    let result = f();
-    ASKING.with(|held| *held.borrow_mut() = previous);
-    REFUSED.with(|r| r.set(refused_before));
-    result
+    let asking = Asking { asker, root: root.to_path_buf(), read: RefCell::default() };
+    let _asking = crate::scoped::put(&ASKING, Some(asking));
+    let _refused = crate::scoped::put_value(&REFUSED, false);
+    f()
 }
 
 /// Who is asking, where a server said; `Anyone` otherwise.

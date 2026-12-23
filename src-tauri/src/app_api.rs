@@ -408,14 +408,15 @@ pub(crate) fn catch_up_with_the_clock(
         return Some(());
     }
     let targets: std::collections::HashSet<String> = stale.into_iter().collect();
-    crate::dependencies::start_recording();
-    resolver::following_calendars_by(readers_held_for(content), || {
-        resolver::resolve_specific_fields(nodes, &targets)
+    let ((), reads) = crate::dependencies::recorded(|| {
+        resolver::following_calendars_by(readers_held_for(content), || {
+            resolver::resolve_specific_fields(nodes, &targets)
+        })
     });
     // A task gone overdue reads through the other branch now - see `Graph::merge`. Not marked
     // current here: these may be a copy, and only the document held can be - whoever puts it back
     // says so, see `document_cache::WorkedOutIn`.
-    crate::document_cache::add_to_graph(content, crate::dependencies::take_recording());
+    crate::document_cache::add_to_graph(content, reads);
     Some(())
 }
 
@@ -478,12 +479,9 @@ fn work_out(content: &str, recording: bool) -> Result<Vec<OverseerNode>> {
             //
             // What makes it dear is a string built and kept for every read, and there are tens of
             // millions of them. Interning those is what would let this be the default.
-            if recording {
-                crate::dependencies::start_recording();
-            }
-            resolver::resolve_document(&mut nodes);
-            if recording {
-                remember_graph(content, crate::dependencies::take_recording());
+            let ((), graph) = crate::dependencies::recorded_if(recording, || resolver::resolve_document(&mut nodes));
+            if let Some(graph) = graph {
+                remember_graph(content, graph);
             }
             Ok(nodes)
         }
@@ -791,7 +789,7 @@ fn finish_update(
     let text = FileOperations::serialize_nodes(&resolved).map_err(|e| {
         OverseerError::SerializationError(format!("Failed to serialize resolved document: {}", e))
     })?;
-    finish_update_with(was, text, resolved, baseline, None, false, None)
+    finish_update_with(was, text, resolved, baseline, None, None, None)
 }
 
 /// The same, when the text has already been worked out - in `worked_out_in`, when that is known.
@@ -803,15 +801,16 @@ fn finish_update_with(
     worked_out_in: crate::document_cache::WorkedOutIn,
     // Whether the baseline is the tree for `was`, which the file no longer holds and a page
     // listening for it still shows - see `document_cache::keep_superseded`.
-    keep_before: bool,
+    // The file they show, when there is such a page.
+    keep_before: Option<&str>,
     // When `resolved` is the tree taken for `was`, changed only by writing values and making
     // these entries - see `document_cache::own_nodes_as_taken`.
     as_taken: Option<Vec<(Vec<usize>, String)>>,
 ) -> Result<ResolvedUpdate> {
     let described = baseline.filter(|before| crate::delta::describes(before, &resolved)).map(|before| {
         let changes = timed("diff", || crate::delta::diff(&before, &resolved));
-        if keep_before && was != text {
-            timed("kept for catching up", || keep_for_catching_up(was, Some(before)));
+        if let Some(path) = keep_before.filter(|_| was != text) {
+            timed("kept for catching up", || keep_for_catching_up(path, was, Some(before)));
         }
         changes
     });
@@ -912,6 +911,7 @@ pub fn execute_event_update(
         eprintln!("[PHASE] press load {:.1} ms", phase.elapsed().as_secs_f64() * 1000.0);
     }
 
+    let _reporting = crate::actions::reporting_ends_here();
     crate::actions::start_reporting_and_settling();
     let phase = std::time::Instant::now();
     let outcome = ActionExecutor::execute_event(&mut nodes, &node_path, &event_name);
@@ -969,9 +969,10 @@ pub fn execute_event_update(
             // stopped reaching `quadrupled`. Adding is what covers a press that sends a lookup
             // somewhere new. See `Graph::merge`.
             let phase = std::time::Instant::now();
-            crate::dependencies::start_recording();
-            resolver::following_calendars_by(readers_held_for(&was), || {
-                resolver::resolve_specific_fields(&mut nodes, &to_redo.into_iter().collect())
+            let ((), reads) = crate::dependencies::recorded(|| {
+                resolver::following_calendars_by(readers_held_for(&was), || {
+                    resolver::resolve_specific_fields(&mut nodes, &to_redo.into_iter().collect())
+                })
             });
             if resolver::profile_enabled() {
                 eprintln!("[PHASE] press resolve {:.1} ms", phase.elapsed().as_secs_f64() * 1000.0);
@@ -980,7 +981,7 @@ pub fn execute_event_update(
             // the one it produced: `finish_update_with` moves the whole entry onto the new text,
             // and moving it discards whatever was already held there. The edit path has always
             // done it this way round.
-            crate::document_cache::add_to_graph(&was, crate::dependencies::take_recording());
+            crate::document_cache::add_to_graph(&was, reads);
             let phase = std::time::Instant::now();
             let text = FileOperations::serialize_nodes(&nodes).ok()?;
             if resolver::profile_enabled() {
@@ -1013,7 +1014,7 @@ pub fn execute_event_update(
     let to_narrow = narrowings_to_do(Some(&asked), &nodes);
     let to_call = calls_to_do(Some(&asked), &nodes);
     let phase = std::time::Instant::now();
-    let done = finish_update_with(&was, text, nodes, baseline, None, false, None).map(|mut update| {
+    let done = finish_update_with(&was, text, nodes, baseline, None, None, None).map(|mut update| {
         if let Some(fresh) = worked_out_whole {
             replace_graph(&update.text, fresh);
         }
@@ -1645,6 +1646,7 @@ fn change_or_look(
     let held_as: &str = if from_the_cache { held_as } else { &as_it_stood };
     phase.mark("load");
 
+    let _reporting = crate::actions::reporting_ends_here();
     crate::actions::start_reporting_and_settling();
     // Worked out plainly - from the cache or opened just now, which caches it - or taken from where
     // this viewer's is held, so the graph held with it describes it, and a change of shape can be
@@ -1819,7 +1821,7 @@ fn change_or_look(
         && held_for_the_viewer.is_empty()
         && crate::watch::listened(std::path::Path::new(path));
     let mut update =
-        finish_update_with(held_as, serialized, nodes, baseline.used(), worked_out_in, keep_before, as_taken)?;
+        finish_update_with(held_as, serialized, nodes, baseline.used(), worked_out_in, keep_before.then_some(path), as_taken)?;
     update.read_from = reads_version(&reads);
     if let Some(fresh) = worked_out_whole {
         replace_graph(&update.text, fresh);
@@ -2000,13 +2002,14 @@ pub(crate) fn settle_after_change(
             if to_redo.is_empty() {
                 return None;
             }
-            crate::dependencies::start_recording();
-            resolver::following_calendars_by(readers_held_for(as_it_stood), || {
-                resolver::resolve_specific_fields(nodes, &to_redo.into_iter().collect())
+            let ((), reads) = crate::dependencies::recorded(|| {
+                resolver::following_calendars_by(readers_held_for(as_it_stood), || {
+                    resolver::resolve_specific_fields(nodes, &to_redo.into_iter().collect())
+                })
             });
             // What was worked out again says what it reads now, added to what it read before -
             // see `Graph::merge`. Held under the text this started from, which `rekey` moves.
-            crate::document_cache::add_to_graph(as_it_stood, crate::dependencies::take_recording());
+            crate::document_cache::add_to_graph(as_it_stood, reads);
             Some(())
         });
     // Worked out whole, and recorded while it is: after a change of shape the graph held for the
@@ -2023,11 +2026,7 @@ pub(crate) fn settle_after_change(
         resolver::name_entries_as_parsed(nodes);
     }
     let record = recording_is_on() && !resolver::is_keeping_anything_in_view();
-    if record {
-        crate::dependencies::start_recording();
-    }
-    crate::resolver::resolve_document(nodes);
-    Some(record.then(crate::dependencies::take_recording))
+    Some(crate::dependencies::recorded_if(record, || resolver::resolve_document(nodes)).1)
 }
 
 /// The document read again from its text and worked out whole, when the change landed inside
@@ -2066,11 +2065,7 @@ pub(crate) fn read_again_from_its_text(
     let (_rest, mut fresh) = parse_document(&text).ok()?;
     ActionExecutor::preload_mounts(&mut fresh);
     let record = recording_is_on() && !resolver::is_keeping_anything_in_view();
-    if record {
-        crate::dependencies::start_recording();
-    }
-    resolver::resolve_document(&mut fresh);
-    let graph = record.then(crate::dependencies::take_recording);
+    let ((), graph) = crate::dependencies::recorded_if(record, || resolver::resolve_document(&mut fresh));
     *nodes = fresh;
     if resolver::profile_enabled() {
         eprintln!(
@@ -2114,11 +2109,7 @@ pub(crate) fn read_again_once_written(
     ActionExecutor::preload_mounts(&mut fresh);
     ActionExecutor::bring_in_mounts_at(&mut fresh, &were_open);
     let record = recording_is_on() && !resolver::is_keeping_anything_in_view();
-    if record {
-        crate::dependencies::start_recording();
-    }
-    resolver::resolve_document(&mut fresh);
-    let graph = record.then(crate::dependencies::take_recording);
+    let ((), graph) = crate::dependencies::recorded_if(record, || resolver::resolve_document(&mut fresh));
     *nodes = fresh;
     if resolver::profile_enabled() {
         eprintln!(
@@ -2405,9 +2396,9 @@ fn follow_the_shape(
     }
 
     // Recorded, and added to the graph - see `Graph::merge`.
-    crate::dependencies::start_recording();
-    resolver::resolve_after_a_change_of_shape(nodes, &targets, &roots);
-    graph.merge(crate::dependencies::take_recording());
+    let ((), reads) =
+        crate::dependencies::recorded(|| resolver::resolve_after_a_change_of_shape(nodes, &targets, &roots));
+    graph.merge(reads);
     Some(())
 }
 
@@ -3382,21 +3373,31 @@ pub fn reads_version(reads: &[(String, String)]) -> String {
 /// for when it is asked for rather than sent with every answer. A few, because a page only ever
 /// asks for the one it was last told about; one that is gone by then is rebuilt from the document
 /// the page holds, which is what the page did before this existed.
-static HANDED_OUT: std::sync::Mutex<Vec<(String, std::sync::Arc<str>)>> =
+///
+/// Each with the file it is of: a version is asked for through a document the asker may read, and
+/// must name no other document's text to them.
+static HANDED_OUT: std::sync::Mutex<Vec<(std::path::PathBuf, String, std::sync::Arc<str>)>> =
     std::sync::Mutex::new(Vec::new());
 const HANDED_OUT_KEPT: usize = 12;
 
 /// How many texts are kept for handing back, and how many bytes - for the server's memory report.
 pub fn handed_out_held() -> (usize, usize) {
     let kept = HANDED_OUT.lock().unwrap_or_else(|e| e.into_inner());
-    (kept.len(), kept.iter().map(|(_, text)| text.len()).sum())
+    (kept.len(), kept.iter().map(|(_, _, text)| text.len()).sum())
 }
 
-fn hand_out(text: String) -> String {
+/// A file as `HANDED_OUT` knows it, however its path was spelled.
+fn as_handed_out(path: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(path);
+    crate::bases::canonical(path).unwrap_or_else(|| path.to_path_buf())
+}
+
+fn hand_out(path: &str, text: String) -> String {
     let version = version_of(&text);
+    let file = as_handed_out(path);
     let mut kept = HANDED_OUT.lock().unwrap_or_else(|e| e.into_inner());
-    kept.retain(|(held, _)| held != &version);
-    kept.push((version.clone(), std::sync::Arc::from(text)));
+    kept.retain(|(of, held, _)| *of != file || *held != version);
+    kept.push((file, version.clone(), std::sync::Arc::from(text)));
     let over = kept.len().saturating_sub(HANDED_OUT_KEPT);
     kept.drain(..over);
     version
@@ -3406,11 +3407,11 @@ fn hand_out(text: String) -> String {
 /// text by its version, which is all the page names it by - a page that opened the document was
 /// sent its text whole, and never told a version anyone kept - and the tree, when the write took
 /// it from the cache rather than leaving it there - see `document_cache::keep_superseded`.
-pub(crate) fn keep_for_catching_up(was: &str, before: Option<Vec<OverseerNode>>) {
+pub(crate) fn keep_for_catching_up(path: &str, was: &str, before: Option<Vec<OverseerNode>>) {
     if let Some(before) = before {
         crate::document_cache::keep_superseded(was, before);
     }
-    hand_out(was.to_string());
+    hand_out(path, was.to_string());
 }
 
 /// Let go of what is held for the text an undo has just taken back out of the file at `path`,
@@ -3420,14 +3421,15 @@ pub(crate) fn put_back_from(path: &std::path::Path, undone: String) {
     let listened = crate::watch::listened(path);
     crate::document_cache::put_back_from(&undone, listened);
     if listened {
-        hand_out(undone);
+        hand_out(&path.to_string_lossy(), undone);
     }
 }
 
-/// The text a version names: one handed out lately, or the file if that is what it says now.
+/// The text a version names of the document at `path`: one handed out for it lately, or the file if that is what it says now.
 pub fn text_of_version(path: &str, version: &str) -> Option<String> {
+    let file = as_handed_out(path);
     let kept = HANDED_OUT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, text)) = kept.iter().rev().find(|(held, _)| held == version) {
+    if let Some((_, _, text)) = kept.iter().rev().find(|(of, held, _)| *of == file && held == version) {
         return Some(text.to_string());
     }
     drop(kept);
@@ -3446,15 +3448,15 @@ pub fn text_of_version(path: &str, version: &str) -> Option<String> {
 /// A whole document keeps its text: it is a fraction of that answer, and a page given a whole
 /// document is about to work from it. The file's text goes either way, since all the page does
 /// with it is check a later save against it - which its version does as well.
-pub fn for_the_page(mut update: ResolvedUpdate) -> ResolvedUpdate {
+pub fn for_the_page(path: &str, mut update: ResolvedUpdate) -> ResolvedUpdate {
     if let Some(file) = update.file_text.take() {
-        update.file_version = Some(hand_out(file));
+        update.file_version = Some(hand_out(path, file));
     }
     if update.changes.is_none() {
         update.version = version_of(&update.text);
         return update;
     }
-    update.version = hand_out(std::mem::take(&mut update.text));
+    update.version = hand_out(path, std::mem::take(&mut update.text));
     update
 }
 
@@ -3951,6 +3953,7 @@ pub fn execute_event_on_text(
     event_name: String,
 ) -> Result<ResolvedDocument> {
     let mut nodes = load_document(content)?;
+    let _reporting = crate::actions::reporting_ends_here();
     crate::actions::start_reporting();
     let outcome = ActionExecutor::execute_event(&mut nodes, &node_path, &event_name);
     let report = crate::actions::take_report();
@@ -4283,11 +4286,12 @@ pub fn resolve_selective(
                         // Recorded again, so whatever was worked out says what it read this time -
                         // an edit that sends a lookup somewhere else leaves the graph describing
                         // where it goes now.
-                        crate::dependencies::start_recording();
-                        resolver::following_calendars_by(readers_held_for(&content), || {
-                            resolver::resolve_specific_fields(&mut nodes, &targets)
+                        let ((), reads) = crate::dependencies::recorded(|| {
+                            resolver::following_calendars_by(readers_held_for(&content), || {
+                                resolver::resolve_specific_fields(&mut nodes, &targets)
+                            })
                         });
-                        crate::document_cache::add_to_graph(&content, crate::dependencies::take_recording());
+                        crate::document_cache::add_to_graph(&content, reads);
                     }
                     _ => resolver::resolve_values(&mut nodes),
                 }

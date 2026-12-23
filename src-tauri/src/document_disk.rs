@@ -390,13 +390,19 @@ pub fn store(text: String, base: Option<PathBuf>, seen: String, held: Held) {
 }
 
 /// Run a write on a thread of its own, counted so that `settled` waits for it.
-pub(crate) fn in_background(work: impl FnOnce() + Send + 'static) {
+pub fn in_background(work: impl FnOnce() + Send + 'static) {
     *WRITING.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    // Counted off however the work ends: `settled` would wait for good for one that panicked.
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            *WRITING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+            WRITTEN.notify_all();
+        }
+    }
     std::thread::spawn(move || {
+        let _done = Done;
         work();
-        let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-        *writing -= 1;
-        WRITTEN.notify_all();
     });
 }
 

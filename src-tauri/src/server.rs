@@ -1935,6 +1935,7 @@ impl DocumentRoot {
                     .filter(|nodes| wholly_in_view(nodes, touching) || !could_be_brought_into_view(nodes, touching));
                 in_view = held_in_view() == Some(true);
             }
+            let _reporting = crate::actions::reporting_ends_here();
             crate::actions::start_reporting_and_settling();
             // And brought up to the moment before anything reads it: held from when it was last
             // worked out, what reads the clock is as old as that - see
@@ -2038,7 +2039,7 @@ impl DocumentRoot {
         })?;
         let wrote = written.wrote;
         if wrote && (before.is_some() || crate::watch::listened(&path)) {
-            self.within(dir.clone(), || app_api::keep_for_catching_up(&text, before));
+            self.within(dir.clone(), || app_api::keep_for_catching_up(&path.to_string_lossy(), &text, before));
         }
         phase.mark("write");
         if owed_a_reading {

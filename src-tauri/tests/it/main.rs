@@ -20,6 +20,7 @@ mod common;
 mod a_bar_or_pie_plot_over_a_list_draws_one_figure_per_entry;
 mod a_cleared_field_goes_back_to_its_template;
 mod a_closed_task_has_a_rating;
+mod a_panic_leaves_nothing_of_its_request_behind;
 mod a_press_leaves_what_a_fresh_open_would_show;
 mod a_write_by_key_reaches_its_entry_in_a_file_that_moved;
 mod a_write_keeps_the_chips_of_a_list_with_parts_current;

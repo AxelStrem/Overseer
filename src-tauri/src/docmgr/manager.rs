@@ -72,10 +72,8 @@ impl DocumentManager {
     /// Nested calls stack, so a document that resolves another does not lose its own context
     /// when the inner one finishes.
     pub fn with_document<T>(base: Option<PathBuf>, f: impl FnOnce() -> T) -> T {
-        let previous = SCOPED_BASE_DIR.with(|slot| slot.replace(Some(base)));
-        let result = f();
-        SCOPED_BASE_DIR.with(|slot| *slot.borrow_mut() = previous);
-        result
+        let _base = crate::scoped::put(&SCOPED_BASE_DIR, Some(base));
+        f()
     }
 
     /// Run `f` working on the document at `file`: its directory is what document-relative paths
@@ -83,19 +81,15 @@ impl DocumentManager {
     /// beside.
     pub fn with_document_file<T>(file: Option<PathBuf>, f: impl FnOnce() -> T) -> T {
         let dir = file.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf()));
-        let previous = SCOPED_DOCUMENT.with(|slot| slot.replace(Some(file)));
-        let result = Self::with_document(dir, f);
-        SCOPED_DOCUMENT.with(|slot| *slot.borrow_mut() = previous);
-        result
+        let _file = crate::scoped::put(&SCOPED_DOCUMENT, Some(file));
+        Self::with_document(dir, f)
     }
 
     /// Run `f` on a document that is not the one being worked on - a mounted file, worked out in
     /// its host's folder - so that its lists do not take the host's parts for their own.
     pub fn without_document_file<T>(f: impl FnOnce() -> T) -> T {
-        let previous = SCOPED_DOCUMENT.with(|slot| slot.replace(Some(None)));
-        let result = f();
-        SCOPED_DOCUMENT.with(|slot| *slot.borrow_mut() = previous);
-        result
+        let _none = crate::scoped::put(&SCOPED_DOCUMENT, Some(None));
+        f()
     }
 
     /// The file of the document being worked on, if anything said which.

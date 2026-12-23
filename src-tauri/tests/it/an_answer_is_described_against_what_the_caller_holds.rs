@@ -170,6 +170,7 @@ fn a_viewers_second_press_is_given_changes() {
         let update = {
             let _showing = app_api::describing_for(Some(showing.clone()));
             app_api::for_the_page(
+                &path,
                 app_api::run_event_at(&path, "g.os", vec!["t".into(), "next".into()], "click".into(), "viewer", vec![], vec![])
                     .expect("the press"),
             )

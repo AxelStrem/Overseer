@@ -22,6 +22,10 @@ macro_rules! debug_resolver {
 /// mounted list, which arrives without the template it was written with, misses on every pass.
 fn resolve_templates_multipass(nodes: &mut [OverseerNode]) {
     const MAX_PASSES: usize = 10; // Prevent infinite loops
+    // The walk's place, put back when it is over: one that panicked leaves none behind, and one
+    // begun in the middle of another's gives that one its place again.
+    let _walked = crate::scoped::put(&WALKED, (Vec::new(), Vec::new()));
+    let _brought_in = crate::scoped::put(&BROUGHT_IN, Vec::new());
     let mut pass = 0;
     let mut made_progress = true;
     let mut found_a_missed_template = true;
@@ -935,21 +939,17 @@ pub fn make_what_an_entry_holds(nodes: &mut [OverseerNode], at: &[usize], path: 
         Some(OverseerValue::Template(template)) => vec![crate::bases::short(template)],
         _ => Vec::new(),
     };
-    let walked = {
-        let segments: Vec<String> = path.split('/').map(str::to_string).collect();
-        WALKED.with(|w| std::mem::replace(&mut *w.borrow_mut(), (segments, vec![crate::addressing::Level::default()])))
-    };
-    let brought_in = BROUGHT_IN.with(|stack| std::mem::replace(&mut *stack.borrow_mut(), brought_in));
-    let inside = INSTANTIATING.with(|above| std::mem::replace(&mut *above.borrow_mut(), made_from));
+    let segments: Vec<String> = path.split('/').map(str::to_string).collect();
+    let walked = crate::scoped::put(&WALKED, (segments, vec![crate::addressing::Level::default()]));
+    let brought_in = crate::scoped::put(&BROUGHT_IN, brought_in);
+    let inside = crate::scoped::put(&INSTANTIATING, made_from);
     // As many passes as a template made of others needs, as the whole document is given.
     for _ in 0..10 {
         if !resolve_node_templates(&mut entry, nodes, &mut Vec::new()) {
             break;
         }
     }
-    INSTANTIATING.with(|above| *above.borrow_mut() = inside);
-    BROUGHT_IN.with(|stack| *stack.borrow_mut() = brought_in);
-    WALKED.with(|w| *w.borrow_mut() = walked);
+    drop((inside, brought_in, walked));
     hold_numbers_as_declared(std::slice::from_mut(&mut entry));
     let made = entry.node_type != "-" && !unmade(&entry);
     if let Some(slot) = crate::addressing::node_at_indices_mut(nodes, at) {
@@ -969,10 +969,8 @@ fn make_entries(node: &mut OverseerNode, names: &[String], root: &[OverseerNode]
     node.children = entries;
     alone.parameters.remove("window");
     alone.parameters.remove("parts");
-    let walked = WALKED.with(|w| {
-        let segments: Vec<String> = list.split('/').map(str::to_string).collect();
-        std::mem::replace(&mut *w.borrow_mut(), (segments, vec![crate::addressing::Level::default()]))
-    });
+    let segments: Vec<String> = list.split('/').map(str::to_string).collect();
+    let walked = crate::scoped::put(&WALKED, (segments, vec![crate::addressing::Level::default()]));
     // As many passes as a template made of others needs, as the whole document is given.
     for _ in 0..10 {
         let mut missed = Vec::new();
@@ -980,7 +978,7 @@ fn make_entries(node: &mut OverseerNode, names: &[String], root: &[OverseerNode]
             break;
         }
     }
-    WALKED.with(|w| *w.borrow_mut() = walked);
+    drop(walked);
     hold_numbers_as_declared(&mut alone.children);
     for made in alone.children {
         let Some(slot) = node.children.iter_mut().find(|e| e.name == made.name) else {
@@ -1491,18 +1489,14 @@ fn read_from_inside(entry: &str) -> bool {
 
 /// Note what this work reaches past a window - see `note_reached`.
 pub fn reads_reach<T>(work: impl FnOnce() -> T) -> T {
-    let was = REACHING.with(|on| on.replace(true));
-    let out = work();
-    REACHING.with(|on| on.set(was));
-    out
+    let _reaching = crate::scoped::put_value(&REACHING, true);
+    work()
 }
 
 /// Run what is the resolver's own reading of entries, which reaches nothing - see `note_reached`.
 fn not_reaching<T>(work: impl FnOnce() -> T) -> T {
-    let was = REACHING.with(|on| on.replace(false));
-    let out = work();
-    REACHING.with(|on| on.set(was));
-    out
+    let _not_reaching = crate::scoped::put_value(&REACHING, false);
+    work()
 }
 
 /// What reads reached past a window while this lives, apart from what anything around it reached.
@@ -3393,12 +3387,10 @@ pub(crate) fn as_a_template(
     if template.template().is_none() || WORKING_OUT.with(|on| on.borrow().contains(&key)) {
         return template;
     }
-    WORKING_OUT.with(|on| on.borrow_mut().push(key));
+    let working_out = crate::scoped::push(&WORKING_OUT, key);
     let mut worked = template.clone();
     resolve_node_templates(&mut worked, all_nodes, missed);
-    WORKING_OUT.with(|on| {
-        on.borrow_mut().pop();
-    });
+    drop(working_out);
     if worked.template().is_some() {
         return template;
     }
@@ -3428,9 +3420,9 @@ thread_local! {
 }
 
 /// Step the walk into a node about to be resolved, unless it is a wrapper, which is no step.
-fn step_into(node: &OverseerNode) -> bool {
+fn step_into(node: &OverseerNode) -> Stepped {
     if crate::addressing::is_wrapper(node) {
-        return false;
+        return Stepped(false);
     }
     WALKED.with(|w| {
         let (trail, levels) = &mut *w.borrow_mut();
@@ -3441,17 +3433,27 @@ fn step_into(node: &OverseerNode) -> bool {
         trail.push(segment);
         levels.push(crate::addressing::Level::default());
     });
-    true
+    Stepped(true)
 }
 
-fn step_out(stepped: bool) {
-    if stepped {
-        WALKED.with(|w| {
-            let (trail, levels) = &mut *w.borrow_mut();
-            trail.pop();
-            levels.pop();
-        });
+/// One step of the walk, and whether it was one; stepped out of when dropped, a panic included.
+#[must_use]
+struct Stepped(bool);
+
+impl Drop for Stepped {
+    fn drop(&mut self) {
+        if self.0 {
+            WALKED.with(|w| {
+                let (trail, levels) = &mut *w.borrow_mut();
+                trail.pop();
+                levels.pop();
+            });
+        }
     }
+}
+
+fn step_out(stepped: Stepped) {
+    drop(stepped);
 }
 
 /// What one reference stacked on a template gives: the parameters and the elements the node it
@@ -3795,13 +3797,8 @@ fn resolve_node_templates(
     }
 
     // Recursively process children
-    if let Some(key) = &instantiating {
-        INSTANTIATING.with(|above| above.borrow_mut().push(key.clone()));
-    }
-    let bringing_in = brought_in.is_some();
-    if let Some(brought_in) = brought_in {
-        BROUGHT_IN.with(|stack| stack.borrow_mut().push(brought_in));
-    }
+    let instantiating = instantiating.map(|key| crate::scoped::push(&INSTANTIATING, key));
+    let brought_in = brought_in.map(|brought_in| crate::scoped::push(&BROUGHT_IN, brought_in));
     for child in node.children.iter_mut() {
         let stepped = step_into(child);
         if resolve_node_templates(child, all_nodes, missed) {
@@ -3809,16 +3806,7 @@ fn resolve_node_templates(
         }
         step_out(stepped);
     }
-    if instantiating.is_some() {
-        INSTANTIATING.with(|above| {
-            above.borrow_mut().pop();
-        });
-    }
-    if bringing_in {
-        BROUGHT_IN.with(|stack| {
-            stack.borrow_mut().pop();
-        });
-    }
+    drop((instantiating, brought_in));
 
     debug_resolver!(
         "[RESOLVER] Finished resolving node: {} (final type: {}) - progress: {}",
@@ -4306,9 +4294,7 @@ fn make_instance(
                 OverseerValue::String(override_names.join(",")),
             );
             // Under the instance's own key, as the walk into its children will be.
-            if let Some(key) = &instantiating {
-                INSTANTIATING.with(|above| above.borrow_mut().push(key.clone()));
-            }
+            let inside = instantiating.clone().map(|key| crate::scoped::push(&INSTANTIATING, key));
             // Progress is claimed whatever this expands, as the instance itself is made. The walk
             // is put back as it was afterwards, as `write_entry_block` does: what the expansion
             // stepped into it met at this level, and the walk into the children that follows met
@@ -4317,11 +4303,7 @@ fn make_instance(
             let walked = WALKED.with(|w| w.borrow().clone());
             expand_unnamed_instances(node, all_nodes, missed);
             WALKED.with(|w| *w.borrow_mut() = walked);
-            if instantiating.is_some() {
-                INSTANTIATING.with(|above| {
-                    above.borrow_mut().pop();
-                });
-            }
+            drop(inside);
             merge_node(node, &instance_children, all_nodes);
             if let Some(file) = &reference.file {
                 let file = crate::bases::path_of(file);
@@ -5468,19 +5450,20 @@ pub fn following_calendars_by<T>(
     readers: impl Fn(&AskTheGraph) -> Option<Vec<String>> + 'static,
     work: impl FnOnce() -> T,
 ) -> T {
-    let was = CALENDAR_READERS.with(|r| r.borrow_mut().replace(Box::new(readers)));
-    let done = work();
-    CALENDAR_READERS.with(|r| *r.borrow_mut() = was);
-    done
+    let _lent = crate::scoped::put(&CALENDAR_READERS, Some(Box::new(readers)));
+    work()
+}
+
+/// Whether a caller's graph is lent on this thread - see `following_calendars_by`.
+pub fn follows_calendars() -> bool {
+    CALENDAR_READERS.with(|r| r.borrow().is_some())
 }
 
 /// Work a moved calendar out whole while this runs, whatever a caller lends - for a test that
 /// compares following it with what working the document out whole gives.
 pub fn working_calendars_out_whole<T>(work: impl FnOnce() -> T) -> T {
-    let was = CALENDARS_WHOLE.with(|w| w.replace(true));
-    let done = work();
-    CALENDARS_WHOLE.with(|w| w.set(was));
-    done
+    let _whole = crate::scoped::put_value(&CALENDARS_WHOLE, true);
+    work()
 }
 
 /// Whether a day is worked out in full: neither kept as written nor drawn by its style alone.
@@ -5560,9 +5543,7 @@ fn calendars_again(
             .iter()
             .map(|day| (day.name.to_string(), (in_full(day), view_marks(day))))
             .collect();
-        let walked = WALKED.with(|w| {
-            std::mem::replace(&mut *w.borrow_mut(), (segments.clone(), vec![crate::addressing::Level::default()]))
-        });
+        let walked = crate::scoped::put(&WALKED, (segments.clone(), vec![crate::addressing::Level::default()]));
         let mut missed = Vec::new();
         make_calendar_cells(&mut calendar, nodes, &mut missed);
         // The days that came into view, made from the template as the working out's walk makes
@@ -5591,7 +5572,7 @@ fn calendars_again(
             crate::entry_picker::report(one);
             made.push(day.name.clone());
         }
-        WALKED.with(|w| *w.borrow_mut() = walked);
+        drop(walked);
         let holds_a_mount = calendar.children.iter().any(|day| made.contains(&day.name) && holds_mount(day));
         if let Some(slot) = crate::addressing::node_at_indices_mut(nodes, &at) {
             *slot = calendar;
@@ -7374,7 +7355,7 @@ fn one_pass_over(nodes: &mut Vec<OverseerNode>, targets: &std::collections::Hash
     let targets = Targets::new(targets);
     let root: *mut [OverseerNode] = nodes.as_mut_slice();
     let mut moved = false;
-    FormulaEvaluator::begin_pass_over(root);
+    let pass = FormulaEvaluator::begin_pass_over(root);
     unsafe {
         let first = root as *mut OverseerNode;
         let mut top = crate::addressing::Level::default();
@@ -7394,7 +7375,7 @@ fn one_pass_over(nodes: &mut Vec<OverseerNode>, targets: &std::collections::Hash
             }
         }
     }
-    FormulaEvaluator::end_pass_memo();
+    drop(pass);
     moved
 }
 
