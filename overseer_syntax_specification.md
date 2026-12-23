@@ -871,7 +871,7 @@ list Kinds (entry=<Kind>, key="tag", hidden=true) {
 }
 
 div Jam (layout="horizontal", background-color=$(kind == "game" ? "#dbeafe" : "#fde68a")) {
-    string title (label="", mutable=false) = ""
+    string title (label="", font-color="#1e293b", mutable=false) = ""
     date starts (hidden=true) = ""
     date ends (hidden=true) = ""
     enum kind (hidden=true, vocabulary="/Kinds") = "game"
@@ -1235,10 +1235,10 @@ calendar Steps (entry=int, period="month") {
           string color = "#6b7280"
       }
       div Trip (background-color=$(kind == "work" ? "#d0e4ff" : "#ffe2c4")) {
-          string title = ""
-          enum kind (vocabulary="/Kinds") = "rest"
-          date starts = ""
-          date ends = ""
+          string title (font-color="#1e293b") = ""
+          enum kind (hidden=true, vocabulary="/Kinds") = "rest"
+          date starts (hidden=true) = ""
+          date ends (hidden=true) = ""
       }
   }
 

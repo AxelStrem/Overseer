@@ -7,7 +7,7 @@ tab timeline (label="Timeline", mutable=true) {
             string color = "#6b7280"
         }
         div Jam (layout="horizontal", spacing=6, background-color=$(kind == "game" ? "#dbeafe" : "#fde68a")) {
-            string title (label="", font-weight="bold", mutable=false) = ""
+            string title (label="", font-weight="bold", font-color="#1e293b", mutable=false) = ""
             date starts (hidden=true) = ""
             date ends (hidden=true) = ""
             enum kind (hidden=true, vocabulary="/timeline/Kinds") = "game"
