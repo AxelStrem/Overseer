@@ -22,7 +22,7 @@
 //! Given a folder of examples (`OVERSEER_EXAMPLES` or `--examples`), it serves those to anyone at
 //! all under `/examples/`, with no token or sign-in, to read and never to change.
 
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::HeaderMap;
 use axum::body::Body;
 use axum::http::header;
@@ -38,6 +38,7 @@ use overseer::server::{
     from_environment, is_loopback, is_switched_on, refuse_to_start, Access, DocumentRoot, Expect,
     KnownHosts, RequestError, SourceSince,
 };
+use overseer::sign_in_limit::{counted_address, SignInLimit};
 use serde_json::json;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -54,6 +55,10 @@ struct Service {
     access: Arc<Access>,
     /// The people who may sign in, when the server keeps any.
     accounts: Option<Arc<Accounts>>,
+    /// The wrong passwords given lately, and who has to wait for them.
+    sign_in_limit: Arc<SignInLimit>,
+    /// Passwords being hashed - see `turn_to_hash`.
+    hashing: Arc<tokio::sync::Semaphore>,
 }
 
 /// Who a request comes from, once the access check has let it in.
@@ -754,11 +759,98 @@ async fn sign_in_page(
     sign_in_form(StatusCode::OK, staying_here(params.get("next").map(|s| s.as_str())), None)
 }
 
+/// How many passwords are hashed at once: half the cores, so that a flood of sign-ins leaves the
+/// other half to everyone else, and no more than four, since each takes about 19 MB while it runs.
+fn hashes_at_once() -> usize {
+    std::thread::available_parallelism().map_or(1, |cores| cores.get() / 2).clamp(1, 4)
+}
+
+/// How long a request waits for its turn to hash before it is told to come back.
+const LONGEST_WAIT_TO_HASH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Wait for a turn to hash a password, held for as long as what is given back is kept.
+async fn turn_to_hash(service: &Service) -> Result<tokio::sync::SemaphorePermit<'_>, HeldBack> {
+    match tokio::time::timeout(LONGEST_WAIT_TO_HASH, service.hashing.acquire()).await {
+        Ok(Ok(turn)) => Ok(turn),
+        _ => Err(HeldBack::Busy),
+    }
+}
+
+/// Why a password is not looked at now, right or wrong.
+enum HeldBack {
+    /// Too many wrong ones, and how long is left to wait.
+    Wrong(chrono::Duration),
+    /// Too many being hashed already.
+    Busy,
+}
+
+impl HeldBack {
+    fn said(&self) -> String {
+        match self {
+            HeldBack::Wrong(left) => {
+                let minutes = (left.num_seconds() + 59) / 60;
+                let minutes = minutes.max(1);
+                let s = if minutes == 1 { "" } else { "s" };
+                format!("too many wrong passwords: try again in {} minute{}", minutes, s)
+            }
+            HeldBack::Busy => "the server is busy: try again in a moment".to_string(),
+        }
+    }
+
+    /// `response`, saying when to come back.
+    fn answer(&self, mut response: Response) -> Response {
+        let seconds = match self {
+            HeldBack::Wrong(left) => left.num_seconds().max(0) as u64 + 1,
+            HeldBack::Busy => LONGEST_WAIT_TO_HASH.as_secs(),
+        };
+        response.headers_mut().insert(header::RETRY_AFTER, seconds.into());
+        response
+    }
+}
+
+/// The address a request's wrong passwords are counted under.
+fn address_of(connection: SocketAddr, headers: &HeaderMap) -> std::net::IpAddr {
+    let forwarded = headers.get_all("x-forwarded-for").iter().next_back().and_then(|v| v.to_str().ok());
+    counted_address(connection.ip(), forwarded)
+}
+
+/// A turn to hash the password someone signs in with, once it is counted. It is looked at twice:
+/// first so that whoever has to wait is told at once and takes no turn from anyone, and again when
+/// the turn comes, since others sent beside it may have been wrong by then.
+async fn turn_to_sign_in<'a>(
+    service: &'a Service,
+    username: &str,
+    from: std::net::IpAddr,
+) -> Result<tokio::sync::SemaphorePermit<'a>, HeldBack> {
+    let limit = &service.sign_in_limit;
+    if let Some(left) = limit.sign_in_wait(username, from, chrono::Utc::now()) {
+        return Err(HeldBack::Wrong(left));
+    }
+    let turn = turn_to_hash(service).await?;
+    limit.try_sign_in(username, from, chrono::Utc::now()).map_err(HeldBack::Wrong)?;
+    Ok(turn)
+}
+
+/// The same for the current password, given to change it.
+async fn turn_to_change<'a>(
+    service: &'a Service,
+    username: &str,
+) -> Result<tokio::sync::SemaphorePermit<'a>, HeldBack> {
+    let limit = &service.sign_in_limit;
+    if let Some(left) = limit.change_wait(username, chrono::Utc::now()) {
+        return Err(HeldBack::Wrong(left));
+    }
+    let turn = turn_to_hash(service).await?;
+    limit.try_change(username, chrono::Utc::now()).map_err(HeldBack::Wrong)?;
+    Ok(turn)
+}
+
 // Hashing a password takes a few tens of milliseconds of one core. That is done where the
 // request is, rather than on the blocking pool, which is two threads wide and may be in the
 // middle of a long resolve: a sign-in should not wait half a minute behind someone's tracker.
 async fn sign_in_with_password(
     State(service): State<Service>,
+    ConnectInfo(connection): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     axum::extract::Form(fields): axum::extract::Form<Fields>,
 ) -> Response {
@@ -766,7 +858,18 @@ async fn sign_in_with_password(
         return no_accounts();
     };
     let next = staying_here(fields.get("next").map(|s| s.as_str()));
-    match accounts.sign_in(field(&fields, "username"), field(&fields, "password"), chrono::Utc::now()) {
+    let username = field(&fields, "username");
+    let from = address_of(connection, &headers);
+    let _turn = match turn_to_sign_in(&service, username, from).await {
+        Ok(turn) => turn,
+        Err(held) => return held.answer(sign_in_form(StatusCode::TOO_MANY_REQUESTS, next, Some(&held.said()))),
+    };
+    let signed_in = accounts.sign_in(username, field(&fields, "password"), chrono::Utc::now());
+    // A session that could not be written down is no wrong password.
+    if !matches!(signed_in, Err(AccountError::Refused(_))) {
+        service.sign_in_limit.sign_in_was_right(username, from);
+    }
+    match signed_in {
         Ok((_, token)) => redirect(next, Some(session_cookie(&headers, Some(&token)))),
         Err(AccountError::Refused(said)) => sign_in_form(StatusCode::UNAUTHORIZED, next, Some(&said)),
         Err(AccountError::Failed(said)) => {
@@ -866,6 +969,13 @@ async fn join_with_invite(
     let Some(invited) = accounts.invited(invite, now) else {
         return invite_gone();
     };
+    let _turn = match turn_to_hash(&service).await {
+        Ok(turn) => turn,
+        Err(held) => {
+            let form = join_form(StatusCode::TOO_MANY_REQUESTS, invite, &invited, Some(&held.said()));
+            return held.answer(form);
+        }
+    };
     match accounts.join(
         invite,
         field(&fields, "username"),
@@ -873,7 +983,11 @@ async fn join_with_invite(
         field(&fields, "password"),
         now,
     ) {
-        Ok((_, token)) => redirect("/", Some(session_cookie(&headers, Some(&token)))),
+        Ok((user, token)) => {
+            // Someone whose password was being guessed gets in by a reset, and starts afresh.
+            service.sign_in_limit.clear(&user.username);
+            redirect("/", Some(session_cookie(&headers, Some(&token))))
+        }
         Err(AccountError::Refused(said)) => {
             join_form(StatusCode::BAD_REQUEST, invite, &invited, Some(&said))
         }
@@ -945,17 +1059,42 @@ struct OwnChange {
     current: Option<String>,
 }
 
-/// Change one's own display name, chip, whether the account is a bot, or password.
+/// Change one's own display name, chip, whether the account is a bot, or password. A request with a
+/// password is counted, and every refusal of one counts as a wrong password, whatever it was for.
 async fn change_me(
     State(service): State<Service>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     Json(body): Json<OwnChange>,
+) -> Response {
+    let username = match &caller {
+        Caller::Person(user) if service.accounts.is_some() && body.password.is_some() => &user.username,
+        _ => return change_own(&service, &caller, &headers, &body).into_response(),
+    };
+    let _turn = match turn_to_change(&service, username).await {
+        Ok(turn) => turn,
+        Err(held) => {
+            let said = Json(json!({ "error": held.said() }));
+            return held.answer((StatusCode::TOO_MANY_REQUESTS, said).into_response());
+        }
+    };
+    let changed = change_own(&service, &caller, &headers, &body);
+    if !matches!(changed, Err((StatusCode::BAD_REQUEST, _))) {
+        service.sign_in_limit.change_was_right(username);
+    }
+    changed.into_response()
+}
+
+fn change_own(
+    service: &Service,
+    caller: &Caller,
+    headers: &HeaderMap,
+    body: &OwnChange,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let accounts = service.accounts.as_ref().ok_or_else(|| {
         (StatusCode::NOT_FOUND, Json(json!({ "error": "this server keeps no accounts" })))
     })?;
-    let user = signed_in(&caller)?;
+    let user = signed_in(caller)?;
     let password = body
         .password
         .as_deref()
@@ -979,7 +1118,7 @@ async fn change_me(
             body.shape.as_deref(),
             body.bot,
             password,
-            cookie_named(&headers, SESSION_COOKIE).as_deref(),
+            cookie_named(headers, SESSION_COOKIE).as_deref(),
             chrono::Utc::now(),
         )
         .map_err(account_refusal)?;
@@ -2040,6 +2179,8 @@ async fn serve() {
         frontend: frontend.clone(),
         access: access.clone(),
         accounts: accounts.clone(),
+        sign_in_limit: Arc::new(SignInLimit::default()),
+        hashing: Arc::new(tokio::sync::Semaphore::new(hashes_at_once())),
     };
 
     let mut app = Router::new()
@@ -2144,6 +2285,8 @@ async fn serve() {
                 frontend: frontend.clone(),
                 access: access.clone(),
                 accounts: None,
+                sign_in_limit: state.sign_in_limit.clone(),
+                hashing: state.hashing.clone(),
             };
             let examples_app = Router::new()
                 .route(
@@ -2187,7 +2330,9 @@ async fn serve() {
         None => app,
     };
     let app = app
-        .layer(tower_http::compression::CompressionLayer::new());
+        .layer(tower_http::compression::CompressionLayer::new())
+        // Where a request comes from, for the wrong passwords counted by it.
+        .into_make_service_with_connect_info::<SocketAddr>();
 
     let addr = SocketAddr::new(bind, port);
     if let Some(accounts) = accounts.as_ref() {

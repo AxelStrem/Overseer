@@ -87,6 +87,13 @@ Either way:
 The files belong to `PUID:PGID`, `99:100` by default, Unraid's `nobody:users`. From outside the
 network, put it behind a reverse proxy with HTTPS, or reach it over a VPN such as Tailscale.
 
+With accounts, the proxy should send `X-Forwarded-For` with the caller's address last, as Caddy and
+Traefik do by themselves and nginx does with
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Wrong passwords are counted by it
+(see "Accounts" in [API.md](API.md)). Without it everyone behind the proxy has one address, and
+ten wrong passwords from a stranger keep the account's owner from signing in for a quarter of an
+hour.
+
 ## A hosting service
 
 Railway, Render, Fly, Heroku and the like can build the `Dockerfile` in this repository directly.

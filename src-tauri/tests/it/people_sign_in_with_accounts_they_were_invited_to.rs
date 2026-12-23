@@ -301,3 +301,104 @@ fn a_chip_colour_is_answered_as_color_and_taken_in_either_spelling() {
     let both = json(r##"{"color": "#abcdef", "colour": "#000000"}"##);
     assert!(both.body.contains("\"color\":\"#abcdef\""), "color wins: {}", both.body);
 }
+
+/// A form sent as if a proxy on this machine had passed it on from `address`.
+fn form_from(address: &str, port: u16, path: &str, body: &str) -> Answer {
+    let from = format!("X-Forwarded-For: {}", address);
+    ask(port, "POST", path, &[from], Some(("application/x-www-form-urlencoded", body)))
+}
+
+/// The seconds an answer says to wait before trying again.
+fn retry_after(answer: &Answer) -> Option<u64> {
+    answer.headers.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("retry-after: ")?.trim().parse().ok())
+}
+
+const WRONG: &str = "username=ap31&password=not+the+one";
+const RIGHT: &str = "username=ap31&password=a+good+password";
+
+#[test]
+fn after_ten_wrong_passwords_an_address_has_to_wait() {
+    let _shared = shared();
+    let server = start(4817, "wrong_passwords");
+    join_admin(&server);
+    for name in ["ap31", "nobody"] {
+        let wrong = format!("username={}&password=not+the+one", name);
+        for _ in 0..10 {
+            assert_eq!(form_from("8.8.4.4", server.port, "/signin", &wrong).status, 401);
+        }
+        let refused = form_from("8.8.4.4", server.port, "/signin", &wrong);
+        assert_eq!(refused.status, 429, "{} is refused as any name is", name);
+        assert!(refused.body.contains("too many wrong passwords: try again in 15 minutes"), "{}", refused.body);
+        assert!(retry_after(&refused).is_some_and(|s| s > 0 && s <= 15 * 60), "{}", refused.headers);
+    }
+    let right = form_from("8.8.4.4", server.port, "/signin", RIGHT);
+    assert_eq!(right.status, 429, "the right password does not show itself by its answer");
+    assert!(right.session().is_none());
+    assert_eq!(form_from("1.1.1.1", server.port, "/signin", RIGHT).status, 303, "another address is not held back");
+    // Only the last entry is the proxy's own word; what stands before it, the caller may have sent.
+    assert_eq!(form_from("1.1.1.1, 8.8.4.4", server.port, "/signin", RIGHT).status, 429);
+}
+
+#[test]
+fn wrong_passwords_sent_at_once_are_counted_like_any_others() {
+    let _shared = shared();
+    let server = start(4818, "at_once");
+    join_admin(&server);
+    let port = server.port;
+    let sent: Vec<_> = (0..30)
+        .map(|_| std::thread::spawn(move || form_from("8.8.4.4", port, "/signin", WRONG).status))
+        .collect();
+    let answers: Vec<u16> = sent.into_iter().map(|t| t.join().unwrap()).collect();
+    let tried = answers.iter().filter(|s| **s == 401).count();
+    assert!(tried <= 10, "{} of 30 were tried: {:?}", tried, answers);
+    assert!(answers.iter().all(|s| *s == 401 || *s == 429), "{:?}", answers);
+}
+
+#[test]
+fn the_current_password_cannot_be_guessed_without_limit_either() {
+    let _shared = shared();
+    let server = start(4819, "current_password");
+    let session = join_admin(&server);
+    let change = |current: &str| {
+        let body = format!("{{\"password\":\"another password\",\"current\":\"{}\"}}", current);
+        ask(server.port, "POST", "/account/me", &[cookie(&session)], Some(("application/json", &body)))
+    };
+    // Strangers held back at the way in do not hold back the person who is already inside.
+    for _ in 0..11 {
+        form(server.port, "/signin", WRONG);
+    }
+    assert_eq!(form(server.port, "/signin", RIGHT).status, 429);
+    for _ in 0..10 {
+        assert_eq!(change("not it").status, 400);
+    }
+    let refused = change("a good password");
+    assert_eq!(refused.status, 429);
+    assert!(refused.body.contains("\"error\":\"too many wrong passwords"), "{}", refused.body);
+    assert!(retry_after(&refused).is_some(), "{}", refused.headers);
+    // What needs no password goes on working.
+    let renamed =
+        ask(server.port, "POST", "/account/me", &[cookie(&session)], Some(("application/json", "{\"name\":\"D\"}")));
+    assert_eq!(renamed.status, 200, "{}", renamed.body);
+}
+
+#[test]
+fn a_reset_link_lets_someone_held_back_in() {
+    let _shared = shared();
+    let server = start(4820, "reset_clears");
+    let session = join_admin(&server);
+    for _ in 0..10 {
+        form(server.port, "/signin", WRONG);
+    }
+    assert_eq!(form(server.port, "/signin", RIGHT).status, 429);
+    let reset = ask(
+        server.port,
+        "POST",
+        "/account/invite",
+        &[cookie(&session)],
+        Some(("application/json", "{\"reset\":\"ap31\"}")),
+    );
+    let link = reset.body.split("\"link\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let renewed = form(server.port, "/join", &format!("invite={}&password=a+newer+password", invite_token(&link)));
+    assert_eq!(renewed.status, 303);
+    assert_eq!(form(server.port, "/signin", "username=ap31&password=a+newer+password").status, 303);
+}

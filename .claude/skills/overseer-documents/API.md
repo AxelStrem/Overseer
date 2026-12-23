@@ -37,6 +37,15 @@ The token stays what it was: whoever holds it may do anything.
 - **Signing in**: `/signin` asks for the username and password and sets the `overseer_session`
   cookie, good for 90 days. `/signout` ends it. A browser asking without one for a page that is
   not shared with everyone is sent to `/signin`, and back afterwards.
+- **Wrong passwords** are counted, for names nobody has too. After 10 for one username from one
+  address within 15 minutes, or 100 from anywhere within an hour, `/signin` answers `429` to that
+  username, the right password included, until the time is over; `Retry-After` says how many
+  seconds are left. `POST /account/me` with a password has a count of its own, 10 in 15 minutes
+  for the account. A reset link clears an account's counts, and so does a restart. Sessions and
+  keys go on working meanwhile. A few passwords are checked at once, and a request that waits
+  5 seconds for its turn is answered `429` as well. The address is the connection's, or, when that
+  is of this machine or a private network, the last one in `X-Forwarded-For`, which the proxy
+  there wrote; an IPv6 address counts as its /64.
 - **`GET /account/me`** answers `{"username","name","admin","color","icon","shape","bot"}` for whoever is signed in,
   with `colour`, the old spelling of `color`, beside it for a while.
   **`POST /account/me`** with `{"name": ...}`, `{"color": "#rrggbb"}` (or `#rgb`; `""` for the

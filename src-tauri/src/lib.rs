@@ -33,6 +33,8 @@ pub mod people;
 pub mod resolver;
 pub mod search;
 pub mod server;
+#[cfg(feature = "server")]
+pub mod sign_in_limit;
 pub mod snapshot;
 pub mod source_registry;
 pub mod spellings;

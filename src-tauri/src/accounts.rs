@@ -25,7 +25,7 @@ pub const INVITE_LASTS: Duration = Duration::days(7);
 pub const SESSION_LASTS: Duration = Duration::days(90);
 /// The shortest password taken. Short enough not to be a nuisance, long enough not to be a PIN.
 pub const SHORTEST_PASSWORD: usize = 8;
-const LONGEST_USERNAME: usize = 32;
+pub(crate) const LONGEST_USERNAME: usize = 32;
 const LONGEST_NAME: usize = 64;
 /// The longest a display name may be as written, its markup included: room for a colour on every
 /// letter of a name that shows `LONGEST_NAME` of them, and an icon or two.

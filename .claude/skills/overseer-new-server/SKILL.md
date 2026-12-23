@@ -291,7 +291,15 @@ Each item says how to check it and how to fix it.
       proxy sends `X-Forwarded-Proto: https`; it sees plain HTTP from the proxy otherwise.
     - Fix: have the reverse proxy (nginx, Caddy, Traefik, Unraid's) set that header. Railway's
       proxy already does.
-14. **The proxy passes `/v1/watch` through unbuffered.** It is a stream of server-sent events
+14. **The proxy says whose request it is.**
+    - Check: read the proxy's configuration. It should send `X-Forwarded-For` with the caller's
+      address last. Don't try it with wrong passwords on an account someone uses.
+    - Symptom: wrong passwords are counted by address, and without the header everyone behind the
+      proxy has one: ten from a stranger, and the owner is told
+      `too many wrong passwords: try again in 15 minutes`. A reset link lets them in at once.
+    - Fix: Caddy and Traefik send it by themselves; in nginx,
+      `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+15. **The proxy passes `/v1/watch` through unbuffered.** It is a stream of server-sent events
     (API.md, "Watching").
     - Check: `curl -N -H "$A" "$B/v1/watch?document=<doc>"` over the public address prints the
       first `event: changed` at once, and stays open.
@@ -299,7 +307,7 @@ Each item says how to check it and how to fix it.
       of others' edits, and of an agent's, until they are reloaded.
     - Fix: turn off response buffering for that route (`proxy_buffering off` in nginx) and raise
       the read timeout.
-15. **Backups.**
+16. **Backups.**
     - Check: that the documents folder and the accounts file are both backed up, and where.
     - Symptom: none until it's needed. Lost documents are lost for good; a lost accounts file
       means everyone's accounts, passwords, keys and sessions; the documents stay, but nobody can
@@ -307,7 +315,7 @@ Each item says how to check it and how to fix it.
     - Fix: back them up separately, as they're kept apart: the accounts file holds password
       hashes and keys and need not travel with the documents. The cache
       (`OVERSEER_DISK_CACHE`) needs none; the server makes it again.
-16. **The image's user can write.**
+17. **The image's user can write.**
     - Check: `PUID` is not `0`, and the folders mounted at `/data`, `/config` and `/cache` can be
       written by `PUID:PGID` (`99:100` by default). Started as root, the entrypoint gives those
       folders to that user, and stops if it can't (a read-only mount); started with `--user`, it
@@ -320,7 +328,7 @@ Each item says how to check it and how to fix it.
       `could not replace '<document>': ...`, or an account change fails with
       `the accounts could not be written: permission denied`.
     - Fix: give the folders to that user on the host, or set `PUID`/`PGID` to the folders' owner.
-17. **Agents reach `/mcp`.**
+18. **Agents reach `/mcp`.**
     - Check: with the agents' key in a client, `claude mcp list` shows the server connected, and
       `whoami` names the agents' account (`bot`). Without a client, `POST /mcp` with a JSON-RPC
       `initialize` and the key answers `200`.
