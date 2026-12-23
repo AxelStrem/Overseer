@@ -25,6 +25,7 @@ import { OverseerRenderer, textWithoutIcons, nodeFitsAddress, millisecondsSaid, 
 import { FileManager } from './file-manager.js'
 import { Drawer } from './drawer.js'
 import { Account } from './account.js'
+import { isUnattended, onReturn, sayPaused } from './presence.js'
 import { isStubTab, stubAbove, outOfViewAbove, wholeTabsIn, rememberedWholeTabs, stubPathsIn, holdsChipRecords, chipRecordsIn, chipKeysMoved } from './tab_stubs.js'
 // The page's own pages, as Overseer documents worked out ahead of time in the shipped theme, light
 // and dark: there is no server to work them out while a document loads, nor often when an error is
@@ -37,6 +38,10 @@ import errorPage from './pages/error.json'
 const TICK_AT_MOST_EVERY = 50
 // How often a stopped clock is looked at, to start soon after its `tick=` says so.
 const TICK_STOPPED_LOOK = 250
+// How long a catch-up waits when it is a touch that ends the page's being unattended: drawn between
+// a press and its release, it could take the button away from under the press. The press's own write
+// goes first then, and the catch-up waits for it.
+const AFTER_A_TOUCH = 300
 
 /// Whether this page was opened at a document's address in a browser - see the bridge.
 function opensADocument() {
@@ -102,6 +107,9 @@ export class OverseerApp {
     this._originalVersion = null
     // Track recent user edits to guard against stale backend overwrites during selective refresh
     this._pendingUserEdits = new Map() // path -> { value: OverseerValue|string|number|boolean, ts: ms }
+        // A page nobody uses does not follow its document - see `heldBack` - so it does once
+        // somebody is there again.
+        this._stopAwaitingReturn = onReturn((byTouch) => this.somebodyIsBack(byTouch))
         // A pane is the page's guest: the page's keys, screens and `window.app` stay the page's.
         if (pane) return
 
@@ -473,11 +481,6 @@ export class OverseerApp {
         if (!this.sourceAccess()) return
         event.preventDefault()
         this.toggleSource()
-    })
-    // A hidden page does not catch up - see `catchUpSoon` - so it does once it is shown, once for
-    // however many writes it heard meanwhile.
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState !== 'hidden' && this.behindTheFile()) this.catchUpSoon()
     })
 
         // Welcome screen
@@ -1322,7 +1325,8 @@ tab Main {
     heardTheFile(version) {
         if (!this.currentFile || typeof version !== 'string' || !version) return
         this._fileHeardAt = version
-        this.fileMovedForTheSource(version)
+        if (isUnattended()) this._sourceHeldBack = true
+        else this.fileMovedForTheSource(version)
         if (!this.behindTheFile()) return
         this.catchUpSoon()
     }
@@ -1357,14 +1361,14 @@ tab Main {
     /// Catch up with the file once nothing is in the way, asked again until then. However many
     /// writes are heard meanwhile, it is one catch-up, to the last.
     ///
-    /// Not while the page is hidden: a tab left open all day would otherwise have the server work
+    /// Not while nobody uses the page: a tab left open all day would otherwise have the server work
     /// the document out again for every write it hears, for nobody to see. It is left behind, and
-    /// catches up when it is shown - see `initializeEventListeners`.
+    /// catches up when somebody is there - see `somebodyIsBack`.
     catchUpSoon(wait = 0) {
-        if (this._catchingUp || this._catchUpTimer || this.pageIsHidden()) return
+        if (this._catchingUp || this._catchUpTimer || this.heldBack()) return
         this._catchUpTimer = setTimeout(() => {
             this._catchUpTimer = null
-            if (!this.currentFile || !this.behindTheFile() || this.pageIsHidden()) return
+            if (!this.currentFile || !this.behindTheFile() || this.heldBack()) return
             if (this.busyForCatchingUp()) { this.catchUpSoon(300); return }
             this._catchingUp = true
             let failed = false
@@ -1392,8 +1396,21 @@ tab Main {
         }, wait)
     }
 
-    pageIsHidden() {
-        return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    /// Whether what the page was about to ask for by itself waits, since nobody is there to see
+    /// it - see `presence.js`. A page in sight says it has stopped.
+    heldBack() {
+        if (!isUnattended()) return false
+        sayPaused()
+        return true
+    }
+
+    /// Somebody is there again: catch up, once for however many writes were heard meanwhile. The
+    /// clock needs no telling, since its beats went on being counted.
+    somebodyIsBack(byTouch) {
+        if (!this.currentFile) return
+        if (this._sourceHeldBack) this.fileMovedForTheSource(this._fileHeardAt)
+        this._sourceHeldBack = false
+        if (this.behindTheFile()) this.catchUpSoon(byTouch ? AFTER_A_TOUCH : 0)
     }
 
     /// Show what the file says now, described against what this page holds - the answer an edit
@@ -1486,7 +1503,7 @@ tab Main {
     /// The clock is the page's, not the document's: a tick may set only what is this viewer's, so
     /// each page that has the document open steps its own state and the file is never written.
     /// Ticks never overlap - the next is counted from when the last was answered - and a beat that
-    /// finds the page hidden, or part-way through a change, is let go.
+    /// finds nobody using the page, or it part-way through a change, is let go.
     startTheClock() {
         this.stopTheClock()
         const owners = this.ticking(this.currentDocument)
@@ -1522,7 +1539,7 @@ tab Main {
     async tick(clock, owner, interval) {
         clock.timers.delete(owner)
         if (this._clock !== clock || this.currentFile !== clock.file) return
-        if (interval == null || this.tickIntervalOf(owner) == null || document.hidden || this.busyForCatchingUp()) {
+        if (interval == null || this.tickIntervalOf(owner) == null || this.heldBack() || this.busyForCatchingUp()) {
             this.tickSoon(clock, owner)
             return
         }

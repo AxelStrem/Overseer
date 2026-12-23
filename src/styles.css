@@ -306,6 +306,22 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     opacity: 1;
 }
 
+/* That the page, unused for a while, no longer follows its document - see presence.js. */
+.page-paused {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    max-width: calc(100vw - 32px);
+    padding: 4px 10px;
+    border-radius: var(--ov-radius);
+    background: var(--ov-surface);
+    border: 1px solid var(--ov-line);
+    color: var(--ov-muted);
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 60;
+}
+
 @media (max-width: 767px) {
     #main {
         margin-left: 0;

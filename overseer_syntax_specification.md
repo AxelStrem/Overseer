@@ -2041,7 +2041,8 @@ tab board (mutable=true) {
   formula, a flag starts and stops it. Like `on load`, a tick may write only fields that are
   `mutable="guarded"`, so each viewer's clock steps their own state and the file is never
   written; a tick that writes anything else is refused whole, and that clock stops. A tick waits
-  for the one before it to be answered, and none comes while the page is hidden.
+  for the one before it to be answered, and none comes while the page is hidden,
+  or once nobody has touched it for 15 minutes, until somebody does.
 
 ```overseer
 tab life (mutable=true, tick=$(running ? "250ms" : 0)) {

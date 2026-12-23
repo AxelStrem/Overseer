@@ -1321,8 +1321,9 @@ pub fn forget_graphs() {
 ///
 /// A large cache serves whoever is using the server; in the quiet hours nobody is, and what it
 /// holds is billed all the same. Used means asked for - read, pressed, written, caught up by a
-/// page that is shown. A page left open on a document asks nothing, and its watch stream reads
-/// only the files' stamps, so it does not keep the document in memory.
+/// page somebody uses. A page left open and hidden, or untouched for a while, asks nothing - see
+/// `src/presence.js` - and its watch stream reads only the files' stamps, so it does not keep the
+/// document in memory.
 pub fn idle_limit() -> Option<std::time::Duration> {
     let minutes = std::env::var("OVERSEER_IDLE_MINUTES")
         .ok()

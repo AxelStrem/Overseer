@@ -200,8 +200,8 @@ these are the settings to turn:
   a small volume, which the folder shares with the documents and any history of them.
 - `OVERSEER_IDLE_MINUTES` - how long a document may go unused before it leaves memory, 30 by
   default; `0` keeps it for as long as there is room. Used means read, pressed, written, or
-  caught up by a page that is shown: a tab left open on a document asks nothing, and does not
-  keep it. Checked once a minute; what goes - the document, and the parts, mounted files and
+  caught up by a page somebody uses: a tab that is hidden, or that nobody has touched for 15
+  minutes, asks nothing until somebody returns to it, and does not keep the document. Checked once a minute; what goes - the document, and the parts, mounted files and
   bases nothing has read meanwhile - is written to the disk folder as above, and the memory is
   handed back to the system. The first request after a quiet stretch reads the document back
   from there, and an open page goes on catching up by its changes.

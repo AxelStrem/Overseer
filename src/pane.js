@@ -69,6 +69,7 @@ export class DocumentPane extends OverseerApp {
     close() {
         this.stopWatching()
         this.stopTheClock()
+        this._stopAwaitingReturn()
         clearTimeout(this._besideTimer)
         if (this.element.classList.contains(PANE_CLASS)) paneClosed()
         this.element.classList.remove(PANE_CLASS)
