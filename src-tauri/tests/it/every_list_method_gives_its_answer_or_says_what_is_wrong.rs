@@ -86,7 +86,7 @@ fn count_counts_what_is_there() {
         ("none.count()", "Integer(0)"),
         (
             "Books.count(|x| x/read > 0)",
-            "Formula error: count() takes no argument; filter(...).count() counts those that match",
+            "Formula error: count() takes no arguments; filter(...).count() counts those that match",
         ),
     ]);
 }
@@ -101,7 +101,7 @@ fn map_gives_a_value_for_each() {
         // An expression that is no lambda has each entry as `x`.
         ("Books.map(x/pages).sum()", "Integer(1088)"),
         ("Scores.map(x * 2).sum()", "Integer(120)"),
-        ("Books.map().count()", "Formula error: map() requires 1 argument"),
+        ("Books.map().count()", "Formula error: map(lambda) takes exactly 1 argument"),
         // What fails for an entry is nothing in its place, and the entry still counts.
         ("Books.map(|x| days_since(x/title)).count()", "Integer(3)"),
         ("Books.map(|x| days_since(x/title)).first()", "Null"),
@@ -121,7 +121,7 @@ fn filter_keeps_those_that_match() {
         (r#"shops.filter(|x| x == "edeka").count()"#, "Integer(1)"),
         ("Nobody.filter(|x| x/pages > 0).count()", "Integer(0)"),
         ("Books.filter(x/pages > 400).count()", "Integer(2)"),
-        ("Books.filter().count()", "Formula error: filter() requires 1 argument"),
+        ("Books.filter().count()", "Formula error: filter(lambda) takes exactly 1 argument"),
         // An entry the condition fails for does not match.
         ("Books.filter(|x| days_since(x/title) > 0).count()", "Integer(0)"),
     ]);
@@ -137,7 +137,7 @@ fn find_looks_an_entry_up_by_the_lists_key() {
         (r#"Books.filter(|x| x/pages > 400).find("Ubik").count()"#, "Integer(0)"),
         (r#"Nobody.find("Emma").count()"#, "Integer(0)"),
         ("Books.find(Nobody.first()).count()", "Integer(0)"),
-        ("Books.find().count()", "Formula error: find() requires 1 argument"),
+        ("Books.find().count()", "Formula error: find(key) takes exactly 1 argument"),
         (r#"Loose.find("Dune").count()"#, "Validation error: find() base does not declare a key parameter"),
         ("Scores.find(10).count()", "Validation error: find() base does not declare a key parameter"),
         (r#"Books.find(days_since("soon")).count()"#, "Formula error: days_since: unable to parse timestamp/date"),
@@ -167,8 +167,8 @@ fn reduce_folds_from_its_start() {
         ("Scores.reduce(1, |acc, x| acc + x)", "Integer(61)"),
         (r#"shops.reduce("", |acc, x| acc + x)"#, r#"String("lidledeka")"#),
         ("Silence.reduce(7, |acc, x| acc + x)", "Integer(7)"),
-        ("Scores.reduce(0)", "Formula error: reduce(init, lambda) requires 2 args"),
-        ("Scores.reduce()", "Formula error: reduce(init, lambda) requires 2 args"),
+        ("Scores.reduce(0)", "Formula error: reduce(start, lambda) takes exactly 2 arguments"),
+        ("Scores.reduce()", "Formula error: reduce(start, lambda) takes exactly 2 arguments"),
         // One entry that fails fails the whole, unlike `map` and `sum`.
         (
             "Books.reduce(0, |acc, x| acc + days_since(x/title))",

@@ -364,34 +364,17 @@ impl FormulaEvaluator {
                             } else {
                                 return None;
                             };
-                            // From the key's index while the list is the one it describes, as
-                            // in the chain that produces a value above.
-                            let indexed: Option<Option<usize>> = (position == 0)
-                                .then_some(came_from)
-                                .and_then(|base| {
-                                    Self::positions_holding(base, key_field, &target, || {
-                                        Self::index_of_nodes(&nodes, key_field)
-                                    })
-                                })
-                                .map(|at| at.first().copied());
-                            let mut found: Option<&OverseerNode> = indexed.flatten().and_then(|i| nodes.get(i).copied());
-                            // Find first child whose key_field child value == target
-                            for n in nodes.into_iter().filter(|_| indexed.is_none()) {
-                                if let Some(ch) = Self::key_of(n, key_field)
-                                {
-                                    if let Some(v) = Self::value_of_node(ch).as_ref()
-                                    {
-                                        // Relaxed equality using compare_values
-                                        if Self::compare_values(v, &target)
-                                            .map(|ord| ord == std::cmp::Ordering::Equal)
-                                            .unwrap_or(false)
-                                        {
-                                            found = Some(n);
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
+                            // By the key's index while the list is the one it describes, as in
+                            // the chain that produces a value.
+                            let found = Self::place_of_key(
+                                (position == 0).then_some(came_from),
+                                key_field,
+                                &target,
+                                nodes.len(),
+                                |at| nodes.get(at).copied(),
+                                || Self::index_of_nodes(&nodes, key_field),
+                            )
+                            .and_then(|at| nodes.get(at).copied());
                             if let Some(f) = found {
                                 crate::resolver::note_reached(f);
                                 // After find, treat result as a singleton list and container becomes the found node

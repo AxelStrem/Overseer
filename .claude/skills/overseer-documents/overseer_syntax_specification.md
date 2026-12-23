@@ -309,6 +309,9 @@ taken as UTC, and a bare date as its midnight.
 | `minutes_of_day(x)` | minutes since local midnight, for a time of day |
 | `millis_since_epoch(x)` | the moment as a number, for sorting by it |
 | `depth()` | how deep the entry the formula is in stands in its tree, 0 at the top - see "Drawing a list as a tree" |
+| `column()`, `row()` | the place, from 0, of the grid cell the formula is in - see "Grids" |
+| `index()` | the place, from 0, of the array element the formula is in - see "Arrays" |
+| `date()` | the date of the calendar cell the formula is in - see "Calendars" |
 | `fresh_key(list, ...)` | a key no entry of the keyed lists given holds - see "A form that fills an entry" |
 | `length(x)` | how many characters the text of `x` has - letters, not bytes, so `"привет"` is 6 - and 0 when it is empty: `Comments.sum(\|c\| length(c/body))` is how much was written |
 | `quoted(x)` | `x` as a string literal, in quotes, with its quotes, backslashes, line breaks and tabs escaped as a save writes them - for text that composes a document: `$("tab main (label=" + quoted(../title) + ") {}")` |

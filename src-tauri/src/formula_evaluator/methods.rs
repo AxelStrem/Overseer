@@ -1,6 +1,8 @@
-//! The methods of a list, and the lambdas they are given.
+//! The methods of a list, each an entry of `METHODS`, and the lambdas they are given.
 
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
+use super::functions::Takes;
+use super::indexes::EqualityIndex;
 use super::{
     BinaryOperator, BoundValue, EvaluationContext, FormulaEvaluator, FormulaExpression, ListItem,
     MethodCall,
@@ -24,6 +26,74 @@ impl Drop for ListRead {
         }
     }
 }
+
+/// A method chain as it is worked out: the list the calls so far have made, and what is known of
+/// where it came from.
+pub(super) struct Chain<'c> {
+    context: &'c EvaluationContext<'c>,
+    list: Vec<ListItem<'c>>,
+    /// Which node this list is the children of, so a filter over it can be answered from an
+    /// index. Only meaningful for the first call in the chain - after that the list has been
+    /// reshaped and no longer matches what any index was built against.
+    came_from: Option<usize>,
+    /// The node the chain runs over, and the read of it, recorded when the chain is done.
+    base_node: &'c OverseerNode,
+    read: ListRead,
+    /// Handed to each lambda with the entry, so what it reads of one is recorded as read of
+    /// every entry's - see `BoundValue::Node`. Settled as the chain begins: a filter answered from
+    /// an index has the list recorded whole, and what the lambdas read is recorded as before.
+    entries: Option<std::rc::Rc<[String]>>,
+    /// The place of the call being worked out, from 0.
+    position: usize,
+}
+
+/// A method of the language. Adding one is an entry in `METHODS`, the `fn` it names, and its row in
+/// the specification and in the skill's reference, which a test asks for.
+pub(super) struct Method {
+    pub(super) names: &'static [&'static str],
+    does: Does,
+}
+
+/// What a method does to the chain it is called in.
+enum Does {
+    /// Gives a new list for the next call.
+    Narrows(Takes, for<'a, 'c> fn(&'a mut Chain<'c>, &MethodCall) -> Result<(), OverseerError>),
+    /// Gives the chain's value.
+    Ends(Takes, for<'a, 'c> fn(&'a mut Chain<'c>, &MethodCall) -> Result<OverseerValue, OverseerError>),
+    /// Picks cells as the first call on a grid, an array or a calendar, each of which takes
+    /// arguments of its own - see `grid_pick`. On anything else it is no method.
+    OfAGrid,
+}
+
+const fn method(names: &'static [&'static str], does: Does) -> Method {
+    Method { names, does }
+}
+
+/// Every method a list has in a formula.
+pub(super) static METHODS: &[Method] = &[
+    method(&["filter"], Does::Narrows(Takes::exactly("filter(lambda)", 1).ignoring_extra(), FormulaEvaluator::filter)),
+    method(&["map"], Does::Narrows(Takes::exactly("map(lambda)", 1).ignoring_extra(), FormulaEvaluator::map)),
+    method(&["find"], Does::Narrows(Takes::exactly("find(key)", 1).ignoring_extra(), FormulaEvaluator::find)),
+    method(&["first"], Does::Ends(Takes::between("first(default)", 0, 1).ignoring_extra(), FormulaEvaluator::first)),
+    // A condition belongs in `filter`; a lambda here was once taken and ignored, which gave the
+    // whole length as if it held for every entry.
+    method(
+        &["count"],
+        Does::Ends(
+            Takes::exactly("count()", 0).hint("; filter(...).count() counts those that match"),
+            FormulaEvaluator::count,
+        ),
+    ),
+    method(&["sum"], Does::Ends(Takes::between("sum(lambda)", 0, 1).ignoring_extra(), FormulaEvaluator::sum)),
+    method(&["avg", "average"], Does::Ends(Takes::between("avg(lambda)", 0, 1).ignoring_extra(), FormulaEvaluator::avg)),
+    method(&["max"], Does::Ends(Takes::exactly("max()", 0).ignoring_extra(), FormulaEvaluator::max)),
+    method(&["min"], Does::Ends(Takes::exactly("min()", 0).ignoring_extra(), FormulaEvaluator::min)),
+    method(&["reduce"], Does::Ends(Takes::exactly("reduce(start, lambda)", 2), FormulaEvaluator::reduce)),
+    method(&["cells"], Does::OfAGrid),
+    method(&["row"], Does::OfAGrid),
+    method(&["column"], Does::OfAGrid),
+    method(&["at"], Does::OfAGrid),
+];
 
 impl FormulaEvaluator {
     /// The list a plot's `source=` names, as the path of the list and the entries it draws.
@@ -156,26 +226,17 @@ impl FormulaEvaluator {
             base,
             calls
         );
-        // Which node this list is the children of, so a filter over it can be answered from an
-        // index. Only meaningful for the first call in the chain - after that the list has been
-        // reshaped and no longer matches what any index was built against.
-        let mut came_from: Option<usize>;
-        // The node the chain runs over, and the read of it, recorded when the chain is done.
-        let base_node: Option<&OverseerNode>;
         let mut read = ListRead::default();
-        let mut list: Vec<ListItem> = if let FormulaExpression::FunctionCall { .. } = base {
-            let node = match Self::eval_expr_to_node(base, context) {
-                Some(n) => n,
+        let base_node: &OverseerNode = if let FormulaExpression::FunctionCall { .. } = base {
+            match Self::eval_expr_to_node(base, context) {
+                Some(node) => node,
                 None => {
                     // A function that gives no list is nothing to go through, but one that is not
                     // a function at all - a misspelling, `files(...)` - is a mistake to say.
                     Self::evaluate_expression(base, context)?;
                     return Ok(OverseerValue::Null);
                 }
-            };
-            base_node = Some(node);
-            came_from = Some(node as *const OverseerNode as usize);
-            Self::items_of(node)
+            }
         } else {
             let found = match base {
                 FormulaExpression::PathReference(_)
@@ -201,21 +262,26 @@ impl FormulaEvaluator {
                 && node.kind() != "tags"
                 && Self::reads_entries_one_by_one(calls);
             read.path = walked.into();
-            base_node = Some(node);
-            came_from = Some(node as *const OverseerNode as usize);
-            Self::items_of(node)
+            node
         };
-        // Handed to each lambda with the entry, so what it reads of one is recorded as read of
-        // every entry's - see `BoundValue::Node`.
-        let entries: Option<std::rc::Rc<[String]>> = read.entries_alone.then(|| read.path.clone());
-        debug_evaluator!("[EVAL] Initial list size: {}", list.len());
+        let mut chain = Chain {
+            context,
+            list: Self::items_of(base_node),
+            came_from: Some(base_node as *const OverseerNode as usize),
+            base_node,
+            entries: read.entries_alone.then(|| read.path.clone()),
+            read,
+            position: 0,
+        };
+        debug_evaluator!("[EVAL] Initial list size: {}", chain.list.len());
 
         // A list that has not read all its parts: what the chain makes of the entries of the
         // rest, from their summaries, for its last step to add to what it makes of these - see
         // `partsums`. A chain no summary answers works the document out again with the list read
         // whole, as anything reaching past what it holds does.
         let mut from_parts: Option<(Option<FormulaExpression>, Vec<OverseerValue>)> = None;
-        if let Some(parted) = base_node.filter(|node| crate::parts::leaves_parts_unread(node)) {
+        if crate::parts::leaves_parts_unread(base_node) {
+            let parted = base_node;
             let answered = Self::summarised(calls)
                 .ok_or_else(|| "no summary answers the chain".to_string())
                 .and_then(|chain| {
@@ -235,8 +301,8 @@ impl FormulaEvaluator {
                     // address, nodes being aligned. A keyed chain's readers each filter it: a
                     // year's days, each asking for its own day of this week's finished items.
                     if took_some {
-                        list.retain(|item| !matches!(item, ListItem::Node(n) if crate::resolver::not_worked_out(n)));
-                        came_from = came_from.map(|at| at | 1);
+                        chain.list.retain(|item| !matches!(item, ListItem::Node(n) if crate::resolver::not_worked_out(n)));
+                        chain.came_from = chain.came_from.map(|at| at | 1);
                     }
                     from_parts = Some((projection, values));
                 }
@@ -250,6 +316,7 @@ impl FormulaEvaluator {
         }
 
         for (position, call) in calls.iter().enumerate() {
+            chain.position = position;
             // The last step, given the entries of the parts not read as well: what the chain
             // made of the entries it holds is read as the summaries read them, by the step's own
             // lambda, and the step adds up the two together.
@@ -257,20 +324,15 @@ impl FormulaEvaluator {
             let call = match from_parts.take() {
                 Some((projection, values)) if position + 1 == calls.len() => {
                     if let Some(projection) = &projection {
-                        list = list
-                            .into_iter()
+                        let list = std::mem::take(&mut chain.list);
+                        chain.list = list
+                            .iter()
                             .map(|item| {
-                                let got = match &item {
-                                    ListItem::Node(n) => {
-                                        Self::eval_lambda_over(projection, None, Some(*n), None, &entries, context)
-                                    }
-                                    ListItem::Value(v) => Self::eval_lambda(projection, None, None, Some(v.clone()), context),
-                                };
-                                ListItem::Value(got.unwrap_or(OverseerValue::Null))
+                                ListItem::Value(Self::given(&chain, projection, item).unwrap_or(OverseerValue::Null))
                             })
                             .collect();
                     }
-                    list.extend(values.into_iter().map(ListItem::Value));
+                    chain.list.extend(values.into_iter().map(ListItem::Value));
                     stripped = MethodCall { name: call.name.clone(), args: Vec::new() };
                     &stripped
                 }
@@ -281,530 +343,372 @@ impl FormulaEvaluator {
             };
             if position == 0 {
                 let grid = base_node;
-                if let Some(picked) = grid.and_then(|grid| Self::grid_pick(grid, call, context)) {
-                    list = picked?.into_iter().map(ListItem::Node).collect();
+                if let Some(picked) = Self::grid_pick(grid, call, context) {
+                    chain.list = picked?.into_iter().map(ListItem::Node).collect();
                     // A cell stands for its value, as `first()` gives one.
                     if call.name == "at" && calls.len() == 1 {
                         // Read as which cells the grid holds and that one cell - see
                         // `one_cell_of_a_grid`.
-                        let paths = grid
-                            .and_then(Self::path_in_pass)
-                            .zip(list.first().and_then(|item| match item {
-                                ListItem::Node(cell) => Self::path_in_pass(cell),
-                                ListItem::Value(_) => None,
-                            }));
+                        let cell_path = chain.list.first().and_then(|item| match item {
+                            ListItem::Node(cell) => Self::path_in_pass(cell),
+                            ListItem::Value(_) => None,
+                        });
+                        let paths = Self::path_in_pass(grid).zip(cell_path);
                         if let Some(((_, grid_path), (_, cell_path))) = paths {
                             crate::dependencies::note_read_of_entries(&grid_path);
-                            read.path = cell_path.into();
-                            read.entries_alone = false;
+                            chain.read.path = cell_path.into();
+                            chain.read.entries_alone = false;
                         }
-                        if list.is_empty() {
-                            if let Some(empty) = Self::calendar_day_left_empty(grid, call, context.document_root) {
+                        if chain.list.is_empty() {
+                            if let Some(empty) = Self::calendar_day_left_empty(Some(grid), call, context.document_root) {
                                 return Ok(empty);
                             }
                         }
-                        return Ok(list
-                            .first()
-                            .and_then(|item| match item {
-                                ListItem::Node(n) => Self::value_of_node(n),
-                                ListItem::Value(v) => Some(v.clone()),
-                            })
-                            .unwrap_or(OverseerValue::Null));
+                        return Ok(chain.list.first().and_then(Self::item_to_value).unwrap_or(OverseerValue::Null));
                     }
-                    came_from = None;
+                    chain.came_from = None;
                     continue;
                 }
             }
-            match call.name.as_str() {
-                "map" => {
-                    let lambda = call.args.first().ok_or_else(|| {
-                        OverseerError::FormulaError("map() requires 1 argument".to_string())
-                    })?;
-                    let mut out: Vec<ListItem> = Vec::with_capacity(list.len());
-                    for item in list.into_iter() {
-                        let v_res = match &item {
-                            ListItem::Node(n) => {
-                                Self::eval_lambda_over(lambda, None, Some(*n), None, &entries, context)
-                            }
-                            ListItem::Value(val) => {
-                                Self::eval_lambda(lambda, None, None, Some(val.clone()), context)
-                            }
-                        };
-                        match v_res {
-                            Ok(v) => out.push(ListItem::Value(v)),
-                            Err(_) => {
-                                out.push(ListItem::Value(OverseerValue::Null))
-                            }
-                        }
-                    }
-                    list = out;
-                    debug_evaluator!("[EVAL] After map: list size {}", list.len());
+            let method = METHODS.iter().find(|method| method.names.contains(&call.name.as_str()));
+            match method.map(|method| &method.does) {
+                Some(Does::Narrows(takes, work)) => {
+                    takes.check(call.args.len())?;
+                    work(&mut chain, call)?;
                 }
-                "find" => {
-                    // find(keyValue) — requires current list base to be a container with parameter 'key'
-                    let key_val_expr = call.args.first().ok_or_else(|| {
-                        OverseerError::FormulaError("find() requires 1 argument".to_string())
-                    })?;
-                    let target_key_value = Self::evaluate_expression(key_val_expr, context)?;
-                    // Determine key field name from base container
-                    let key_field = if let Some(base_node) = base_node
-                    {
-                        if let Some(OverseerValue::String(k)) = base_node.parameters.get("key") {
-                            k.clone()
-                        } else {
-                            return Err(OverseerError::ValidationError(
-                                "find() base does not declare a key parameter".to_string(),
-                            ));
-                        }
-                    } else {
-                        return Err(OverseerError::ValidationError(
-                            "find() base must be a node (list/container)".to_string(),
-                        ));
-                    };
-                    // The first entry holding the key, from the index of it a filter on the key
-                    // would use - see `positions_holding` - while the list is still the one the
-                    // index was built from. A catalogue is looked up by its key constantly: a
-                    // meal held up against its food reads seven of the food's fields, each
-                    // through `find`, and walked the catalogue for every one.
-                    let indexed: Option<Option<usize>> = came_from
-                        .filter(|_| position == 0)
-                        .and_then(|base| {
-                            Self::positions_holding(base, &key_field, &target_key_value, || {
-                                Self::index_of_items(&list, &key_field)
-                            })
-                        })
-                        .map(|at| at.first().copied());
-                    let mut found: Option<ListItem> = indexed.flatten().and_then(|i| list.get(i).cloned());
-                    // Scan list for the first item whose child named key_field has value == target_key_value
-                    for item in list.into_iter().filter(|_| indexed.is_none()) {
-                        match &item {
-                            ListItem::Node(n) => {
-                                if let Some(child) = Self::key_of(n, &key_field)
-                                {
-                                    if let Some(v) = Self::value_of_node(child).as_ref()
-                                    {
-                                        // Relaxed equality: use compare_values to allow int<->string numeric equality, etc.
-                                        if Self::compare_values(v, &target_key_value)
-                                            .map(|ord| ord == std::cmp::Ordering::Equal)
-                                            .unwrap_or(false)
-                                        {
-                                            found = Some(ListItem::Node(n));
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            ListItem::Value(_) => { /* skip values for find over nodes */ }
-                        }
-                    }
-                    if let Some(ListItem::Node(n)) = &found {
-                        crate::resolver::note_reached(n);
-                    }
-                    list = match found {
-                        Some(x) => vec![x],
-                        None => vec![],
-                    };
-                    debug_evaluator!("[EVAL] find => {}", list.len());
+                Some(Does::Ends(takes, work)) => {
+                    takes.check(call.args.len())?;
+                    return work(&mut chain, call);
                 }
-                "filter" => {
-                    let lambda = call.args.first().ok_or_else(|| {
-                        OverseerError::FormulaError("filter() requires 1 argument".to_string())
-                    })?;
-                    // Several conditions, one of which the index can answer: the list narrowed to
-                    // what it says, and only the rest asked of those - see
-                    // `narrowed_by_an_indexed_condition`. The index describes the whole list, so
-                    // nothing below may ask it again about what is left.
-                    let mut may_index = position == 0;
-                    let rest;
-                    let lambda = match came_from.filter(|_| may_index).and_then(|base| {
-                        Self::narrowed_by_an_indexed_condition(base, lambda, context, true, |by| {
-                            Self::index_of_items_by(&list, by, &entries, context)
-                        })
-                    }) {
-                        Some((at, remaining)) => {
-                            // The index read a field of every entry, and which is not said here.
-                            read.entries_alone = false;
-                            list = at.into_iter().filter_map(|i| list.get(i).cloned()).collect();
-                            may_index = false;
-                            rest = remaining;
-                            &rest
-                        }
-                        None => lambda,
-                    };
-                    // `same_day(x/at, ..)` as the comparison of two days it is, which an index
-                    // answers - see `same_day_as_day_equality`.
-                    let as_days = Self::same_day_as_day_equality(lambda);
-                    let lambda = as_days.as_ref().unwrap_or(lambda);
-                    // Whatever the predicate compares against, worked out once rather than once
-                    // per element - see `with_invariant_side_resolved`. Falls back to the
-                    // predicate as written whenever there is nothing safe to hoist.
-                    let hoisted = Self::with_invariant_side_resolved(lambda, context);
-                    let lambda = hoisted.as_ref().unwrap_or(lambda);
-                    // `x/field == literal`, which is what the hoist leaves behind, can be
-                    // answered by reading the field. Everything else goes the long way.
-                    let direct = Self::direct_field_comparison(lambda);
-                    // Answered by reading the field, or from an index of it: read of every entry.
-                    if let Some((field, ..)) = &direct {
-                        Self::note_read_through(&entries, std::slice::from_ref(field));
-                    }
-                    // Asking which entries hold a given string is a question an index answers
-                    // outright. The food tracker asks it constantly: fourteen nutrients, each
-                    // looked up through `Catalog.filter(|x| x/handle == ../food)`, for every
-                    // entry on every pass - a hundred and thirty-six foods walked some two
-                    // hundred thousand times to open one document.
-                    if may_index {
-                        if let (Some(base), Some((field, BinaryOperator::Equal, wanted, _))) =
-                            (came_from, &direct)
-                        {
-                            if let Some(at) = Self::positions_holding(base, field, wanted, || {
-                                Self::index_of_items(&list, field)
-                            }) {
-                                let found: Vec<ListItem> =
-                                    at.into_iter().filter_map(|i| list.get(i).cloned()).collect();
-                                debug_evaluator!("[EVAL] Indexed filter: {} of {}", found.len(), list.len());
-                                list = found;
-                                continue;
-                            }
-                        }
-                        // The same for a function of the entry's own fields compared with a
-                        // string, `day(x/finished_at) == ../day_key`.
-                        if let (Some(base), None, Some((by, wanted))) =
-                            (came_from, &direct, Self::entry_function_comparison(lambda))
-                        {
-                            if let Some(at) = Self::positions_holding(base, &by.name(), &wanted, || {
-                                Self::index_of_items_by(&list, &by, &entries, context)
-                            }) {
-                                // The index read those fields of every entry, and which is not
-                                // said here.
-                                read.entries_alone = false;
-                                list = at.into_iter().filter_map(|i| list.get(i).cloned()).collect();
-                                continue;
-                            }
-                        }
-                    }
-                    // A row the predicate cannot answer for is a row that does not match, and
-                    // not a reason to lose the whole formula.
-                    //
-                    // The two filters used to disagree about this. Resolving a node skipped such
-                    // a row; producing a value propagated the failure, so a single entry with
-                    // nothing yet in the field it is asked about turned an entire sum into
-                    // "invalid formula error" - and one entry like that is ordinary, since a row
-                    // can be half-written, or written by a hand that left a field out.
-                    //
-                    // The cost of agreeing is that a predicate naming a field that does not exist
-                    // at all now reads as "nothing matched" rather than as an error. That was
-                    // already true of every filter that resolves a node, so this makes one
-                    // behaviour of two rather than a new one.
-                    let mut out: Vec<ListItem> = Vec::new();
-                    for item in list.into_iter() {
-                        if let (Some((field, operator, wanted, field_on_left)), ListItem::Node(n)) =
-                            (&direct, &item)
-                        {
-                            if let Some(held) = Self::field_already_known(n, field) {
-                                let verdict = if *field_on_left {
-                                    Self::apply_binary_operator(&held, operator, wanted)
-                                } else {
-                                    Self::apply_binary_operator(wanted, operator, &held)
-                                };
-                                if verdict
-                                    .ok()
-                                    .and_then(|v| Self::value_to_bool(&v).ok())
-                                    .unwrap_or(false)
-                                {
-                                    out.push(item);
-                                }
-                                continue;
-                            }
-                        }
-                        let keep_val = match &item {
-                            ListItem::Node(n) => {
-                                Self::eval_lambda_over(lambda, None, Some(*n), None, &entries, context)
-                            }
-                            ListItem::Value(val) => {
-                                Self::eval_lambda(lambda, None, None, Some(val.clone()), context)
-                            }
-                        };
-                        if keep_val
-                            .ok()
-                            .and_then(|v| Self::value_to_bool(&v).ok())
-                            .unwrap_or(false)
-                        {
-                            out.push(item);
-                        }
-                    }
-                    list = out;
-                    debug_evaluator!("[EVAL] After filter: list size {}", list.len());
-                }
-                "reduce" => {
-                    if call.args.len() != 2 {
-                        return Err(OverseerError::FormulaError(
-                            "reduce(init, lambda) requires 2 args".to_string(),
-                        ));
-                    }
-                    let init = Self::evaluate_expression(&call.args[0], context)?;
-                    let lambda = &call.args[1];
-                    let mut acc = init;
-                    for item in list.into_iter() {
-                        acc = match item {
-                            ListItem::Node(n) => {
-                                Self::eval_lambda_over(lambda, Some(acc), Some(n), None, &entries, context)?
-                            }
-                            ListItem::Value(v) => {
-                                Self::eval_lambda(lambda, Some(acc), None, Some(v), context)?
-                            }
-                        };
-                    }
-                    debug_evaluator!("[EVAL] After reduce: {:?}", acc);
-                    return Ok(acc);
-                }
-                "sum" => {
-                    // Optional projection: sum(expr) — evaluate expr in each item's context
-                    if call.args.len() == 1 {
-                        let proj = &call.args[0];
-                        let mut total: f64 = 0.0;
-                        for item in &list {
-                            // If projection is a lambda, evaluate it with the item bound; otherwise, preserve existing behavior
-                            let v_res = match proj {
-                                FormulaExpression::Lambda { .. } => match item {
-                                    ListItem::Node(n) => {
-                                        Self::eval_lambda_over(proj, None, Some(*n), None, &entries, context)
-                                    }
-                                    ListItem::Value(val) => Self::eval_lambda(
-                                        proj,
-                                        None,
-                                        None,
-                                        Some(val.clone()),
-                                        context,
-                                    ),
-                                },
-                                _ => match item {
-                                    ListItem::Node(n) => {
-                                        // Evaluate expression with current node = item
-                                        let ctx = EvaluationContext::new_with_current_and_parent(
-                                            n,
-                                            base_node,
-                                            {
-                                                // Best-effort path: start from current path, append base and item names
-                                                let mut p = context.node_path.clone();
-                                                // Append base name if resolvable
-                                                if let Some(bn) = base_node
-                                                {
-                                                    p.push(bn.name.to_string());
-                                                }
-                                                p.push(n.name.to_string());
-                                                p
-                                            },
-                                            context.document_root,
-                                        );
-                                        Self::evaluate_expression(proj, &ctx)
-                                    }
-                                    ListItem::Value(val) => {
-                                        // Bind x to the value and evaluate
-                                        let mut ctx = context.clone();
-                                        ctx = ctx.with_var("x", BoundValue::Value(val.clone()));
-                                        Self::evaluate_expression(proj, &ctx)
-                                    }
-                                },
-                            };
-                            if let Ok(v) = v_res {
-                                if let Ok(n) = Self::value_to_number(&v) {
-                                    if n.is_finite() {
-                                        total += n;
-                                    }
-                                }
-                            }
-                        }
-                        let res = Self::normalize_number(total);
-                        debug_evaluator!("[EVAL] sum(arg) => {:?}", res);
-                        return Ok(res);
-                    } else {
-                        // sum() without args: sum numeric items directly
-                        let mut total: f64 = 0.0;
-                        for item in &list {
-                            if let Some(num) = Self::item_to_number(item) {
-                                if num.is_finite() {
-                                    total += num;
-                                }
-                            }
-                        }
-                        let res = Self::normalize_number(total);
-                        debug_evaluator!("[EVAL] sum => {:?}", res);
-                        return Ok(res);
-                    }
-                }
-                "count" => {
-                    // A condition belongs in `filter`; a lambda here was once taken and ignored,
-                    // which gave the whole length as if it held for every entry.
-                    if !call.args.is_empty() {
-                        return Err(OverseerError::FormulaError(
-                            "count() takes no argument; filter(...).count() counts those that match".to_string(),
-                        ));
-                    }
-                    let res = OverseerValue::Integer(list.len() as i64);
-                    debug_evaluator!("[EVAL] count => {:?}", res);
-                    return Ok(res);
-                }
-                "max" => {
-                    // Prefer generic comparison using compare_values so timestamps/dates/strings work.
-                    // If items are numeric-only, result will still be numeric.
-                    let mut best: Option<OverseerValue> = None;
-                    for item in &list {
-                        if let Some(v) = Self::item_to_value(item) {
-                            best = Some(match best {
-                                None => v,
-                                Some(cur) => match Self::compare_values(&v, &cur) {
-                                    Ok(std::cmp::Ordering::Greater) => v,
-                                    _ => cur,
-                                },
-                            });
-                        }
-                    }
-                    let res = best.unwrap_or(OverseerValue::Null);
-                    debug_evaluator!("[EVAL] max => {:?}", res);
-                    return Ok(res);
-                }
-                "min" => {
-                    let mut best: Option<OverseerValue> = None;
-                    for item in &list {
-                        if let Some(v) = Self::item_to_value(item) {
-                            best = Some(match best {
-                                None => v,
-                                Some(cur) => match Self::compare_values(&v, &cur) {
-                                    Ok(std::cmp::Ordering::Less) => v,
-                                    _ => cur,
-                                },
-                            });
-                        }
-                    }
-                    let res = best.unwrap_or(OverseerValue::Null);
-                    debug_evaluator!("[EVAL] min => {:?}", res);
-                    return Ok(res);
-                }
-                "avg" | "average" => {
-                    // Support optional projection arg: avg(expr)
-                    if let Some(proj) = call.args.first() {
-                        let mut sum: f64 = 0.0;
-                        let mut cnt: usize = 0;
-                        for item in &list {
-                            // If projection is a lambda, evaluate it with the item bound; otherwise, preserve existing behavior
-                            let v_res = match proj {
-                                FormulaExpression::Lambda { .. } => match item {
-                                    ListItem::Node(n) => {
-                                        Self::eval_lambda_over(proj, None, Some(*n), None, &entries, context)
-                                    }
-                                    ListItem::Value(val) => Self::eval_lambda(
-                                        proj,
-                                        None,
-                                        None,
-                                        Some(val.clone()),
-                                        context,
-                                    ),
-                                },
-                                _ => match item {
-                                    ListItem::Node(n) => {
-                                        // Evaluate expression with current node = item
-                                        let ctx = EvaluationContext::new_with_current_and_parent(
-                                            n,
-                                            base_node,
-                                            {
-                                                let mut p = context.node_path.clone();
-                                                if let Some(bn) = base_node
-                                                {
-                                                    p.push(bn.name.to_string());
-                                                }
-                                                p.push(n.name.to_string());
-                                                p
-                                            },
-                                            context.document_root,
-                                        );
-                                        Self::evaluate_expression(proj, &ctx)
-                                    }
-                                    ListItem::Value(val) => {
-                                        let mut ctx = context.clone();
-                                        ctx = ctx.with_var("x", BoundValue::Value(val.clone()));
-                                        Self::evaluate_expression(proj, &ctx)
-                                    }
-                                },
-                            };
-                            if let Ok(v) = v_res {
-                                if let Ok(n) = Self::value_to_number(&v) {
-                                    if n.is_finite() {
-                                        sum += n;
-                                        cnt += 1;
-                                    }
-                                }
-                            }
-                        }
-                        let res = if cnt == 0 {
-                            OverseerValue::Null
-                        } else {
-                            OverseerValue::Float(sum / cnt as f64)
-                        };
-                        debug_evaluator!("[EVAL] avg(arg) => {:?}", res);
-                        return Ok(res);
-                    } else {
-                        // No-arg: average numeric items directly
-                        let mut sum: f64 = 0.0;
-                        let mut cnt: usize = 0;
-                        for item in &list {
-                            if let Some(num) = Self::item_to_number(item) {
-                                if num.is_finite() {
-                                    sum += num;
-                                    cnt += 1;
-                                }
-                            }
-                        }
-                        let res = if cnt == 0 {
-                            OverseerValue::Null
-                        } else {
-                            OverseerValue::Float(sum / cnt as f64)
-                        };
-                        debug_evaluator!("[EVAL] avg => {:?}", res);
-                        return Ok(res);
-                    }
-                }
-                "first" => {
-                    // Returns the first item in the list as a value; if Node, returns its effective value
-                    // Optional arg first(default) to return default when list is empty
-                    let default = if let Some(arg0) = call.args.first() {
-                        Some(Self::evaluate_expression(arg0, context)?)
-                    } else {
-                        None
-                    };
-                    if let Some(item) = list.first() {
-                        let v = match item {
-                            ListItem::Value(v) => v.clone(),
-                            ListItem::Node(n) => {
-                                if let Some(v) = Self::value_of_node(n) {
-                                    v
-                                } else {
-                                    OverseerValue::Null
-                                }
-                            }
-                        };
-                        debug_evaluator!("[EVAL] first => {:?}", v);
-                        return Ok(v);
-                    }
-                    let out = default.unwrap_or(OverseerValue::Null);
-                    debug_evaluator!("[EVAL] first(empty) => {:?}", out);
-                    return Ok(out);
-                }
-                other => {
-                    return Err(OverseerError::FormulaError(format!(
-                        "Unknown method: {}",
-                        other
-                    )))
+                Some(Does::OfAGrid) | None => {
+                    return Err(OverseerError::FormulaError(format!("Unknown method: {}", call.name)))
                 }
             }
         }
 
         if let Some(gather) = gather {
-            *gather = Some(list);
+            *gather = Some(std::mem::take(&mut chain.list));
             return Ok(OverseerValue::Null);
         }
         Err(OverseerError::FormulaError(
             "Method chain must end with an aggregate or reduce".to_string(),
         ))
+    }
+
+    /// What a lambda, or an expression of `x`, gives for one item of the chain's list.
+    fn given(chain: &Chain<'_>, lambda: &FormulaExpression, item: &ListItem) -> Result<OverseerValue, OverseerError> {
+        match item {
+            ListItem::Node(n) => {
+                Self::eval_lambda_over(lambda, None, Some(*n), None, &chain.entries, chain.context)
+            }
+            ListItem::Value(v) => Self::eval_lambda(lambda, None, None, Some(v.clone()), chain.context),
+        }
+    }
+
+    fn map(chain: &mut Chain<'_>, call: &MethodCall) -> Result<(), OverseerError> {
+        let list = std::mem::take(&mut chain.list);
+        chain.list = list
+            .iter()
+            .map(|item| ListItem::Value(Self::given(chain, &call.args[0], item).unwrap_or(OverseerValue::Null)))
+            .collect();
+        debug_evaluator!("[EVAL] After map: list size {}", chain.list.len());
+        Ok(())
+    }
+
+    /// Where the first entry holding a key is among `len` of them, `node_at` giving the entry at
+    /// a place - `None` for a plain value, which holds no key.
+    ///
+    /// From the index of the key a filter on it would use - see `positions_holding` - when `base`
+    /// says the entries are still the ones the index is built from by `build`. A catalogue is
+    /// looked up by its key constantly: a meal held up against its food reads seven of the food's
+    /// fields, each through `find`, and walked the catalogue for every one.
+    pub(super) fn place_of_key<'n>(
+        base: Option<usize>,
+        key_field: &str,
+        wanted: &OverseerValue,
+        len: usize,
+        node_at: impl Fn(usize) -> Option<&'n OverseerNode>,
+        build: impl FnOnce() -> Option<EqualityIndex>,
+    ) -> Option<usize> {
+        if let Some(at) = base.and_then(|base| Self::positions_holding(base, key_field, wanted, build)) {
+            return at.first().copied();
+        }
+        (0..len).find(|at| {
+            node_at(*at)
+                .and_then(|n| Self::key_of(n, key_field))
+                .and_then(Self::value_of_node)
+                // Relaxed equality, so that an int is found by the string of it.
+                .is_some_and(|held| matches!(Self::compare_values(&held, wanted), Ok(std::cmp::Ordering::Equal)))
+        })
+    }
+
+    /// find(key): the entry of a keyed list that holds the key.
+    fn find(chain: &mut Chain<'_>, call: &MethodCall) -> Result<(), OverseerError> {
+        let target_key_value = Self::evaluate_expression(&call.args[0], chain.context)?;
+        // The field its key is in is the list's to say.
+        let Some(OverseerValue::String(key_field)) = chain.base_node.parameters.get("key") else {
+            return Err(OverseerError::ValidationError(
+                "find() base does not declare a key parameter".to_string(),
+            ));
+        };
+        let list = std::mem::take(&mut chain.list);
+        let found = Self::place_of_key(
+            chain.came_from.filter(|_| chain.position == 0),
+            key_field,
+            &target_key_value,
+            list.len(),
+            |at| match &list[at] {
+                ListItem::Node(n) => Some(*n),
+                ListItem::Value(_) => None,
+            },
+            || Self::index_of_items(&list, key_field),
+        );
+        chain.list = found.and_then(|at| list.get(at).cloned()).into_iter().collect();
+        if let Some(ListItem::Node(n)) = chain.list.first() {
+            crate::resolver::note_reached(n);
+        }
+        debug_evaluator!("[EVAL] find => {}", chain.list.len());
+        Ok(())
+    }
+
+    fn filter(chain: &mut Chain<'_>, call: &MethodCall) -> Result<(), OverseerError> {
+        let lambda = &call.args[0];
+        // Several conditions, one of which the index can answer: the list narrowed to
+        // what it says, and only the rest asked of those - see
+        // `narrowed_by_an_indexed_condition`. The index describes the whole list, so
+        // nothing below may ask it again about what is left.
+        let mut may_index = chain.position == 0;
+        let rest;
+        let lambda = match chain.came_from.filter(|_| may_index).and_then(|base| {
+            Self::narrowed_by_an_indexed_condition(base, lambda, chain.context, true, |by| {
+                Self::index_of_items_by(&chain.list, by, &chain.entries, chain.context)
+            })
+        }) {
+            Some((at, remaining)) => {
+                // The index read a field of every entry, and which is not said here.
+                chain.read.entries_alone = false;
+                chain.list = at.into_iter().filter_map(|i| chain.list.get(i).cloned()).collect();
+                may_index = false;
+                rest = remaining;
+                &rest
+            }
+            None => lambda,
+        };
+        // `same_day(x/at, ..)` as the comparison of two days it is, which an index
+        // answers - see `same_day_as_day_equality`.
+        let as_days = Self::same_day_as_day_equality(lambda);
+        let lambda = as_days.as_ref().unwrap_or(lambda);
+        // Whatever the predicate compares against, worked out once rather than once
+        // per element - see `with_invariant_side_resolved`. Falls back to the
+        // predicate as written whenever there is nothing safe to hoist.
+        let hoisted = Self::with_invariant_side_resolved(lambda, chain.context);
+        let lambda = hoisted.as_ref().unwrap_or(lambda);
+        // `x/field == literal`, which is what the hoist leaves behind, can be
+        // answered by reading the field. Everything else goes the long way.
+        let direct = Self::direct_field_comparison(lambda);
+        // Answered by reading the field, or from an index of it: read of every entry.
+        if let Some((field, ..)) = &direct {
+            Self::note_read_through(&chain.entries, std::slice::from_ref(field));
+        }
+        // Asking which entries hold a given string is a question an index answers
+        // outright. The food tracker asks it constantly: fourteen nutrients, each
+        // looked up through `Catalog.filter(|x| x/handle == ../food)`, for every
+        // entry on every pass - a hundred and thirty-six foods walked some two
+        // hundred thousand times to open one document.
+        if may_index {
+            if let (Some(base), Some((field, BinaryOperator::Equal, wanted, _))) =
+                (chain.came_from, &direct)
+            {
+                if let Some(at) = Self::positions_holding(base, field, wanted, || {
+                    Self::index_of_items(&chain.list, field)
+                }) {
+                    let found: Vec<ListItem> =
+                        at.into_iter().filter_map(|i| chain.list.get(i).cloned()).collect();
+                    debug_evaluator!("[EVAL] Indexed filter: {} of {}", found.len(), chain.list.len());
+                    chain.list = found;
+                    return Ok(());
+                }
+            }
+            // The same for a function of the entry's own fields compared with a
+            // string, `day(x/finished_at) == ../day_key`.
+            if let (Some(base), None, Some((by, wanted))) =
+                (chain.came_from, &direct, Self::entry_function_comparison(lambda))
+            {
+                if let Some(at) = Self::positions_holding(base, &by.name(), &wanted, || {
+                    Self::index_of_items_by(&chain.list, &by, &chain.entries, chain.context)
+                }) {
+                    // The index read those fields of every entry, and which is not
+                    // said here.
+                    chain.read.entries_alone = false;
+                    chain.list = at.into_iter().filter_map(|i| chain.list.get(i).cloned()).collect();
+                    return Ok(());
+                }
+            }
+        }
+        // A row the predicate cannot answer for is a row that does not match, and
+        // not a reason to lose the whole formula.
+        //
+        // The two filters used to disagree about this. Resolving a node skipped such
+        // a row; producing a value propagated the failure, so a single entry with
+        // nothing yet in the field it is asked about turned an entire sum into
+        // "invalid formula error" - and one entry like that is ordinary, since a row
+        // can be half-written, or written by a hand that left a field out.
+        //
+        // The cost of agreeing is that a predicate naming a field that does not exist
+        // at all now reads as "nothing matched" rather than as an error. That was
+        // already true of every filter that resolves a node, so this makes one
+        // behaviour of two rather than a new one.
+        let mut out: Vec<ListItem> = Vec::new();
+        for item in std::mem::take(&mut chain.list) {
+            if let (Some((field, operator, wanted, field_on_left)), ListItem::Node(n)) =
+                (&direct, &item)
+            {
+                if let Some(held) = Self::field_already_known(n, field) {
+                    let verdict = if *field_on_left {
+                        Self::apply_binary_operator(&held, operator, wanted)
+                    } else {
+                        Self::apply_binary_operator(wanted, operator, &held)
+                    };
+                    if verdict
+                        .ok()
+                        .and_then(|v| Self::value_to_bool(&v).ok())
+                        .unwrap_or(false)
+                    {
+                        out.push(item);
+                    }
+                    continue;
+                }
+            }
+            if Self::given(chain, lambda, &item)
+                .ok()
+                .and_then(|v| Self::value_to_bool(&v).ok())
+                .unwrap_or(false)
+            {
+                out.push(item);
+            }
+        }
+        chain.list = out;
+        debug_evaluator!("[EVAL] After filter: list size {}", chain.list.len());
+        Ok(())
+    }
+
+    fn reduce(chain: &mut Chain<'_>, call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        let mut acc = Self::evaluate_expression(&call.args[0], chain.context)?;
+        let lambda = &call.args[1];
+        for item in std::mem::take(&mut chain.list) {
+            acc = match item {
+                ListItem::Node(n) => {
+                    Self::eval_lambda_over(lambda, Some(acc), Some(n), None, &chain.entries, chain.context)?
+                }
+                ListItem::Value(v) => Self::eval_lambda(lambda, Some(acc), None, Some(v), chain.context)?,
+            };
+        }
+        debug_evaluator!("[EVAL] After reduce: {:?}", acc);
+        Ok(acc)
+    }
+
+    /// Hands `each` the numbers `sum` and `avg` add up: the items' own, or what `projection` gives
+    /// for each. One that is no finite number is passed over.
+    ///
+    /// A projection that is no lambda, `sum(pages)`, is read from inside the entry, its fields by
+    /// name; for a plain value, `x` is the value.
+    fn each_number(chain: &Chain<'_>, projection: Option<&FormulaExpression>, mut each: impl FnMut(f64)) {
+        let context = chain.context;
+        for item in &chain.list {
+            let number = match projection {
+                None => Self::item_to_number(item),
+                Some(projection) => match (projection, item) {
+                    (FormulaExpression::Lambda { .. }, _) | (_, ListItem::Value(_)) => {
+                        Self::given(chain, projection, item)
+                    }
+                    (_, ListItem::Node(n)) => {
+                        let mut path = context.node_path.clone();
+                        path.push(chain.base_node.name.to_string());
+                        path.push(n.name.to_string());
+                        let inside = EvaluationContext::new_with_current_and_parent(
+                            n,
+                            Some(chain.base_node),
+                            path,
+                            context.document_root,
+                        );
+                        Self::evaluate_expression(projection, &inside)
+                    }
+                }
+                .and_then(|v| Self::value_to_number(&v))
+                .ok(),
+            };
+            if let Some(number) = number.filter(|n| n.is_finite()) {
+                each(number);
+            }
+        }
+    }
+
+    fn sum(chain: &mut Chain<'_>, call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        // With more than the one argument it takes, none is used.
+        let projection = call.args.first().filter(|_| call.args.len() == 1);
+        let mut total: f64 = 0.0;
+        Self::each_number(chain, projection, |n| total += n);
+        let res = Self::normalize_number(total);
+        debug_evaluator!("[EVAL] sum => {:?}", res);
+        Ok(res)
+    }
+
+    fn avg(chain: &mut Chain<'_>, call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        let mut sum: f64 = 0.0;
+        let mut cnt: usize = 0;
+        Self::each_number(chain, call.args.first(), |n| {
+            sum += n;
+            cnt += 1;
+        });
+        let res = if cnt == 0 {
+            OverseerValue::Null
+        } else {
+            OverseerValue::Float(sum / cnt as f64)
+        };
+        debug_evaluator!("[EVAL] avg => {:?}", res);
+        Ok(res)
+    }
+
+    fn count(chain: &mut Chain<'_>, _call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        let res = OverseerValue::Integer(chain.list.len() as i64);
+        debug_evaluator!("[EVAL] count => {:?}", res);
+        Ok(res)
+    }
+
+    /// The value that compares as `wanted` with every other: the largest or the smallest. By
+    /// `compare_values`, so that timestamps, dates and text work as numbers do.
+    fn extreme(chain: &Chain<'_>, wanted: std::cmp::Ordering) -> OverseerValue {
+        chain
+            .list
+            .iter()
+            .filter_map(Self::item_to_value)
+            .reduce(|best, v| match Self::compare_values(&v, &best) {
+                Ok(found) if found == wanted => v,
+                _ => best,
+            })
+            .unwrap_or(OverseerValue::Null)
+    }
+
+    fn max(chain: &mut Chain<'_>, _call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        Ok(Self::extreme(chain, std::cmp::Ordering::Greater))
+    }
+
+    fn min(chain: &mut Chain<'_>, _call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        Ok(Self::extreme(chain, std::cmp::Ordering::Less))
+    }
+
+    /// first(default): the first item's value, or the default when there are none.
+    fn first(chain: &mut Chain<'_>, call: &MethodCall) -> Result<OverseerValue, OverseerError> {
+        let default = match call.args.first() {
+            Some(default) => Self::evaluate_expression(default, chain.context)?,
+            None => OverseerValue::Null,
+        };
+        let out = match chain.list.first() {
+            Some(item) => Self::item_to_value(item).unwrap_or(OverseerValue::Null),
+            None => default,
+        };
+        debug_evaluator!("[EVAL] first => {:?}", out);
+        Ok(out)
     }
 
     /// Whether a chain reaches the entries of its list only through what it hands a lambda, and

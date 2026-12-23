@@ -859,6 +859,53 @@ mod tests {
 }
 
 #[cfg(test)]
+mod documented {
+    use super::super::functions::FUNCTIONS;
+    use super::super::methods::METHODS;
+    use std::collections::BTreeSet;
+
+    const SPECIFICATION: &str = include_str!("../../../overseer_syntax_specification.md");
+    const REFERENCE: &str = include_str!("../../../.claude/skills/overseer-documents/reference.md");
+
+    /// The names called in the first column of the table that starts at the first row of `text`.
+    fn names_in_the_table(text: &str) -> BTreeSet<&str> {
+        let rows = text.lines().map(str::trim).skip_while(|line| !line.starts_with('|'));
+        rows.take_while(|line| line.starts_with('|'))
+            .filter_map(|row| row.split(" | ").next())
+            // What stands in backticks is every second piece.
+            .flat_map(|column| column.split('`').skip(1).step_by(2))
+            .filter_map(|call| call.split_once('(').map(|(name, _)| name))
+            .collect()
+    }
+
+    fn after<'t>(text: &'t str, heading: &str) -> &'t str {
+        text.split_once(heading).unwrap_or_else(|| panic!("no {heading:?}")).1
+    }
+
+    #[test]
+    fn every_function_is_in_the_documentation_and_nothing_else_is() {
+        let functions: BTreeSet<&str> = FUNCTIONS.iter().map(|function| function.name).collect();
+        assert_eq!(functions.len(), FUNCTIONS.len(), "two functions have one name");
+        assert_eq!(names_in_the_table(after(SPECIFICATION, "#### Functions:")), functions, "the specification");
+        assert_eq!(names_in_the_table(after(REFERENCE, "## Formula functions")), functions, "the skill's reference");
+    }
+
+    #[test]
+    fn every_list_method_is_in_the_documentation_and_nothing_else_is() {
+        let names = || METHODS.iter().flat_map(|method| method.names.iter().copied());
+        let methods: BTreeSet<&str> = names().collect();
+        assert_eq!(methods.len(), names().count(), "two methods have one name");
+        // The lists' own, the grid's and the calendar's.
+        let specified: BTreeSet<&str> = SPECIFICATION
+            .match_indices("| method | |")
+            .flat_map(|(at, _)| names_in_the_table(&SPECIFICATION[at..]))
+            .collect();
+        assert_eq!(specified, methods, "the specification");
+        assert_eq!(names_in_the_table(after(REFERENCE, "## List methods")), methods, "the skill's reference");
+    }
+}
+
+#[cfg(test)]
 mod after_a_panic {
     use super::*;
     use std::panic::{catch_unwind, AssertUnwindSafe};

@@ -193,23 +193,6 @@ impl FormulaEvaluator {
     /// Conservative, as `mentions_binding` is: what this cannot see into is taken to read the
     /// document, and the list is read whole for it.
     pub(super) fn reads_only_its_entry(expr: &FormulaExpression, params: &[String], fields: &mut Vec<String>) -> bool {
-        // Functions of their arguments alone. `today`, `now`, `minutes_since` and the like read
-        // the clock, `depth` and `index` the list around the entry, `random` a seed.
-        const PURE: &[&str] = &[
-            "date_add_hours",
-            "date_add_days",
-            "same_day",
-            "day",
-            "week",
-            "month",
-            "year",
-            "weekday",
-            "day_of_month",
-            "month_of",
-            "millis_since_epoch",
-            "minutes_of_day",
-            "length",
-        ];
         let path_ok = |path: &[String], fields: &mut Vec<String>| {
             let Some(first) = path.first() else { return false };
             if !params.contains(first) || path.iter().any(|s| s == "..") {
@@ -238,7 +221,10 @@ impl FormulaEvaluator {
                 Self::reads_only_its_entry(left, params, fields) && Self::reads_only_its_entry(right, params, fields)
             }
             FormulaExpression::FunctionCall { name, args } => {
-                PURE.contains(&name.as_str()) && args.iter().all(|a| Self::reads_only_its_entry(a, params, fields))
+                // `today`, `now`, `minutes_since` and the like read the clock, `depth` and `index`
+                // the list around the entry, `random` a seed.
+                Self::function_named(name).is_some_and(|f| f.reads_only_its_arguments)
+                    && args.iter().all(|a| Self::reads_only_its_entry(a, params, fields))
             }
             FormulaExpression::Conditional { condition, then_branch, else_branch } => {
                 Self::reads_only_its_entry(condition, params, fields)

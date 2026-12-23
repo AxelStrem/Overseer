@@ -93,8 +93,8 @@ fn what_has_no_real_result_is_refused_with_a_reason() {
 #[test]
 fn a_wrong_count_or_a_word_is_refused() {
     let _shared = shared();
-    refused("pow(2)", "pow(x, y) takes two numbers");
-    refused("exp(1, 2)", "exp(x) takes one number");
-    refused("ln()", "ln(x) takes one number");
+    refused("pow(2)", "pow(x, y) takes exactly 2 arguments");
+    refused("exp(1, 2)", "exp(x) takes exactly 1 argument");
+    refused("ln()", "ln(x) takes exactly 1 argument");
     refused("ln(\"10\")", "ln(x) takes one number");
 }
