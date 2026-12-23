@@ -623,12 +623,12 @@ export class StyleMethods {
             event.preventDefault()
         }, true)
         // Anything that moves what is on screen leaves the popup pointing at nothing.
-        window.addEventListener('scroll', hide, { passive: true })
+        this.listenWhileOpen(window, 'scroll', hide, { passive: true })
         if (this._touchHidesHoverText) return
         this._touchHidesHoverText = true
         // The next touch anywhere puts a long press's popup away, and does what it would anyway.
         // Ahead of everything, which is also where it is told what kind of pointer comes next.
-        document.addEventListener('pointerdown', (event) => {
+        this.listenWhileOpen(document, 'pointerdown', (event) => {
             this._lastPointer = event.pointerType || 'mouse'
             if (event.pointerType !== 'mouse') hide()
         }, true)

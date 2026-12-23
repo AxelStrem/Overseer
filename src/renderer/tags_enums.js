@@ -366,12 +366,21 @@ export class TagEnumMethods {
     sendTickWithHandlers(node, container, checked, events) {
         const declared = events.filter((ev) => this.declaresEvent(node, ev))
         if (declared.length === 0 || !this.app || !this.app.currentFile) return false
-        const holder = { dataset: { path: JSON.stringify(this.buildNodePath(container)) } }
+        const path = this.buildNodePath(container)
+        const holder = { dataset: { path: JSON.stringify(path) } }
+        const tick = [{ path: path.join('/'), oldValue: !checked, newValue: checked }]
         ;(async () => {
             for (const [i, ev] of declared.entries()) {
                 try {
-                    await this.emitEvent(node, holder, ev, i === 0 ? { Boolean: checked } : undefined)
-                } catch (_) {}
+                    const taken = await this.emitEvent(node, holder, ev, i === 0 ? { Boolean: checked } : undefined)
+                    if (i > 0 || taken !== false) continue
+                    // Refused, and said: the tick was not written, and there is nothing for the
+                    // handlers after it to follow.
+                    if (typeof this._lastSaid === 'string') this.app.takeBackRefused(tick, this._lastSaid)
+                    return
+                } catch (e) {
+                    if (i === 0 && this.takeBackUnpressed(tick, e)) return
+                }
             }
         })()
         return true
@@ -402,7 +411,9 @@ export class TagEnumMethods {
                 if (taken === false && typeof this._lastSaid === 'string') {
                     this.app.takeBackRefused([{ path: path.join('/'), oldValue: before, newValue: after }], this._lastSaid)
                 }
-            } catch (_) {}
+            } catch (e) {
+                this.takeBackUnpressed([{ path: path.join('/'), oldValue: before, newValue: after }], e)
+            }
             return
         }
         try { this.app.markDocumentModified && this.app.markDocumentModified() } catch (_) {}
@@ -410,9 +421,11 @@ export class TagEnumMethods {
             // With the value - see the note in `createTagsElement`. Waited for, unlike the
             // other fields, because a handler below may be about to read it from the file.
             const joined = path.join('/')
-            await this.app.reevaluateDocumentSelective(
+            const result = await this.app.reevaluateDocumentSelective(
                 [joined], [{ path: joined, oldValue: before, newValue: after }]
             )
+            // Taken back and said by then, and nothing changed for a handler to be told of.
+            if (result && result.refused) return
         } catch (_) {
             try { await this.app.reevaluateDocumentSelective([]) } catch (_) {}
         }

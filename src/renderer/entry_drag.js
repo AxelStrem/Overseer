@@ -1,4 +1,4 @@
-import { refusalIn } from './shared.js'
+import { failureIn, refusalIn } from './shared.js'
 
 // Dragging entries: within a list, between lanes, in a tree.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -848,9 +848,15 @@ export class EntryDragMethods {
                 ...args,
             })
         } catch (e) {
+            // What was shown where it was let go stands where the document says again.
+            try { this.arrangeCanvases() } catch (_) { /* the reason is still said */ }
+            try { this.arrangeTimelines() } catch (_) { /* the reason is still said */ }
             const said = refusalIn(e)
             if (said !== null) this.sayRefused(element, said)
-            else console.warn(`[Overseer] ${instruction} was refused`, e)
+            else {
+                console.warn(`[Overseer] ${instruction} was refused`, e)
+                this.sayFailed(element, failureIn(e))
+            }
             return
         } finally {
             app._writingByInstruction -= 1

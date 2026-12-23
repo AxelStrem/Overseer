@@ -207,7 +207,7 @@ export class TreeMethods {
         }
         const kept = new Set(placed.filter(Boolean))
         for (const el of drawn.values()) {
-            if (el.classList.contains('tree-row') && !kept.has(el)) el.remove()
+            if (el.classList.contains('tree-row') && !kept.has(el)) { el.remove(); this.letGoOfDrawn(el) }
         }
         const present = placed.filter(Boolean)
         if (present.length) {

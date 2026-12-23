@@ -61,15 +61,27 @@ export class FollowingMethods {
 
     /// Whether what this page shows is behind what it last heard: the file, or what it mounts.
     behindTheFile() {
+        if (this._passedOver) return true
         if (this._fileHeardAt && this._fileHeardAt !== this.fileVersion()) return true
         return !!(this._readFromHeard && this._readFromShown && this._readFromHeard !== this._readFromShown)
     }
 
+    /// A written change's answer was let go because something newer was asked meanwhile. The
+    /// newer answer usually brings what it said; when that one is refused or lost, nothing does,
+    /// and the version of the file alone would not show it - so it is caught up with, unless an
+    /// answer is taken first.
+    passedOver() {
+        this._passedOver = true
+        this.catchUpSoon()
+    }
+
     /// Whether something here is part-way through and must not be drawn over: a change on its way
-    /// to the file, or a field open for editing. Its own answer brings what else was written, so
-    /// catching up waits for it - and finds, more often than not, there is nothing left to do.
+    /// to the file, a field open for editing, or something being dragged. Its own answer brings
+    /// what else was written, so catching up waits for it - and finds, more often than not, there
+    /// is nothing left to do.
     busyForCatchingUp() {
         if (this._writingByInstruction > 0 || this._saving || this._rereading || this.isDocumentModified) return true
+        if (this.renderer && (this.renderer._entryDrag || this.renderer._timelineDrag || this.renderer._canvasDrag)) return true
         const shown = this.renderer && this.renderer.contentDisplay
         return !!(shown && shown.querySelector('.field-editor, .markdown-editor-container, .tag-picker'))
     }
@@ -142,6 +154,8 @@ export class FollowingMethods {
         const shown = this.showing()
         const file = this.currentFile
         const update = await this.ask('catch_up_overseer_document', { path: file, ...shown })
+        // Asked, and nothing to be had: not to be asked for again without end.
+        if (!update) this._passedOver = false
         if (!update || file !== this.currentFile) return
         if (this.busyForCatchingUp() || JSON.stringify(this.showing()) !== JSON.stringify(shown)) return
         return this.showLooked(update)

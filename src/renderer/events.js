@@ -1,4 +1,4 @@
-import { DEBUG_MODE, refusalIn, failureIn, keyFieldOf, keyTextOf, escapeKey } from './shared.js'
+import { DEBUG_MODE, refusalIn, failureIn, wentUnanswered, keyFieldOf, keyTextOf, escapeKey } from './shared.js'
 
 /// How long a press runs before what was pressed is marked as working.
 const WORKING_AFTER_MS = 300
@@ -403,8 +403,9 @@ export class EventMethods {
                     try {
                         update = await this.ask('run_overseer_event', asAnInstruction).catch((e) => {
                             // Said no to by the document: nothing was written, and taking the
-                            // long way would only ask it again.
-                            if (refusalIn(e) !== null) throw e
+                            // long way would only ask it again. Nor when nobody answered: the
+                            // press may have been done and only its answer lost.
+                            if (refusalIn(e) !== null || wentUnanswered(e)) throw e
                             if (DEBUG_MODE) console.warn('[Overseer] the press was refused', e)
                             failed = failed ?? e
                             return null
@@ -515,6 +516,11 @@ export class EventMethods {
             try { console.warn('[Overseer] the press failed', failed ?? err, { eventName, path }) } catch(_) {}
             // Said beside it as a refusal is, or the press looks as though it never registered.
             this.sayFailed(element, failureIn(failed ?? err))
+            // For a caller whose value went with the press - see `takeBackUnpressed`.
+            if (err && typeof err === 'object') {
+                err.written = writtenAsAnInstruction
+                err.cause = err.cause ?? failed ?? undefined
+            }
             throw err
         }
         // Only replace the document when the backend actually returned a document structure.

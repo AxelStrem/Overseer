@@ -922,7 +922,6 @@ export class FieldMethods {
             }
         }
 
-        let intervalId = null
         const shown = this.shownText(node)
         const update = () => {
             if (shown !== null) { value.textContent = shown; return }
@@ -945,7 +944,7 @@ export class FieldMethods {
         }
         update()
         if (shown === null && (mode === 'elapsed' || mode === 'remaining')) {
-            intervalId = this._registerInterval(setInterval(update, 1000))
+            this._registerInterval(setInterval(update, 1000), container)
         }
 
     this.applyLayoutStyles(container, node)

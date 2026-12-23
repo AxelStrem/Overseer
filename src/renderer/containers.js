@@ -204,7 +204,7 @@ export class ContainerMethods {
                 if (cell.getAttribute('data-path') !== wanted) continue
                 const wrapper = document.createElement('div')
                 this.renderNode(this.dayAsViewed(view, day), wrapper, { backgroundColor: this.colourHandedAt(viewEl) }, pathArray)
-                if (wrapper.firstElementChild) viewEl.replaceChild(wrapper.firstElementChild, cell)
+                if (wrapper.firstElementChild) this.letGoOfDrawn(viewEl.replaceChild(wrapper.firstElementChild, cell))
             }
         }
     }

@@ -1,5 +1,5 @@
 import {
-    DEBUG_MODE, audioTime, SOUND_REQUESTED, SOUND_STOPS_AT, SOUND_BITS_PER_SECOND, megabytes,
+    notSaved, DEBUG_MODE, audioTime, SOUND_REQUESTED, SOUND_STOPS_AT, SOUND_BITS_PER_SECOND, megabytes,
     markdown
 } from './shared.js'
 import { textEditorIn } from './text_surface.js'
@@ -146,6 +146,14 @@ export class EditingMethods {
             this._draftWatched = true
             const self = this
             return {
+                /// How to keep what is kept now once it has been dropped.
+                kept() {
+                    let said = null
+                    try { said = sessionStorage.getItem(memory) } catch (_) { /* nothing kept */ }
+                    return said === null ? null : () => {
+                        try { sessionStorage.setItem(memory, said) } catch (_) { /* let go */ }
+                    }
+                },
                 drop() {
                     dropped = true
                     if (self._draftEditor === editor) {
@@ -303,8 +311,12 @@ export class EditingMethods {
         const finishEditing = async () => {
             if (editingFinished) return
             editingFinished = true
+            const kept = draft.kept ? draft.kept() : null
             draft.drop()
             await this.commitEdit(edit)
+            // The page goes to sign in and comes back: the edit waits for it as one that a
+            // reload cut off does.
+            if (edit.signedOut && kept) kept()
         }
         const leave = () => {
             editingFinished = true
@@ -471,8 +483,17 @@ export class EditingMethods {
         edit.held = { value: edit.snapshot, computed: this.nodeOfEdit(edit)?.parameters?._computed_value }
         if (edit.madePath && this.madeEntryShowsEdit(edit)) return
 
-        if (await this.writeEdit(edit)) return
-        const skipElementEvent = await this.refreshAfterEdit(edit)
+        const handled = await this.writeEdit(edit)
+        const skipElementEvent = handled || await this.refreshAfterEdit(edit)
+        if (edit.unsent) {
+            // Taken off the page with nobody having read it: said with the reason, to be typed or
+            // copied in again. Not opened again in an editor, which would take the focus from
+            // wherever the person has gone on to, and be left - and sent - by the next press.
+            const drawn = this.drawnElementAt(String(edit.fieldPath).split('/'), null)
+            if (edit.newValue) this.sayRefused(drawn, `${edit.unsent}. You typed: ${edit.newValue}`)
+            return
+        }
+        if (handled) return
         if (!skipElementEvent) await this.emitEditChange(edit)
     }
 
@@ -752,10 +773,22 @@ export class EditingMethods {
                 if (taken === false && typeof this._lastSaid === 'string') {
                     this.app.takeBackRefused([{ path: fieldPath, newValue: value, held: edit.held }], this._lastSaid)
                 }
-            } catch(_) {}
+            } catch (e) {
+                edit.unsent = this.takeBackUnpressed([{ path: fieldPath, newValue: value, held: edit.held }], e)
+                edit.signedOut = !!(e && e.signedOut)
+            }
             return true
         }
         return false
+    }
+
+    /// Values that went with a press which failed: unless the press was written, they were not
+    /// either, so they are taken off the page and why is said. Answers what was said, or null.
+    takeBackUnpressed(changes, error) {
+        if (error && error.written) return null
+        const said = notSaved((error && error.cause) || error)
+        this.app.takeBackRefused(changes, said)
+        return said
     }
 
     /// A guarded edit marks its node so the serializer can drop the change, or put back the
@@ -785,7 +818,8 @@ export class EditingMethods {
     /// when there is one. Returns whether the field's `change` is to be left untold: after a
     /// successful selective update it is, which keeps a chart from redrawing - unless the field
     /// has a handler of its own, which is then asked for after the value is in.
-    async refreshAfterEdit({ fieldPath, oldValue, newValue, handled, madePath, held }) {
+    async refreshAfterEdit(edit) {
+        const { fieldPath, oldValue, newValue, handled, madePath, held } = edit
         if (this.app && this.app.markDocumentModified) {
             this.app.markDocumentModified()
         }
@@ -804,7 +838,13 @@ export class EditingMethods {
             held
         }])
         // Taken back and said by then, and nothing changed for a handler to be told of.
-        if (updateResult && updateResult.refused) return true
+        if (updateResult && updateResult.refused) {
+            if (updateResult.unsent) {
+                edit.unsent = updateResult.refused
+                edit.signedOut = updateResult.signedOut
+            }
+            return true
+        }
         const skipElementEvent = !!(updateResult && updateResult.success && !handled)
         if (skipElementEvent && DEBUG_MODE) {
             console.log(updateResult.domOnly

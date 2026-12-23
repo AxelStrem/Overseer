@@ -21,6 +21,16 @@ function refusalIn(e) {
     return null
 }
 
+// Whether a request went unanswered - the server away, or the session over - as the browser's bridge
+// marks it. Asking in another way would fail the same, so a write that meets one is given back.
+const wentUnanswered = (e) => !!e && typeof e === 'object' && (e.unreached === true || e.signedOut === true)
+
+// What is said beside a value that was not written, for any reason but a refusal.
+const notSaved = (e) => {
+    const why = e && e.signedOut === true ? 'you are signed out' : failureIn(e)
+    return why ? `Not saved: ${why}` : 'Not saved'
+}
+
 // What a press that failed for any other reason may say to whoever pressed: the backend's own
 // sentence - `remove.list required`, from a server older than the document - without the name of
 // its kind of error in front. The desktop app hands the error over as serde writes it,
@@ -1141,6 +1151,10 @@ const iconAttributes = (raw) => {
 const ICON_MARK = /([A-Za-z0-9%]*)/g
 const markIcons = (s) => s.replace(ICON_IN_TEXT, (_, raw) =>
     `${encodeURIComponent(String(raw)).replace(/[^A-Za-z0-9%]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`)
+// An attribute - an image's description, a link's title - holds text alone, so a mark in one goes back
+// to what was written, as in code. Drawn there, its span would end the attribute at its first quote.
+const HTML_TAG = /<[^<>]*>/g
+const writtenInTags = (html) => html.replace(HTML_TAG, (tag) => writtenInCode(tag))
 const drawIconMarks = (html) => html.replace(ICON_MARK, (_, said) => {
     let raw = ''
     try { raw = decodeURIComponent(said) } catch (_) {}
@@ -1429,7 +1443,7 @@ const keyTextOf = (field) => {
 const escapeKey = (key) => String(key).replace(/[\\/\[\]]/g, (c) => `\\${c}`)
 
 export {
-    DEBUG_MODE, refusalIn, failureIn, floatOf, escapeHtml, COLOR_VALUE, ICON_IN_TEXT, CHIP_IN_TEXT,
+    DEBUG_MODE, refusalIn, failureIn, wentUnanswered, notSaved, floatOf, escapeHtml, COLOR_VALUE, ICON_IN_TEXT, CHIP_IN_TEXT,
     CHIP_IN_HTML, MAY_HOLD_A_CHIP, PICKER_FINDS_FROM, PICKER_SHOWS, raiseToTopLayer, CANVAS_MIN_SIZE,
     gridColumnLetters, gridCellPlace, gridPlaceIn, DAY_MS, calendarDay, calendarWeekday, packLanes,
     WEEKDAY_NAMES, WEEK_DAYS, MONTH_NAMES, CALENDAR_LAYOUTS, BUTTON_HOVERS, BACKDROP_MOTIONS,
@@ -1439,7 +1453,7 @@ export {
     backdropIconText, sparkleSources, sparkleSignature, paintable, themeFonts, documentImageAddress,
     showDocumentImage, documentAudioAddress, audioPlayerHtml, SOUND_REQUESTED, SOUND_STOPS_AT,
     SOUND_BITS_PER_SECOND, megabytes, restartMarkdownCounts, iconAttributes, markIcons,
-    drawIconMarks, markColourTags, drawColourMarks, markdown,
+    drawIconMarks, writtenInTags, markColourTags, drawColourMarks, markdown,
     CODE_LANGUAGES, loadCodeColours, colourWaitingCode, nameHtml, NAME_MARKUP, keyFieldOf, keyTextOf,
     escapeKey
 }

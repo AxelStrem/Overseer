@@ -75,6 +75,24 @@ export class OverseerRenderer {
         this._narrowings = new Map()
     }
 
+    /// Listens on the page or the window until this renderer is closed: a pane is made anew each
+    /// time the drawer opens a document, and what it listened for would otherwise stay.
+    listenWhileOpen(target, type, heard, options) {
+        target.addEventListener(type, heard, options)
+        if (!this._listening) this._listening = []
+        this._listening.push(() => target.removeEventListener(type, heard, options))
+    }
+
+    /// Nothing more is drawn by this renderer: what it left running, on the page and off it, stops.
+    close() {
+        for (const stop of (this._listening || []).splice(0)) stop()
+        this._clearAllIntervals()
+        this.letGoOfDrawn(this.contentDisplay)
+        if (this._hoverTimer) clearTimeout(this._hoverTimer)
+        if (this._hoverPopup) this._hoverPopup.remove()
+        this._hoverPopup = null
+    }
+
     /// The app whose document this draws: its pane's, else the page's.
     get app() {
         return this._app || (typeof window !== 'undefined' ? window.app : null)

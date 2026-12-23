@@ -2,7 +2,7 @@ import { TEXT_COMMANDS } from '../text_commands.js'
 import {
     DEBUG_MODE, escapeHtml, CHIP_IN_HTML, MAY_HOLD_A_CHIP, raiseToTopLayer, SOUND_REQUESTED,
     withSoundAlt, withTaskTicked, withChoiceMade, withVoteToggled, withTextControlPressed,
-    restartMarkdownCounts, iconAttributes, markIcons, drawIconMarks, markColourTags, drawColourMarks,
+    restartMarkdownCounts, iconAttributes, markIcons, drawIconMarks, writtenInTags, markColourTags, drawColourMarks,
     markdown, colourWaitingCode
 } from './shared.js'
 import {
@@ -565,9 +565,12 @@ export class MarkdownMethods {
                 // document went up as text and was written over the file. Every other
                 // field already passes the value; this one did not, so editing a
                 // markdown field was the one edit that still sent the document.
-                this.app.reevaluateDocumentSelective(
+                Promise.resolve(this.app.reevaluateDocumentSelective(
                     [fp], [{ path: fp, oldValue: was, newValue }]
-                )
+                )).then((result) => {
+                    // The value is off the page by then, and why said beside it.
+                    if (result && result.refused) this.giveBackUnwritten(element, targetNode || node, was, newValue)
+                }).catch(() => { /* drawn as it was */ })
             } catch (e) {
                 if (DEBUG_MODE) console.warn('Failed to build field path, falling back to full update:', e)
                 this.app.reevaluateDocumentSelective([])
@@ -606,6 +609,9 @@ try {
         if (said && editor && editor.classList.contains('markdown-editor-container')) {
             this.sayRefused(editor, `${said.replace(/[.\s]*$/, "")}. The text is kept here.`)
         }
+        // Kept as typed text is, should the page go before it is saved - to sign in again, say.
+        const typed = editor && editor.querySelector('textarea.markdown-editor')
+        if (typed) typed.dispatchEvent(new Event('input', { bubbles: true }))
     }
 
     renderMarkdown(text, node = null) {
@@ -629,9 +635,10 @@ try {
     }
 
     /// The `<#key>`s of drawn markdown, as chips - outside code, where `<#key>` is how the
-    /// marker itself is written about. See `inlineChip`.
+    /// marker itself is written about, and outside the tags, whose attributes hold text alone.
+    /// See `inlineChip`.
     drawChipsInHtml(html, node) {
-        return html.split(/(<code[\s\S]*?<\/code>)/).map((part, i) => i % 2 === 1 ? part
+        return html.split(/(<code[\s\S]*?<\/code>|<[^<>]*>)/).map((part, i) => i % 2 === 1 ? part
             : part.replace(CHIP_IN_HTML, (_, mark, key) => this.inlineChip(key, node, mark).outerHTML)).join('')
     }
 
@@ -639,7 +646,7 @@ try {
         restartMarkdownCounts()
         try {
             const withIcons = typeof text === 'string' && text.indexOf('<icon=') !== -1 ? markIcons(text) : text
-            return drawColourMarks(drawIconMarks(markdown.parse(markColourTags(withIcons))));
+            return drawColourMarks(drawIconMarks(writtenInTags(markdown.parse(markColourTags(withIcons)))));
         } catch (error) {
             console.warn('Markdown parsing error:', error);
             // Fallback to basic markdown rendering, of the text escaped first for the same reason.

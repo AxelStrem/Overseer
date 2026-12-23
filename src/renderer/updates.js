@@ -136,7 +136,7 @@ export class UpdateMethods {
             this.renderNode(node, wrapper, inherited, pathArray)
             const fresh = wrapper.firstElementChild
             if (fresh) {
-                parent.replaceChild(fresh, parent.children[idx])
+                this.letGoOfDrawn(parent.replaceChild(fresh, parent.children[idx]))
                 try { this.repaintCalendarViews(documentArray, pathArray, fresh) } catch (_) { /* never break a repaint over a view */ }
                 try { this.arrangeCalendarEventsTouching([pathArray]) } catch (_) { /* never break a repaint over a view */ }
                 // What was just put on the page is new elements, which know nothing about any
@@ -154,6 +154,7 @@ export class UpdateMethods {
             // It draws as nothing now - hidden since, say - so what was drawn for it goes. This
             // used to fall back to drawing the whole document, which draws it as nothing too.
             el.remove()
+            this.letGoOfDrawn(el)
             return true
         } catch (e) {
             if (DEBUG_MODE) console.warn('Failed to re-render subtree:', e)

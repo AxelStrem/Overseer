@@ -87,6 +87,8 @@ describe('phantom materialize updates only the new item', () => {
       if (cmd === 'serialize_overseer_nodes') { currentDoc = deepClone(args.nodes); return Promise.resolve('DOC') }
       if (cmd === 'save_overseer_file') return Promise.resolve(null)
       if (cmd === 'load_overseer_file') return Promise.resolve('')
+      // Written, and nothing else in the document follows from it.
+      if (cmd === 'write_overseer_values') return Promise.resolve({ wrote: true, version: 'v2', changes: [] })
       return Promise.reject(new Error('unknown command: '+cmd))
     })
 

@@ -3,7 +3,7 @@
 import { profileMark, now } from '../profile.js'
 import { plainOf } from '../renderer.js'
 import { wholeTabsIn } from '../tab_stubs.js'
-import { kindOf, refusalIn } from '../renderer/shared.js'
+import { kindOf, notSaved, refusalIn, wentUnanswered } from '../renderer/shared.js'
 import { DEBUG_MODE } from './shared.js'
 
 export class EditMethods {
@@ -94,6 +94,13 @@ export class EditMethods {
         // answer by the same ticket.
         this._reevaluationTicket = (this._reevaluationTicket || 0) + 1
         const reevaluationTicket = this._reevaluationTicket
+        // Why the change itself was not written, when that was no refusal.
+        let unwritten = null
+        const giveBack = () => {
+            const said = notSaved(unwritten)
+            this.takeBackRefused(fieldChanges, said)
+            return { domOnly: false, success: false, refused: said, unsent: true, signedOut: unwritten.signedOut === true }
+        }
 
         try {
             // SAFEGUARD: Ensure any parameter-scoped paths (e.g. ".../label", ".../foo") also include the owning
@@ -248,6 +255,7 @@ export class EditMethods {
                         // number. Going on from the text would put the same value in it, and
                         // the save after that would write what was just refused.
                         refused = refusalIn(e)
+                        if (refused === null) unwritten = e || new Error('')
                         // Swallowing this is what let a whole class of trouble look like a
                         // backend fault: the page falls back to sending the document, shows the
                         // new value, and nothing is written. Say so at least.
@@ -261,6 +269,11 @@ export class EditMethods {
                     this.takeBackRefused(fieldChanges, refused)
                     return { domOnly: false, success: false, refused }
                 }
+                // Nobody answered. The text does not hold the change, so going on from it would
+                // save the document without what was typed and call it saved. If the change was
+                // written and only its answer lost, the file's new version is heard of and
+                // caught up with.
+                if (wentUnanswered(unwritten)) return giveBack()
             } else {
                 update = await this.ask('parse_overseer_content_selective_update', { content: await contentNow(), changedFields: changedFieldPaths, changedFieldValues: changedValuesMap }).catch(() => null)
             }
@@ -268,11 +281,13 @@ export class EditMethods {
                 this.alreadyWritten(update)
             }
             if (update && Array.isArray(update.changes)) {
-                this.tookTheText(update)
                 profileAt = profileMark(`resolve (${update.changes.length} changes)`, profileAt)
                 if (this._isSupersededReevaluation(reevaluationTicket)) {
+                    this.passedOver()
                     return { domOnly: false, success: false, superseded: true }
                 }
+                // Only an answer that is shown says what text the page shows.
+                this.tookTheText(update)
                 const touched = this.applyDocumentChanges(this.currentDocument, update.changes)
                 profileAt = profileMark('  apply changes', profileAt)
                 try {
@@ -298,6 +313,7 @@ export class EditMethods {
             // carries it. This answer describes the document as it was before that edit, so
             // adopting it would silently undo it.
             if (this._isSupersededReevaluation(reevaluationTicket)) {
+                if (instruction) this.passedOver()
                 return { domOnly: false, success: false, superseded: true }
             }
             this.drawWhole(answer)
@@ -306,6 +322,8 @@ export class EditMethods {
         } catch (error) {
             // If selective update fails, fall back to full reevaluation
             console.warn('Selective reevaluation failed, falling back to a full one:', error)
+            // The full one works from the file, which was not given the change either.
+            if (unwritten) return giveBack()
             // Fallback: do full resolution without selective DOM updates
             try {
                 // From the text, which is what the file holds when nothing else is in hand: the

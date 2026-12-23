@@ -278,7 +278,9 @@ export class RepaintMethods {
         const entryElement = (node) => (node && node.__uid && drawnFor.get(node.__uid)) || null
 
         for (const gone of change.dropped || []) {
-            entryElement(gone)?.remove()
+            const drawnGone = entryElement(gone)
+            drawnGone?.remove()
+            this.letGoOfDrawn(drawnGone)
             if (gone && gone.__uid) drawnFor.delete(gone.__uid)
         }
 

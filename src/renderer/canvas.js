@@ -269,6 +269,7 @@ export class CanvasMethods {
             document.body.classList.add('canvas-banding')
         }
         const off = () => {
+            this._canvasDrag = false
             window.removeEventListener('pointermove', onMove)
             window.removeEventListener('pointerup', onUp)
             window.removeEventListener('pointercancel', onCancel)
@@ -299,6 +300,8 @@ export class CanvasMethods {
             el.style.height = `${from.h}px`
             off()
         }
+        // Nothing is caught up with meanwhile - see `busyForCatchingUp`.
+        this._canvasDrag = true
         window.addEventListener('pointermove', onMove)
         window.addEventListener('pointerup', onUp)
         window.addEventListener('pointercancel', onCancel)
@@ -536,7 +539,7 @@ export class CanvasMethods {
         this.markPickedCards(element)
         if (!this._canvasPickEscape && typeof window !== 'undefined') {
             this._canvasPickEscape = true
-            window.addEventListener('keydown', (event) => {
+            this.listenWhileOpen(window, 'keydown', (event) => {
                 if (event.key !== 'Escape' || this._entryDrag || !this._canvasPicked?.size) return
                 this._canvasPicked.clear()
                 for (const canvas of this.scopedAll('.overseer-list.view-canvas')) this.markPickedCards(canvas)
@@ -627,6 +630,7 @@ export class CanvasMethods {
             this.setPickedCards(element, touched(b))
         }
         const off = () => {
+            this._canvasDrag = false
             window.removeEventListener('pointermove', onMove)
             window.removeEventListener('pointerup', onUp)
             window.removeEventListener('pointercancel', onCancel)
@@ -644,6 +648,8 @@ export class CanvasMethods {
             this.setPickedCards(element, before)
             off()
         }
+        // Nothing is caught up with meanwhile - see `busyForCatchingUp`.
+        this._canvasDrag = true
         window.addEventListener('pointermove', onMove)
         window.addEventListener('pointerup', onUp)
         window.addEventListener('pointercancel', onCancel)

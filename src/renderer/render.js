@@ -5,10 +5,34 @@ import { DEBUG_MODE, floatOf, gridPlaceIn, textWithoutIcons, kindOf } from './sh
 // Drawing the document and a node: `renderDocument`, `renderNode`, links and mounts.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
 export class RenderMethods {
-    // Interval management: avoid per-element MutationObservers by clearing on re-render
-    _registerInterval(id) {
+    // A timer that keeps an element up to date, stopped with the element - see `letGoOfDrawn` - and,
+    // whatever became of that, when the whole document is drawn again.
+    _registerInterval(id, element = null) {
         try { this._liveIntervals.add(id) } catch(_) {}
+        if (element) element._liveInterval = id
         return id
+    }
+
+    /// Lets go of what was running for an element taken off the page, and for all it held: its
+    /// timer, its chart, what watched its size. Left, each runs on for something nobody sees, one
+    /// more for every time its place is drawn again.
+    letGoOfDrawn(element) {
+        if (!element || typeof element !== 'object') return
+        if (element._liveInterval) {
+            clearInterval(element._liveInterval)
+            this._liveIntervals.delete(element._liveInterval)
+            element._liveInterval = null
+        }
+        if (element._chartInstance && typeof element._chartInstance.destroy === 'function') {
+            try { element._chartInstance.destroy() } catch (_) { /* gone already */ }
+            element._chartInstance = null
+        }
+        for (const watching of ['_resizeObserver', '_linesObserver']) {
+            if (!element[watching] || typeof element[watching].disconnect !== 'function') continue
+            try { element[watching].disconnect() } catch (_) { /* gone already */ }
+            element[watching] = null
+        }
+        for (const child of Array.from(element.children || [])) this.letGoOfDrawn(child)
     }
     _clearAllIntervals() {
         try {
@@ -225,26 +249,7 @@ export class RenderMethods {
     // Also clear any active intervals from previous render to prevent leaks
     this._clearAllIntervals()
         // Clean up DOM-attached resources (charts, observers) from previous render
-        try {
-            const cleanupNode = (el) => {
-                if (!el || typeof el !== 'object') return
-                // Chart.js instance cleanup
-                if (el._chartInstance && typeof el._chartInstance.destroy === 'function') {
-                    try { el._chartInstance.destroy() } catch(_) {}
-                    el._chartInstance = null
-                }
-                // ResizeObserver cleanup
-                if (el._resizeObserver && typeof el._resizeObserver.disconnect === 'function') {
-                    try { el._resizeObserver.disconnect() } catch(_) {}
-                    el._resizeObserver = null
-                }
-                // Recurse into children
-                if (el.children && el.children.length) {
-                    for (const child of Array.from(el.children)) cleanupNode(child)
-                }
-            }
-            cleanupNode(this.contentDisplay)
-        } catch(_) {}
+        try { this.letGoOfDrawn(this.contentDisplay) } catch (_) { /* never break a render over it */ }
         // Defensive guards: in headless test environments elements can be null
         this.watchForHoverText(this.contentDisplay)
         this.watchForHoverText(this.tabContainer)

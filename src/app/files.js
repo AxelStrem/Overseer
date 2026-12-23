@@ -1,6 +1,7 @@
 // Opening a document, showing another in its place, making a new one and saving.
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { rememberedWholeTabs } from '../tab_stubs.js'
+import { wentUnanswered } from '../renderer/shared.js'
 import { DEBUG_MODE } from './shared.js'
 
 export class FileMethods {
@@ -46,6 +47,7 @@ export class FileMethods {
             // `textInHand`. A save is checked against the same version - see `fileVersion`.
             this._currentText = null
             this._textVersion = version
+            this._passedOver = false
             this._originalText = null
             this._originalVersion = version
             // What another document's mounts read means nothing for this one.
@@ -314,8 +316,13 @@ tab Main {
             this.updateTitle() // This will update status to show "All changes saved"
             
         } catch (error) {
-            this.setStatus('Failed to save file', error.message, 'error')
-            this.showError('Failed to save file', error)
+            // Said in the status line, with the document left on the page: what was not saved is
+            // only there. Tried again by itself when nobody answered.
+            this.setStatus('Failed to save file', error && error.message ? error.message : String(error), 'error')
+            if (wentUnanswered(error)) {
+                clearTimeout(this._saveSoonTimer)
+                this._saveSoonTimer = setTimeout(() => this.saveSoon(true), 5000)
+            }
         }
     }
 }

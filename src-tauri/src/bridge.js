@@ -98,6 +98,11 @@
     const MOST_BYTES = Number('__API_MOST_BYTES__') || Infinity
     const megabytes = (bytes) => `${Math.ceil(bytes / (1024 * 1024))} MB`
 
+    // Nobody answered: what was asked never reached a document, or its answer was lost. Marked so
+    // that the page does not go on to ask in another way, which would only fail again - or, with
+    // the server just back, go on without what was typed.
+    const notReached = () => Object.assign(new Error('the server could not be reached'), { unreached: true })
+
     async function call(cmd, args, options) {
         const asked = { document: said(options, OF) ?? documentName, session, scheme: scheme(), week_start: weekStart(), args: args || {} }
         const open = said(options, BESIDE)
@@ -118,7 +123,7 @@
                 body: json,
             })
         } catch (_) {
-            throw new Error('the server could not be reached')
+            throw notReached()
         }
         const body = await response.json().catch(() => null)
         // A session that ran out while the page was open: the way back in, and back here after,
@@ -128,6 +133,8 @@
             window.location.assign('/signin?next=' + encodeURIComponent(here))
         }
         if (!response.ok) {
+            // A proxy answering for a server that is away, as during a deploy.
+            if ([502, 503, 504].includes(response.status) && !(body && body.error)) throw notReached()
             // A body refused before it was read - by the server's own limit or a proxy's in front
             // of it - answers with no sentence of its own; the person is told what was wrong.
             const said = (body && body.error) ||
@@ -135,6 +142,7 @@
             const error = new Error(said)
             // A press the document refused, with its sentence for whoever pressed.
             if (body && typeof body.refused === 'string') error.refused = body.refused
+            if (response.status === 401) error.signedOut = true
             throw error
         }
         return body === null ? null : body.result

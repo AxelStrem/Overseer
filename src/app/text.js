@@ -55,6 +55,7 @@ export class TextMethods {
     /// with, compressed - and it is read only when something goes the long way: a write refused
     /// and worked out from the text instead, or a save. `textInHand` fetches it then.
     tookTheText(update) {
+        this._passedOver = false
         this._currentText = typeof update?.text === 'string' ? update.text : null
         this._textVersion = typeof update?.version === 'string' && this._currentText === null
             ? update.version

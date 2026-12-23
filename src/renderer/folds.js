@@ -296,7 +296,7 @@ export class FoldMethods {
             const node = Array.isArray(doc) ? this.findNodeByPath(doc, path) : null
             if (node && this.isFloating(node) && !this.isFolded(node, path)) this.setFolded(node, path, true)
         }
-        document.addEventListener('pointerdown', (e) => {
+        this.listenWhileOpen(document, 'pointerdown', (e) => {
             for (const element of Array.from(this.scopedAll('.overseer-floating'))) {
                 if (!element.isConnected || element.contains(e.target)) continue
                 const anchor = this.floatAnchor(element)
@@ -304,7 +304,7 @@ export class FoldMethods {
                 try { close(element) } catch (_) { /* stays open */ }
             }
         }, true)
-        document.addEventListener('keydown', (e) => {
+        this.listenWhileOpen(document, 'keydown', (e) => {
             if (e.key !== 'Escape' || !this._floatOpeners || this._floatOpeners.size === 0) return
             const open = Array.from(this.scopedAll('.overseer-floating'))
             const keys = [...this._floatOpeners.keys()]
@@ -319,8 +319,8 @@ export class FoldMethods {
             const again = () => {
                 if (this.scopedAll('.overseer-floating').length > 0) this.placeFloatsSoon()
             }
-            window.addEventListener('scroll', again, true)
-            window.addEventListener('resize', again)
+            this.listenWhileOpen(window, 'scroll', again, true)
+            this.listenWhileOpen(window, 'resize', again)
         }
     }
 

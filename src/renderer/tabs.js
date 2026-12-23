@@ -273,12 +273,13 @@ export class TabMethods {
             // Hidden since: the page and its header go.
             if (header) header.remove()
             oldPage.remove()
+            this.letGoOfDrawn(oldPage)
             return true
         }
         fresh.dataset.tabId = oldPage.dataset.tabId
         if (oldPage.classList.contains('tab-content')) fresh.classList.add('tab-content')
         fresh.style.display = oldPage.style.display
-        parent.replaceChild(fresh, oldPage)
+        this.letGoOfDrawn(parent.replaceChild(fresh, oldPage))
         if (header) this.labelTabHeader(header, node)
         return true
     }

@@ -80,7 +80,7 @@ describe('ticking a box with a change handler', () => {
     setupDOM()
     invoke.mockReset()
     invoke.mockImplementation((cmd) =>
-      cmd === 'write_overseer_values'
+      cmd === 'write_overseer_values' || cmd === 'run_overseer_event'
         ? Promise.resolve({ text: 'TEXT', changes: [], nodes: null })
         : Promise.resolve(null))
   })
