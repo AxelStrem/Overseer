@@ -96,7 +96,10 @@ pub fn write(root: &Path, people: &[Person]) -> std::io::Result<()> {
 
 type Stamp = Option<(std::time::SystemTime, u64)>;
 
-static HELD: LazyLock<Mutex<std::collections::HashMap<std::path::PathBuf, (Stamp, Vec<Person>)>>> =
+/// A directory as it was read: how its file stood then, and everyone it names.
+type Directory = (Stamp, Vec<Person>);
+
+static HELD: LazyLock<Mutex<std::collections::HashMap<std::path::PathBuf, Directory>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
 /// Everyone the directory in `root` names, as `(username, display name)`, read again only once

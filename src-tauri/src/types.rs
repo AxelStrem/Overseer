@@ -772,7 +772,7 @@ fn template_name(key: &Name) -> &'static Name {
         return name;
     }
     let mut names = TEMPLATE_NAMES.write();
-    *names
+    names
         .entry(key.clone())
         .or_insert_with(|| Box::leak(Box::new(Name::new(&marks::template_of(key)))))
 }
@@ -1354,7 +1354,7 @@ thread_local! {
 ///
 /// Only in what the page is sent: the tree the server keeps, and the disk cache, hold the day
 /// whole, a write goes into it, and a read by address answers it worked out in full.
-fn no_children_or_a_square(children: &Vec<OverseerNode>) -> bool {
+fn no_children_or_a_square(children: &[OverseerNode]) -> bool {
     children.is_empty() || WRITING_A_SQUARE.with(|on| on.get())
 }
 
@@ -1744,16 +1744,11 @@ impl OverseerNode {
 
 pub use crate::snapshot::{NodeSourceSnapshot, SourceSlice};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub enum SnapshotOrigin {
+    #[default]
     Parsed,
     Synthetic(SyntheticSnapshotKind),
-}
-
-impl Default for SnapshotOrigin {
-    fn default() -> Self {
-        SnapshotOrigin::Parsed
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

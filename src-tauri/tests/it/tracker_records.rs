@@ -119,7 +119,7 @@ fn day_with(nodes: &[OverseerNode], date: &str) -> String {
     panic!("no history entry for {}", date);
 }
 
-fn meal<'a>(day: &'a str, index: usize) -> Vec<String> {
+fn meal(day: &str, index: usize) -> Vec<String> {
     vec![
         "tracker_v2".to_string(),
         "History".to_string(),

@@ -209,7 +209,7 @@ fn a_reader_of_a_tracker_reads_the_template_it_inherits() {
     let server = start(4881, "read");
     let port = server.port;
     let key = bobs_key(&server);
-    let tracker = source(port, "ap31/projects/tracker.os", &[key.clone()]);
+    let tracker = source(port, "ap31/projects/tracker.os", std::slice::from_ref(&key));
     assert_eq!(tracker.status, 200, "{}", tracker.body);
     assert_eq!(tracker.json()["bases"], serde_json::json!([TEMPLATE]));
 
@@ -243,12 +243,12 @@ fn nothing_outside_the_library_is_read_by_a_library_name() {
     let port = server.port;
     let key = bobs_key(&server);
     for name in ["library:../secret.os", "library:projects/../../secret.os", "library:/secret.os"] {
-        assert_eq!(source(port, name, &[key.clone()]).status, 404, "{}", name);
+        assert_eq!(source(port, name, std::slice::from_ref(&key)).status, 404, "{}", name);
     }
     let absolute = format!("library:{}", folder("outside").join("secret.os").to_string_lossy().replace('\\', "/"));
-    assert_eq!(source(port, &absolute, &[key.clone()]).status, 404, "{}", absolute);
-    assert_eq!(source(port, "library:projects/missing.os", &[key.clone()]).status, 404);
-    assert_eq!(source(port, "library:projects/README.md", &[key.clone()]).status, 400);
+    assert_eq!(source(port, &absolute, std::slice::from_ref(&key)).status, 404, "{}", absolute);
+    assert_eq!(source(port, "library:projects/missing.os", std::slice::from_ref(&key)).status, 404);
+    assert_eq!(source(port, "library:projects/README.md", std::slice::from_ref(&key)).status, 400);
     // Written to through no route: it is the library's, not the reader's.
     let set = ask(
         port,
@@ -267,11 +267,11 @@ fn the_templates_version_changes_with_its_file() {
     let server = start(4884, "version");
     let port = server.port;
     let key = bobs_key(&server);
-    let first = source(port, TEMPLATE, &[key.clone()]);
+    let first = source(port, TEMPLATE, std::slice::from_ref(&key));
     assert_eq!(first.status, 200, "{}", first.body);
     let version = first.json()["version"].as_str().unwrap().to_string();
     let path = format!("/v1/source?document={}&since={}", TEMPLATE, version);
-    assert_eq!(ask(port, "GET", &path, &[key.clone()], None).status, 304);
+    assert_eq!(ask(port, "GET", &path, std::slice::from_ref(&key), None).status, 304);
 
     let file = template_in("version");
     let text = std::fs::read_to_string(&file).unwrap();

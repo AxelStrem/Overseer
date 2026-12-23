@@ -1078,7 +1078,7 @@ pub fn settle_the_viewers_values(
     // change anything - an `if` that let nothing through. Writing that anyway sent the text out
     // through the reverts below, and a grid's cell set only for the viewer came back as an empty
     // `- A1 { }`.
-    let only_the_viewers = report.map_or(false, |r| {
+    let only_the_viewers = report.is_some_and(|r| {
         !r.acted || (!reported.is_empty() && r.fields.is_empty() && !r.structural)
     });
 
@@ -1136,8 +1136,8 @@ impl Drop for Showing {
     }
 }
 
-/// What the files the caller's document mounts said when it was last answered - its `read_from`
-/// - for a catch-up to be described against the document as it was worked out then, when only a
+/// What the files the caller's document mounts said when it was last answered - its `read_from` -
+/// for a catch-up to be described against the document as it was worked out then, when only a
 /// mounted file has moved since. Held until the guard goes, as `describing_for` holds the text.
 pub fn reading_for(shown: Option<String>) -> ShowingReads {
     let before = SHOWN_READING.with(|s| s.replace(shown.filter(|s| !s.is_empty())));
@@ -1242,7 +1242,7 @@ fn run_for_the_viewer_at(
         let owners: Vec<Vec<String>> = nodes
             .iter()
             .filter(|n| n.children.iter().any(|c| c.node_type == "on" && c.name == event))
-            .filter(|n| only.map_or(true, |only| only.iter().any(|o| *o == n.name)))
+            .filter(|n| only.is_none_or(|only| only.contains(&n.name)))
             .map(|n| vec![n.name.clone()])
             .collect();
         for owner in owners {
@@ -1416,7 +1416,7 @@ impl Opened {
 /// What landed inside a mount, which is another file's and is written there - or refused, before
 /// anything is written anywhere. Nothing, for a change that writes nothing.
 pub(crate) fn mounts_to_write(
-    nodes: &Vec<OverseerNode>,
+    nodes: &[OverseerNode],
     report: Option<&crate::actions::Changed>,
     writing: bool,
 ) -> std::result::Result<Vec<crate::actions::MountWrite>, String> {
@@ -1431,7 +1431,7 @@ pub(crate) fn mounts_to_write(
 /// What belongs in a part goes there, worked out from what the write left - see `parts` - added
 /// to what is written through mounts, or refused. Whether there was any.
 pub(crate) fn parts_to_write(
-    nodes: &mut Vec<OverseerNode>,
+    nodes: &mut [OverseerNode],
     report: Option<&crate::actions::Changed>,
     path: &std::path::Path,
     writing: bool,
@@ -2076,9 +2076,8 @@ pub(crate) fn read_again_from_its_text(
 /// it landed inside something copies are made from, and reached what the text does not hold, so
 /// `read_again_from_its_text` left it. Asked before the change is settled, of the tree as the work
 /// left it, which is what that asks.
-#[allow(clippy::ptr_arg)]
 pub(crate) fn owes_a_reading_once_written(
-    nodes: &Vec<OverseerNode>,
+    nodes: &[OverseerNode],
     report: Option<&crate::actions::Changed>,
 ) -> bool {
     report.is_some_and(|changed| {
@@ -2087,8 +2086,8 @@ pub(crate) fn owes_a_reading_once_written(
     })
 }
 
-/// The document read again from `text` - what the tree says of itself, a viewer's values included
-/// - and worked out whole, after a change that `owes_a_reading_once_written` has had its mounts
+/// The document read again from `text` - what the tree says of itself, a viewer's values included -
+/// and worked out whole, after a change that `owes_a_reading_once_written` has had its mounts
 /// and parts written. The files now say what the tree did, so what a mount brings in and what a
 /// list reads of its parts come back as the change left them, and what was made from the template
 /// is made again. The graph recorded while it was, or none; `None` when the text does not read,
@@ -2123,8 +2122,7 @@ pub(crate) fn read_again_once_written(
 
 /// Whether a change reached what a document's text does not hold: under a mount that has brought
 /// its file in, or in a list that keeps its entries in parts.
-#[allow(clippy::ptr_arg)]
-fn reaches_what_its_text_leaves_out(nodes: &Vec<OverseerNode>, changed: &crate::actions::Changed) -> bool {
+fn reaches_what_its_text_leaves_out(nodes: &[OverseerNode], changed: &crate::actions::Changed) -> bool {
     fn walk(nodes: &[OverseerNode], trail: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         for (at, node) in nodes.iter().enumerate() {
             trail.push(at);
@@ -2503,9 +2501,9 @@ pub fn with_document_for<R>(
     Ok(answer)
 }
 
-/// The tab at an index path of the document a page shows, whole, for a tab it was sent as a stub
-/// - see `tab_stubs`. Worked out from the text the page holds - given, or named by its version -
-/// as this viewer sees it, so it fits what the page holds around it. Nothing when that text is no
+/// The tab at an index path of the document a page shows, whole, for a tab it was sent as a stub -
+/// see `tab_stubs`. Worked out from the text the page holds - given, or named by its version - as
+/// this viewer sees it, so it fits what the page holds around it. Nothing when that text is no
 /// longer known, or no tab stands there: the page catches up, and asks again. `as_stub` answers
 /// with it as a stub instead, as an open sends it - see `tab_stubs::take_stub`.
 pub fn read_tab_at(
@@ -2531,6 +2529,10 @@ pub fn read_tab_at(
     Ok(crate::tab_stubs::take_tab(nodes, tab))
 }
 
+/// The chip records of each list asked about, in the order asked, or nothing for one that has
+/// none; nothing at all when the document they were asked of is no longer known.
+pub type ChipRecords = Option<Vec<Option<Vec<serde_json::Value>>>>;
+
 /// Every record of a chip the lists at these paths of names give - see
 /// `tab_stubs::chip_records_at` - worked out from the text the page holds, as `read_tab_at` works
 /// a tab out. Nothing when that text is no longer known.
@@ -2541,7 +2543,7 @@ pub fn chip_records_at(
     lists: &[String],
     content: Option<String>,
     shown_version: Option<&str>,
-) -> Result<Option<Vec<Option<Vec<serde_json::Value>>>>> {
+) -> Result<ChipRecords> {
     let text = match content {
         Some(text) => Some(text),
         None => shown_version.and_then(|version| text_of_version(path, version)),
@@ -3349,8 +3351,8 @@ pub fn version_of(text: &str) -> String {
     format!("{:016x}-{}", hash, text.len())
 }
 
-/// The files a document's mounts were read from and how each stood then - `actions::mounts_held`
-/// - named in a few bytes, the same whichever order they were found in. Empty for none, so a
+/// The files a document's mounts were read from and how each stood then - `actions::mounts_held` -
+/// named in a few bytes, the same whichever order they were found in. Empty for none, so a
 /// document that mounts nothing says nothing about it.
 pub fn reads_version(reads: &[(String, String)]) -> String {
     if reads.is_empty() {
@@ -3608,8 +3610,8 @@ pub fn refuse_writing_through(writes: &[crate::actions::MountWrite]) -> std::res
 
 /// Refuse a write that would reach into a part of the document it may not change.
 ///
-/// A part is written through its document, so whoever may change the document may write its parts
-/// - see `access::may_write_part`. Asked of every part before any file is written, as
+/// A part is written through its document, so whoever may change the document may write its parts -
+/// see `access::may_write_part`. Asked of every part before any file is written, as
 /// `refuse_writing_through` is.
 pub fn refuse_writing_parts(
     document: &std::path::Path,

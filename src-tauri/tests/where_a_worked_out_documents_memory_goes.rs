@@ -366,7 +366,7 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
         b.computed.count as f64 / b.nodes.max(1) as f64
     );
     let mut families: Vec<_> = b.families.iter().collect();
-    families.sort_by(|a, b| b.1.bytes.cmp(&a.1.bytes));
+    families.sort_by_key(|family| std::cmp::Reverse(family.1.bytes));
     println!("  engine parameters by what they are for (slot + key + value):");
     for (what, tally) in families {
         row(&format!("  {}", what), *tally, t);
@@ -436,13 +436,13 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
         );
     }
     let mut keys: Vec<_> = b.by_key.iter().collect();
-    keys.sort_by(|a, b| b.1.bytes.cmp(&a.1.bytes));
+    keys.sort_by_key(|key| std::cmp::Reverse(key.1.bytes));
     println!("  costliest parameters (slot + key + value):");
     for (k, tally) in keys.iter().take(15) {
         println!("    {:<30} {:>9} {:>10}", k, tally.count, mb(tally.bytes));
     }
     let mut formulas: Vec<_> = b.formulas.distinct.iter().collect();
-    formulas.sort_by(|a, b| (b.1 * b.0.len()).cmp(&(a.1 * a.0.len())));
+    formulas.sort_by_key(|formula| std::cmp::Reverse(formula.1 * formula.0.len()));
     println!("  most repeated formula text (copies x length):");
     for (f, n) in formulas.iter().take(8) {
         let shown: String = f.chars().take(70).collect();
@@ -543,7 +543,7 @@ fn report_graph(graph: &Graph, measured: usize) {
         slot.1 += read.len();
     }
     let mut places: Vec<_> = places.into_iter().collect();
-    places.sort_by(|a, b| (b.1 .0 + b.1 .1).cmp(&(a.1 .0 + a.1 .1)));
+    places.sort_by_key(|place| std::cmp::Reverse(place.1 .0 + place.1 .1));
     println!("  where its values are (values, edges they read):");
     for (place, (values, edges)) in places.iter().take(14) {
         println!("    {:<52} {:>7} {:>8}", place, values, edges);

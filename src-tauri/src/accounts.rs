@@ -652,7 +652,7 @@ impl Accounts {
             .read(|store| {
                 store.accounts.iter().find_map(|a| {
                     let key = a.keys.iter().find(|k| k.hash == hash)?;
-                    let stale = key.used.map_or(true, |used| now - used >= KEY_USE_NOTED_EVERY);
+                    let stale = key.used.is_none_or(|used| now - used >= KEY_USE_NOTED_EVERY);
                     Some((as_user(a), stale))
                 })
             })
@@ -678,6 +678,7 @@ impl Accounts {
     /// bot, or password, or any of them. An empty colour or shape goes back to the default, and an
     /// empty icon to none. A new password needs the current one: a session left open on
     /// someone else's phone must not be enough to take the account.
+    #[allow(clippy::too_many_arguments, reason = "each is one thing a person may change of their own")]
     pub fn change_own(
         &self,
         username: &str,

@@ -9,7 +9,7 @@
 use crate::common::serial;
 use overseer::access::Asker;
 use overseer::server::{DocumentRoot, RequestError};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const BOARD: &str = "tab board (mutable=true) {
     mount NOTES (source=\"../bob/notes.os/notes/Lines\", lazy=false, mutable=true, hidden=true) { }
@@ -72,7 +72,7 @@ fn people(test: &str) -> (DocumentRoot, PathBuf) {
     (documents, root)
 }
 
-fn on_disk(root: &PathBuf, name: &str) -> String {
+fn on_disk(root: &Path, name: &str) -> String {
     std::fs::read_to_string(root.join(name)).unwrap()
 }
 

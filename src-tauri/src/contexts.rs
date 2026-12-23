@@ -386,7 +386,7 @@ fn keys_held(
                 continue;
             }
             for (other, key) in keys.iter().enumerate() {
-                if !held[other] && context.key_reads[index].words.iter().any(|word| *word == key.name) {
+                if !held[other] && context.key_reads[index].words.contains(&key.name) {
                     held[other] = true;
                     grew = true;
                 }
@@ -457,7 +457,7 @@ pub fn resolve_contexts(nodes: &mut Vec<OverseerNode>) {
     let mut work = Work::default();
     let at_the_top = !seen.is_empty();
     let mut way = Way { given: Some(&given), ..Way::default() };
-    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut way, Taken::default(), Views::None);
+    walk_scope(nodes, nodes, &[], &mut seen, at_the_top, &mut work, &mut way, Taken::default(), Views::None);
 
     for (at, why) in work.refused {
         if let Some(node) = node_at_mut(nodes, &at) {
@@ -493,7 +493,7 @@ pub fn resolve_contexts(nodes: &mut Vec<OverseerNode>) {
 /// applies a change by the index of the node it is about, so the same text held in two shapes
 /// sent changes two places along: a project item's Talk button drew as one labelled "moved".
 /// Only the way down to the container is walked, for what it sees from above.
-pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
+pub fn resolve_contexts_within(nodes: &mut [OverseerNode], at: &[usize]) {
     // A calendar's day is drawn with the contexts of the views showing it as well, which the walk
     // below gives it from the calendar - see `view_contexts_of`.
     let a_day = at
@@ -521,7 +521,7 @@ pub fn resolve_contexts_within(nodes: &mut Vec<OverseerNode>, at: &[usize]) {
     let mut work = Work { only: Some(at.to_vec()), ..Work::default() };
     let at_the_top = !seen.is_empty();
     let mut way = Way { given: Some(&given), ..Way::default() };
-    walk_scope(nodes, nodes, &Vec::new(), &mut seen, at_the_top, &mut work, &mut way, Taken::default(), Views::None);
+    walk_scope(nodes, nodes, &[], &mut seen, at_the_top, &mut work, &mut way, Taken::default(), Views::None);
     let within = |place: &Vec<usize>| place.starts_with(at);
     for (place, why) in work.refused.into_iter().filter(|(place, _)| within(place)) {
         if let Some(node) = node_at_mut(nodes, &place) {
@@ -948,7 +948,7 @@ pub fn is_view_copy(node: &OverseerNode) -> bool {
 fn walk_scope<'a>(
     root: &[OverseerNode],
     children: &'a [OverseerNode],
-    at: &Vec<usize>,
+    at: &[usize],
     seen: &mut Visible,
     always: bool,
     work: &mut Work,
@@ -1008,7 +1008,7 @@ fn walk_scope<'a>(
         // A copy goes first so that a lookup meets it before the declaration of the same name.
         // With no declaration here - only the environment, at the top of a document that declares
         // nothing - nothing shares its name, and it goes last, where it moves no node's place.
-        work.copies.push((at.clone(), copies, declared.is_empty()));
+        work.copies.push((at.to_vec(), copies, declared.is_empty()));
     }
     // After the day's own copies, which are put in front of everything after this - see
     // `resolve_contexts` - and so before everything else among its children.
@@ -1020,7 +1020,7 @@ fn walk_scope<'a>(
             })
             .collect::<Vec<_>>();
         if !copies.is_empty() {
-            work.copies.push((at.clone(), copies, false));
+            work.copies.push((at.to_vec(), copies, false));
         }
     }
 

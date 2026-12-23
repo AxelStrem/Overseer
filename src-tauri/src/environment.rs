@@ -435,8 +435,7 @@ pub fn first_weekday() -> &'static str {
 pub fn week_start() -> String {
     declarations()
         .into_iter()
-        .filter(|node| node.name == WEEK_START)
-        .last()
+        .rfind(|node| node.name == WEEK_START)
         .map(|mut node| {
             settle(&mut node);
             match node.parameters.get("value") {
@@ -701,8 +700,7 @@ pub fn key() -> String {
     }
     let mode = declarations()
         .into_iter()
-        .filter(|node| node.name == MODE)
-        .last()
+        .rfind(|node| node.name == MODE)
         .map(|mut node| {
             settle(&mut node);
             match node.parameters.get("value") {

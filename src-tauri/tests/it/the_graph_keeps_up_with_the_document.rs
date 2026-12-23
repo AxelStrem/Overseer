@@ -84,8 +84,7 @@ fn number(page: &[OverseerNode], address: &str) -> Option<f64> {
 fn last_meal_grams(page: &[OverseerNode]) -> Vec<String> {
     let address = overseer::addressing::addresses(page)
         .into_iter()
-        .filter(|a| a.starts_with("t/intake/") && a.ends_with("/grams"))
-        .last()
+        .rfind(|a| a.starts_with("t/intake/") && a.ends_with("/grams"))
         .expect("a meal");
     overseer::addressing::name_path(page, &address).expect("its path")
 }
@@ -110,8 +109,7 @@ fn a_meal_added_and_then_corrected_is_counted_as_corrected() {
 
         let new_meal = overseer::addressing::addresses(&page)
             .into_iter()
-            .filter(|a| a.starts_with("t/intake/") && a.ends_with("/grams"))
-            .last()
+            .rfind(|a| a.starts_with("t/intake/") && a.ends_with("/grams"))
             .unwrap();
         write(&path, &mut page, last_meal_grams, OverseerValue::Float(300.0));
         let calories = new_meal.replace("/grams", "/calories");

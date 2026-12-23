@@ -1,8 +1,8 @@
 //! Every plot in the exercise chart must resolve to points.
 //!
 //! This is the failure a chart does not report. When the exercise ids became string handles,
-//! the plots kept filtering on the integers they used to be - `x/eid == 1` against `"bicep_curls"`
-//! - and every series came back empty. The chart still drew: axes, legend, labels, colours, all
+//! the plots kept filtering on the integers they used to be - `x/eid == 1` against `"bicep_curls"` -
+//! and every series came back empty. The chart still drew: axes, legend, labels, colours, all
 //! correct and nothing in it. It looked like a tracker with nothing recorded rather than a
 //! broken formula, which is why it survived a migration and a round of testing.
 //!

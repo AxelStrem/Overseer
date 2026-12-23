@@ -313,7 +313,7 @@ async fn read_overseer_tab(request: tauri::ipc::Request<'_>) -> Result<ForThePag
 #[command]
 async fn read_overseer_chip_records(
     request: tauri::ipc::Request<'_>,
-) -> Result<ForThePage<Option<Vec<Option<Vec<serde_json::Value>>>>>> {
+) -> Result<ForThePage<app_api::ChipRecords>> {
     on_the_document(&request, page_commands::chip_records)
 }
 

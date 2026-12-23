@@ -760,8 +760,11 @@ fn stamp(path: &str) -> Option<Stamp> {
     })
 }
 
+/// A base as it was read: how its file stood then, and the nodes parsed from it.
+type Parsed = (Stamp, Arc<Vec<OverseerNode>>);
+
 /// Bounded, so a base read once is not held for good - see `crate::bounded`.
-static CACHE: LazyLock<Mutex<crate::bounded::Bounded<String, (Stamp, Arc<Vec<OverseerNode>>)>>> =
+static CACHE: LazyLock<Mutex<crate::bounded::Bounded<String, Parsed>>> =
     LazyLock::new(|| Mutex::new(crate::bounded::Bounded::new()));
 
 /// How many bases are held parsed, and about how many bytes - for the server's memory report.

@@ -202,10 +202,10 @@ fn a_stranger_is_asked_to_sign_in_to_all_but_what_is_public() {
 
     // A browser is sent to sign in to what it may not see, and shown what it may.
     let html = "Accept: text/html".to_string();
-    let page = get(port, "/doc/ap31/private.os", &[html.clone()]);
+    let page = get(port, "/doc/ap31/private.os", std::slice::from_ref(&html));
     assert_eq!(page.status, 303);
     assert_eq!(page.location(), Some("/signin?next=/doc/ap31/private.os"));
-    assert_ne!(get(port, "/doc/ap31/recipes.os", &[html.clone()]).status, 303);
+    assert_ne!(get(port, "/doc/ap31/recipes.os", std::slice::from_ref(&html)).status, 303);
     assert_eq!(get(port, "/", &[html]).status, 303);
     assert_eq!(get(port, "/documents", &[]).status, 401);
 }
@@ -258,8 +258,8 @@ fn the_token_reaches_everything_and_acts_for_whoever_it_names() {
     let port = server.port;
     ap31_and_bob(&server);
     let bearer = format!("Authorization: Bearer {}", TOKEN);
-    assert_eq!(get(port, "/doc/ap31/private.os", &[bearer.clone()]).status, 200);
-    let all = get(port, "/documents", &[bearer.clone()]);
+    assert_eq!(get(port, "/doc/ap31/private.os", std::slice::from_ref(&bearer)).status, 200);
+    let all = get(port, "/documents", std::slice::from_ref(&bearer));
     assert!(all.body.contains("ap31/sharing.os") && all.body.contains("bob/weight.os"), "{}", all.body);
 
     let as_bob = "X-Overseer-As: bob".to_string();

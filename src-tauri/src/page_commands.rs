@@ -3,8 +3,8 @@
 //! The page is one build. In the desktop app its `invoke` reaches the Tauri commands in
 //! `main.rs`; in a browser, `bridge.js` posts the same call to the server, and
 //! `DocumentRoot::answer` takes it. Each command used to be written out in both: Tauri's with
-//! typed parameters, the server's picking the same arguments out of JSON by hand. The two drifted
-//! - one door applied what the page is showing to a command and the other did not, one read an
+//! typed parameters, the server's picking the same arguments out of JSON by hand. The two drifted -
+//! one door applied what the page is showing to a command and the other did not, one read an
 //! argument the other ignored - and nothing noticed, because nothing compared them.
 //!
 //! So each command here takes the arguments as the page sent them, as JSON, and reads them into a
@@ -236,7 +236,7 @@ pub fn chip_records(
     path: &str,
     document: &str,
     session: &str,
-) -> Result<Option<Vec<Option<Vec<serde_json::Value>>>>> {
+) -> Result<app_api::ChipRecords> {
     let ChipRecords { lists, content, shown } = read("read_overseer_chip_records", args)?;
     let _showing = shown.apply();
     app_api::chip_records_at(path, document, session, &lists, content, shown.shown_version.as_deref())

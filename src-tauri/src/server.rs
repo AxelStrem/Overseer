@@ -17,13 +17,16 @@ use std::path::{Component, Path, PathBuf};
 /// `library:projects/project_template.os` - see `Documents::library_file`.
 pub const LIBRARY: &str = "library:";
 
+/// Whether a name is an account's username.
+type IsAccount = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// The directory documents are served from. Nothing outside it is reachable.
 #[derive(Clone)]
 pub struct DocumentRoot {
     root: PathBuf,
     /// Whether a name is someone's username, when the server keeps accounts: the first part of a
     /// document's name that is one names that person's folder - see `named`.
-    accounts: Option<std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>>,
+    accounts: Option<IsAccount>,
 }
 
 impl std::fmt::Debug for DocumentRoot {

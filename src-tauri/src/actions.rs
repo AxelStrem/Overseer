@@ -230,7 +230,7 @@ pub(crate) fn split_mount_source(source: &str) -> (Option<String>, Vec<String>) 
 ///
 /// Compared with the same file written out untouched rather than with the text on disk, so a
 /// file the writer would reformat is not taken for one that was written into.
-pub fn mounts_written(nodes: &Vec<OverseerNode>, report: Option<&Changed>) -> Vec<MountWrite> {
+pub fn mounts_written(nodes: &[OverseerNode], report: Option<&Changed>) -> Vec<MountWrite> {
     fn walk(nodes: &[OverseerNode], trail: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         for (at, node) in nodes.iter().enumerate() {
             trail.push(at);
@@ -975,14 +975,14 @@ pub struct TypedText {
     held: std::collections::HashMap<String, (Option<OverseerValue>, Option<OverseerValue>)>,
 }
 
-pub fn hold_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, OverseerValue)]) -> TypedText {
+pub fn hold_typed_text(nodes: &mut [OverseerNode], typed: &[(Vec<String>, OverseerValue)]) -> TypedText {
     EMPTIED.with(|e| e.borrow_mut().clear());
     put_typed_text(nodes, typed)
 }
 
 /// The same, without starting a new press's list of what it emptied: for a press put back where
 /// it started, to be run again - see `restart_from`.
-pub fn put_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, OverseerValue)]) -> TypedText {
+pub fn put_typed_text(nodes: &mut [OverseerNode], typed: &[(Vec<String>, OverseerValue)]) -> TypedText {
     let mut held = std::collections::HashMap::new();
     for (path, value) in typed {
         let Some(indices) = ActionExecutor::owner_indices_by_path(nodes, path) else { continue };
@@ -1011,9 +1011,12 @@ pub fn put_typed_text(nodes: &mut Vec<OverseerNode>, typed: &[(Vec<String>, Over
     TypedText { held }
 }
 
+/// What a `press` runs: where the node it names is, by indices and by names, and its `on click`.
+type ToPress = (Vec<usize>, Vec<String>, Box<OverseerNode>);
+
 /// Put back what the file says the textboxes start with - anywhere a held one ended up, since a
 /// whole-node copy can have taken one somewhere else.
-pub fn let_go_of_typed_text(nodes: &mut Vec<OverseerNode>, typed: TypedText) {
+pub fn let_go_of_typed_text(nodes: &mut [OverseerNode], typed: TypedText) {
     if typed.held.is_empty() {
         return;
     }
@@ -1243,8 +1246,7 @@ impl ActionExecutor {
 
 
     /// The address of the node at `indices`, as a report names it.
-    #[allow(clippy::ptr_arg)]
-    pub fn address_of(nodes: &Vec<OverseerNode>, indices: &[usize]) -> String {
+    pub fn address_of(nodes: &[OverseerNode], indices: &[usize]) -> String {
         Self::build_disambiguated_path(nodes, indices).join("/")
     }
 
@@ -1254,7 +1256,7 @@ impl ActionExecutor {
     /// write reports it changed and what an action's formulas are worked out against, so it has
     /// to say what the dependency graph and the resolver say, or an edit reaches nothing that
     /// reads it.
-    fn build_disambiguated_path(nodes: &Vec<OverseerNode>, indices: &[usize]) -> Vec<String> {
+    fn build_disambiguated_path(nodes: &[OverseerNode], indices: &[usize]) -> Vec<String> {
         // Indices past the end stop the path there, as they always have.
         let mut level: &[OverseerNode] = nodes;
         let mut valid = 0;
@@ -1424,31 +1426,32 @@ impl ActionExecutor {
             .filter(|c| c.node_type == "on" && c.name == event_name)
             .cloned()
             .collect();
-        if owner.node_type == "mount" && (event_name == "load" || event_name == "unload") {
-            if handlers.is_empty() {
-                // Loading or unloading changes what the document holds, whether or not anything
-                // written says so - and its shape.
-                note_structural();
-                match event_name {
-                    "load" => {
-                        // Perform load
-                        Self::perform_load_mount_on_owner(
-                            nodes,
-                            &owner_indices,
-                            &owner_eval_path,
-                        )?;
-                        if RESOLVE_AFTER_MOUNT.with(|flag| flag.get()) {
-                            resolver::resolve_document(nodes);
-                        }
-                        return Ok(());
-                    }
-                    "unload" => {
-                        Self::perform_unload_mount_on_owner(nodes, &owner_indices)?;
+        if owner.node_type == "mount"
+            && (event_name == "load" || event_name == "unload")
+            && handlers.is_empty()
+        {
+            // Loading or unloading changes what the document holds, whether or not anything
+            // written says so - and its shape.
+            note_structural();
+            match event_name {
+                "load" => {
+                    // Perform load
+                    Self::perform_load_mount_on_owner(
+                        nodes,
+                        &owner_indices,
+                        &owner_eval_path,
+                    )?;
+                    if RESOLVE_AFTER_MOUNT.with(|flag| flag.get()) {
                         resolver::resolve_document(nodes);
-                        return Ok(());
                     }
-                    _ => {}
+                    return Ok(());
                 }
+                "unload" => {
+                    Self::perform_unload_mount_on_owner(nodes, &owner_indices)?;
+                    resolver::resolve_document(nodes);
+                    return Ok(());
+                }
+                _ => {}
             }
         }
         // Whether anything has been written since the last resolve.
@@ -1723,7 +1726,7 @@ impl ActionExecutor {
 
     #[inline(never)]
     fn condition_holds(
-        nodes: &Vec<OverseerNode>,
+        nodes: &[OverseerNode],
         owner_path: &[String],
         action: &OverseerNode,
     ) -> Result<bool, OverseerError> {
@@ -1816,7 +1819,7 @@ impl ActionExecutor {
         nodes: &Vec<OverseerNode>,
         owner_path: &[String],
         action: &OverseerNode,
-    ) -> Result<Option<(Vec<usize>, Vec<String>, Box<OverseerNode>)>, OverseerError> {
+    ) -> Result<Option<ToPress>, OverseerError> {
         let target = Self::require_string(&action.parameters, "path")?;
         let indices = Self::target_at(nodes, owner_path, &target)?;
         let block = Self::node_by_indices(nodes, &indices)
@@ -1890,7 +1893,7 @@ impl ActionExecutor {
 
     /// The address the page knows the node at `indices` by, for the actions that only ask the
     /// page to do something to it.
-    fn shown_address(nodes: &Vec<OverseerNode>, indices: &[usize], target: &str) -> Result<String, OverseerError> {
+    fn shown_address(nodes: &[OverseerNode], indices: &[usize], target: &str) -> Result<String, OverseerError> {
         crate::delta::address_at(nodes, indices)
             .ok_or_else(|| OverseerError::ValidationError(format!("{} names nothing that can be shown", target)))
     }
@@ -2013,7 +2016,7 @@ impl ActionExecutor {
     /// "this id is taken, say another"`, usually inside an `if`. Nothing the press did is
     /// written, the actions before it included, since a press that fails is refused whole; the
     /// page shows the sentence beside what was pressed, and the bot is told it.
-    fn run_refuse(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
+    fn run_refuse(nodes: &mut [OverseerNode], owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
         let said = match action.parameters.get("value") {
             Some(v) => Self::value_to_string(&Self::evaluate_in_context(v, owner_path, nodes)?),
             None => String::new(),
@@ -2148,7 +2151,7 @@ impl ActionExecutor {
         // `_explicit_overrides` and all.
         let own: Vec<(&str, Option<OverseerValue>)> = WHAT_A_NODE_IS_MADE_FROM
             .iter()
-            .map(|k| (*k, target_node.parameters.get(*k).cloned()))
+            .map(|k| (*k, target_node.parameters.get(k).cloned()))
             .collect();
         target_node.parameters = source_node.parameters;
         for (k, v) in own {
@@ -2224,7 +2227,7 @@ impl ActionExecutor {
     /// to read one value from was over twenty milliseconds - `done` on a task paid it for the key
     /// of its `remove`.
     fn key_value_of(
-        nodes: &Vec<OverseerNode>,
+        nodes: &[OverseerNode],
         owner_path: &[String],
         action: &OverseerNode,
         doing: &str,
@@ -2273,7 +2276,7 @@ impl ActionExecutor {
     fn run_remove(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
         let names_a_key = ["list", "from", "key-field", "keyField", "key-value", "keyValue"]
             .iter()
-            .any(|name| action.parameters.contains_key(*name));
+            .any(|name| action.parameters.contains_key(name));
         if let Some(path) = action.parameters.get("path") {
             if names_a_key {
                 return Err(OverseerError::ValidationError(
@@ -2496,7 +2499,7 @@ impl ActionExecutor {
         // support trailing .param on the last segment only, not for ".."
         let last_slash = slashes.last().copied();
         if let Some(d) = last_dot {
-            let is_after_slash = last_slash.map_or(true, |s| d > s);
+            let is_after_slash = last_slash.is_none_or(|s| d > s);
             let is_not_parent = if d > 0 { &p[d - 1..=d] != ".." } else { true };
             let has_rhs = d + 1 < p.len();
             if is_after_slash && is_not_parent && has_rhs {
@@ -2621,7 +2624,7 @@ impl ActionExecutor {
     }
 
     /// Marks a calendar's day as new and freezes its fields, unless the day was written already.
-    fn make_day_new(nodes: &mut Vec<OverseerNode>, calendar: &[usize], day: &str) {
+    fn make_day_new(nodes: &mut [OverseerNode], calendar: &[usize], day: &str) {
         let Some(calendar) = Self::get_node_mut_by_indices(nodes, calendar) else { return };
         // A day the block wrote is named among the calendar's overrides when it is read; any
         // other is a cell the template gave, which this write is the first to reach.
@@ -2841,7 +2844,7 @@ impl ActionExecutor {
         Some(node)
     }
 
-    pub(crate) fn find_indices_by_name_path(nodes: &Vec<OverseerNode>, path: &[String]) -> Option<Vec<usize>> {
+    pub(crate) fn find_indices_by_name_path(nodes: &[OverseerNode], path: &[String]) -> Option<Vec<usize>> {
         if path.is_empty() {
             return None;
         }
@@ -3057,7 +3060,7 @@ impl ActionExecutor {
     }
 
     fn get_node_mut_by_indices<'a>(
-        nodes: &'a mut Vec<OverseerNode>,
+        nodes: &'a mut [OverseerNode],
         indices: &[usize],
     ) -> Option<&'a mut OverseerNode> {
         let (first, rest) = indices.split_first()?;
@@ -3065,14 +3068,14 @@ impl ActionExecutor {
     }
 
     fn get_node_ref_by_indices<'a>(
-        nodes: &'a Vec<OverseerNode>,
+        nodes: &'a [OverseerNode],
         indices: &[usize],
     ) -> Option<&'a OverseerNode> {
         Self::node_by_indices(nodes, indices)
     }
 
     /// The indices of the node a press or typed text names by its path of names.
-    fn owner_indices_by_path(nodes: &Vec<OverseerNode>, path: &[String]) -> Option<Vec<usize>> {
+    fn owner_indices_by_path(nodes: &[OverseerNode], path: &[String]) -> Option<Vec<usize>> {
         if path.is_empty() {
             return None;
         }
@@ -3098,7 +3101,7 @@ impl ActionExecutor {
         let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         // Equality-aware override: don't mark as override if value is unchanged
-        let same = node.parameters.get(&key).map_or(false, |v| v == &value);
+        let same = node.parameters.get(&key) == Some(&value);
         if !same {
             if key != "value" {
                 note_parameter_written();
@@ -3498,14 +3501,14 @@ impl ActionExecutor {
         let target_indices: Vec<usize> =
             if let Some(OverseerValue::String(path_str)) = action.parameters.get("path") {
                 let (segments, _explicit_param, anchored) = Self::split_path_and_param(path_str);
-                Self::resolve_target_indices(&nodes, owner_path, anchored, &segments).ok_or_else(
+                Self::resolve_target_indices(nodes, owner_path, anchored, &segments).ok_or_else(
                     || OverseerError::ValidationError("load_mount target not found".to_string()),
                 )?
             } else {
                 owner_indices.to_vec()
             };
         // Use immutable borrow to read source before mutating
-        let mount_ro = Self::get_node_ref_by_indices(&nodes, &target_indices).ok_or_else(|| {
+        let mount_ro = Self::get_node_ref_by_indices(nodes, &target_indices).ok_or_else(|| {
             OverseerError::ValidationError("load_mount target not found".to_string())
         })?;
         if mount_ro.node_type != "mount" {
@@ -3656,7 +3659,7 @@ impl ActionExecutor {
         let target_indices: Vec<usize> =
             if let Some(OverseerValue::String(path_str)) = action.parameters.get("path") {
                 let (segments, _explicit_param, anchored) = Self::split_path_and_param(path_str);
-                Self::resolve_target_indices(&nodes, owner_path, anchored, &segments).ok_or_else(
+                Self::resolve_target_indices(nodes, owner_path, anchored, &segments).ok_or_else(
                     || OverseerError::ValidationError("unload_mount target not found".to_string()),
                 )?
             } else {
@@ -3803,7 +3806,7 @@ impl ActionExecutor {
     /// Name the node at `indices` on the nearest template instance above it, where the writer
     /// reads which of an instance's children - or descendants, through the unnamed divs that lay
     /// it out - were written.
-    fn name_on_the_instance_above(nodes: &mut Vec<OverseerNode>, indices: &[usize]) {
+    fn name_on_the_instance_above(nodes: &mut [OverseerNode], indices: &[usize]) {
         let Some(name) = Self::get_node_ref_by_indices(nodes, indices).map(|n| n.name.clone()) else {
             return;
         };
@@ -3859,7 +3862,7 @@ impl ActionExecutor {
         Ok(())
     }
 
-    fn invalidate_source_fingerprints(nodes: &mut Vec<OverseerNode>, indices: &[usize]) {
+    fn invalidate_source_fingerprints(nodes: &mut [OverseerNode], indices: &[usize]) {
         if indices.is_empty() {
             return;
         }
@@ -4088,10 +4091,8 @@ impl ActionExecutor {
                         OverseerValue::Timestamp(s) | OverseerValue::String(s) => {
                             if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
                                 Some(dt.with_timezone(&chrono::Utc).date_naive())
-                            } else if let Ok(d) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-                                Some(d)
                             } else {
-                                None
+                                chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
                             }
                         }
                         _ => None,
@@ -4157,7 +4158,7 @@ impl ActionExecutor {
             // and then write into it" - the same sentence whether the entry was a preview a moment
             // ago or has been in the file for a month.
             if let Some(found) = list_node.children.iter().find(|it| {
-                Self::get_field_value(it, &effective_key_field).map_or(false, |v| {
+                Self::get_field_value(it, &effective_key_field).is_some_and(|v| {
                     Self::value_equals_with_key_precision(list_node, v, &key_value)
                 })
             }) {
@@ -4272,7 +4273,7 @@ impl ActionExecutor {
             .children
             .iter()
             .enumerate()
-            .filter(|(_, it)| Self::get_field_value(it, field).map_or(false, &holds))
+            .filter(|(_, it)| Self::get_field_value(it, field).is_some_and(&holds))
             .map(|(at, _)| at)
             .collect();
         if holding.is_empty() {
@@ -4362,7 +4363,7 @@ impl ActionExecutor {
         let wanted = wanted.unwrap();
         let taken = list.children.iter().filter_map(|it| key_of(it, field)).any(|held| {
             Self::value_equals_with_key_precision(list, held, wanted)
-                || as_text(held).map_or(false, |t| t == wanted_text)
+                || as_text(held).is_some_and(|t| t == wanted_text)
         });
         if taken {
             return Err(OverseerError::ValidationError(format!(
@@ -4379,7 +4380,7 @@ impl ActionExecutor {
     /// The press's later actions read the button's fields and its entry's from the button's
     /// address, and with the entry gone that address names nothing - or the entry that moves up
     /// into its place. See `FormulaEvaluator::keep_the_pressed_entry`.
-    fn keep_if_pressed(nodes: &Vec<OverseerNode>, owner_path: &[String], entry: &[usize]) {
+    fn keep_if_pressed(nodes: &[OverseerNode], owner_path: &[String], entry: &[usize]) {
         let stood = Self::build_disambiguated_path(nodes, entry);
         if stood.is_empty() || !owner_path.starts_with(&stood) {
             return;
@@ -4462,7 +4463,7 @@ impl ActionExecutor {
         template: Option<String>,
         action: &OverseerNode,
         owner_path: &[String],
-        nodes: &Vec<OverseerNode>,
+        nodes: &[OverseerNode],
     ) -> Result<Option<String>, OverseerError> {
         let Some(with) = action.parameters.get("with") else {
             return Ok(template);
@@ -4819,7 +4820,7 @@ impl ActionExecutor {
 
     /// Whether the list at these indices says `copyable=true`. A tree's inner lists are its root's,
     /// as for `movable_at`.
-    fn copyable_at(nodes: &Vec<OverseerNode>, list: &[usize]) -> bool {
+    fn copyable_at(nodes: &[OverseerNode], list: &[usize]) -> bool {
         let says = |node: &OverseerNode| match node.parameters.get("copyable") {
             Some(OverseerValue::Boolean(b)) => Some(*b),
             Some(OverseerValue::String(s)) => Some(s.trim().eq_ignore_ascii_case("true")),
@@ -4861,7 +4862,7 @@ impl ActionExecutor {
         }
         Self::assign_value(nodes, &target, value)?;
         let handles = Self::get_node_ref_by_indices(nodes, &at)
-            .map_or(false, |n| n.children.iter().any(|c| c.node_type == "on" && c.name == "change"));
+            .is_some_and(|n| n.children.iter().any(|c| c.node_type == "on" && c.name == "change"));
         if handles {
             Self::settle_for_what_comes_next(nodes);
             let named = Self::build_disambiguated_path(nodes, &at);
@@ -4897,7 +4898,7 @@ impl ActionExecutor {
     /// How the entries of the list at these indices may be moved. The lists a nested tree's
     /// entries hold their children in are made from the template, which says nothing of it: the
     /// tree's root list speaks for every level of it.
-    fn movable_at(nodes: &Vec<OverseerNode>, list: &[usize]) -> Movable {
+    fn movable_at(nodes: &[OverseerNode], list: &[usize]) -> Movable {
         let Some(node) = Self::get_node_ref_by_indices(nodes, list) else { return Movable::No };
         if let Some(said) = Self::says_movable(node) {
             return said;
@@ -4913,9 +4914,9 @@ impl ActionExecutor {
     /// The outermost list drawn with `tree=` that the list at these indices is part of: the tree
     /// list itself, or one of the lists named by its `tree=` that its entries, and theirs, hold
     /// their children in. Unnamed divs between them are layout, and are passed over.
-    pub(crate) fn tree_root_of(nodes: &Vec<OverseerNode>, list: &[usize]) -> Option<Vec<usize>> {
+    pub(crate) fn tree_root_of(nodes: &[OverseerNode], list: &[usize]) -> Option<Vec<usize>> {
         let at = |i: usize| Self::get_node_ref_by_indices(nodes, &list[..i]);
-        if at(list.len()).map_or(true, |n| n.node_type != "list") {
+        if at(list.len()).is_none_or(|n| n.node_type != "list") {
             return None;
         }
         for i in 1..=list.len() {
@@ -4925,7 +4926,7 @@ impl ActionExecutor {
             }
             let Some(tree) = Self::tree_of(node) else { continue };
             let inside = (i + 1..=list.len())
-                .filter_map(|j| at(j))
+                .filter_map(&at)
                 .filter(|n| n.node_type == "list")
                 .all(|n| n.name == tree);
             if inside {
@@ -5023,7 +5024,7 @@ impl ActionExecutor {
     /// The name of the template a list makes its entries from, as `entry=<...>` says it.
     fn entry_template_name(list: &OverseerNode) -> Option<String> {
         let Some(OverseerValue::Template(t)) = list.parameters.get("entry") else { return None };
-        let raw = t.split('/').last().unwrap_or("").trim();
+        let raw = t.split('/').next_back().unwrap_or("").trim();
         let name = raw.strip_prefix('<').and_then(|r| r.strip_suffix('>')).unwrap_or(raw).trim();
         (!name.is_empty()).then(|| name.to_string())
     }
@@ -5159,7 +5160,7 @@ impl ActionExecutor {
         line: &OverseerNode,
         template: &OverseerNode,
         owner_path: &[String],
-        snapshot: &Vec<OverseerNode>,
+        snapshot: &[OverseerNode],
     ) -> Result<bool, OverseerError> {
         let Some(value) = line.parameters.get("value") else { return Ok(false) };
         if !line.children.is_empty() || line.parameters.keys().any(|k| k != "value" && !k.starts_with('_')) {
@@ -5184,7 +5185,7 @@ impl ActionExecutor {
 
     /// Where a list a copy fills sits in the entry just made, by the path `copied_into` gave it,
     /// with unnamed wrappers looked through.
-    fn list_in_entry(nodes: &Vec<OverseerNode>, entry: &[usize], path: &str) -> Option<Vec<usize>> {
+    fn list_in_entry(nodes: &[OverseerNode], entry: &[usize], path: &str) -> Option<Vec<usize>> {
         let mut at = entry.to_vec();
         for name in path.split('/') {
             loop {
@@ -5405,7 +5406,7 @@ impl ActionExecutor {
                     })?;
                     let mut item = OverseerNode {
                         name: format!("{}__{}", type_name, ordinal),
-                        node_type: crate::types::Name::new(&type_name),
+                        node_type: crate::types::Name::new(type_name),
                         parameters: Default::default(),
                         ..Default::default()
                     };
@@ -5869,7 +5870,7 @@ impl ActionExecutor {
     /// The `by=` of an `inc` or a `dec`: 1 when it is left out, worked out where the action is
     /// when it is a formula, as every other action's arguments are.
     fn step_of(
-        nodes: &Vec<OverseerNode>,
+        nodes: &[OverseerNode],
         owner_path: &[String],
         action: &OverseerNode,
         name: &str,
@@ -5885,7 +5886,7 @@ impl ActionExecutor {
     fn evaluate_in_context(
         val: &OverseerValue,
         owner_path: &[String],
-        snapshot: &Vec<OverseerNode>,
+        snapshot: &[OverseerNode],
     ) -> Result<OverseerValue, OverseerError> {
         match val {
             OverseerValue::Formula(expr) => {
@@ -6225,7 +6226,7 @@ div Ext {
         let mut nodes = parse_document(&doc).unwrap().1;
         resolve_document(&mut nodes);
         let res =
-            ActionExecutor::execute_event(&mut nodes, &vec!["Root".into(), "M".into()], "load");
+            ActionExecutor::execute_event(&mut nodes, &["Root".into(), "M".into()], "load");
         assert!(res.is_ok());
         let root = nodes.iter().find(|n| n.name == "Root").unwrap();
         let m = root.children.iter().find(|c| c.name == "M").unwrap();
@@ -6250,7 +6251,7 @@ div Ext {
         let mut nodes = parse_document(&doc).unwrap().1;
         resolve_document(&mut nodes);
         let res =
-            ActionExecutor::execute_event(&mut nodes, &vec!["Root".into(), "M".into()], "load");
+            ActionExecutor::execute_event(&mut nodes, &["Root".into(), "M".into()], "load");
         assert!(res.is_ok());
         let root = nodes.iter().find(|n| n.name == "Root").unwrap();
         let m = root.children.iter().find(|c| c.name == "M").unwrap();
@@ -6849,9 +6850,9 @@ button D (label="button 3") {
         let mut nodes = parse_document(input).unwrap().1;
         resolver::resolve_document(&mut nodes);
         // Click B, C, D to append three items
-        assert!(ActionExecutor::execute_event(&mut nodes, &vec!["B".into()], "click").is_ok());
-        assert!(ActionExecutor::execute_event(&mut nodes, &vec!["C".into()], "click").is_ok());
-        assert!(ActionExecutor::execute_event(&mut nodes, &vec!["D".into()], "click").is_ok());
+        assert!(ActionExecutor::execute_event(&mut nodes, &["B".into()], "click").is_ok());
+        assert!(ActionExecutor::execute_event(&mut nodes, &["C".into()], "click").is_ok());
+        assert!(ActionExecutor::execute_event(&mut nodes, &["D".into()], "click").is_ok());
         // Serialize and verify list entries are objects with named field overrides
         let s = FileOperations::serialize_nodes(&nodes).unwrap();
         assert!(s.contains("list L ("));
@@ -6913,8 +6914,8 @@ button B2 { on click { append (template="<T>", list="/L") { - i = 25 } } }
 "#;
         let mut nodes = parse_document(input).unwrap().1;
         // Click B then B2
-        assert!(ActionExecutor::execute_event(&mut nodes, &vec!["B".into()], "click").is_ok());
-        assert!(ActionExecutor::execute_event(&mut nodes, &vec!["B2".into()], "click").is_ok());
+        assert!(ActionExecutor::execute_event(&mut nodes, &["B".into()], "click").is_ok());
+        assert!(ActionExecutor::execute_event(&mut nodes, &["B2".into()], "click").is_ok());
         // Find list L
         let l = nodes.iter().find(|n| n.name == "L").unwrap();
         assert_eq!(l.children.len(), 2);
@@ -6953,7 +6954,7 @@ button Add { on click { append (template="<ExerciseRecord>", list="/L") { - x = 
 "#;
         let mut nodes = parse_document(input).unwrap().1;
         // Should be able to click Add even though templates are under unnamed div
-        assert!(ActionExecutor::execute_event(&mut nodes, &vec!["Add".into()], "click").is_ok());
+        assert!(ActionExecutor::execute_event(&mut nodes, &["Add".into()], "click").is_ok());
         let l = nodes.iter().find(|n| n.name == "L").unwrap();
         assert_eq!(l.children.len(), 1);
         let x = l.children[0]
@@ -6979,7 +6980,7 @@ list L (entry=<T>) { }
 button Add { on click { append (template="<T>", list="/L") { - a = "hello" - b = 42 } } }
 "#;
         let mut nodes = parse_document(input).unwrap().1;
-    assert!(ActionExecutor::execute_event(&mut nodes, &vec!["Add".into()], "click").is_ok());
+    assert!(ActionExecutor::execute_event(&mut nodes, &["Add".into()], "click").is_ok());
         let s = FileOperations::serialize_nodes(&nodes).unwrap();
         assert!(s.contains("list L ("));
         assert!(s.contains("- {"));
@@ -7012,7 +7013,7 @@ button Add { on click {
 "#;
         let mut nodes = parse_document(input).unwrap().1;
         // Click Add
-        assert!(ActionExecutor::execute_event(&mut nodes, &vec!["Add".into()], "click").is_ok());
+        assert!(ActionExecutor::execute_event(&mut nodes, &["Add".into()], "click").is_ok());
         // Verify structure in memory
         let intake = nodes.iter().find(|n| n.name == "Intake").unwrap();
         assert_eq!(intake.children.len(), 1);
@@ -7128,9 +7129,7 @@ mod tests_if_action {
                     &cur.unwrap().children
                 };
                 cur = list.iter().find(|n| n.name == *seg);
-                if cur.is_none() {
-                    return None;
-                }
+                cur?;
             }
             cur
         }
@@ -7166,9 +7165,7 @@ mod tests_if_action {
                     &cur.unwrap().children
                 };
                 cur = list.iter().find(|n| n.name == *seg);
-                if cur.is_none() {
-                    return None;
-                }
+                cur?;
             }
             cur
         }
@@ -7209,9 +7206,7 @@ mod tests_if_action {
                     &cur.unwrap().children
                 };
                 cur = list.iter().find(|n| n.name == *seg);
-                if cur.is_none() {
-                    return None;
-                }
+                cur?;
             }
             cur
         }

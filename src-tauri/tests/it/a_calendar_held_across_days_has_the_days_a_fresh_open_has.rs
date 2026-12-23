@@ -27,7 +27,7 @@ const DOC: &str = r#"tab t (label="T", mutable=true) {
 "#;
 
 fn days(nodes: &[OverseerNode]) -> Vec<String> {
-    fn find<'a>(nodes: &'a [OverseerNode]) -> Option<&'a OverseerNode> {
+    fn find(nodes: &[OverseerNode]) -> Option<&OverseerNode> {
         nodes.iter().find_map(|n| if n.node_type == "calendar" { Some(n) } else { find(&n.children) })
     }
     find(nodes).expect("the calendar").children.iter().map(|c| c.name.clone()).collect()

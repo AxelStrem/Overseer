@@ -208,7 +208,7 @@ fn the_text_comes_as_it_is_written_with_its_version() {
     let _shared = shared();
     let server = start(4871, "text");
     let key = bobs_key(&server);
-    let answer = source(server.port, "ap31/foods.os", &[key.clone()]);
+    let answer = source(server.port, "ap31/foods.os", std::slice::from_ref(&key));
     assert_eq!(answer.status, 200, "{}", answer.body);
     let read = answer.json();
     assert_eq!(read["text"].as_str().unwrap(), FOODS, "the bytes as written, CRLF and comment included");
@@ -221,7 +221,7 @@ fn the_text_comes_as_it_is_written_with_its_version() {
         server.port,
         "POST",
         "/v1/node?document=ap31/foods.os&address=foods/apple",
-        &[key.clone()],
+        std::slice::from_ref(&key),
         json("{\"value\":{\"String\":\"Pear\"}}"),
     );
     assert_eq!(set.status, 200, "{}", set.body);
@@ -238,11 +238,11 @@ fn it_reaches_what_a_read_reaches_and_no_more() {
     let port = server.port;
     let key = bobs_key(&server);
     // A name of bob's own is in bob's folder, and answered by its full name.
-    let own = source(port, "weight.os", &[key.clone()]);
+    let own = source(port, "weight.os", std::slice::from_ref(&key));
     assert_eq!(own.status, 200, "{}", own.body);
     assert_eq!(own.json()["document"], "bob/weight.os");
     // Not shared with bob: told it is not there, as any read is.
-    assert_eq!(source(port, "ap31/private.os", &[key.clone()]).status, 404);
+    assert_eq!(source(port, "ap31/private.os", std::slice::from_ref(&key)).status, 404);
     // A stranger is asked to sign in, and a name that is no document is refused.
     assert_eq!(source(port, "ap31/foods.os", &[]).status, 401);
     assert_eq!(source(port, "ap31/foods.txt", &[key]).status, 400);
@@ -255,14 +255,14 @@ fn a_document_shared_without_its_text_is_seen_but_not_read_as_text() {
     let port = server.port;
     let key = bobs_key(&server);
     for document in ["ap31/seen.os", "ap31/edited.os"] {
-        let node = ask(port, "GET", &format!("/v1/node?document={}&address=entry", document), &[key.clone()], None);
+        let node = ask(port, "GET", &format!("/v1/node?document={}&address=entry", document), std::slice::from_ref(&key), None);
         assert_eq!(node.status, 200, "{} is read in the page: {}", document, node.body);
-        let text = source(port, document, &[key.clone()]);
+        let text = source(port, document, std::slice::from_ref(&key));
         assert_eq!(text.status, 403, "{}: {}", document, text.body);
         assert!(text.body.contains(overseer::access::NO_SOURCE), "{}", text.body);
     }
     // Editing in the page is no more than that: the edit is written, the text still kept back.
-    let set = ask(port, "POST", "/v1/node?document=ap31/edited.os&address=entry", &[key.clone()], json("{\"value\":{\"String\":\"changed\"}}"));
+    let set = ask(port, "POST", "/v1/node?document=ap31/edited.os&address=entry", std::slice::from_ref(&key), json("{\"value\":{\"String\":\"changed\"}}"));
     assert_eq!(set.status, 200, "{}", set.body);
     assert_eq!(source(port, "ap31/edited.os", &[key]).status, 403);
 }
@@ -273,14 +273,14 @@ fn a_text_unchanged_since_the_version_held_is_not_sent_again() {
     let server = start(4873, "unchanged");
     let port = server.port;
     let key = bobs_key(&server);
-    let first = source(port, "ap31/foods.os", &[key.clone()]);
+    let first = source(port, "ap31/foods.os", std::slice::from_ref(&key));
     assert_eq!(first.status, 200, "{}", first.body);
     let version = first.json()["version"].as_str().unwrap().to_string();
     let tag = format!("\"{}\"", version);
     assert!(first.headers.to_ascii_lowercase().contains(&format!("etag: {}", tag.to_ascii_lowercase())), "{}", first.headers);
 
     let path = format!("/v1/source?document=ap31/foods.os&since={}", version);
-    let since = ask(port, "GET", &path, &[key.clone()], None);
+    let since = ask(port, "GET", &path, std::slice::from_ref(&key), None);
     assert_eq!(since.status, 304, "{}", since.body);
     assert!(since.body.is_empty(), "a 304 carries no text: {}", since.body);
     let matched = source(port, "ap31/foods.os", &[key.clone(), format!("If-None-Match: {}", tag)]);
@@ -296,7 +296,7 @@ fn a_text_unchanged_since_the_version_held_is_not_sent_again() {
         port,
         "POST",
         "/v1/node?document=ap31/foods.os&address=foods/apple",
-        &[key.clone()],
+        std::slice::from_ref(&key),
         json("{\"value\":{\"String\":\"Pear\"}}"),
     );
     assert_eq!(set.status, 200, "{}", set.body);
@@ -331,19 +331,19 @@ fn a_document_names_its_parts_and_whoever_reads_it_reads_them() {
     let server = start(4875, "parts");
     let port = server.port;
     let key = bobs_key(&server);
-    let host = source(port, "ap31/log.os", &[key.clone()]);
+    let host = source(port, "ap31/log.os", std::slice::from_ref(&key));
     assert_eq!(host.status, 200, "{}", host.body);
     let read = host.json();
     assert_eq!(
         read["parts"],
         serde_json::json!({"History": ["ap31/log.parts/History/a.os", "ap31/log.parts/History/b.os"]})
     );
-    assert_eq!(source(port, "ap31/foods.os", &[key.clone()]).json()["parts"], serde_json::json!({}));
-    let part = source(port, "ap31/log.parts/History/a.os", &[key.clone()]);
+    assert_eq!(source(port, "ap31/foods.os", std::slice::from_ref(&key)).json()["parts"], serde_json::json!({}));
+    let part = source(port, "ap31/log.parts/History/a.os", std::slice::from_ref(&key));
     assert_eq!(part.status, 200, "{}", part.body);
     assert_eq!(part.json()["text"].as_str().unwrap(), PART_A);
     // The part of a document not shared is not reached through it either.
-    assert_eq!(source(port, "ap31/private.parts/History/b.os", &[key.clone()]).status, 404);
+    assert_eq!(source(port, "ap31/private.parts/History/b.os", std::slice::from_ref(&key)).status, 404);
 
     // Unchanged, it is answered 304 under its ETag, and a new part is not hidden by that.
     let tag = host
@@ -486,18 +486,18 @@ fn a_put_answers_as_http_says() {
     let path = "/v1/source?document=ap31/projects/t.os";
     let text = Some(("text/plain", TRACKER));
 
-    let made = ask(port, "PUT", path, &[token.clone()], text);
+    let made = ask(port, "PUT", path, std::slice::from_ref(&token), text);
     assert_eq!(made.status, 201, "{}", made.body);
     assert_eq!(made.json()["document"], "ap31/projects/t.os");
     let version = made.json()["version"].as_str().unwrap().to_string();
     assert!(made.headers.to_ascii_lowercase().contains(&format!("etag: \"{}\"", version.to_ascii_lowercase())), "{}", made.headers);
 
-    assert_eq!(ask(port, "PUT", path, &[token.clone()], text).status, 412, "there already");
+    assert_eq!(ask(port, "PUT", path, std::slice::from_ref(&token), text).status, 412, "there already");
     assert_eq!(ask(port, "PUT", path, &[token.clone(), "If-None-Match: *".into()], text).status, 412);
     let other = TRACKER.replace("Parser", "Other");
     let replaced = ask(port, "PUT", path, &[token.clone(), format!("If-Match: \"{}\"", version)], Some(("text/plain", &other)));
     assert_eq!(replaced.status, 200, "{}", replaced.body);
-    assert_eq!(source(port, "ap31/projects/t.os", &[token.clone()]).json()["text"].as_str().unwrap(), other);
+    assert_eq!(source(port, "ap31/projects/t.os", std::slice::from_ref(&token)).json()["text"].as_str().unwrap(), other);
     assert_eq!(ask(port, "PUT", path, &[], text).status, 401, "a stranger is asked to sign in");
 }
 

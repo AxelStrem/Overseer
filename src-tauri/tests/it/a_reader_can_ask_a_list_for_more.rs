@@ -86,7 +86,7 @@ fn in_view(nodes: &[OverseerNode]) -> Vec<(i64, Option<OverseerValue>)> {
             _ => None,
         })
         .collect();
-    days.sort_by(|a, b| b.0.cmp(&a.0));
+    days.sort_by_key(|day| std::cmp::Reverse(day.0));
     days
 }
 

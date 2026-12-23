@@ -258,15 +258,15 @@ fn only_the_token_may_act_for_someone() {
     assert_eq!(me.status, 200);
     assert!(me.body.contains("\"username\":\"ap31\""), "{}", me.body);
     // The token alone is the service, which is no account.
-    assert_eq!(get(server.port, "/account/me", &[bearer.clone()]).status, 400);
-    assert_eq!(get(server.port, "/documents", &[bearer.clone()]).status, 200);
+    assert_eq!(get(server.port, "/account/me", std::slice::from_ref(&bearer)).status, 400);
+    assert_eq!(get(server.port, "/documents", std::slice::from_ref(&bearer)).status, 200);
     assert_eq!(
         get(server.port, "/documents", &[bearer, "X-Overseer-As: nobody".into()]).status,
         403
     );
 
     // From anyone else the header changes nothing.
-    assert_eq!(get(server.port, "/documents", &[as_admin.clone()]).status, 401);
+    assert_eq!(get(server.port, "/documents", std::slice::from_ref(&as_admin)).status, 401);
     let invite = ask(server.port, "POST", "/account/invite", &[cookie(&admin)], Some(("application/json", "{}")));
     let link = invite.body.split("\"link\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
     let alice = form(

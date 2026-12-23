@@ -45,9 +45,9 @@ fn round_trip_reformatted(source: &str) -> String {
 fn an_empty_block_keeps_its_braces_when_reformatted() {
     serialised(|| {
         let source = "div root {\n    div empty { }\n    int a = 1\n}\n";
-        assert_eq!(round_trip(&source), source, "precondition: it round-trips normally");
+        assert_eq!(round_trip(source), source, "precondition: it round-trips normally");
         assert_eq!(
-            round_trip_reformatted(&source),
+            round_trip_reformatted(source),
             source,
             "an empty block lost its braces when reformatted"
         );
@@ -58,9 +58,9 @@ fn an_empty_block_keeps_its_braces_when_reformatted() {
 fn a_mount_declaration_keeps_its_braces_when_reformatted() {
     serialised(|| {
         let source = "div root {\n    mount FOODS (source=\"foods.os/Catalog\", lazy=false) { }\n    int a = 1\n}\n";
-        assert_eq!(round_trip(&source), source, "precondition: it round-trips normally");
+        assert_eq!(round_trip(source), source, "precondition: it round-trips normally");
         assert_eq!(
-            round_trip_reformatted(&source),
+            round_trip_reformatted(source),
             source,
             "a mount lost its braces when reformatted - this is what a save did to tracker_v2.os"
         );
@@ -73,7 +73,7 @@ fn a_mount_written_without_a_body_stays_that_way() {
     serialised(|| {
         let source = "div root {\n    mount FOODS (source=\"foods.os/Catalog\")\n    int a = 1\n}\n";
         assert_eq!(
-            round_trip_reformatted(&source),
+            round_trip_reformatted(source),
             source,
             "braces were invented for a node that never had them"
         );
@@ -86,7 +86,7 @@ fn a_multiline_empty_block_keeps_its_braces_when_reformatted() {
     serialised(|| {
         let source = "div root {\n    div empty {\n    }\n    int a = 1\n}\n";
         assert_eq!(
-            round_trip_reformatted(&source),
+            round_trip_reformatted(source),
             source,
             "a multi-line empty block lost its braces when reformatted"
         );

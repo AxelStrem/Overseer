@@ -420,6 +420,9 @@ fn repeats(segments: &[String]) -> bool {
     segments.iter().any(|s| !seen.insert(s.as_str()))
 }
 
+/// Where an entry kept is among the new children, and where it was among the old.
+type KeptAt = (usize, usize);
+
 /// A node's children as entries kept or sent, when they can be told that way: with no wrapper
 /// among them, so each child is one step of an address, and with at least one kept - otherwise
 /// the whole node says the same in fewer words. Matched by address, as everything here is, so in
@@ -432,7 +435,7 @@ fn entries_of(
     node: &OverseerNode,
     before: &[String],
     after: &[String],
-) -> Option<(Vec<Entry>, Vec<(usize, usize)>)> {
+) -> Option<(Vec<Entry>, Vec<KeptAt>)> {
     let plain = |n: &OverseerNode| !n.children.iter().any(addressing::is_wrapper);
     if !plain(was) || !plain(node) || before.len() != was.children.len() || after.len() != node.children.len() {
         return None;

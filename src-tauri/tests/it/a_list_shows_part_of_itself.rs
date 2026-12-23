@@ -218,11 +218,11 @@ fn nothing_out_of_view_is_instantiated_or_worked_out() {
     // no template fields, and no worked-out values.
     let nodes = app_api::load_document(log(10, Some(3))).expect("load");
     for day in days(&nodes) {
-        if out_of_view(&day) {
+        if out_of_view(day) {
             assert!(
                 !day.children.iter().any(|c| c.name == "note"),
                 "day {} was given its template despite being out of view",
-                day_number(&day)
+                day_number(day)
             );
             let computed = day
                 .children
@@ -233,7 +233,7 @@ fn nothing_out_of_view_is_instantiated_or_worked_out() {
             assert_eq!(
                 computed, 0,
                 "day {} had values worked out despite being out of view",
-                day_number(&day)
+                day_number(day)
             );
         } else {
             assert!(

@@ -71,8 +71,7 @@ fn press(text: &str, button: &str) -> String {
 /// The same press with the graph forgotten, so the shortcut cannot be taken.
 fn press_the_long_way(text: &str, button: &str) -> String {
     app_api::forget_dependencies();
-    let out = press(text, button);
-    out
+    press(text, button)
 }
 
 fn value_of(nodes: &[OverseerNode], name: &str) -> Option<i64> {

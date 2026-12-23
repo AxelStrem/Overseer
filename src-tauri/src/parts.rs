@@ -64,12 +64,15 @@ pub fn usable(key: &str) -> bool {
         && !key.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
 }
 
+/// A part as it was read: how its file stood then, its text, and the nodes parsed from it.
+type PartRead = (String, String, Vec<OverseerNode>);
+
 /// A part's text as it was last read, parsed and not worked out, under how the file stood.
 ///
 /// Parsed once for as long as the file stands as it did. Every write reads its document again, and
 /// a history in weekly parts is otherwise parsed in full for each. Bounded, so a history read
 /// whole once - a total over all of it, a closed item looked up - is not held for good.
-static READ_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, (String, String, Vec<OverseerNode>)>>> =
+static READ_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, PartRead>>> =
     LazyLock::new(|| Mutex::new(crate::bounded::Bounded::new()));
 
 /// How many parts are held parsed, and about how many bytes - for the server's memory report.
@@ -87,6 +90,9 @@ pub fn let_go_of_idle_parts(limit: std::time::Duration) -> usize {
     drawn + summarised
 }
 
+/// How a part's file stood when it was parsed to be summarised, and what was parsed.
+type HeldSummaryRead = (String, Arc<SummaryRead>);
+
 /// Parts parsed only to be summarised, held apart from `READ_PARTS` while the document that
 /// reads them is worked out - see `let_go_of_summary_reads`.
 ///
@@ -98,7 +104,7 @@ pub fn let_go_of_idle_parts(limit: std::time::Duration) -> usize {
 /// had each part evicted before the next chain reached it, and an open parsed every part once per
 /// chain. They are held for one piece of work only - let go once the document is worked out, and
 /// by `let_go_of_idle_parts` should that never come.
-static SUMMARISED_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, (String, Arc<SummaryRead>)>>> =
+static SUMMARISED_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, HeldSummaryRead>>> =
     LazyLock::new(|| Mutex::new(crate::bounded::Bounded::new()));
 
 /// A part parsed only to be summarised: its text, and the nodes parsed from it. Shared by every
@@ -356,6 +362,7 @@ fn bring_in_choosing(list: &mut OverseerNode, address: &str, wants: impl Fn(&str
         return;
     }
     let fresh = !list.parameters.contains_key(FOLDER);
+    #[allow(clippy::type_complexity, reason = "four values, each named right here")]
     let (folder, mut read_lines, mut problems, unread): (PathBuf, Vec<String>, Vec<String>, Vec<(String, PathBuf)>) = if fresh {
         let Some(document) = crate::docmgr::manager::DocumentManager::document_file() else {
             return;
@@ -592,7 +599,7 @@ fn at_mut<'a>(nodes: &'a mut [OverseerNode], indices: &[usize]) -> Option<&'a mu
 /// Which lists a write reached is said by the report, as for mounts; every one when the shape moved
 /// in a way the report cannot say, or when there is no report. Called once the document is
 /// settled, so a key reads what the write left.
-pub fn written(nodes: &mut Vec<OverseerNode>, report: Option<&crate::actions::Changed>) -> Vec<crate::actions::MountWrite> {
+pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Changed>) -> Vec<crate::actions::MountWrite> {
     let lists = lists_with_parts(nodes);
     if lists.is_empty() {
         return Vec::new();
@@ -659,6 +666,7 @@ pub fn written(nodes: &mut Vec<OverseerNode>, report: Option<&crate::actions::Ch
         // Each entry with the part it was read from, if any: what ties it to that part's text. Where
         // it was read is said by `source_id` as well, but a document held on disk between writes
         // comes back with its parses numbered afresh, and no longer matches the part's own.
+        #[allow(clippy::type_complexity, reason = "the comment above says what each part of it is")]
         let mut groups: Vec<(String, Vec<(usize, Option<String>)>)> =
             {
                 // A part the list has not read is no part of this write: it holds none of its entries.
@@ -1040,7 +1048,7 @@ pub fn holds_one(nodes: &[OverseerNode]) -> bool {
 /// A list left with nothing of the document's own is no edit of the document's. An append marks
 /// the list it went into as written here, and in an instance of another file's template that made
 /// the writer give the instance a `list History` it never said.
-pub fn leave_out(nodes: &mut Vec<OverseerNode>) {
+pub fn leave_out(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
         if node.node_type == "list" && key_of(node).is_some() && node.children.iter().any(lives_in_a_part) {
             node.children.retain(|entry| !lives_in_a_part(entry));

@@ -330,8 +330,8 @@ impl SourceRegistry {
     ///
     /// The same snapshots given back again take the scope they were given back under before,
     /// while it is held: a document too large for memory is read back from disk on every open,
-    /// and each took a scope of its own, which held the snapshots of a 10,000-entry catalogue
-    /// - 44 MB - over again every time until 32 of them were held. What the page still holds ids
+    /// and each took a scope of its own, which held the snapshots of a 10,000-entry catalogue -
+    /// 44 MB - over again every time until 32 of them were held. What the page still holds ids
     /// of reads the same snapshots under the same numbers.
     pub fn restore(trailing: String, snapshots: Vec<(u64, std::sync::Arc<NodeSourceSnapshot>)>) -> u64 {
         let key = {

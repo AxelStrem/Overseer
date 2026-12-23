@@ -1,7 +1,7 @@
 //! An action on an entry made from a template reaches the file.
 //!
-//! A button on a list entry writes a field the entry does not mention - the template supplies it
-//! - so the write has to be recorded as an override, or the serializer treats the value as
+//! A button on a list entry writes a field the entry does not mention - the template supplies it -
+//! so the write has to be recorded as an override, or the serializer treats the value as
 //! inherited and leaves it out. `set` and `toggle` recorded it; `inc` did not, and the difference
 //! went unnoticed because `inc` on a field outside a list works perfectly.
 //!
@@ -167,7 +167,7 @@ fn the_answer_says_whether_the_file_moved() {
         assert_eq!(answer.get("wrote").and_then(|w| w.as_bool()), Some(true));
         // Nothing guarded was involved, so what the page is shown is what the file says, and
         // sending it a second time would be the document twice over.
-        assert!(answer.get("file_text").map_or(true, |f| f.is_null()));
+        assert!(answer.get("file_text").is_none_or(|f| f.is_null()));
     });
 }
 

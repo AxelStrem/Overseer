@@ -990,19 +990,20 @@ impl FileOperations {
         }
 
         if let (Some(snap), Some(fingerprint)) = (snapshot.as_ref(), node.source_fingerprint()) {
-            if matches!(snap.origin, SnapshotOrigin::Parsed) && fingerprint == snap.fingerprint {
-                if Self::children_match_snapshots(node) {
-                    // An entry dragged here from another depth of a tree reads the same, and
-                    // is given back at the depth of the entries around it.
-                    if let Some((was, now)) = Self::moved_from(snap, in_list_body, list_indent_hint) {
-                        let text = Self::at_indent(&snap.full_text().replace("\r\n", "\n"), now);
-                        let leading = Self::shift_lines(snap.leading_trivia(), &was, now);
-                        Self::replay(output, node, &leading, &text, allow_snapshot_trivia, at);
-                        return Ok(());
-                    }
-                    Self::replay(output, node, snap.leading_trivia(), snap.full_text(), allow_snapshot_trivia, at);
+            if matches!(snap.origin, SnapshotOrigin::Parsed)
+                && fingerprint == snap.fingerprint
+                && Self::children_match_snapshots(node)
+            {
+                // An entry dragged here from another depth of a tree reads the same, and
+                // is given back at the depth of the entries around it.
+                if let Some((was, now)) = Self::moved_from(snap, in_list_body, list_indent_hint) {
+                    let text = Self::at_indent(&snap.full_text().replace("\r\n", "\n"), now);
+                    let leading = Self::shift_lines(snap.leading_trivia(), &was, now);
+                    Self::replay(output, node, &leading, &text, allow_snapshot_trivia, at);
                     return Ok(());
                 }
+                Self::replay(output, node, snap.leading_trivia(), snap.full_text(), allow_snapshot_trivia, at);
+                return Ok(());
             }
         }
 
@@ -1295,7 +1296,7 @@ impl FileOperations {
         let kept_params = snapshot
             .as_ref()
             .and_then(|snap| snap.parameters())
-            .filter(|slice| Self::params_said(&slice.text) == Self::params_now(node))
+            .filter(|slice| Self::params_said(slice.text) == Self::params_now(node))
             .map(|slice| slice.text.replace("\r\n", "\n"));
         if let Some(params) = kept_params.or_else(|| Self::render_params(node)) {
             output.push(' ');
@@ -1329,7 +1330,7 @@ impl FileOperations {
             let authored = snapshot
                 .as_ref()
                 .and_then(|snap| Self::snapshot_block_verbatim(snap));
-            if authored.as_deref().map_or(false, |block| !Self::holds_only_trivia(block)) {
+            if authored.as_deref().is_some_and(|block| !Self::holds_only_trivia(block)) {
                 output.push_str(" {\n");
                 output.push_str(&indent);
                 output.push('}');
@@ -2017,7 +2018,7 @@ impl FileOperations {
         // was written again from what it resolved to, and lost its root's name and the mount.
         if node.node_type == "mount" {
             if let Some(header) = snap.parameters() {
-                if Self::params_said(&header.text) == Self::params_now(node) {
+                if Self::params_said(header.text) == Self::params_now(node) {
                     return Ok(Some(None));
                 }
             }
@@ -2284,7 +2285,7 @@ impl FileOperations {
         // The header's parameters, when what they say has changed.
         let now = Self::render_params(node);
         let was = snap.parameters();
-        let said = was.map(|slice| Self::params_said(&slice.text));
+        let said = was.map(|slice| Self::params_said(slice.text));
         let current = Self::params_now(node);
         if said.as_ref() != Some(&current) && !(said.is_none() && current.is_empty()) {
             match (was, now) {
@@ -2299,9 +2300,7 @@ impl FileOperations {
                         .name()
                         .or(snap.type_token())
                         .or(snap.template());
-                    let Some(at) = after.and_then(|slice| rel(slice.span.1)) else {
-                        return None;
-                    };
+                    let at = after.and_then(|slice| rel(slice.span.1))?;
                     replacements.push((at, at, format!(" {}", now)));
                 }
                 (None, None) => {}
@@ -2357,7 +2356,7 @@ impl FileOperations {
         let entry_indent = node
             .children
             .iter()
-            .find_map(|c| written_from(c))
+            .find_map(&written_from)
             .map(|(s, _)| Self::line_indent_at(&full, s))
             .unwrap_or_else(|| format!("{}{}", indent, unit));
         let Some(close_brace) = full[close_start..].find('}').map(|at| close_start + at) else {
@@ -2389,7 +2388,7 @@ impl FileOperations {
                 }
             }
         };
-        let spans: Vec<Option<(usize, usize)>> = node.children.iter().map(|c| written_from(c)).collect();
+        let spans: Vec<Option<(usize, usize)>> = node.children.iter().map(written_from).collect();
         let written: Vec<(usize, usize)> = spans.iter().flatten().copied().collect();
         let in_order = written.windows(2).all(|pair| pair[0].1 <= pair[1].0);
         if !in_order {
@@ -2404,7 +2403,7 @@ impl FileOperations {
             body.push_str(&format!("\n{}", indent));
             replacements.push((open_end, close_brace, body));
             let mut text = full.clone();
-            replacements.sort_by(|a, b| b.0.cmp(&a.0));
+            replacements.sort_by_key(|replacement| std::cmp::Reverse(replacement.0));
             for (s, e, with) in replacements {
                 text.replace_range(s..e, &with);
             }
@@ -2641,7 +2640,7 @@ impl FileOperations {
                 continue;
             }
 
-            let span_result = if child_snap.span().0 == 0 && child_snap.span().1 == 0 {
+            let (rel_start, rel_end) = if child_snap.span().0 == 0 && child_snap.span().1 == 0 {
                 match Self::locate_child_span_by_text(snapshot, child_snap.full_text(), text_search_offset) {
                     Some((start, end)) => (start, end),
                     None => {
@@ -2666,9 +2665,6 @@ impl FileOperations {
                 };
                 (start, end)
             };
-            let (rel_start, rel_end) = match span_result {
-                (start, end) => (start, end),
-            };
             if rel_start >= rel_end || rel_end > snapshot.full_text().len() {
                 return None;
             }
@@ -2684,10 +2680,8 @@ impl FileOperations {
 
             let rendered = if let Some(simple) = Self::serialize_inline_simple_field(&node.children[idx]) {
                 simple
-            } else if let Some(patched_child) = Self::try_inline_patch_snapshot(&node.children[idx], &child_snap) {
-                patched_child
             } else {
-                return None;
+                Self::try_inline_patch_snapshot(&node.children[idx], &child_snap)?
             };
             let original_segment = &snapshot.full_text()[rel_start..rel_end];
             let mut leading_end = 0;
@@ -2742,7 +2736,7 @@ impl FileOperations {
             return None;
         }
 
-        replacements.sort_by(|a, b| b.0.cmp(&a.0));
+        replacements.sort_by_key(|replacement| std::cmp::Reverse(replacement.0));
         let mut patched_text = snapshot.full_text().to_string();
         for (start, end, replacement) in replacements {
             if replacement.contains('\n') && snapshot.full_text()[start..end].contains("\r\n") {
@@ -3098,7 +3092,7 @@ impl FileOperations {
                 OverseerValue::Timestamp(ts) => {
                     // Best-effort: extract YYYY-MM-DD from RFC3339; fall back to ts
                     let date_only = ts.split('T').next().unwrap_or(ts);
-                    return format!("\"{}\"", date_only.to_string());
+                    return format!("\"{}\"", date_only);
                 }
                 OverseerValue::Date(d) => {
                     // Already date-only; emit as-is quoted

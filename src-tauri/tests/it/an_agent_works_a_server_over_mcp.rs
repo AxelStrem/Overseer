@@ -209,14 +209,14 @@ fn an_agent_learns_the_language_and_makes_and_changes_a_document() {
     let port = server.port;
     let (ap31, _) = keys(&server);
 
-    let hello = rpc(port, &[ap31.clone()], "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } }));
+    let hello = rpc(port, std::slice::from_ref(&ap31), "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } }));
     assert_eq!(hello.status, 200, "{}", hello.body);
     let hello: Value = serde_json::from_str(&hello.body).unwrap();
     assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
     assert!(hello["result"]["capabilities"]["tools"].is_object());
     assert!(hello["result"]["instructions"].as_str().unwrap().contains("guide"));
 
-    let listed: Value = serde_json::from_str(&rpc(port, &[ap31.clone()], "tools/list", json!({})).body).unwrap();
+    let listed: Value = serde_json::from_str(&rpc(port, std::slice::from_ref(&ap31), "tools/list", json!({})).body).unwrap();
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for tool in [
         "guide", "whoami", "list_documents", "read_source", "create_document", "replace_source", "read_node",
@@ -303,9 +303,9 @@ fn mcp_is_refused_without_a_key_from_another_site_and_to_the_servers_token() {
     assert_eq!(rpc(port, &[ap31.clone(), format!("Origin: http://127.0.0.1:{}", port)], "tools/list", json!({})).status, 200);
 
     // A notification is heard with nothing to say, and there is no stream to open.
-    let heard = ask(port, "POST", "/mcp", &[ap31.clone()], Some(("application/json", "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")));
+    let heard = ask(port, "POST", "/mcp", std::slice::from_ref(&ap31), Some(("application/json", "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")));
     assert_eq!(heard.status, 202, "{}", heard.body);
-    assert_eq!(ask(port, "GET", "/mcp", &[ap31.clone()], None).status, 405);
+    assert_eq!(ask(port, "GET", "/mcp", std::slice::from_ref(&ap31), None).status, 405);
     let unknown: Value = serde_json::from_str(&rpc(port, &[ap31], "resources/list", json!({})).body).unwrap();
     assert_eq!(unknown["error"]["code"], -32601);
 }

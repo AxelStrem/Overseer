@@ -99,7 +99,7 @@ fn open_after_a_restart(sandbox: &Sandbox, minute: u32) -> Vec<OverseerNode> {
     overseer::app_api::forget_dependencies();
     overseer::viewstate::forget_all();
     FormulaEvaluator::set_time_override(Some(Utc.with_ymd_and_hms(2026, 11, 4, 12, minute, 0).unwrap()));
-    let documents = DocumentRoot::new(&sandbox.0.join("documents")).unwrap();
+    let documents = DocumentRoot::new(sandbox.0.join("documents")).unwrap();
     overseer::document_cache::set_budget_override(Some(64 * 1024 * 1024));
     let nodes = documents.open("log.os").expect("open");
     overseer::document_cache::set_budget_override(Some(1));

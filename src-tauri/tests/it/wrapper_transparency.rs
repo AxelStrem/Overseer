@@ -318,7 +318,7 @@ fn show_the_entry_shape() {
     let nodes = overseer::app_api::load_document(WITH_INSTANCE.to_string()).expect("load");
     fn show(n: &OverseerNode, depth: usize) {
         let marks: Vec<&str> = ["_explicit_child_override"]
-            .iter().filter(|k| n.parameters.contains_key(**k)).cloned().collect();
+            .iter().filter(|k| n.parameters.contains_key(k)).cloned().collect();
         println!("{}{} {:?} transparent={} template={:?} {:?}", "  ".repeat(depth), n.node_type, n.name,
                  n.is_hierarchy_transparent, n.template(), marks);
         for c in &n.children { show(c, depth + 1); }

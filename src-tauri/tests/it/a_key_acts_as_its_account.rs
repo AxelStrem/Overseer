@@ -114,12 +114,6 @@ impl Answer {
             (!token.is_empty()).then(|| token.to_string())
         })
     }
-
-    fn location(&self) -> Option<&str> {
-        self.headers
-            .lines()
-            .find_map(|l| l.strip_prefix("location: ").or_else(|| l.strip_prefix("Location: ")))
-    }
 }
 
 fn ask(port: u16, method: &str, path: &str, headers: &[String], body: Option<(&str, &str)>) -> Answer {
@@ -210,12 +204,12 @@ fn a_key_reaches_what_its_account_may_and_no_more() {
     let ap31_key = bearer(&make_key(port, &ap31, "desktop bot"));
     let bob_key = bearer(&make_key(port, &bob, "agent"));
 
-    let me = get(port, "/account/me", &[bob_key.clone()]);
+    let me = get(port, "/account/me", std::slice::from_ref(&bob_key));
     assert!(me.body.contains("\"username\":\"bob\""), "{}", me.body);
-    assert!(get(port, "/doc/weight.os", &[bob_key.clone()]).body.contains("80"));
-    assert_eq!(get(port, "/doc/ap31/foods.os", &[bob_key.clone()]).status, 200);
-    assert_eq!(get(port, "/doc/ap31/private.os", &[bob_key.clone()]).status, 404);
-    assert_eq!(get(port, "/doc/ap31/private.os", &[ap31_key.clone()]).status, 200);
+    assert!(get(port, "/doc/weight.os", std::slice::from_ref(&bob_key)).body.contains("80"));
+    assert_eq!(get(port, "/doc/ap31/foods.os", std::slice::from_ref(&bob_key)).status, 200);
+    assert_eq!(get(port, "/doc/ap31/private.os", std::slice::from_ref(&bob_key)).status, 404);
+    assert_eq!(get(port, "/doc/ap31/private.os", std::slice::from_ref(&ap31_key)).status, 200);
 
     // Writes are refused where the account is refused them, and made where it is not.
     let set = |key: &str| {
@@ -230,7 +224,7 @@ fn a_key_reaches_what_its_account_may_and_no_more() {
     assert_eq!(set(&bob_key).status, 403);
     let written = set(&ap31_key);
     assert_eq!(written.status, 200, "{}", written.body);
-    assert!(get(port, "/doc/ap31/foods.os", &[ap31_key.clone()]).body.contains("Pear"));
+    assert!(get(port, "/doc/ap31/foods.os", std::slice::from_ref(&ap31_key)).body.contains("Pear"));
 
     // Only the token may act for someone else.
     let still_bob = get(port, "/account/me", &[bob_key, "X-Overseer-As: ap31".into()]);

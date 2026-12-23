@@ -80,5 +80,5 @@ fn a_texts_length_counts_its_line_breaks() {
 fn lengths_sum_over_a_lists_entries() {
     let _shared = shared();
     let nodes = app_api::load_document(DOCUMENT.to_string()).expect("open");
-    assert_eq!(value(&nodes, "of_comments"), int(3 + 0 + 11));
+    assert_eq!(value(&nodes, "of_comments"), int(3 + 11));
 }

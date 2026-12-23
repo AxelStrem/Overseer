@@ -101,7 +101,7 @@ fn open_fresh(sandbox: &Sandbox) -> Vec<OverseerNode> {
     overseer::app_api::forget_baseline();
     overseer::app_api::forget_dependencies();
     overseer::viewstate::forget_all();
-    let documents = DocumentRoot::new(&sandbox.0.join("documents")).unwrap();
+    let documents = DocumentRoot::new(sandbox.0.join("documents")).unwrap();
     documents.open("log.os").expect("open")
 }
 

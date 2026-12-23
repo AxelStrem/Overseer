@@ -489,16 +489,19 @@ pub fn walk_drawn<'a, F: FnMut(&str, &'a OverseerNode)>(nodes: &'a [OverseerNode
 /// a large document is most of what a walk of it costs.
 pub fn walk_into<'a, F: FnMut(&str, &'a OverseerNode)>(
     nodes: &'a [OverseerNode],
-    enter: &dyn Fn(&str, &OverseerNode) -> bool,
+    enter: Enter<'_>,
     visit: &mut F,
 ) {
     walk_with(nodes, false, Some(enter), visit)
 }
 
+/// Whether a walk goes into a node, by its address - see `walk_into`.
+type Enter<'e> = &'e dyn Fn(&str, &OverseerNode) -> bool;
+
 fn walk_with<'a, F: FnMut(&str, &'a OverseerNode)>(
     nodes: &'a [OverseerNode],
     copies: bool,
-    enter: Option<&dyn Fn(&str, &OverseerNode) -> bool>,
+    enter: Option<Enter<'_>>,
     visit: &mut F,
 ) {
     fn go<'a, F: FnMut(&str, &'a OverseerNode)>(
@@ -506,7 +509,7 @@ fn walk_with<'a, F: FnMut(&str, &'a OverseerNode)>(
         children: &[(Vec<usize>, &'a OverseerNode)],
         prefix: &str,
         copies: bool,
-        enter: Option<&dyn Fn(&str, &OverseerNode) -> bool>,
+        enter: Option<Enter<'_>>,
         visit: &mut F,
     ) {
         let segments = segments_for(parent, children);

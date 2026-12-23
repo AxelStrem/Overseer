@@ -126,7 +126,7 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
         let entry = std::mem::size_of::<(crate::types::Name, crate::types::OverseerValue)>();
         // The slice says how many nodes there are, not how much room the Vec has; the slack a Vec
         // carries is part of what the factor at the end stands in for.
-        let mut total = nodes.len() * std::mem::size_of::<OverseerNode>();
+        let mut total = std::mem::size_of_val(nodes);
         for node in nodes {
             // A node's type, like a parameter's name, is held once for the whole process.
             total += node.name.capacity();
@@ -1018,13 +1018,16 @@ fn put(text: &str, replaces_the_tree: bool, work: impl FnOnce(&mut Entry, &Want)
     })
 }
 
+/// A file something was worked out from, and how it stood then - see `actions::mounts_held`.
+type FileRead = (String, String);
+
 /// Every file a tree was worked out from besides its own text and the environment: what its
 /// mounts read and the bases its templates came from, and the library folders those bases were
 /// looked for in when it has any. The environment is told by what it says - see `Entry::look` -
 /// rather than by the files it was read from, which are each person's own.
 ///
 /// What its mounts and parts read comes first, on its own as well - see `Entry::reads`.
-fn read_from(nodes: &[OverseerNode]) -> (Vec<(String, String)>, Vec<(String, String)>, Option<String>) {
+fn read_from(nodes: &[OverseerNode]) -> (Vec<FileRead>, Vec<FileRead>, Option<String>) {
     let reads = crate::actions::mounts_held(nodes);
     let mut files = reads.clone();
     let bases = crate::bases::held(nodes);

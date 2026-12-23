@@ -12,7 +12,6 @@ use crate::common::serial;
 use chrono::{DateTime, TimeZone, Timelike, Utc};
 use overseer::formula_evaluator::FormulaEvaluator;
 use overseer::server::DocumentRoot;
-use overseer::types::*;
 
 const DOCUMENT: &str = r#"tab t (label="T", mutable=true) {
     div (hidden=true) {

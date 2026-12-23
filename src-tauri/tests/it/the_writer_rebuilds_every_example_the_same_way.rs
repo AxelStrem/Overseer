@@ -118,9 +118,8 @@ fn edit(nodes: &mut Vec<OverseerNode>) -> Applied {
     // A write the document refuses - a value its rules turn away, a path through a view - is
     // passed over: what is recorded is what the writer made of the ones it took.
     for (path, value) in edits.writes {
-        match ActionExecutor::assign_value(nodes, &path, value) {
-            Ok(()) => applied.writes += 1,
-            Err(_) => {}
+        if ActionExecutor::assign_value(nodes, &path, value).is_ok() {
+            applied.writes += 1;
         }
     }
     // A keyed list refuses an entry without its key, so the new one is given one no example
@@ -128,9 +127,8 @@ fn edit(nodes: &mut Vec<OverseerNode>) -> Applied {
     for (list, key) in edits.lists {
         let fields: std::collections::HashMap<String, OverseerValue> =
             key.into_iter().map(|k| (k, OverseerValue::String("golden".into()))).collect();
-        match ActionExecutor::append_entry(nodes, &list, &app_api::entry_overrides(&fields)) {
-            Ok(()) => applied.appends += 1,
-            Err(_) => {}
+        if ActionExecutor::append_entry(nodes, &list, &app_api::entry_overrides(&fields)).is_ok() {
+            applied.appends += 1;
         }
     }
     for entry in edits.first_entries {

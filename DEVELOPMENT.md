@@ -98,6 +98,18 @@ tag picked instead of master rebuilds and republishes that tag.
 By hand it is the same steps: raise the version in those four files, commit, tag `v<version>`, and
 push the commit and the tag; the tag starts both workflows.
 
+## Clippy
+
+```bash
+cd src-tauri && cargo clippy --release --features server --all-targets
+```
+
+It reports nothing about the code, and a change leaves it so. Where a lint is wrong for one place,
+allow it on that item with a `reason`, never for the whole crate. `rustup component add clippy`
+installs it. AgentLoop has it from the `rust` line of the `Brewfile`, which is left unlinked so that
+builds stay on rustup's toolchain. There, put `$(brew --prefix rust)/bin` first on `PATH`, and give
+`CARGO_TARGET_DIR` a folder of its own, or the two compilers rebuild each other's work.
+
 ## Debug logging
 
 Three cargo features, each printing what one stage of the pipeline decided. They are compile-time,

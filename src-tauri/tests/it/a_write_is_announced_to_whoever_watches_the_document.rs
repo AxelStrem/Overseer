@@ -325,9 +325,8 @@ mod over_http {
 
         fn more(&mut self) {
             let mut buffer = [0u8; 4096];
-            match self.stream.read(&mut buffer) {
-                Ok(n) => self.read.push_str(&String::from_utf8_lossy(&buffer[..n])),
-                Err(_) => {}
+            if let Ok(n) = self.stream.read(&mut buffer) {
+                self.read.push_str(&String::from_utf8_lossy(&buffer[..n]));
             }
         }
 

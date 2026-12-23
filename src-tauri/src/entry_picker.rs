@@ -95,7 +95,7 @@ pub fn report(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
         let found: Vec<String> = field_params(node)
             .iter()
-            .filter_map(|name| field_of(node.parameters.get(*name)).err().map(|why| format!("{}=: {}", name, why)))
+            .filter_map(|name| field_of(node.parameters.get(name)).err().map(|why| format!("{}=: {}", name, why)))
             .collect();
         if found.is_empty() {
             node.parameters.remove(PROBLEM);

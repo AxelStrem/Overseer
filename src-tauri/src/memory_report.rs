@@ -143,7 +143,7 @@ fn others() -> Option<String> {
             None => by_name.push((name, rss)),
         }
     }
-    by_name.sort_by(|a, b| b.1.cmp(&a.1));
+    by_name.sort_by_key(|process| std::cmp::Reverse(process.1));
     let listed: Vec<String> =
         by_name.iter().take(6).map(|(name, rss)| format!("{} {}", name, megabytes(*rss))).collect();
     Some(format!("others: {}", if listed.is_empty() { "none".to_string() } else { listed.join(", ") }))

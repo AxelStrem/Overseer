@@ -71,6 +71,18 @@ struct Walk<'a, 's> {
     bound: bool,
 }
 
+/// What a pass has worked out already: each formula, by where it stands and what it says, with its
+/// value and what it was worked out from - see `FormulaEvaluator::with_memo`.
+type Memo = std::collections::HashMap<(String, String), (OverseerValue, Vec<String>)>;
+
+/// The indexes a pass has built, by the list's address in memory and the field it is keyed on;
+/// `None` for a list that cannot be indexed - see `FormulaEvaluator::with_index_cache`.
+type Indexes = std::collections::HashMap<(usize, String), Option<EqualityIndex>>;
+
+/// The key of an entry a vocabulary names, and what its other fields say, each by its name - see
+/// `FormulaEvaluator::unread_vocabulary`.
+pub type VocabularyEntry = (String, Vec<(String, String)>);
+
 /// The read of the list a method chain runs over, recorded once the chain is done, however it
 /// ends: the list whole, or only which entries it holds when every entry was reached through a
 /// lambda - see `FormulaEvaluator::reads_entries_one_by_one`.
@@ -378,7 +390,7 @@ impl FormulaEvaluator {
     }
 
     pub fn get_time_override() -> Option<DateTime<Utc>> {
-        Self::TIME_OVERRIDE_UTC.with(|cell| cell.borrow().clone())
+        Self::TIME_OVERRIDE_UTC.with(|cell| *cell.borrow())
     }
 
     /// Opens a press, for `keep_the_pressed_entry` to keep an entry for until it is over.
@@ -570,9 +582,9 @@ impl FormulaEvaluator {
     ///
     /// Returns `None` when neither has anything to offer, and the caller treats the field as the
     /// null it was written as.
-    fn value_for_unset<'p>(
-        params: &'p crate::types::Params,
-    ) -> Option<&'p OverseerValue> {
+    fn value_for_unset(
+        params: &crate::types::Params,
+    ) -> Option<&OverseerValue> {
         if let Some(fb) = params.get(marks::COMPUTED_FALLBACK) {
             if Self::answered(fb) {
                 return Some(fb);
@@ -628,7 +640,7 @@ impl FormulaEvaluator {
                 let f = f.clone();
                 Self::doubt_about(move || format!("value not worked out: {}", f.chars().take(60).collect::<String>()));
             }
-            return None;
+            None
         } else {
             let shadow = marks::computed_of(key);
             if let Some(v) = params.get(&shadow) {
@@ -640,7 +652,7 @@ impl FormulaEvaluator {
                 let (k, f) = (key.to_string(), f.clone());
                 Self::doubt_about(move || format!("parameter {} not worked out: {}", k, f.chars().take(50).collect::<String>()));
             }
-            return raw;
+            raw
         }
     }
 
@@ -812,8 +824,8 @@ impl FormulaEvaluator {
             Some(OverseerValue::Null) => [("fallback", marks::COMPUTED_FALLBACK), ("default", marks::COMPUTED_DEFAULT)]
                 .iter()
                 .any(|(declared, shadow)| {
-                    matches!(params.get(*declared), Some(OverseerValue::Formula(_)))
-                        && !params.contains_key(*shadow)
+                    matches!(params.get(declared), Some(OverseerValue::Formula(_)))
+                        && !params.contains_key(shadow)
                 }),
             _ => false,
         }
@@ -886,7 +898,16 @@ impl FormulaEvaluator {
     /// `/items/Rarities` was looked for at the host's top. `root` is written only where `read`
     /// writes its results, never the nodes a boundary is made of; a document that mounts nothing
     /// is read as before, without a pass root.
-    pub fn reading_mounts_over<R>(root: *const [OverseerNode], read: impl FnOnce() -> R) -> R {
+    ///
+    /// A pointer rather than a reference, because `read` may write into the same document through
+    /// a pointer of its own, which a reference held across it would forbid.
+    ///
+    /// # Safety
+    ///
+    /// `root` must point to a live document that stays where it is until this returns, and nothing
+    /// else may write to it meanwhile. `read` itself may write only what the paragraph above allows:
+    /// its results, never a node a boundary is made of, nor the list `root` points to.
+    pub unsafe fn reading_mounts_over<R>(root: *const [OverseerNode], read: impl FnOnce() -> R) -> R {
         struct LetGo;
         impl Drop for LetGo {
             fn drop(&mut self) {
@@ -1485,14 +1506,10 @@ impl FormulaEvaluator {
     /// is being mutated and a cache would serve stale values. Thread-local because passes
     /// run on whichever thread the command arrived on.
     fn with_memo<R>(
-        f: impl FnOnce(
-            &mut Option<std::collections::HashMap<(String, String), (OverseerValue, Vec<String>)>>,
-        ) -> R,
+        f: impl FnOnce(&mut Option<Memo>) -> R,
     ) -> R {
         thread_local! {
-            static MEMO: std::cell::RefCell<
-                Option<std::collections::HashMap<(String, String), (OverseerValue, Vec<String>)>>,
-            > = const { std::cell::RefCell::new(None) };
+            static MEMO: std::cell::RefCell<Option<Memo>> = const { std::cell::RefCell::new(None) };
         }
         MEMO.with(|cell| f(&mut cell.borrow_mut()))
     }
@@ -1543,14 +1560,10 @@ impl FormulaEvaluator {
     /// A stored `None` is a verdict rather than a gap - it records that this list cannot be
     /// indexed, so a list of numbers is examined once instead of on each of thousands of calls.
     fn with_index_cache<R>(
-        f: impl FnOnce(
-            &mut Option<std::collections::HashMap<(usize, String), Option<EqualityIndex>>>,
-        ) -> R,
+        f: impl FnOnce(&mut Option<Indexes>) -> R,
     ) -> R {
         thread_local! {
-            static INDEXES: std::cell::RefCell<
-                Option<std::collections::HashMap<(usize, String), Option<EqualityIndex>>>,
-            > = const { std::cell::RefCell::new(None) };
+            static INDEXES: std::cell::RefCell<Option<Indexes>> = const { std::cell::RefCell::new(None) };
         }
         INDEXES.with(|cell| f(&mut cell.borrow_mut()))
     }
@@ -3249,13 +3262,11 @@ fn ternary_expression(input: &str) -> IResult<&str, FormulaExpression> {
     let (rest, cond) = logical_or_expression(input)?;
     // Try to parse '?' following the condition
     let r1 = skip_ws(rest);
-    if r1.starts_with('?') {
-        let mut after_q = &r1[1..];
-        after_q = skip_ws(after_q);
-        if after_q.starts_with(':') {
+    if let Some(after_q) = r1.strip_prefix('?') {
+        let after_q = skip_ws(after_q);
+        if let Some(after_colon) = after_q.strip_prefix(':') {
             // Elvis form: A ?: C  => then = A, else = C
-            let mut after_colon = &after_q[1..];
-            after_colon = skip_ws(after_colon);
+            let after_colon = skip_ws(after_colon);
             let (rest_after, else_e) = ternary_expression(after_colon)?;
             return Ok((
                 rest_after,
@@ -3562,7 +3573,7 @@ fn method_call(input: &str) -> IResult<&str, MethodCall> {
         )),
         delimited(multispace0, char(')'), multispace0),
     )(input)?;
-    let args = args_opt.unwrap_or_else(|| vec![]);
+    let args = args_opt.unwrap_or_default();
     Ok((
         input,
         MethodCall {
@@ -4112,7 +4123,7 @@ impl FormulaEvaluator {
                                 ListItem::Node(n) => Self::value_of_node(n),
                                 ListItem::Value(v) => Some(v.clone()),
                             })
-                            .unwrap_or_else(|| OverseerValue::Null));
+                            .unwrap_or(OverseerValue::Null));
                     }
                     came_from = None;
                     continue;
@@ -4120,7 +4131,7 @@ impl FormulaEvaluator {
             }
             match call.name.as_str() {
                 "map" => {
-                    let lambda = call.args.get(0).ok_or_else(|| {
+                    let lambda = call.args.first().ok_or_else(|| {
                         OverseerError::FormulaError("map() requires 1 argument".to_string())
                     })?;
                     let mut out: Vec<ListItem> = Vec::with_capacity(list.len());
@@ -4145,7 +4156,7 @@ impl FormulaEvaluator {
                 }
                 "find" => {
                     // find(keyValue) — requires current list base to be a container with parameter 'key'
-                    let key_val_expr = call.args.get(0).ok_or_else(|| {
+                    let key_val_expr = call.args.first().ok_or_else(|| {
                         OverseerError::FormulaError("find() requires 1 argument".to_string())
                     })?;
                     let target_key_value = Self::evaluate_expression(key_val_expr, context)?;
@@ -4210,7 +4221,7 @@ impl FormulaEvaluator {
                     debug_evaluator!("[EVAL] find => {}", list.len());
                 }
                 "filter" => {
-                    let lambda = call.args.get(0).ok_or_else(|| {
+                    let lambda = call.args.first().ok_or_else(|| {
                         OverseerError::FormulaError("filter() requires 1 argument".to_string())
                     })?;
                     // Several conditions, one of which the index can answer: the list narrowed to
@@ -4384,7 +4395,7 @@ impl FormulaEvaluator {
                                     ListItem::Node(n) => {
                                         // Evaluate expression with current node = item
                                         let ctx = EvaluationContext::new_with_current_and_parent(
-                                            *n,
+                                            n,
                                             base_node,
                                             {
                                                 // Best-effort path: start from current path, append base and item names
@@ -4462,7 +4473,7 @@ impl FormulaEvaluator {
                             });
                         }
                     }
-                    let res = best.unwrap_or_else(|| OverseerValue::Null);
+                    let res = best.unwrap_or(OverseerValue::Null);
                     debug_evaluator!("[EVAL] max => {:?}", res);
                     return Ok(res);
                 }
@@ -4479,13 +4490,13 @@ impl FormulaEvaluator {
                             });
                         }
                     }
-                    let res = best.unwrap_or_else(|| OverseerValue::Null);
+                    let res = best.unwrap_or(OverseerValue::Null);
                     debug_evaluator!("[EVAL] min => {:?}", res);
                     return Ok(res);
                 }
                 "avg" | "average" => {
                     // Support optional projection arg: avg(expr)
-                    if let Some(proj) = call.args.get(0) {
+                    if let Some(proj) = call.args.first() {
                         let mut sum: f64 = 0.0;
                         let mut cnt: usize = 0;
                         for item in &list {
@@ -4507,7 +4518,7 @@ impl FormulaEvaluator {
                                     ListItem::Node(n) => {
                                         // Evaluate expression with current node = item
                                         let ctx = EvaluationContext::new_with_current_and_parent(
-                                            *n,
+                                            n,
                                             base_node,
                                             {
                                                 let mut p = context.node_path.clone();
@@ -4569,7 +4580,7 @@ impl FormulaEvaluator {
                 "first" => {
                     // Returns the first item in the list as a value; if Node, returns its effective value
                     // Optional arg first(default) to return default when list is empty
-                    let default = if let Some(arg0) = call.args.get(0) {
+                    let default = if let Some(arg0) = call.args.first() {
                         Some(Self::evaluate_expression(arg0, context)?)
                     } else {
                         None
@@ -4588,7 +4599,7 @@ impl FormulaEvaluator {
                         debug_evaluator!("[EVAL] first => {:?}", v);
                         return Ok(v);
                     }
-                    let out = default.unwrap_or_else(|| OverseerValue::Null);
+                    let out = default.unwrap_or(OverseerValue::Null);
                     debug_evaluator!("[EVAL] first(empty) => {:?}", out);
                     return Ok(out);
                 }
@@ -4629,13 +4640,7 @@ impl FormulaEvaluator {
     fn item_to_value(item: &ListItem) -> Option<OverseerValue> {
         match item {
             ListItem::Value(v) => Some(v.clone()),
-            ListItem::Node(n) => {
-                if let Some(v) = Self::value_of_node(n) {
-                    Some(v)
-                } else {
-                    None
-                }
-            }
+            ListItem::Node(n) => Self::value_of_node(n),
         }
     }
 
@@ -5029,7 +5034,7 @@ impl FormulaEvaluator {
                     match call.name.as_str() {
                         "find" => {
                             // Evaluate key value to match
-                            let key_val_expr = call.args.get(0)?;
+                            let key_val_expr = call.args.first()?;
                             let target = Self::evaluate_expression(key_val_expr, context).ok()?;
                             // Determine key field name from the base container (or most recent container)
                             let key_field = if let Some(OverseerValue::String(k)) =
@@ -5041,8 +5046,8 @@ impl FormulaEvaluator {
                             };
                             // From the key's index while the list is the one it describes, as
                             // in the chain that produces a value above.
-                            let indexed: Option<Option<usize>> = Some(came_from)
-                                .filter(|_| position == 0)
+                            let indexed: Option<Option<usize>> = (position == 0)
+                                .then_some(came_from)
                                 .and_then(|base| {
                                     Self::positions_holding(base, key_field, &target, || {
                                         Self::index_of_nodes(&nodes, key_field)
@@ -5052,7 +5057,7 @@ impl FormulaEvaluator {
                             let mut found: Option<&OverseerNode> = indexed.flatten().and_then(|i| nodes.get(i).copied());
                             // Find first child whose key_field child value == target
                             for n in nodes.into_iter().filter(|_| indexed.is_none()) {
-                                if let Some(ch) = Self::key_of(n, &key_field)
+                                if let Some(ch) = Self::key_of(n, key_field)
                                 {
                                     if let Some(v) = Self::value_of_node(ch).as_ref()
                                     {
@@ -5078,12 +5083,12 @@ impl FormulaEvaluator {
                         }
                         "filter" => {
                             // Keep only nodes matching predicate; maintain current_container context
-                            let lambda = call.args.get(0)?;
+                            let lambda = call.args.first()?;
                             // Narrowed by the index first when it can answer one condition of
                             // several - as in the chain that produces a value above.
                             let mut may_index = position == 0;
                             let rest;
-                            let lambda = match Some(came_from).filter(|_| may_index).and_then(|base| {
+                            let lambda = match may_index.then_some(came_from).and_then(|base| {
                                 Self::narrowed_by_an_indexed_condition(base, lambda, context, false, |by| match by {
                                     IndexedBy::Field(field) => Self::index_of_nodes(&nodes, field),
                                     IndexedBy::Function(_) => None,
@@ -5834,7 +5839,7 @@ impl FormulaEvaluator {
                 if Self::mentions_binding(reader, &params[0]) {
                     return None;
                 }
-                let Some(read) = of_entry(side) else { return None };
+                let read = of_entry(side)?;
                 fields.extend(read);
                 let lambda = FormulaExpression::Lambda { params: params.clone(), body: side.clone() };
                 keyed = Some((lambda, (**reader).clone(), on_left, false));
@@ -5990,10 +5995,10 @@ impl FormulaEvaluator {
         context: &EvaluationContext,
     ) -> Result<Vec<OverseerValue>, String> {
         let summaries = Self::unread_summaries(list, written, chain, context)?;
-        let reader = match &chain.keyed {
-            Some((_, side, ..)) => Some(Self::evaluate_expression(side, context).unwrap_or(OverseerValue::Null)),
-            None => None,
-        };
+        let reader = chain
+            .keyed
+            .as_ref()
+            .map(|(_, side, ..)| Self::evaluate_expression(side, context).unwrap_or(OverseerValue::Null));
         let equal = |held: &OverseerValue, wanted: &OverseerValue, on_left: bool| {
             let verdict = if on_left {
                 Self::apply_binary_operator(held, &BinaryOperator::Equal, wanted)
@@ -6164,7 +6169,7 @@ impl FormulaEvaluator {
                     return None;
                 }
             } else {
-                item = ListItem::Value(got.unwrap_or_else(|_| OverseerValue::Null));
+                item = ListItem::Value(got.unwrap_or(OverseerValue::Null));
             }
         }
         Some(match (&chain.projection, item) {
@@ -6345,9 +6350,9 @@ impl FormulaEvaluator {
                 let name = path.get(1).filter(|n| *n != ".." && *n != ".")?;
                 beside.push(name.clone());
                 Some(std::iter::once(ENTRY.to_string()).chain(path[1..].iter().cloned()).collect())
-            } else if first == "/" && !path.iter().any(|s| s == list || s == "..") {
-                Some(path.to_vec())
-            } else if params.contains(first) && !path.iter().any(|s| s == "..") {
+            } else if (first == "/" && !path.iter().any(|s| s == list || s == ".."))
+                || (params.contains(first) && !path.iter().any(|s| s == ".."))
+            {
                 Some(path.to_vec())
             } else {
                 None
@@ -6467,7 +6472,7 @@ impl FormulaEvaluator {
         list: &OverseerNode,
         key: &str,
         context: &EvaluationContext,
-    ) -> Result<Vec<(String, Vec<(String, String)>)>, String> {
+    ) -> Result<Vec<VocabularyEntry>, String> {
         let (_, template) =
             crate::partsums::template_of(list).ok_or_else(|| "its entries' template is not known".to_string())?;
         let mut kept: std::collections::HashMap<String, Vec<OverseerValue>> = std::collections::HashMap::new();
@@ -6903,7 +6908,7 @@ fn function_call(input: &str) -> IResult<&str, FormulaExpression> {
         |(name, args_opt): (&str, Option<Vec<FormulaExpression>>)| {
             FormulaExpression::FunctionCall {
                 name: name.to_string(),
-                args: args_opt.unwrap_or_else(|| vec![]),
+                args: args_opt.unwrap_or_default(),
             }
         },
     )(input)

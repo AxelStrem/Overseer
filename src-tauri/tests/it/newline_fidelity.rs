@@ -103,7 +103,8 @@ fn crlf_document_survives_a_save_without_snapshots() {
 #[test]
 fn repeated_saves_are_idempotent() {
     serialised(|| {
-        let variants: [(&str, fn(&str) -> String); 2] = [
+        type Save = fn(&str) -> String;
+        let variants: [(&str, Save); 2] = [
             ("with snapshots", round_trip),
             ("runtime save", round_trip_without_snapshots),
         ];

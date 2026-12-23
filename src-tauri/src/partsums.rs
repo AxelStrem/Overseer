@@ -482,7 +482,7 @@ mod on_disk {
                     }
                     std::mem::take(&mut pending.0)
                 };
-                let mut by_file: HashMap<PathBuf, Vec<(Key, Arc<Summary>)>> = HashMap::new();
+                let mut by_file: HashMap<PathBuf, Vec<Made>> = HashMap::new();
                 for (key, summary) in written {
                     by_file.entry(key.file.clone()).or_default().push((key, summary));
                 }
@@ -493,16 +493,19 @@ mod on_disk {
         }
     }
 
+    /// A summary to write, and the chain and part it is of.
+    type Made = (Key, Arc<Summary>);
+
     /// Summaries made and not yet written, and whether a thread is writing them. One thread
     /// writes them all, a part's file once for every chain made over it meanwhile: a tracker's
     /// first open makes a few dozen chains over each part, and each written on its own would
     /// rewrite a growing file as many times.
-    static PENDING: Mutex<(Vec<(Key, Arc<Summary>)>, bool)> = Mutex::new((Vec::new(), false));
+    static PENDING: Mutex<(Vec<Made>, bool)> = Mutex::new((Vec::new(), false));
 
     /// Add chains to their part's file: read it, keep what it holds of the same text, add the
     /// chains, and write it back whole. Two servers writing one file at once keep the chains of
     /// the one that wrote last, and the other's are made again when next asked for.
-    fn merge(chains: Vec<(Key, Arc<Summary>)>) {
+    fn merge(chains: Vec<Made>) {
         let Some((first, _)) = chains.first() else { return };
         let (folder, file) = (first.folder.clone(), first.file.clone());
         let mut merging = std::fs::read(&file)

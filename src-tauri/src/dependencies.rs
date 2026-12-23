@@ -1078,6 +1078,7 @@ impl Graph {
         }
         // Every moving path's own lists taken first, then put where it went, so that one can take
         // a name another gives up in the same change.
+        #[allow(clippy::type_complexity, reason = "read once, by name, in the loop below")]
         let taken: Vec<(Option<u32>, bool, Vec<u32>, Vec<u32>)> = moves
             .iter()
             .map(|&(id, to)| {

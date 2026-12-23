@@ -38,7 +38,7 @@ fn problems(nodes: &[OverseerNode], at: &str, out: &mut Vec<String>) {
     for node in nodes {
         let here = if node.name.is_empty() { at.to_string() } else { format!("{at}/{}", node.name) };
         for mark in REPORTED {
-            if let Some(said) = node.parameters.get(*mark) {
+            if let Some(said) = node.parameters.get(mark) {
                 let said = match said {
                     OverseerValue::String(s) => s.clone(),
                     other => format!("{other:?}"),

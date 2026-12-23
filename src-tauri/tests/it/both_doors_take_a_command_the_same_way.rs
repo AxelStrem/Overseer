@@ -102,7 +102,8 @@ fn a_press_is_described_against_what_the_page_shows_through_either_door() {
                 .command_for("alice", Some("day.os"), command, args)
                 .unwrap_or_else(|e| panic!("the server refused {command}: {e}"))
         };
-        let doors: [(&str, &dyn Fn(&str, &Value) -> Value); 2] =
+        type Door<'d> = &'d dyn Fn(&str, &Value) -> Value;
+        let doors: [(&str, Door<'_>); 2] =
             [("the desktop", &desktop), ("the server", &through_the_server)];
 
         let press = json!({ "path": "day.os", "node_path": ["day", "record"], "event_name": "click" });

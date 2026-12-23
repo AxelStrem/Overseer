@@ -32,9 +32,9 @@ struct ParserInputContext {
 }
 
 thread_local! {
-    static PARSER_CONTEXT_STACK: RefCell<Vec<ParserInputContext>> = RefCell::new(Vec::new());
+    static PARSER_CONTEXT_STACK: RefCell<Vec<ParserInputContext>> = const { RefCell::new(Vec::new()) };
     /// The text being parsed, shared by every snapshot taken from it - see `snapshot`.
-    static PARSER_SOURCE_STACK: RefCell<Vec<std::sync::Arc<str>>> = RefCell::new(Vec::new());
+    static PARSER_SOURCE_STACK: RefCell<Vec<std::sync::Arc<str>>> = const { RefCell::new(Vec::new()) };
 }
 
 #[derive(Debug)]
@@ -475,7 +475,7 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
                 if let Some(snap) = node.source_snapshot.as_ref() {
                     let trimmed_start = snap
                         .leading_trivia()
-                        .trim_start_matches(|c| c == '\r' || c == '\n');
+                        .trim_start_matches(['\r', '\n']);
                     if trimmed_start.trim_start().starts_with("//") && leading_trivia_blanks > 0 {
                         leading_trivia_blanks = leading_trivia_blanks.saturating_sub(1);
                     }
@@ -528,7 +528,7 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
                 enhance_authored_dash(&mut n.children);
             }
             // Nothing special at this node level beyond recursion; heuristic operates at each block among siblings
-            if n.children.len() > 0 {
+            if !n.children.is_empty() {
                 continue;
             }
         }
@@ -1165,7 +1165,7 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
                 if let Some(snap) = node.source_snapshot.as_ref() {
                     let trimmed_start = snap
                         .leading_trivia()
-                        .trim_start_matches(|c| c == '\r' || c == '\n');
+                        .trim_start_matches(['\r', '\n']);
                     if trimmed_start.trim_start().starts_with("//") && leading_trivia_blanks > 0 {
                         leading_trivia_blanks = leading_trivia_blanks.saturating_sub(1);
                     }
@@ -1771,13 +1771,13 @@ mod tests {
             SourceRegistry::get(&root_id).expect("root id should resolve in registry");
         assert_eq!(fetched_root.full_text(), root_snapshot.full_text());
 
-        let child = root.children.get(0).expect("root should have child");
+        let child = root.children.first().expect("root should have child");
         let child_snapshot = child
             .source_snapshot
             .as_ref()
             .expect("child should have snapshot");
         assert_eq!(child_snapshot.leading_trivia(), "\n    ");
-        assert_eq!(child_snapshot.indent_unit().as_deref(), Some("    "));
+        assert_eq!(child_snapshot.indent_unit(), Some("    "));
         assert_eq!(
             child_snapshot.full_text().trim_end(),
             "string child = \"Value\""

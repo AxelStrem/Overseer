@@ -47,10 +47,13 @@ struct Seen {
     heard: Heard,
 }
 
+/// The files read for each document, by its path, and how each stood then.
+type Reading = HashMap<PathBuf, Vec<(String, String)>>;
+
 /// The files each document's mounts were read from when it was last worked out, and how each
 /// stood then - see `reads`.
-fn reading() -> &'static Mutex<HashMap<PathBuf, Vec<(String, String)>>> {
-    static READING: OnceLock<Mutex<HashMap<PathBuf, Vec<(String, String)>>>> = OnceLock::new();
+fn reading() -> &'static Mutex<Reading> {
+    static READING: OnceLock<Mutex<Reading>> = OnceLock::new();
     READING.get_or_init(Default::default)
 }
 

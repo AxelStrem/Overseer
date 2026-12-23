@@ -3,8 +3,8 @@
 //! number of them. A list entry stacks on its list's template the same way: `- <Fancy> { }`.
 //!
 //! What follows the first gives what it writes: a plain template everything it holds, a template
-//! made from another what the two come to, and an entry of a keyed list - `<Card, Things/[small]>`
-//! - its own lines alone. Nothing a stack gave is the instance's own, so a save gives back what
+//! made from another what the two come to, and an entry of a keyed list - `<Card, Things/[small]>` -
+//! its own lines alone. Nothing a stack gave is the instance's own, so a save gives back what
 //! was written and an edit of an inherited value is one override.
 
 use crate::common::serial;

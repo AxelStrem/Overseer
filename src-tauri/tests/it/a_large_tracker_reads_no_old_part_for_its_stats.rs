@@ -198,7 +198,7 @@ fn reopen(sandbox: &Sandbox, restart: bool) -> (DocumentRoot, Vec<OverseerNode>)
     overseer::app_api::forget_baseline();
     overseer::app_api::forget_dependencies();
     overseer::viewstate::forget_all();
-    let documents = DocumentRoot::new(&sandbox.documents()).unwrap();
+    let documents = DocumentRoot::new(sandbox.documents()).unwrap();
     let nodes = documents.open(TRACKER).expect("open");
     (documents, nodes)
 }

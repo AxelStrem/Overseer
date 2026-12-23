@@ -97,7 +97,7 @@ pub fn param<'a>(
     name: &str,
     old: &[&str],
 ) -> Option<&'a OverseerValue> {
-    params.get(name).or_else(|| old.iter().find_map(|o| params.get(*o)))
+    params.get(name).or_else(|| old.iter().find_map(|o| params.get(o)))
 }
 
 /// What a node writes in an old spelling, said a sentence each.

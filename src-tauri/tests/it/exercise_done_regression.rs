@@ -45,7 +45,7 @@ fn find_path_to_done_button(nodes: &[OverseerNode]) -> Option<Vec<String>> {
     candidates.into_iter().next()
 }
 
-fn history_node<'a>(nodes: &'a [OverseerNode]) -> Option<&'a OverseerNode> {
+fn history_node(nodes: &[OverseerNode]) -> Option<&OverseerNode> {
     for node in nodes {
         if node.node_type == "list" && node.name == "History" {
             return Some(node);
@@ -107,8 +107,8 @@ fn collect_differences(before: &[OverseerNode], after: &[OverseerNode]) -> Vec<S
             .filter(|k| !should_ignore_param(k.as_str()))
             .collect();
         for key in before_keys.union(&after_keys) {
-            let b = before.parameters.get(*key);
-            let a = after.parameters.get(*key);
+            let b = before.parameters.get(key);
+            let a = after.parameters.get(key);
             if b != a {
                 let b_fmt = format_overseer_value(b);
                 let a_fmt = format_overseer_value(a);

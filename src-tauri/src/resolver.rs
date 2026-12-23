@@ -20,7 +20,7 @@ macro_rules! debug_resolver {
 /// progress alone made every document with a template pay for a second pass - a clone of the
 /// instantiated tree and a rebuild of every entry - to learn that nothing had changed; and a
 /// mounted list, which arrives without the template it was written with, misses on every pass.
-fn resolve_templates_multipass(nodes: &mut Vec<OverseerNode>) {
+fn resolve_templates_multipass(nodes: &mut [OverseerNode]) {
     const MAX_PASSES: usize = 10; // Prevent infinite loops
     let mut pass = 0;
     let mut made_progress = true;
@@ -35,7 +35,7 @@ fn resolve_templates_multipass(nodes: &mut Vec<OverseerNode>) {
         // Create a snapshot of nodes for template lookup (immutable reference)
         let profiling = profile_enabled();
         let t_clone = std::time::Instant::now();
-        let nodes_snapshot = nodes.clone(); // We need this for template lookup
+        let nodes_snapshot = nodes.to_vec(); // We need this for template lookup
         let clone_ms = t_clone.elapsed().as_secs_f64() * 1000.0;
         let t_pass = std::time::Instant::now();
 
@@ -87,8 +87,6 @@ fn names_a_node(nodes: &[OverseerNode], name: &str) -> bool {
         .any(|node| node.name == name || names_a_node(&node.children, name))
 }
 
-/// Public entry point to resolve all templates in a document AST.
-
 pub use crate::marks::OUT_OF_VIEW;
 pub use crate::marks::NOT_WORKED_OUT;
 pub use crate::marks::BROUGHT_IN_WITH;
@@ -120,12 +118,12 @@ pub fn given_entries(list: &OverseerNode) -> usize {
 /// order, which is `sort-by` if the list has one and the order they are written in if it does not.
 /// So a log meant to be read newest-first needs the sort it already wants - see `History` in the
 /// food tracker - and one without a sort shows the first few as authored.
-fn apply_list_windows(nodes: &mut Vec<OverseerNode>) {
+fn apply_list_windows(nodes: &mut [OverseerNode]) {
     WINDOWED.with(|w| w.borrow_mut().clear());
     NAMED_BY_FORMULAS.with(|n| n.borrow_mut().clear());
-    let snapshot = nodes.clone();
+    let snapshot = nodes.to_vec();
     fn walk(
-        nodes: &mut Vec<OverseerNode>,
+        nodes: &mut [OverseerNode],
         root: &[OverseerNode],
         trail: &mut Vec<String>,
         level: &mut crate::addressing::Level,
@@ -167,7 +165,7 @@ thread_local! {
 /// is copied, by `apply_list_windows`; one a template gives - a project's `History`, from the
 /// project template - only exists once its template has been copied, and is windowed then, in
 /// `resolve_node_templates`, still before any of its entries is made.
-fn window_the_list(node: &mut OverseerNode, root: &[OverseerNode], trail: &mut Vec<String>) {
+fn window_the_list(node: &mut OverseerNode, root: &[OverseerNode], trail: &[String]) {
     let Some(window) = window_of(node) else { return };
     let address = trail.join("/");
     // One window more for each time this reader asked - see `reading_more`.
@@ -410,7 +408,7 @@ fn name_the_entries(list: &mut OverseerNode) {
     let template = path
         .trim_start_matches("../")
         .split('/')
-        .last()
+        .next_back()
         .unwrap_or("")
         .to_string();
     if template.is_empty() {
@@ -456,7 +454,7 @@ pub fn name_entries_as_parsed(nodes: &mut [OverseerNode]) -> Vec<(String, String
                 .trim_end_matches('>')
                 .trim_start_matches("../")
                 .split('/')
-                .last()
+                .next_back()
                 .unwrap_or("")
                 .to_string(),
             _ => String::new(),
@@ -691,7 +689,7 @@ fn narrow(
     window: usize,
     revealed: &[String],
     root: &[OverseerNode],
-    trail: &mut Vec<String>,
+    trail: &[String],
     work_out_all: bool,
 ) {
     // An entry as written, or as instantiated from the list's template. Only the first kind were
@@ -704,7 +702,7 @@ fn narrow(
             .trim_matches(['<', '>'])
             .trim_start_matches("../")
             .split('/')
-            .last()
+            .next_back()
             .unwrap_or("")
             .to_string(),
         _ => String::new(),
@@ -742,7 +740,7 @@ fn narrow(
             None
         } else {
             let child = &node.children[*at];
-            let mut path = trail.clone();
+            let mut path = trail.to_vec();
             path.push(child.name.clone());
             let context = EvaluationContext::new_with_current_and_parent(
                 child,
@@ -867,11 +865,11 @@ pub fn window_again(nodes: &mut Vec<OverseerNode>, list: &str) -> Option<Vec<Str
     };
     let wanted = window.saturating_mul(1 + asked_for_more(list));
     let unworked: Vec<bool> = node.children.iter().map(not_worked_out).collect();
-    let mut trail: Vec<String> = list.split('/').map(str::to_string).collect();
+    let trail: Vec<String> = list.split('/').map(str::to_string).collect();
     // Narrowed as though every entry were worked out, and those nothing had worked out marked so
     // again where they are still out of view: `narrow` itself would mark an entry that leaves view
     // as never worked out, which is only true of one nothing has worked out yet.
-    narrow(&mut node, wanted, &revealed_in(list), nodes, &mut trail, true);
+    narrow(&mut node, wanted, &revealed_in(list), nodes, &trail, true);
     let mut came_into_view = Vec::new();
     for (entry, was_unworked) in node.children.iter_mut().zip(unworked) {
         if !was_unworked {
@@ -1254,9 +1252,15 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
+/// A parameter worked out by a formula, and the formula.
+type FormulaPair = (crate::types::Name, std::sync::Arc<str>);
+
+/// What a working out reached past what a document shows - see `Guessing`.
+type Guess = Vec<(String, String)>;
+
 /// What each document's last working out reached, by `guess_key`. Shared between threads: the
 /// server works a document out on whichever thread takes the request.
-static GUESSES: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<(String, String)>>>> =
+static GUESSES: std::sync::Mutex<Option<std::collections::HashMap<String, Guess>>> =
     std::sync::Mutex::new(None);
 
 /// How many documents' guesses are kept; past it they are forgotten and made again.
@@ -1275,7 +1279,7 @@ fn guess_key(nodes: &[OverseerNode]) -> String {
     top.join(",")
 }
 
-fn guess_for(key: &str) -> Vec<(String, String)> {
+fn guess_for(key: &str) -> Guess {
     GUESSES
         .lock()
         .ok()
@@ -1286,7 +1290,7 @@ fn guess_for(key: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn keep_guess(key: String, guess: Vec<(String, String)>) {
+fn keep_guess(key: String, guess: Guess) {
     if let Ok(mut guesses) = GUESSES.lock() {
         let guesses = guesses.get_or_insert_with(std::collections::HashMap::new);
         if guesses.len() >= GUESSES_KEPT && !guesses.contains_key(&key) {
@@ -1968,7 +1972,7 @@ fn resolve_document_once(nodes: &mut Vec<OverseerNode>) {
 /// Give each node a mount brought in from part of a file the chip records of the lists outside
 /// that part its fields' vocabularies name, and take them from one that names none - see
 /// `FormulaEvaluator::vocabularies_outside_mounts`. Nothing for a document that mounts nothing.
-fn name_mounted_vocabularies(nodes: &mut Vec<OverseerNode>) {
+fn name_mounted_vocabularies(nodes: &mut [OverseerNode]) {
     for (at, said) in FormulaEvaluator::vocabularies_outside_mounts(nodes) {
         let Some(indices) = crate::addressing::indices_at_path(nodes, &at) else { continue };
         let Some(node) = crate::addressing::node_at_indices_mut(nodes, &indices) else { continue };
@@ -2001,7 +2005,7 @@ pub(crate) fn vocabulary_list_names(nodes: &[OverseerNode]) -> std::collections:
             for text in crate::contexts::vocabulary_texts(node) {
                 for path in text.split(',') {
                     let path = crate::contexts::unmarked(path);
-                    if let Some(last) = path.split('/').map(str::trim).filter(|s| !s.is_empty()).last() {
+                    if let Some(last) = path.split('/').map(str::trim).rfind(|s| !s.is_empty()) {
                         names.insert(last.to_string());
                     }
                 }
@@ -2014,7 +2018,7 @@ pub(crate) fn vocabulary_list_names(nodes: &[OverseerNode]) -> std::collections:
     names
 }
 
-fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
+fn name_unread_entries(nodes: &mut [OverseerNode]) {
     name_unread_entries_of(nodes, None);
 }
 
@@ -2022,7 +2026,7 @@ fn name_unread_entries(nodes: &mut Vec<OverseerNode>) {
 /// `touched`, each a path's names. The records are worked out only when the document is, and a
 /// write left them as the open before it found them: an entry the write pushed out of a window
 /// had no record, and its chips drew uncoloured, until the server worked the document out whole.
-fn name_unread_entries_touched(nodes: &mut Vec<OverseerNode>, touched: &std::collections::HashSet<String>) {
+fn name_unread_entries_touched(nodes: &mut [OverseerNode], touched: &std::collections::HashSet<String>) {
     let touched: Vec<Vec<String>> = touched
         .iter()
         .map(|path| {
@@ -2042,10 +2046,10 @@ fn name_unread_entries_touched(nodes: &mut Vec<OverseerNode>, touched: &std::col
     name_unread_entries_of(nodes, Some(&touched));
 }
 
-fn name_unread_entries_of(nodes: &mut Vec<OverseerNode>, touched: Option<&[Vec<String>]>) {
+fn name_unread_entries_of(nodes: &mut [OverseerNode], touched: Option<&[Vec<String>]>) {
     // Whether a list, by the names on the way to it, holds or is held by a path that moved.
     let reached = |named: &[String]| {
-        touched.map_or(true, |touched| {
+        touched.is_none_or(|touched| {
             touched.iter().any(|t| t.iter().zip(named.iter()).all(|(a, b)| a == b))
         })
     };
@@ -2172,7 +2176,7 @@ pub fn resolve_specific_fields(
     // them, and the guess is checked the same way: each day only it kept worked out is to be read
     // from outside, or the document is worked out whole - see `Guessing`.
     let mut with_the_calendars: Option<std::collections::HashSet<String>> = None;
-    let mut guessed: Option<(Guessing, Holding, Vec<(String, String)>)> = None;
+    let mut guessed: Option<(Guessing, Holding, Guess)> = None;
     let following =
         CALENDAR_READERS.with(|r| r.borrow().is_some()) && !CALENDARS_WHOLE.with(std::cell::Cell::get);
     if following && calendars_moved(nodes) {
@@ -2220,7 +2224,7 @@ pub fn resolve_specific_fields(
     // another day. The entry it reached has never been worked out, and nothing short of working
     // the document out again with it held will do - see `resolve_document`.
     let reached = reaching.take_new();
-    let guess_held = guessed.as_ref().map_or(true, |(guessing, _, guess)| guessing.held(guess));
+    let guess_held = guessed.as_ref().is_none_or(|(guessing, _, guess)| guessing.held(guess));
     drop(guessed);
     if !reached.is_empty() {
         if profile_enabled() {
@@ -2275,7 +2279,7 @@ pub fn resolve_specific_fields(
 /// same address matches whether it came from the page or from the dependency graph, which name
 /// unnamed wrappers differently.
 fn refresh_sort_keys_holding(
-    nodes: &mut Vec<OverseerNode>,
+    nodes: &mut [OverseerNode],
     paths: &std::collections::HashSet<String>,
 ) {
     use crate::formula_evaluator::{EvaluationContext, FormulaEvaluator};
@@ -2383,10 +2387,9 @@ fn refresh_sort_keys_holding(
 }
 
 // Initialize default values and validate mount nodes across the document tree
-fn initialize_and_validate_mount_nodes(nodes: &mut Vec<OverseerNode>) {
-    let len = nodes.len();
-    for i in 0..len {
-        let node_ptr: *mut OverseerNode = &mut nodes[i] as *mut _;
+fn initialize_and_validate_mount_nodes(nodes: &mut [OverseerNode]) {
+    for node in nodes.iter_mut() {
+        let node_ptr: *mut OverseerNode = node;
         unsafe {
             initialize_and_validate_mount_nodes_rec(node_ptr);
         }
@@ -2443,22 +2446,26 @@ unsafe fn initialize_and_validate_mount_nodes_rec(node_ptr: *mut OverseerNode) {
 /// it runs on every edit.
 pub fn compute_chart_series(nodes: &mut Vec<OverseerNode>) {
     let root: *mut [OverseerNode] = nodes.as_mut_slice();
-    FormulaEvaluator::reading_mounts_over(root as *const [OverseerNode], || unsafe {
-        let first = root as *mut OverseerNode;
-        let mut top = crate::addressing::Level::default();
-        for i in 0..root.len() {
-            let node_ptr = first.add(i);
-            let (mut current_path, mut fresh) = crate::addressing::top_step(&*node_ptr, &mut top);
-            let level = if crate::addressing::is_wrapper(&*node_ptr) { &mut top } else { &mut fresh };
-            recursively_compute_chart_series(
-                node_ptr,
-                std::ptr::null(),
-                &mut current_path,
-                root as *const [OverseerNode],
-                level,
-            );
-        }
-    })
+    // SAFETY: `root` is the caller's document, borrowed for as long as this runs, and only this
+    // thread has it. What the closure writes is each plot's series, which no boundary is made of.
+    unsafe {
+        FormulaEvaluator::reading_mounts_over(root as *const [OverseerNode], || {
+            let first = root as *mut OverseerNode;
+            let mut top = crate::addressing::Level::default();
+            for i in 0..root.len() {
+                let node_ptr = first.add(i);
+                let (mut current_path, mut fresh) = crate::addressing::top_step(&*node_ptr, &mut top);
+                let level = if crate::addressing::is_wrapper(&*node_ptr) { &mut top } else { &mut fresh };
+                recursively_compute_chart_series(
+                    node_ptr,
+                    std::ptr::null(),
+                    &mut current_path,
+                    root as *const [OverseerNode],
+                    level,
+                );
+            }
+        })
+    }
 }
 
 /// The context a plot's lambda is worked out in for one entry it draws: the chart's document,
@@ -2836,7 +2843,7 @@ unsafe fn recursively_compute_chart_series(
             .map(|dt| dt.timestamp_millis() as f64)
     }
 
-    fn series_to_json(series: &Vec<(f64, f64)>) -> String {
+    fn series_to_json(series: &[(f64, f64)]) -> String {
         let mut s = String::from("[");
         for (i, (x, y)) in series.iter().enumerate() {
             if i > 0 {
@@ -2875,14 +2882,10 @@ fn resolve_path_from<'a>(
             if seg.is_empty() {
                 continue;
             }
-            if let Some(next) = current.accessible_child(seg) {
-                out.push(seg.to_string());
-                current = next;
-            } else {
-                return None;
-            }
+            current = current.accessible_child(seg)?;
+            out.push(seg.to_string());
         }
-        return Some((out, current));
+        Some((out, current))
     } else {
         // Relative: start from current_path, apply '../' hops, then descend
         let mut base: Vec<String> = current_path.to_vec();
@@ -2905,14 +2908,10 @@ fn resolve_path_from<'a>(
             if seg.is_empty() {
                 continue;
             }
-            if let Some(next) = current.accessible_child(seg) {
-                out.push(seg.to_string());
-                current = next;
-            } else {
-                return None;
-            }
+            current = current.accessible_child(seg)?;
+            out.push(seg.to_string());
         }
-        return Some((out, current));
+        Some((out, current))
     }
 }
 
@@ -2994,11 +2993,7 @@ fn resolve_path_vec_to_node<'a>(
     }
     let mut current = root.iter().find(|n| n.name == segments[0])?;
     for seg in &segments[1..] {
-        if let Some(next) = current.accessible_child(seg) {
-            current = next;
-        } else {
-            return None;
-        }
+        current = current.accessible_child(seg)?;
     }
     Some(current)
 }
@@ -3340,7 +3335,7 @@ pub(crate) fn as_a_template(
 // needs its address - see `window_the_list`.
 thread_local! {
     static WALKED: std::cell::RefCell<(Vec<String>, Vec<crate::addressing::Level>)> =
-        std::cell::RefCell::new((Vec::new(), Vec::new()));
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
 
 /// Step the walk into a node about to be resolved, unless it is a wrapper, which is no step.
@@ -3760,8 +3755,8 @@ fn make_list_entries(
     let windowed = window_of(node).is_some();
     if windowed && WORKING_OUT.with(|on| on.borrow().is_empty()) {
         if !WINDOWED.with(|w| w.borrow().contains(&address)) {
-            let mut trail: Vec<String> = address.split('/').map(str::to_string).collect();
-            window_the_list(node, all_nodes, &mut trail);
+            let trail: Vec<String> = address.split('/').map(str::to_string).collect();
+            window_the_list(node, all_nodes, &trail);
         }
     } else {
         crate::parts::bring_in(node, &address, None, &[]);
@@ -5209,8 +5204,6 @@ fn is_layout_mark(key: &str) -> bool {
     key == marks::EFFECTIVE_LAYOUT || key == marks::LABEL_LAYOUT || key == marks::EFFECTIVE_ALIGNMENT
 }
 
-/// Whether a calendar's cell, or anything in it, was written in the block or set since it was made
-/// - what a calendar keeps of a day that has left its range - see `make_calendar_cells`.
 /// Lets a calendar a base gave go back to unmade, before a document's block writes days into it.
 ///
 /// The base's calendar arrives made, its days copies of the template for the range the base
@@ -5230,10 +5223,12 @@ fn unmake_calendar(calendar: &mut OverseerNode) {
         .retain(|day| crate::addressing::date_of(&day.name).is_none() || set_or_written(day));
 }
 
+/// Whether a calendar's cell, or anything in it, was written in the block or set since it was
+/// made: what a calendar keeps of a day that has left its range - see `make_calendar_cells`.
 fn set_or_written(cell: &OverseerNode) -> bool {
     [marks::WRITTEN_AT, marks::FREEZE_PENDING, marks::EXPLICIT_OVERRIDES, marks::EXPLICIT_CHILD_OVERRIDE]
         .iter()
-        .any(|mark| cell.parameters.contains_key(*mark))
+        .any(|mark| cell.parameters.contains_key(mark))
         || cell.children.iter().any(set_or_written)
 }
 
@@ -5276,7 +5271,7 @@ pub fn add_calendar_day(calendar: &mut OverseerNode, one: OverseerNode) -> bool 
     let at = calendar
         .children
         .iter()
-        .position(|c| crate::addressing::date_of(&c.name).map_or(true, |other| other > date))
+        .position(|c| crate::addressing::date_of(&c.name).is_none_or(|other| other > date))
         .unwrap_or(calendar.children.len());
     calendar.children.insert(at, one);
     true
@@ -5421,7 +5416,7 @@ fn view_marks(day: &OverseerNode) -> Vec<(String, OverseerValue)> {
 /// template that could not be found, no graph to ask - and the document is then worked out whole,
 /// which starts from what was made here and makes nothing of it differently.
 fn calendars_again(
-    nodes: &mut Vec<OverseerNode>,
+    nodes: &mut [OverseerNode],
     guess: &[(String, String)],
 ) -> Option<std::collections::HashSet<String>> {
     let moved = moved_calendars(nodes, false);
@@ -5685,32 +5680,30 @@ fn resolve_layout_parameters(nodes: &mut [OverseerNode], parent_layout: Option<&
 /// Calculate the effective layout for a node based on its layout parameter and parent layout
 fn calculate_effective_layout(node: &OverseerNode, parent_layout: Option<&str>) -> String {
     // Check if node has explicit layout parameter
-    if let Some(layout_param) = node.parameters.get("layout") {
-        if let OverseerValue::String(layout_value) = layout_param {
-            match layout_value.as_str() {
-                "vertical" => return "vertical".to_string(),
-                "horizontal" => return "horizontal".to_string(),
-                // Along the row and on to the next when the row runs out. Unlike `horizontal`,
-                // which wraps whatever widths its children happen to have, this fits as many
-                // equal columns as there is room for - so a list of cards is three across on a
-                // wide window and one on a narrow one, without the document naming a width.
-                "flow" => return "flow".to_string(),
-                "inherit" => {
-                    return parent_layout.unwrap_or("vertical").to_string();
-                }
-                "opposite" => {
-                    return match parent_layout.unwrap_or("vertical") {
-                        "vertical" => "horizontal".to_string(),
-                        "horizontal" => "vertical".to_string(),
-                        _ => "horizontal".to_string(), // Default opposite of vertical
-                    };
-                }
-                _ => {
-                    debug_resolver!(
-                        "[RESOLVER] Unknown layout value: {}, defaulting to opposite",
-                        layout_value
-                    );
-                }
+    if let Some(OverseerValue::String(layout_value)) = node.parameters.get("layout") {
+        match layout_value.as_str() {
+            "vertical" => return "vertical".to_string(),
+            "horizontal" => return "horizontal".to_string(),
+            // Along the row and on to the next when the row runs out. Unlike `horizontal`,
+            // which wraps whatever widths its children happen to have, this fits as many
+            // equal columns as there is room for - so a list of cards is three across on a
+            // wide window and one on a narrow one, without the document naming a width.
+            "flow" => return "flow".to_string(),
+            "inherit" => {
+                return parent_layout.unwrap_or("vertical").to_string();
+            }
+            "opposite" => {
+                return match parent_layout.unwrap_or("vertical") {
+                    "vertical" => "horizontal".to_string(),
+                    "horizontal" => "vertical".to_string(),
+                    _ => "horizontal".to_string(), // Default opposite of vertical
+                };
+            }
+            _ => {
+                debug_resolver!(
+                    "[RESOLVER] Unknown layout value: {}, defaulting to opposite",
+                    layout_value
+                );
             }
         }
     }
@@ -6169,7 +6162,7 @@ fn merge_into_field(template_field: &mut OverseerNode, override_field: &Overseer
         if !override_field.children.is_empty() || writes_a_block(override_field) {
             template_field
                 .children
-                .retain(|entry| is_a_given_entry(entry));
+                .retain(is_a_given_entry);
             template_field
                 .children
                 .extend(override_field.children.iter().cloned());
@@ -6699,7 +6692,7 @@ fn evaluate_formulas_in_document_multi_pass(nodes: &mut Vec<OverseerNode>) {
                 *said.entry(what).or_insert(0) += 1;
             }
             let mut rows: Vec<(String, usize)> = said.into_iter().collect();
-            rows.sort_by(|a, b| b.1.cmp(&a.1));
+            rows.sort_by_key(|row| std::cmp::Reverse(row.1));
             for (what, n) in rows.iter().take(8) {
                 eprintln!("[PROFILE]     {} x{}", what, n);
             }
@@ -6924,11 +6917,7 @@ mod tests_aggregate_inherited_fields_persistence {
             let mut found: Option<&OverseerNode> = None;
             for seg in path.split('/') {
                 found = cur.iter().find(|n| n.name == seg);
-                if let Some(f) = found {
-                    cur = &f.children;
-                } else {
-                    return None;
-                }
+                cur = &found?.children;
             }
             found
         }
@@ -6941,18 +6930,14 @@ mod tests_aggregate_inherited_fields_persistence {
             let parts: Vec<&str> = path.split('/').collect();
             let mut current: &mut [OverseerNode] = nodes;
             for (i, part) in parts.iter().enumerate() {
-                let idx_opt = current.iter().position(|n| n.name == *part);
-                if let Some(idx) = idx_opt {
-                    if i == parts.len() - 1 {
-                        return Some(&mut current[idx]);
-                    }
-                    let next: *mut Vec<OverseerNode> = &mut current[idx].children as *mut _;
-                    // Safety: we only hold one mutable reference path at a time
-                    unsafe {
-                        current = &mut *next;
-                    }
-                } else {
-                    return None;
+                let idx = current.iter().position(|n| n.name == *part)?;
+                if i == parts.len() - 1 {
+                    return Some(&mut current[idx]);
+                }
+                let next: *mut Vec<OverseerNode> = &mut current[idx].children as *mut _;
+                // Safety: we only hold one mutable reference path at a time
+                unsafe {
+                    current = &mut *next;
                 }
             }
             None
@@ -7407,11 +7392,11 @@ unsafe fn recursively_evaluate_node_formulas_selective(
         // so that the second time a `hidden` reading its own field found the new value rather
         // than the last one. Twice the cost of every pass for the few formulas that read their
         // own node - on tasks.os, half of what marking a task done spent on formulas.
-        let (value_pair, other_pairs): (Vec<(crate::types::Name, std::sync::Arc<str>)>, Vec<(crate::types::Name, std::sync::Arc<str>)>) =
+        let (value_pair, other_pairs): (Vec<FormulaPair>, Vec<FormulaPair>) =
             formula_pairs.into_iter().partition(|(k, _)| k == "value");
         let mut freeze = false;
         for stage in 0..3 {
-            let pairs: &[(crate::types::Name, std::sync::Arc<str>)] = match stage {
+            let pairs: &[FormulaPair] = match stage {
                 1 => &value_pair,
                 2 => &other_pairs,
                 _ => &[],
@@ -7478,14 +7463,14 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                     // A value is in progress while it is worked out, as a fallback is above.
                     let evaluated = if key == "value" {
                         FormulaEvaluator::work_out_once(current_path, "value", || {
-                            FormulaEvaluator::evaluate_formula(&**formula_src, &context)
+                            FormulaEvaluator::evaluate_formula(formula_src, &context)
                         })
                         .ok_or_else(|| crate::types::OverseerError::FormulaError("already being worked out".to_string()))
                     } else {
-                        FormulaEvaluator::evaluate_formula(&**formula_src, &context)
+                        FormulaEvaluator::evaluate_formula(formula_src, &context)
                     };
                     if let Some(started) = formula_started {
-                        profile_record_formula(&**formula_src, started.elapsed());
+                        profile_record_formula(formula_src, started.elapsed());
                     }
                     match evaluated {
                         Ok(result) => {
@@ -7594,7 +7579,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
 /// Every key is worked out against the document as it stands and only then written, so no key
 /// sees another this phase wrote. That used to be done by evaluating against a clone of the whole
 /// worked-out document, which cost more than the keys themselves.
-fn compute_list_ui_sort_keys(nodes: &mut Vec<OverseerNode>) {
+fn compute_list_ui_sort_keys(nodes: &mut [OverseerNode]) {
     let mut keys: Vec<(Vec<usize>, OverseerValue)> = Vec::new();
     let mut at = Vec::new();
     let mut top = crate::addressing::Level::default();
@@ -7849,7 +7834,7 @@ mod tests {
         // After resolution, we should still have both nodes (template and instance)
         // But hidden templates may be filtered out in actual rendering, not in tests
         debug_resolver!("Number of nodes after resolution: {}", nodes.len());
-        for (_i, _node) in nodes.iter().enumerate() {
+        for _node in nodes.iter() {
             debug_resolver!("Node {}: {} (type: {})", i, node.name, node.node_type);
         }
 
@@ -7864,7 +7849,7 @@ mod tests {
         };
 
         debug_resolver!("Resolved task children: {}", resolved_task.children.len());
-        for (_i, _child) in resolved_task.children.iter().enumerate() {
+        for _child in resolved_task.children.iter() {
             debug_resolver!("  Child {}: {} (type: {})", i, child.name, child.node_type);
         }
 
