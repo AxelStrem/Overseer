@@ -140,11 +140,13 @@ theme it is based on changes, as for the files its mounts and bases read.
 | `types.rs` | `OverseerNode`, `OverseerValue` — what everything else passes around |
 | `scoped.rs` | what a thread is told for the length of one piece of work, put back when it is over |
 | `interned.rs` | `Name`, a parameter's name held once for the whole process and shared by every node that has it |
-| `resolver.rs` | templates, layout, multipass, and which slice of a list is in view |
+| `resolver.rs` | the order a document is worked out in: structure, templates, then values, in rounds. It hands out every name the rest uses; its parts are in `resolver/` |
+| `resolver/` | `templates.rs` and `merge.rs`, instances and what they write; `windows.rs` and `reach.rs`, which slice of a list is in view and what was read past it; `passes.rs` and `selective.rs`, every formula worked out, or only what a change reached; `layout.rs`, `grid.rs`, `calendar.rs`, `charts.rs`, `sort_keys.rs`, `vocabularies.rs`, `profile.rs`, what each is named for |
 | `contexts.rs` | what each container sees of the contexts declared above it |
 | `environment.rs` | the user's theme and mode, seen at the top of every document |
 | `formula_evaluator.rs` | `$(...)`: arithmetic, comparisons, and the `filter`/`map`/`sum` chains |
-| `actions.rs` | what a button does: append, remove, set |
+| `actions.rs` | what a button does: an event run, the dispatch on an action's name, and each action's parameters read. Its parts are in `actions/` |
+| `actions/` | `finding.rs`, a node by its path; `values.rs`, a field set, counted up, toggled or cleared; `entries.rs`, `overrides.rs`, `style.rs` and `order.rs`, a list's entries, what is written in them, how, and in what order; `entry_calls.rs`, what the server and the page ask of an entry; `mounts.rs`; `report.rs`, what was changed; `pressing.rs`, what a press under way keeps; `typed_text.rs`, text not written yet |
 | `addressing.rs` | stable addresses, so a thing read can be written afterwards |
 | `dependencies.rs` | what each computed value was worked out from: each path held once per graph, its edges both ways as numbers over those paths |
 | `document_cache.rs` | what has already been worked out, kept while it is worth keeping |
@@ -317,7 +319,7 @@ knowing about because each has a cost:
   window was worked out twice every time - a grid of five weeks beside a calendar showing one
   day, each open, step of the day and meal added. What a working out reached is kept per
   document, by the names at its top, and the next one holds it from the start (`Guessing` in
-  `resolver.rs`). A day worked out in full, or an entry held, carries `_reads_noted`, and a read
+  `resolver/reach.rs`). A day worked out in full, or an entry held, carries `_reads_noted`, and a read
   of it from a formula outside it is noted; the reader is the value being worked out, so a day's
   own totals reading its meals say nothing. The guess holds when nothing it held is read
   unworked out and each entry only it worked out was read; otherwise the document is worked out
