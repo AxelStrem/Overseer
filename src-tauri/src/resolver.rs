@@ -1823,10 +1823,7 @@ pub fn resolve_structure(nodes: &mut Vec<OverseerNode>) {
 /// a float in an `int` field, as written, rather than being cut short.
 pub(crate) fn hold_numbers_as_declared(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
-        let declared = match node.parameters.get(marks::ORIGINAL_TYPE) {
-            Some(OverseerValue::String(original)) => original.as_str(),
-            _ => node.node_type.as_str(),
-        };
+        let declared = node.kind();
         let held = match (declared, node.parameters.get("value")) {
             ("float", Some(OverseerValue::Integer(n))) => Some(OverseerValue::Float(*n as f64)),
             ("int", Some(OverseerValue::Float(f))) if f.fract() == 0.0 && f.abs() < 9e15 => {

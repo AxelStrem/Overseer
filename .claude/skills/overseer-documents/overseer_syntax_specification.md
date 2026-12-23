@@ -1278,7 +1278,22 @@ A template can itself be an instance of another - `<Task> Errand { - Priority = 
 hidden div - and what is made from it, an instance or a list's entry, gets everything both give:
 the fields, buttons and actions of `Task`, with what `Errand` changed or added on them.
 
-An instance's kind is its template's name, so a template cannot be named after a type - `tags`,
+A template can be a single field or a button as well as a container. An instance of one is that
+field or button, with the template's parameters under its own:
+
+```overseer
+div (hidden=true) {
+    int Stars (view="icons", icon="star", limit=5) = 0
+    button Small (padding=2, margin=0) { }
+}
+
+<Stars> rating (label="Rating") = 4
+<Small> clear (icon="x") {
+    on click { set (path="../rating") = 0 }
+}
+```
+
+An instance's type is its template's name, so a template cannot be named after a type - `tags`,
 `list`, `button` and the rest under "Reserved Keywords", in any case. A reference to one is
 refused, saying why, as a reference to a missing node is: nothing is copied, and the instance is
 drawn as a div holding what it was written with.

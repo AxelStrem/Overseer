@@ -3921,7 +3921,7 @@ impl FormulaEvaluator {
     /// Handing them over here is what lets every method that already exists work on a set of
     /// tags, rather than each of them needing to learn what a tag is.
     fn items_of(node: &OverseerNode) -> Vec<ListItem<'_>> {
-        if node.node_type == "tags" {
+        if node.kind() == "tags" {
             // Worked out if the pass has not got to it: a meal's tags come from its food's entry
             // in the catalogue, and read before that, every meal had none - so a day's calories
             // split by diet came out all "other" for a pass, and whatever read the split later.
@@ -4032,7 +4032,7 @@ impl FormulaEvaluator {
             // meal's parts hold is not something the graph can name.
             read.entries_alone = !walked.is_empty()
                 && !walked.iter().any(|step| step == crate::dependencies::EVERY_ENTRY)
-                && node.node_type != "tags"
+                && node.kind() != "tags"
                 && Self::reads_entries_one_by_one(calls);
             read.path = walked.into();
             base_node = Some(node);
@@ -6139,7 +6139,7 @@ impl FormulaEvaluator {
                 Some((FormulaExpression::Lambda { body, .. }, _, _, true)) => {
                     let FormulaExpression::PathReference(path) = body.as_ref() else { continue };
                     let Some(held) = Self::accessible_child(entry, &path[1]) else { continue };
-                    if held.node_type != "tags" {
+                    if held.kind() != "tags" {
                         summary.cannot = Some(format!("its entries' field '{}' is not a tags field", path[1]));
                         return summary;
                     }

@@ -1,4 +1,5 @@
 import { runCall } from '../calls.js'
+import { kindOf } from './shared.js'
 
 // What a button does besides its actions: folds, narrowings and calls.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -89,7 +90,7 @@ export class ButtonEffectMethods {
         const at = this.foldPathFrom(own, literal(action.parameters && action.parameters.path))
         const doc = this.app && this.app.currentDocument
         const box = at && doc ? this.findNodeByPath(doc, at) : null
-        if (!box || String(box.node_type || box.type || '').toLowerCase() !== 'textbox') return null
+        if (!box || kindOf(box) !== 'textbox') return null
         if (!this.getParameterValue(box, 'narrows')) return null
         const said = action.parameters && action.parameters.value
         let value = literal(said)

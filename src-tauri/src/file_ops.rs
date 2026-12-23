@@ -1574,6 +1574,7 @@ impl FileOperations {
             if assigned.is_some() {
                 header_trailing = " ".to_string();
             }
+            let before_block = output.len();
             output.push_str(&header_trailing);
 
             let open_fragment = snapshot
@@ -1819,6 +1820,22 @@ impl FileOperations {
                 Self::write_closing_comments(node, snapshot.as_deref(), output, &inner);
             }
 
+            // Read without a block, `<Kind> kind`, and with nothing to write in one: what it holds
+            // is its template's, and only its own line changed.
+            let nothing_written = output[open_fragment_start..].trim() == "{"
+                && snapshot
+                    .as_ref()
+                    .is_some_and(|snap| snap.open().is_none() && matches!(snap.origin, SnapshotOrigin::Parsed));
+            if nothing_written {
+                output.truncate(before_block);
+                output.push('\n');
+                if let Some(gap) = gap_after_block {
+                    Self::push_trivia(output, &gap);
+                }
+                Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
+                return Ok(());
+            }
+
             let close_fragment = snapshot
                 .as_ref()
                 .and_then(|snap| snap.close())
@@ -1929,7 +1946,7 @@ impl FileOperations {
     }
 
     fn holds_a_value(node: &OverseerNode) -> bool {
-        Self::is_a_field_type(node.node_type.as_str())
+        Self::is_a_field_type(node.kind())
     }
 
     /// Whether a node of this type is a field, holding a value of its own.
@@ -3112,6 +3129,13 @@ impl FileOperations {
     }
 
     fn serialize_inline_simple_field(node: &OverseerNode) -> Option<String> {
+        // An instance the document declared, `<Num> n`, is no override of its parent's: written as
+        // `- n = 5` it would lose the template it is made from. One a template holds has the
+        // template's mark as well, and is overridden as any field of it is.
+        if node.parameters.contains_key(marks::TEMPLATE_ORIGIN) && !node.parameters.contains_key(marks::TEMPLATE_NODE) {
+            return None;
+        }
+
         // See `has_only_the_templates_body`. Only for an override: a node that is no override
         // and has children is a declaration, whoever supplied them.
         if !node.children.is_empty() {

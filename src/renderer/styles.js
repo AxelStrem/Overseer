@@ -1,4 +1,4 @@
-import { CHIP_MARKS } from './shared.js'
+import { CHIP_MARKS, kindOf } from './shared.js'
 
 // Whether a parameter says anything. Not the same as truthy: `width=0` comes bare, as 0.
 const isStated = (v) => v !== undefined && v !== null && v !== ''
@@ -147,7 +147,7 @@ export class StyleMethods {
             }
         }
         if (!hasExplicitPadding) {
-            const nodeTypeLower = ((node.node_type || node.type || '') + '').toLowerCase()
+            const nodeTypeLower = kindOf(node)
             // Keep button internal padding from CSS; only override if explicitly set
             if (nodeTypeLower !== 'button') {
                 if (isTightLayout) {

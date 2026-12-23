@@ -290,6 +290,7 @@ mod an_entry_out_of_view_can_be_reached;
 mod an_enum_in_an_unnamed_div_of_an_entry_writes_its_value;
 mod an_instance_follows_its_template;
 mod an_instance_follows_its_template_past_a_mount_or_a_part;
+mod an_instance_of_a_field_template_is_that_field;
 mod an_instance_s_list_entries_come_after_the_template_s;
 mod an_instance_walks_its_template;
 mod an_item_carries_its_workflow_flags;

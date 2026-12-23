@@ -143,7 +143,7 @@ fn texts_of(entry: &OverseerNode, by: &[String], key: Option<&str>) -> Vec<Strin
 }
 
 fn is_handler(node: &OverseerNode) -> bool {
-    node.node_type == "on" || node.node_type == "button"
+    node.node_type == "on" || node.kind() == "button"
 }
 
 /// The field of an entry with this name, looked for all the way down but never into a handler or
@@ -169,7 +169,7 @@ fn text_fields(node: &OverseerNode, key: Option<&str>, texts: &mut Vec<String>) 
         if is_handler(child) {
             continue;
         }
-        let holds_text = matches!(child.node_type.as_ref(), "string" | "text" | "enum" | "tags");
+        let holds_text = matches!(child.kind(), "string" | "text" | "enum" | "tags");
         if holds_text && Some(child.name.as_str()) != key {
             if let Some(text) = value_text(child) {
                 texts.push(text);

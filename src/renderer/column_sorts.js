@@ -1,4 +1,4 @@
-import { floatOf } from './shared.js'
+import { floatOf, kindOf } from './shared.js'
 
 // Entries in display order, and sorting a table by its columns.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -121,7 +121,7 @@ export class ColumnSortMethods {
         const entry = (list.children || []).find((ch) => this.columnField(ch, field))
         const node = entry && this.columnField(entry, field)
         if (!node) return null
-        const type = String(node.node_type || node.type || '').toLowerCase()
+        const type = kindOf(node)
         if (type !== 'enum' && type !== 'tags') return null
         const vocabulary = this.tagVocabulary(node)
         return { type, order: new Map([...vocabulary.keys()].map((tag, i) => [tag, i])) }
@@ -179,7 +179,7 @@ export class ColumnSortMethods {
         if (typeof raw === 'boolean') return raw ? 1 : 0
         const text = String(raw).trim()
         if (text === '' || text.toLowerCase() === 'null') return null
-        const type = String(node.node_type || node.type || '').toLowerCase()
+        const type = kindOf(node)
         if (vocabulary && vocabulary.type === 'tags') {
             const places = text.split(',').map((t) => t.trim()).filter(Boolean)
                 .map((t) => vocabulary.order.has(t) ? vocabulary.order.get(t) : -1)

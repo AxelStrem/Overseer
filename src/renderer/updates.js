@@ -1,4 +1,4 @@
-import { DEBUG_MODE } from './shared.js'
+import { DEBUG_MODE, kindOf } from './shared.js'
 
 // Updating the page after a change.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -30,7 +30,7 @@ export class UpdateMethods {
         // holds nothing. Null for a tags field was written to the file as `- flags = null`, which
         // whatever read it next took for a flag named null.
         if (text.trim() === '') {
-            const kind = (node.node_type || node.type || '').toLowerCase()
+            const kind = kindOf(node)
             node.parameters.value = ['string', 'text', 'textbox', 'tags', 'enum'].includes(kind) ? { String: '' } : { Null: null }
             return
         }
@@ -44,7 +44,7 @@ export class UpdateMethods {
         }
 
         // Prefer node type when coercing values
-        const nodeType = (node.node_type || node.type || '').toLowerCase()
+        const nodeType = kindOf(node)
     if (nodeType === 'int') {
             const intVal = parseInt(text, 10)
             if (!isNaN(intVal)) { node.parameters.value = { Integer: intVal }; return }
@@ -98,7 +98,7 @@ export class UpdateMethods {
                 pathArray = top
                 if (!node) return false
             }
-            const nodeType = (node.node_type || node.type || '').toLowerCase()
+            const nodeType = kindOf(node)
             const expectedClass = (() => {
                 switch (nodeType) {
                     case 'list': return 'overseer-list'

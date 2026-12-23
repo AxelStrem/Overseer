@@ -352,6 +352,18 @@ export const millisecondsSaid = (said) => {
     return null
 }
 
+const DRAWN_ALONE = new Set(['string', 'textbox', 'text', 'tags', 'enum', 'int', 'float', 'date',
+    'timestamp', 'bool', 'checkbox', 'image', 'audio', 'button', 'mark'])
+
+/// What kind of node this is, in lower case. An instance's type is its template's name; when the
+/// template is a field, a button or a mark, the instance is one too, and `_original_type` says
+/// which. An instance of a div or of anything else that holds nodes keeps its template's name.
+export const kindOf = (node) => {
+    const declared = plainOf(node?.parameters?._original_type)
+    const kind = typeof declared === 'string' ? declared.toLowerCase() : ''
+    return DRAWN_ALONE.has(kind) ? kind : String(node?.node_type || node?.type || '').toLowerCase()
+}
+
 /// Whether a node is only layout: a div with no name of its own, or a name that is only its type
 /// said twice. No path names it, so what it holds belongs to its parent's level - the engine's
 /// `addressing::is_wrapper`.
@@ -1401,7 +1413,7 @@ const keyFieldOf = (entry, name) => {
 const keyTextOf = (field) => {
     if (!field || !field.parameters) return null
     const said = field.parameters._computed_value ?? field.parameters.value
-    const kind = String(field.node_type || field.type || '').toLowerCase()
+    const kind = kindOf(field)
     if (typeof said === 'string') return said
     if (typeof said === 'boolean') return String(said)
     if (typeof said === 'number') return kind === 'int' && Number.isInteger(said) ? String(said) : null

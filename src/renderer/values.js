@@ -1,4 +1,4 @@
-import { DEBUG_MODE, isNullValue, plainOf } from './shared.js'
+import { DEBUG_MODE, isNullValue, plainOf, kindOf } from './shared.js'
 
 // Values and parameters of a node as the page shows them.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -30,7 +30,7 @@ export class ValueMethods {
         const textOf = (v, { formatString = false, nullShows = fallbackText } = {}) => {
             if (isNullValue(v)) return nullShows()
             if (typeof v === 'string') {
-                const nt = (node.node_type || node.type || '').toLowerCase()
+                const nt = kindOf(node)
                 return formatString && nt === 'timestamp' ? this.formatTimestampValue(node, v) : v
             }
             if (typeof v === 'object') {

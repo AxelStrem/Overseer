@@ -1,4 +1,4 @@
-import { DEBUG_MODE, floatOf } from './shared.js'
+import { DEBUG_MODE, floatOf, kindOf } from './shared.js'
 
 // Lists, tables and boards, and an entry of a list.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -388,7 +388,7 @@ export class ListMethods {
     }
 
     isEnum(node) {
-        return String(node?.node_type || node?.type || '').toLowerCase() === 'enum'
+        return kindOf(node) === 'enum'
     }
 
     /// The node a list's `entry=<...>` names, looked for in the open document.
@@ -639,7 +639,7 @@ export class ListMethods {
         } else {
             // Check if it's a typed value node (string, int, float, bool, date, text)
             const valueTypes = ['string', 'int', 'float', 'bool', 'date', 'text']
-            const nodeType = (node.node_type || node.type || '').toLowerCase()
+            const nodeType = kindOf(node)
             
             if (valueTypes.includes(nodeType)) {
                 let valueElement

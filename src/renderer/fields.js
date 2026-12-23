@@ -1,7 +1,7 @@
 import {
     DEBUG_MODE, ICON_IN_TEXT, CHIP_IN_TEXT, MAY_HOLD_A_CHIP, textWithoutIcons, imageBeside,
     audioBeside, documentImageAddress, showDocumentImage, documentAudioAddress, audioPlayerHtml,
-    iconAttributes, nameHtml, NAME_MARKUP, linkPreview
+    iconAttributes, nameHtml, NAME_MARKUP, linkPreview, kindOf
 } from './shared.js'
 
 // What `limit=` can ask of a number drawn as icons.
@@ -399,7 +399,7 @@ export class FieldMethods {
 
     /// A textbox saying `view="secret"`.
     isSecretBox(node) {
-        return !!node && String(node.node_type || node.type || '').toLowerCase() === 'textbox'
+        return !!node && kindOf(node) === 'textbox'
             && this.shownAs(node) === 'secret'
     }
 
@@ -720,7 +720,7 @@ export class FieldMethods {
 
     /// Only an int: the nth icon stands for n, and a fraction would have none.
     isIconRow(node) {
-        return String(node.node_type || node.type || '').toLowerCase() === 'int'
+        return kindOf(node) === 'int'
             && String(this.getParameterValue(node, 'view') || '').toLowerCase() === 'icons'
     }
 
@@ -784,7 +784,7 @@ export class FieldMethods {
         const track = container.querySelector(':scope > .progress-track')
         const fill = track && track.querySelector('.progress-fill')
         if (!fill) return
-        const type = String(node.node_type || node.type || '').toLowerCase()
+        const type = kindOf(node)
         const stated = Number(this.getParameterValue(node, 'limit'))
         const limit = Number.isFinite(stated) && stated > 0 ? stated : (type === 'float' ? 1 : 100)
         const amount = Number(this.getNodeValue(node))

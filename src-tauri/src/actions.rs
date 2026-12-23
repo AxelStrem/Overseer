@@ -936,7 +936,7 @@ fn plain(value: &OverseerValue) -> serde_json::Value {
 
 /// A `textbox (view="secret")`: a password, say, which the page keeps to itself.
 pub fn is_secret_box(node: &OverseerNode) -> bool {
-    node.node_type == "textbox"
+    node.kind() == "textbox"
         && matches!(
             crate::spellings::param(&node.parameters, "view", &["kind"]),
             Some(OverseerValue::String(view)) if view == "secret"
@@ -1045,7 +1045,7 @@ pub fn put_typed_text(nodes: &mut [OverseerNode], typed: &[(Vec<String>, Oversee
         let Some(node) = ActionExecutor::get_node_mut_by_indices(nodes, &indices) else { continue };
         // What is typed into a secret box is never put on the document, even for one press: a
         // page sends it only to the operation a `call` names it for.
-        if node.node_type != "textbox" || is_secret_box(node) {
+        if node.kind() != "textbox" || is_secret_box(node) {
             continue;
         }
         let text = match value {
@@ -1182,10 +1182,7 @@ pub(crate) fn converted(value: &OverseerValue, to: &str) -> Option<OverseerValue
 
 /// Whether a node is a field, holding a value of its own, going by the type its document declared.
 fn is_a_field(node: &OverseerNode) -> bool {
-    crate::file_ops::FileOperations::is_a_field_type(match node.parameters.get(marks::ORIGINAL_TYPE) {
-        Some(OverseerValue::String(original)) => original.as_str(),
-        _ => node.node_type.as_str(),
-    })
+    crate::file_ops::FileOperations::is_a_field_type(node.kind())
 }
 
 /// What a node shows: the value it was worked out to, or the one it was written with.
@@ -1205,10 +1202,7 @@ fn shown_value(node: &OverseerNode) -> Option<&OverseerValue> {
 /// and a number that is not whole in an `int`, as `resolver::hold_numbers_as_declared` keeps it.
 fn as_the_field_holds(field: &OverseerNode, value: OverseerValue) -> Result<OverseerValue, OverseerError> {
     use OverseerValue::{Boolean, Date, Float, Formula, Integer, Null, String as Text, Template, Timestamp};
-    let declared = match field.parameters.get(marks::ORIGINAL_TYPE) {
-        Some(Text(original)) => original.as_str(),
-        _ => field.node_type.as_str(),
-    };
+    let declared = field.kind();
     match &value {
         Null | Formula(_) | Template(_) => return Ok(value),
         Text(s) | Date(s) | Timestamp(s) if s.trim().is_empty() => return Ok(value),
@@ -2078,7 +2072,7 @@ impl ActionExecutor {
         let target = Self::require_string(&action.parameters, "path")?;
         let indices = Self::target_at(nodes, owner_path, &target)?;
         let narrows = Self::node_by_indices(nodes, &indices).is_some_and(|node| {
-            node.node_type == "textbox" && node.parameters.contains_key("narrows")
+            node.kind() == "textbox" && node.parameters.contains_key("narrows")
         });
         if !narrows {
             return Err(OverseerError::ValidationError(format!("{} is not a box that narrows a list", target)));
@@ -5469,14 +5463,14 @@ impl ActionExecutor {
         /// Every field and every list under a node, by the names that lead to it.
         fn fields<'a>(node: &'a OverseerNode, trail: &mut Vec<String>, out: &mut Found<'a>, lists: &mut Found<'a>) {
             for child in &node.children {
-                if HOLDS_A_VALUE.contains(&child.node_type.as_str()) || child.node_type == "list" {
+                if HOLDS_A_VALUE.contains(&child.kind()) || child.node_type == "list" {
                     if !child.name.is_empty() {
                         trail.push(child.name.to_string());
                         let found = if child.node_type == "list" { &mut *lists } else { &mut *out };
                         found.push((trail.join("/"), child));
                         trail.pop();
                     }
-                } else if child.node_type == "on" || child.node_type == "button" {
+                } else if child.node_type == "on" || child.kind() == "button" {
                     // What a form holds besides its fields: the button that sends it.
                 } else if is_wrapper(child) {
                     fields(child, trail, out, lists);
@@ -5510,9 +5504,9 @@ impl ActionExecutor {
                 .parameters
                 .get(marks::COMPUTED_VALUE)
                 .or_else(|| field.parameters.get("value"));
-            if let Some(v) = value.and_then(|v| converted(v, &into.node_type)) {
+            if let Some(v) = value.and_then(|v| converted(v, into.kind())) {
                 // What the template gives anyway is left to it, as an entry written by hand would.
-                let given = into.parameters.get("value").and_then(|given| converted(given, &into.node_type));
+                let given = into.parameters.get("value").and_then(|given| converted(given, into.kind()));
                 if given.as_ref() != Some(&v) {
                     values.insert(path, v);
                 }

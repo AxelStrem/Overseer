@@ -1,4 +1,4 @@
-import { millisecondsSaid } from './shared.js'
+import { millisecondsSaid, kindOf } from './shared.js'
 import { OPENING_CALLS } from '../calls.js'
 
 // Presses: taps, double taps and holds, and what takes them.
@@ -19,7 +19,7 @@ export class PressMethods {
      * and pressing the proxy as well would be the same action twice.
      */
     makePressable(element, node) {
-        const type = (node.node_type || node.type || '').toLowerCase()
+        const type = kindOf(node)
         const drawnAsAField = ['tab', 'list', 'string', 'textbox', 'text', 'tags', 'enum', 'int', 'float',
             'date', 'timestamp', 'bool', 'button', 'checkbox', 'chart', 'mount'].includes(type)
         if (drawnAsAField) return
@@ -337,7 +337,7 @@ export class PressMethods {
      * pressable it counts as fixed, and passes its taps on rather than keeping them.
      */
     canBeChangedHere(node, el) {
-        const type = (node.node_type || node.type || '').toLowerCase()
+        const type = kindOf(node)
         if (!['string', 'textbox', 'text', 'int', 'float', 'bool', 'checkbox', 'tags', 'enum'].includes(type)) return false
         // A textbox's worked-out value is only where it starts; what is typed goes over it.
         if (type !== 'textbox' && this.parameterHasFormula(node, 'value')) return false
@@ -360,7 +360,7 @@ export class PressMethods {
                 let label = 'Action'
                 let icon = null
                 try {
-                    const btn = (h.children || []).find(c => (c.node_type || c.type || '').toLowerCase() === 'button')
+                    const btn = (h.children || []).find(c => kindOf(c) === 'button')
                     if (btn) {
                         const maybe = this.getParameterValue(btn, 'label')
                         if (maybe) label = String(maybe)

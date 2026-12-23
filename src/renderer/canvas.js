@@ -1,4 +1,4 @@
-import { CANVAS_MIN_SIZE } from './shared.js'
+import { CANVAS_MIN_SIZE, kindOf } from './shared.js'
 
 // A list drawn as a canvas: placing, sizing, picking and dragging its cards, and the lines between them.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -819,7 +819,7 @@ export class CanvasMethods {
             const named = fieldPath && fieldPath.slice(0, entryPath.length).every((s, i) => s === entryPath[i])
                 ? fieldPath.slice(entryPath.length)
                 : [name]
-            const type = String(field.node_type || field.type || '').toLowerCase()
+            const type = kindOf(field)
             settings.push({ node_path: named, value: type === 'int' ? { Integer: value } : { Float: value } })
         }
         return { entry_path: entryPath, settings }

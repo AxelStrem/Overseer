@@ -1,6 +1,6 @@
 import { PROFILE, drawTimed, profiled } from '../profile.js'
 import { isStubTab } from '../tab_stubs.js'
-import { DEBUG_MODE, floatOf, gridPlaceIn, textWithoutIcons } from './shared.js'
+import { DEBUG_MODE, floatOf, gridPlaceIn, textWithoutIcons, kindOf } from './shared.js'
 
 // Drawing the document and a node: `renderDocument`, `renderNode`, links and mounts.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -46,7 +46,7 @@ export class RenderMethods {
     /// by their type - `on click` is an `on` named `click`, `set (...)` a `set` - never by a name,
     /// which a field of any type may share.
     isBehaviourNode(node) {
-        const type = (node?.node_type || node?.type || '').toLowerCase()
+        const type = kindOf(node)
         return type === 'on' || this.isActionName(type)
     }
 
@@ -116,7 +116,7 @@ export class RenderMethods {
     }
 
     shouldRenderChild(parentNode, childNode) {
-        const parentType = (parentNode?.node_type || parentNode?.type || '').toLowerCase()
+        const parentType = kindOf(parentNode)
         const childName = childNode?.name
         const childType = (childNode?.node_type || childNode?.type || '').toLowerCase()
 
@@ -465,7 +465,7 @@ export class RenderMethods {
     // 2) If no computed and raw is a literal color, use it
     // 3) Otherwise inherit from parent (except for control elements)
     paintBackground(element, node, inheritedStyles) {
-        const nodeTypeLower = (node.node_type || node.type || '').toLowerCase()
+        const nodeTypeLower = kindOf(node)
         const hasComputedBg = !!(node?.parameters && node.parameters['_computed_background-color'] !== undefined)
         const hasRawFormulaBg = this.parameterHasFormula(node, 'background-color')
         const ownBgAny = this.getParameterValue(node, 'background-color')
@@ -870,7 +870,7 @@ export class RenderMethods {
     // The node's children: lists in display order, stub tabs, trees, calendar views and folds,
     // and what a list, grid, array or calendar sets up once they are drawn.
     drawChildren(element, node, path, nextInherited) {
-        const nodeTypeLower = (node.node_type || node.type || '').toLowerCase()
+        const nodeTypeLower = kindOf(node)
         // A view holds no days of its own, and draws those of the calendar it shows. A stub may
         // come with nothing under it at all, and draws what waits for it to be read.
         if (!((node.children && Array.isArray(node.children)) || isStubTab(node) || (nodeTypeLower === 'calendar' && this.calendarViewOf(node)))) {
@@ -947,7 +947,7 @@ export class RenderMethods {
     createNodeElement(node) {
         if (this.isTab(node)) return this.createTabElement(node)
         // Handle both possible node structures
-        let nodeType = node.node_type || node.type || node.name || 'div'
+        let nodeType = kindOf(node) || node.name || 'div'
 
         if (DEBUG_MODE) {
             if (DEBUG_MODE) console.log('[DEBUG] createNodeElement:', { nodeType, node });

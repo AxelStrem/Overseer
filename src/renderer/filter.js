@@ -1,4 +1,4 @@
-import { textWithoutIcons } from './shared.js'
+import { textWithoutIcons, kindOf } from './shared.js'
 import { isStubTab } from '../tab_stubs.js'
 
 // The filter, and narrowing a list to the entries that match.
@@ -26,7 +26,7 @@ export class FilterMethods {
         const seek = (node) => {
             for (const child of (node && node.children) || []) {
                 if (!child) continue
-                const type = String(child.node_type || child.type || '').toLowerCase()
+                const type = kindOf(child)
                 if (type === 'on' || type === 'button') continue
                 if (child.name === name) return child
                 if (within && child.name === within && type === 'list') continue
@@ -51,7 +51,7 @@ export class FilterMethods {
         const seek = (node) => {
             for (const child of (node && node.children) || []) {
                 if (!child) continue
-                const type = String(child.node_type || child.type || '').toLowerCase()
+                const type = kindOf(child)
                 if (type === 'on' || type === 'button') continue
                 if (within && child.name === within && type === 'list') continue
                 if (isStubTab(child) && !this.isTab(child)) {
@@ -113,7 +113,7 @@ export class FilterMethods {
         const found = []
         for (const child of node.children || []) {
             if (!child) continue
-            const type = String(child.node_type || child.type || '').toLowerCase()
+            const type = kindOf(child)
             if (type === 'on' || type === 'button') continue
             found.push(...this.valuesWithin(child))
         }
@@ -168,7 +168,7 @@ export class FilterMethods {
             // values picked: two handles picked ask for either, not for an entry that is both.
             const kinds = asking.map((box) => {
                 const field = box.picks ? this.fieldIn(list, box.by[0]) : null
-                return !!field && String(field.node_type || field.type || '').toLowerCase() !== 'tags'
+                return !!field && kindOf(field) !== 'tags'
             })
             const matchOf = (entry, within = null) =>
                 asking.every((box, i) => this.entryMatchesNarrowing(entry, box, kinds[i], within))

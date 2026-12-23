@@ -127,6 +127,16 @@ impl NodeExtras {
 }
 
 impl OverseerNode {
+    /// What kind of node this is: `int`, `tags`, `button`. An instance's `node_type` is its
+    /// template's name, and the kind is what the template was declared as.
+    pub fn kind(&self) -> &str {
+        match self.parameters.get(marks::ORIGINAL_TYPE) {
+            // A dash is how an override was written, and its `node_type` what it overrides.
+            Some(OverseerValue::String(declared)) if declared != "-" => declared,
+            _ => self.node_type.as_str(),
+        }
+    }
+
     pub fn template(&self) -> Option<&str> {
         self.extras.as_ref()?.template.as_deref()
     }

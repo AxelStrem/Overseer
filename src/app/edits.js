@@ -3,7 +3,7 @@
 import { profileMark, now } from '../profile.js'
 import { plainOf } from '../renderer.js'
 import { wholeTabsIn } from '../tab_stubs.js'
-import { refusalIn } from '../renderer/shared.js'
+import { kindOf, refusalIn } from '../renderer/shared.js'
 import { DEBUG_MODE } from './shared.js'
 
 export class EditMethods {
@@ -17,7 +17,7 @@ export class EditMethods {
     // Coerce a plain JS value/string to an OverseerValue based on node_type when possible
     coerceToOverseerValue(node, raw) {
         const asString = (v) => (v == null) ? '' : String(v)
-        const t = (node?.node_type || node?.type || '').toLowerCase()
+        const t = kindOf(node)
         if (typeof raw === 'object' && raw !== null && (raw.Integer!=null || raw.Float!=null || raw.Boolean!=null || raw.String!=null || raw.Null!==undefined || raw.Timestamp!=null || raw.Date!=null || raw.Formula!=null)) {
             return raw // Already shaped
         }

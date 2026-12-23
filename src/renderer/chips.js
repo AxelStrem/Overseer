@@ -1,6 +1,6 @@
 import {
     listsMarked, PICKER_FINDS_FROM, PICKER_SHOWS, raiseToTopLayer, textWithoutIcons, chipPhase,
-    CHIP_SHAPES, LIBRARY_ICON, NAME_MARKUP
+    CHIP_SHAPES, LIBRARY_ICON, NAME_MARKUP, kindOf
 } from './shared.js'
 import { nameAsText } from './text_surface.js'
 
@@ -460,7 +460,7 @@ export class ChipMethods {
     chipShape(node) {
         const asked = String((node && this.getParameterValue(node, 'shape')) || '').trim().toLowerCase()
         if (CHIP_SHAPES.includes(asked)) return asked
-        const type = String((node && (node.node_type || node.type)) || '').toLowerCase()
+        const type = kindOf(node)
         return type === 'enum' ? 'box' : 'pill'
     }
 

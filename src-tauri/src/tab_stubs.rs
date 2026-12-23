@@ -280,7 +280,7 @@ pub fn texts_under(stub: &OverseerNode, names: &[String]) -> Texts {
 /// Whether a node is something that happens rather than something held, which the page's
 /// narrowing never looks into: an event, a button.
 fn behaviour(node: &OverseerNode) -> bool {
-    node.node_type.eq_ignore_ascii_case("on") || node.node_type.eq_ignore_ascii_case("button")
+    node.node_type.eq_ignore_ascii_case("on") || node.kind().eq_ignore_ascii_case("button")
 }
 
 fn field_named<'a>(holder: &'a OverseerNode, name: &str) -> Option<&'a OverseerNode> {

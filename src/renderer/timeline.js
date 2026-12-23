@@ -1,4 +1,4 @@
-import { DAY_MS, calendarDay, calendarWeekday, WEEK_DAYS, MONTH_NAMES, packLanes } from './shared.js'
+import { DAY_MS, calendarDay, calendarWeekday, WEEK_DAYS, MONTH_NAMES, packLanes, kindOf } from './shared.js'
 
 // The longest range a timeline draws, as a calendar's is: past it the page would hold a column for
 // every day of decades.
@@ -38,7 +38,7 @@ export class TimelineMethods {
     /// A date or timestamp field of a list's entries, by name: on its first entry, or on the
     /// template it makes them from. Null when the name is no such field.
     timelineFieldOf(list, name) {
-        const isDate = (field) => ['date', 'timestamp'].includes(String(field?.node_type || field?.type || '').toLowerCase())
+        const isDate = (field) => ['date', 'timestamp'].includes(kindOf(field))
         for (const entry of list.children || []) {
             const found = this.entryField(entry, name)
             if (found) return isDate(found) ? found : null
@@ -447,7 +447,7 @@ export class TimelineMethods {
             const named = fieldPath && fieldPath.slice(0, entryPath.length).every((s, i) => s === entryPath[i])
                 ? fieldPath.slice(entryPath.length)
                 : [name]
-            const type = String(field.node_type || field.type || '').toLowerCase()
+            const type = kindOf(field)
             settings.push({ node_path: named, value: type === 'timestamp' ? { Timestamp: value } : { Date: value } })
         }
         return { entry_path: entryPath, settings }

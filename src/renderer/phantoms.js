@@ -1,4 +1,4 @@
-import { DEBUG_MODE, isWrapperNode, refusalIn } from './shared.js'
+import { DEBUG_MODE, isWrapperNode, refusalIn, kindOf } from './shared.js'
 
 // Phantom entries: a preview of a list entry that is not written yet, and making it real.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -40,7 +40,7 @@ export class PhantomMethods {
             }
             if (!keyChild.parameters) keyChild.parameters = {}
             // Coerce key value to match key field type when possible
-            const ty = String(keyChild.node_type || keyChild.type || '').toLowerCase()
+            const ty = kindOf(keyChild)
             const toDate = (s) => {
                 const str = String(s || '')
                 // Accept YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD or RFC3339
