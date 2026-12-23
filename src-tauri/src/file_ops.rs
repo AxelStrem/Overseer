@@ -1929,11 +1929,16 @@ impl FileOperations {
     }
 
     fn holds_a_value(node: &OverseerNode) -> bool {
+        Self::is_a_field_type(node.node_type.as_str())
+    }
+
+    /// Whether a node of this type is a field, holding a value of its own.
+    pub(crate) fn is_a_field_type(node_type: &str) -> bool {
         const FIELDS: [&str; 13] = [
             "string", "text", "textbox", "int", "float", "bool", "checkbox", "date", "timestamp", "tags",
             "enum", "image", "audio",
         ];
-        FIELDS.contains(&node.node_type.as_str())
+        FIELDS.contains(&node_type)
     }
 
     /// What was set on a node the template gave, rather than inherited with it: a value written

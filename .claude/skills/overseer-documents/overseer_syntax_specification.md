@@ -2076,7 +2076,7 @@ value is written after the action, `= value`, and can be a formula.
 | `inc (path, by)`, `dec (path, by)` | adds or takes away `by`, 1 unless it says; `by` can be a formula |
 | `toggle (path)` | turns a `bool` over |
 | `clear (path)` | removes what the field holds, so its template's or type's value stands |
-| `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front, made from the list's template, its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `template=` naming another node than the list's template fills the entry from it by name, before the block; `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values takes `value=` |
+| `append (list, template, with, value, from) { ... }`, `prepend (...)` | a new entry at the end or the front, made from the list's template, its fields set by the block - `- field = value` - or by `from`, which can also name a list to copy every entry of (see "A form that fills an entry"); `template=` naming another node than the list's template fills the entry from it by name, before the block; `with=` stacks more on the template for this entry, `with=<Catalog/[apple]>` or a formula that gives the reference as text, `with=$("Catalog/[" + ../picked + "]")` (see "Stacking templates") - empty text stacks nothing, and a reference that names nothing refuses the press; a list of plain values, or one whose template is a field, takes `value=`, which can be a formula, and any other refuses it |
 | `ensure_in_list (list, key-field, key-value, template, position)` | the entry holding that key, made from the list's template if there is none, and filled by name from the node `template=` names, if it names another - at the end, or the front with `position="first"` |
 | `set_in_list (list, key-field, key-value, field) = value` | writes one field of the entry holding that key |
 | `remove (list, key-field, key-value)` | takes away the entry holding that key |
@@ -2335,9 +2335,10 @@ append (list="/project/History", from="..") {
 
 `from` can name a list, and then every entry of it is copied, in its order, each one as a copy
 from that entry would be - `prepend` puts them at the front in the same order. The block applies to
-every copy. A list of plain values copies its values. A key the target already holds refuses the
-press, as for one entry; to put the copies in place of what a list holds, empty it first, in the
-same press:
+every copy. A list of plain values, or one whose template is a field, copies its values, into another
+such list; `from` naming one field gives its value to such a list too. A key the target already
+holds refuses the press, as for one entry; to put the copies in place of what a list holds, empty it
+first, in the same press:
 
 ```overseer
 button archive (label="Archive all") {

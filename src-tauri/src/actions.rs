@@ -1180,6 +1180,19 @@ pub(crate) fn converted(value: &OverseerValue, to: &str) -> Option<OverseerValue
     }
 }
 
+/// Whether a node is a field, holding a value of its own, going by the type its document declared.
+fn is_a_field(node: &OverseerNode) -> bool {
+    crate::file_ops::FileOperations::is_a_field_type(match node.parameters.get(marks::ORIGINAL_TYPE) {
+        Some(OverseerValue::String(original)) => original.as_str(),
+        _ => node.node_type.as_str(),
+    })
+}
+
+/// What a node shows: the value it was worked out to, or the one it was written with.
+fn shown_value(node: &OverseerNode) -> Option<&OverseerValue> {
+    node.parameters.get(marks::COMPUTED_VALUE).or_else(|| node.parameters.get("value"))
+}
+
 /// A value as this field is to hold it, or a refusal when it does not read as the field's type.
 ///
 /// Every value written to a field comes through here or through `copied_into`, which leaves out
@@ -2483,12 +2496,18 @@ impl ActionExecutor {
             .or_else(|_| Self::require_string(&action.parameters, "to"))?;
         let template_name = Self::with_what_is_stacked(Self::template_named(action), action, owner_path, nodes)?;
         let goes = if action.node_type == "prepend" { WhereItGoes::First } else { WhereItGoes::Last };
+        // Worked out here, as a line of the block is: written as it stands, a formula would be read
+        // from the list, where its paths lead somewhere else.
+        let value = match action.parameters.get("value") {
+            Some(value) => Some(Self::evaluate_in_context(value, owner_path, nodes)?),
+            None => None,
+        };
         Self::put_entry_in(
             nodes,
             owner_path,
             &list_path,
             template_name.as_deref(),
-            action.parameters.get("value").cloned(),
+            value,
             &action.children,
             action.parameters.get("from"),
             goes,
@@ -4185,6 +4204,21 @@ impl ActionExecutor {
         node
     }
 
+    /// Make an entry cloned from a template that is a field one that says its value, `- "z"`.
+    ///
+    /// It is left with the marks such an entry has when it is read - see `Made::Value` in the
+    /// resolver - and so with none that says its parameters are the template's: by those the writer
+    /// takes an entry for one written as a block of what differs, where a value has no place.
+    fn hold_as_its_value(entry: &mut OverseerNode, value: OverseerValue) {
+        entry.parameters.remove(marks::FROM_TEMPLATE);
+        let given: Vec<String> =
+            entry.parameters.iter().map(|(key, _)| key.to_string()).filter(|key| !key.starts_with('_')).collect();
+        for key in given {
+            entry.parameters.remove(&marks::template_of(&key));
+        }
+        entry.parameters.insert("value".to_string(), value);
+    }
+
     // Mark a node and its subtree as template-derived for serializer filtering
     fn mark_template_child_recursive_action(node: &mut OverseerNode) {
         if let Some(existing_snapshot) = node.source_snapshot.clone() {
@@ -5590,6 +5624,19 @@ impl ActionExecutor {
         if let Some(list) = source.as_ref().filter(|s| s.node_type == "list") {
             return Self::put_entries_of(nodes, owner_path, &indices, list_path, template_name, list, overrides, goes);
         }
+        // A copy from one field is a copy of its value. An empty one gives none, as an empty box of
+        // a form gives its field none.
+        let mut value_opt = value_opt;
+        if let Some(field) = source.as_ref().filter(|s| is_a_field(s)) {
+            if let Some(OverseerValue::String(key)) = field.parameters.get(marks::TYPED_FROM) {
+                note_emptied(key);
+            }
+            if value_opt.is_none() {
+                value_opt = shown_value(field)
+                    .filter(|v| !matches!(v, OverseerValue::Null) && as_text(v).is_none_or(|t| !t.trim().is_empty()))
+                    .cloned();
+            }
+        }
         Self::put_entry_at(nodes, owner_path, indices, list_path, template_name, value_opt, overrides, source.as_ref(), goes)
     }
 
@@ -5616,7 +5663,7 @@ impl ActionExecutor {
         };
         for copied in ordered {
             let (value, from) = if copied.children.is_empty() && copied.parameters.contains_key("value") {
-                (copied.parameters.get("value").cloned(), None)
+                (shown_value(copied).cloned(), None)
             } else {
                 (None, Some(*copied))
             };
@@ -5720,6 +5767,20 @@ impl ActionExecutor {
                         made.template
                     };
                     let template_def = &template_def;
+                    let given_a_value = value_opt.is_some() || source.is_some_and(is_a_field);
+                    if given_a_value && !is_a_field(template_def) {
+                        return Err(OverseerError::Refused(format!(
+                            "{} holds entries made from <{}>, which take fields and not a value; nothing was changed",
+                            list_node.name, template_def.name
+                        )));
+                    }
+                    // Such an entry is written `- "z"`, which has no place for either.
+                    if value_opt.is_some() && !(stack.is_empty() && overrides.is_empty()) {
+                        return Err(OverseerError::Refused(format!(
+                            "an entry of {} is a value, and takes no fields and no with= beside it; nothing was changed",
+                            list_node.name
+                        )));
+                    }
                     let mut new_item = Self::clone_from_template(template_def);
                     if !stack.is_empty() {
                         new_item.parameters.insert(
@@ -5755,6 +5816,9 @@ impl ActionExecutor {
                         all.push(line.clone());
                     }
                     Self::apply_overrides_evaluated(&mut new_item, &all, owner_path, document)?;
+                    if let Some(value) = value_opt {
+                        Self::hold_as_its_value(&mut new_item, as_the_field_holds(template_def, value)?);
+                    }
                     new_item
                 }
                 Some(OverseerValue::String(type_name)) => {
@@ -5771,6 +5835,7 @@ impl ActionExecutor {
                         parameters: Default::default(),
                         ..Default::default()
                     };
+                    let val = as_the_field_holds(&item, val)?;
                     item.parameters.insert("value".to_string(), val);
                     item
                 }
