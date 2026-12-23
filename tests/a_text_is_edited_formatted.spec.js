@@ -10,6 +10,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 import { OverseerApp } from '../src/main.js'
 import { withTextControlPressed } from '../src/renderer.js'
 import { undo } from '@codemirror/commands'
+import { forceParsing } from '@codemirror/language'
 
 function setupDOM() {
   document.body.innerHTML = `
@@ -55,6 +56,14 @@ const aDocument = (text) => [Object.assign(base('p', 'tab'), {
 
 describe('the formatted view of the text editor', () => {
   let app
+  let opened = null
+
+  // CodeMirror parses for a few milliseconds at a time and leaves the rest for later, so on a busy
+  // machine the view can be read before its last lines are formatted. The source view has no parse.
+  const parseAll = () => {
+    const view = opened?.view
+    if (view) expect(forceParsing(view, view.state.doc.length, 5000)).toBe(true)
+  }
 
   const open = async (text) => {
     setupDOM()
@@ -67,10 +76,15 @@ describe('the formatted view of the text editor', () => {
     document.querySelector('.text-content').dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }))
     const editor = document.querySelector('textarea.markdown-editor').textSurface
     await editor.ready
+    opened = editor
+    parseAll()
     return editor
   }
   const shown = () => document.querySelector('.markdown-formatted .cm-content').textContent
-  const lineOf = (n) => document.querySelectorAll('.markdown-formatted .cm-line')[n]
+  const lineOf = (n) => {
+    parseAll()
+    return document.querySelectorAll('.markdown-formatted .cm-line')[n]
+  }
 
   beforeEach(() => {
     // jsdom lays nothing out; CodeMirror measures the text through ranges.
