@@ -185,7 +185,7 @@ kind: the node's fields and how many nodes set each, parameter slots, keys and v
 marks the parameters hold beside their slots, the engine's own `_...` parameters in slots by what
 they are for, snapshots, and identical subtrees. It breaks
 the dependency graph down by its paths. It says how many nodes were read from a place of their own
-and what a copy of the tree costs - bytes, blocks, time - as it is, and with names, the writer's
+and what a copy of the tree costs - bytes, blocks, time - as it is, and with the writer's
 records or the children held another way. It then opens the document a second time as a request
 does, and measures what the document cache keeps, the frames, the source registry, and the JSON
 the page is sent, the `serde_json::Value` of it included, each as what goes when it is let go of.

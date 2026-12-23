@@ -33,7 +33,7 @@ use overseer::types::{OverseerNode, OverseerValue};
 fn computed(nodes: &[OverseerNode]) -> Vec<String> {
     fn walk(nodes: &[OverseerNode], trail: &mut Vec<String>, out: &mut Vec<String>) {
         for n in nodes {
-            trail.push(n.name.clone());
+            trail.push(n.name.to_string());
             let mut keys: Vec<&overseer::types::Name> = n.parameters.keys().collect();
             keys.sort();
             for k in keys {

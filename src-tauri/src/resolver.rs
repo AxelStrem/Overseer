@@ -227,7 +227,7 @@ fn parts_wanted(
     if WANTED.with(|w| w.borrow().iter().any(|a| a.starts_with(&within))) {
         return None;
     }
-    let named = NAMED_BY_FORMULAS.with(|n| n.borrow().get(&list.name).cloned());
+    let named = NAMED_BY_FORMULAS.with(|n| n.borrow().get(list.name.as_str()).cloned());
     let named = named.unwrap_or_else(|| {
         let mut seen = std::collections::HashSet::new();
         let mut vocabulary = None;
@@ -235,7 +235,7 @@ fn parts_wanted(
         // A vocabulary is given the entries of the parts not read from their summaries - see
         // `name_unread_entries` - unless they cannot give what its chips are drawn from.
         let named = named.or_else(|| vocabulary.filter(|_| !summaries_name_its_entries(list, root)));
-        NAMED_BY_FORMULAS.with(|n| n.borrow_mut().insert(list.name.clone(), named.clone()));
+        NAMED_BY_FORMULAS.with(|n| n.borrow_mut().insert(list.name.to_string(), named.clone()));
         named
     });
     if let Some(what) = named {
@@ -419,7 +419,7 @@ fn name_the_entries(list: &mut OverseerNode) {
     for (at, child) in list.children.iter_mut().enumerate() {
         let is_entry = child.node_type == "-";
         if is_entry && (child.name.is_empty() || child.name == "-") {
-            child.name = format!("{}__{}", template, at + 1);
+            child.name = format!("{}__{}", template, at + 1).into();
         }
     }
 }
@@ -472,8 +472,8 @@ pub fn name_entries_as_parsed(nodes: &mut [OverseerNode]) -> Vec<(String, String
                     .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
             let named = format!("{}{}", placed, at + 1);
             if by_place && child.name != named {
-                let was = std::mem::replace(&mut child.name, named.clone());
-                renamed.push((trail.join("/"), was, named));
+                let was = std::mem::replace(&mut child.name, named.as_str().into());
+                renamed.push((trail.join("/"), was.into(), named));
             }
         }
     }
@@ -745,7 +745,7 @@ fn narrow(
         } else {
             let child = &node.children[*at];
             let mut path = trail.to_vec();
-            path.push(child.name.clone());
+            path.push(child.name.to_string());
             let context = EvaluationContext::new_with_current_and_parent(
                 child,
                 Some(&*node),
@@ -882,7 +882,7 @@ pub fn window_again(nodes: &mut Vec<OverseerNode>, list: &str) -> Option<Vec<Str
         if out_of_view(entry) && !is_held(list, &entry.name) {
             entry.parameters.insert(NOT_WORKED_OUT.to_string(), OverseerValue::String(list.to_string()));
         } else {
-            came_into_view.push(entry.name.clone());
+            came_into_view.push(entry.name.to_string());
         }
     }
     if !came_into_view.is_empty() && !make_entries(&mut node, &came_into_view, nodes, list) {
@@ -965,7 +965,7 @@ fn make_entries(node: &mut OverseerNode, names: &[String], root: &[OverseerNode]
     // decided, and without its parts, which are read.
     let entries = std::mem::take(&mut node.children);
     let mut alone = node.clone();
-    alone.children = entries.iter().filter(|e| names.contains(&e.name)).cloned().collect();
+    alone.children = entries.iter().filter(|e| names.iter().any(|name| e.name == *name)).cloned().collect();
     node.children = entries;
     alone.parameters.remove("window");
     alone.parameters.remove("parts");
@@ -1254,7 +1254,7 @@ pub fn note_reached(node: &OverseerNode) {
     if let Some(OverseerValue::String(list)) = node.parameters.get(NOT_WORKED_OUT) {
         let entry = match node.parameters.get(BROUGHT_IN_WITH) {
             Some(OverseerValue::String(entry)) => entry.clone(),
-            _ => node.name.clone(),
+            _ => node.name.to_string(),
         };
         // Held and still not worked out: nothing made it, so nothing reads it as a fresh open
         // would - see `Guessing`.
@@ -1270,8 +1270,8 @@ pub fn note_reached(node: &OverseerNode) {
         if GUESSING.with(std::cell::Cell::get) && !read_from_inside(&node.name) {
             READ_FROM_OUTSIDE.with(|read| {
                 let mut read = read.borrow_mut();
-                if !read.get(list.as_str()).is_some_and(|entries| entries.contains(&node.name)) {
-                    read.entry(list.clone()).or_default().insert(node.name.clone());
+                if !read.get(list.as_str()).is_some_and(|entries| entries.contains(node.name.as_str())) {
+                    read.entry(list.clone()).or_default().insert(node.name.to_string());
                 }
             });
         }
@@ -1286,7 +1286,7 @@ fn note_reads_of(entry: &mut OverseerNode, list: &str, only_held: bool) {
         .insert(READS_NOTED.to_string(), OverseerValue::String(list.to_string()));
     if only_held && GUESSING.with(std::cell::Cell::get) {
         WOKEN.with(|woken| {
-            woken.borrow_mut().insert((list.to_string(), entry.name.clone()));
+            woken.borrow_mut().insert((list.to_string(), entry.name.to_string()));
         });
     }
 }
@@ -2140,10 +2140,10 @@ fn name_unread_entries_of(nodes: &mut [OverseerNode], touched: Option<&[Vec<Stri
             at.push(index);
             let wrapper = crate::addressing::is_wrapper(node);
             if !wrapper {
-                named.push(node.name.clone());
+                named.push(node.name.to_string());
             }
             if node.node_type == "list" && reached(named) {
-                let wanted = crate::parts::leaves_parts_unread(node) && names.contains(&node.name);
+                let wanted = crate::parts::leaves_parts_unread(node) && names.contains(node.name.as_str());
                 if wanted {
                     found.push((at.clone(), records_of(node, root)));
                 } else if node.parameters.contains_key(UNREAD_VOCABULARY) {
@@ -2398,7 +2398,7 @@ fn refresh_sort_keys_holding(
                 continue;
             }
             path.push(level.segment(&node.name));
-            named.push(node.name.clone());
+            named.push(node.name.to_string());
             let sort_by = crate::spellings::param(&node.parameters, "sort-by", &["sort_by"])
                 .and_then(crate::entry_picker::lambda_of)
                 .unwrap_or_default();
@@ -2440,7 +2440,7 @@ fn refresh_sort_keys_holding(
                 .map(|(idx, child)| {
                     // The same context the full resolve gives it - see `recursively_compute_sort_keys`.
                     let mut path = list.path.clone();
-                    path.push(child.name.clone());
+                    path.push(child.name.to_string());
                     let ctx = EvaluationContext::new_with_current_and_parent(child, Some(node), path, root);
                     FormulaEvaluator::evaluate_lambda_on_item(&list.sort_by, &ctx, child)
                         .unwrap_or(OverseerValue::Integer(idx as i64))
@@ -2731,7 +2731,7 @@ unsafe fn recursively_compute_chart_series(
                     for item in items {
                         // Build item path for context
                         let mut item_path = source_path_vec.clone();
-                        item_path.push(item.name.clone());
+                        item_path.push(item.name.to_string());
                         let ctx = plotted_entry(item, source_ref_opt, item_path, document_root);
 
                         let x_val = FormulaEvaluator::evaluate_lambda_on_item(&x_src, &ctx, item).ok();
@@ -2842,7 +2842,7 @@ unsafe fn recursively_compute_chart_series(
         let mut entries: Vec<serde_json::Value> = Vec::new();
         for item in items {
             let mut item_path = source_path.to_vec();
-            item_path.push(item.name.clone());
+            item_path.push(item.name.to_string());
             let ctx = plotted_entry(item, source_ref, item_path, document_root);
             let on_entry = |f: &Figure| -> Option<OverseerValue> {
                 match f {
@@ -3163,7 +3163,7 @@ fn table_columns(template: &OverseerNode) -> String {
             marks += 1;
             format!("mark#{}", marks - 1)
         } else {
-            child.name.clone()
+            child.name.to_string()
         };
         // A node lifted with `on-top` lies over the row rather than in a column of it.
         if matches!(crate::spellings::param(&child.parameters, "on-top", &["on_top"]), Some(OverseerValue::Boolean(true))) {
@@ -3279,7 +3279,7 @@ fn overridden_templates(
     fn written_names(nodes: &[OverseerNode], names: &mut std::collections::HashSet<String>) {
         for node in nodes {
             if !node.name.is_empty() {
-                names.insert(node.name.clone());
+                names.insert(node.name.to_string());
             }
             written_names(&node.children, names);
         }
@@ -3568,7 +3568,7 @@ fn what_an_entry_writes(entry: &OverseerNode) -> Vec<OverseerNode> {
             if value.is_none() && parameters.is_empty() && inside.is_empty() {
                 continue;
             }
-            let mut one = OverseerNode::new_with_type("-".to_string(), Some(child.name.clone()));
+            let mut one = OverseerNode::new_with_type("-".to_string(), Some(child.name.to_string()));
             for (key, value) in parameters {
                 one.parameters.insert(key, value);
             }
@@ -4080,9 +4080,9 @@ fn make_entries_of_type(node: &mut OverseerNode, type_name: &str) -> bool {
 
 /// What an entry of a list is called: the name it was given, else `<Template>__n` by its place,
 /// counted from 1 - the name `append` gives the ones it adds.
-fn entry_name(entry: &OverseerNode, template: &str, place: usize) -> String {
+fn entry_name(entry: &OverseerNode, template: &str, place: usize) -> crate::types::Name {
     if entry.name.is_empty() || entry.name == "-" {
-        format!("{}__{}", template, place + 1)
+        format!("{}__{}", template, place + 1).into()
     } else {
         entry.name.clone()
     }
@@ -4291,7 +4291,7 @@ fn make_instance(
             // once did here) would make resolving the same document twice produce two different
             // results.
             let override_names: Vec<String> =
-                instance_children.iter().map(|o| o.name.clone()).collect();
+                instance_children.iter().map(|o| o.name.to_string()).collect();
             // Record explicit override names on the instance for serializer to consult
             node.parameters.insert(
                 marks::EXPLICIT_OVERRIDES.to_string(),
@@ -4453,7 +4453,7 @@ fn make_grid_cells(
     node.parameters
         .insert(GRID_MADE.to_string(), OverseerValue::Boolean(true));
     if !written.is_empty() {
-        let names: Vec<String> = written.iter().map(|w| w.name.clone()).collect();
+        let names: Vec<String> = written.iter().map(|w| w.name.to_string()).collect();
         node.parameters.insert(
             marks::EXPLICIT_OVERRIDES.to_string(),
             OverseerValue::String(names.join(",")),
@@ -4513,7 +4513,7 @@ fn one_cell(node: &OverseerNode, cell: &OverseerNode, name: String) -> OverseerN
 /// A copy of a cell made ready by `cell_made_ready`, named `name`.
 fn named(ready: &OverseerNode, name: String) -> OverseerNode {
     let mut one = ready.clone();
-    one.name = name;
+    one.name = name.into();
     one
 }
 
@@ -5168,7 +5168,7 @@ fn make_calendar_cells(
             written.parameters.remove(IN_VIEW);
             written.parameters.retain(|key, _| !key.starts_with(IN_VIEW_OF));
             let place = written_here(&written).unwrap_or(0);
-            let mut one = named(&cell, written.name.clone());
+            let mut one = named(&cell, written.name.to_string());
             merge_into_field(&mut one, &written, all_nodes);
             mark_written(&mut one, place, 0);
             node.children.push(one);
@@ -5189,7 +5189,7 @@ fn make_calendar_cells(
         node.parameters
             .insert(marks::FROM_TEMPLATE.to_string(), OverseerValue::Boolean(true));
         if !written.is_empty() {
-            let names: Vec<String> = written.iter().map(|w| w.name.clone()).collect();
+            let names: Vec<String> = written.iter().map(|w| w.name.to_string()).collect();
             node.parameters.insert(
                 marks::EXPLICIT_OVERRIDES.to_string(),
                 OverseerValue::String(names.join(",")),
@@ -5539,7 +5539,7 @@ fn calendars_again(
         let before: std::collections::HashMap<String, (bool, Vec<(String, OverseerValue)>)> = calendar
             .children
             .iter()
-            .map(|day| (day.name.clone(), (in_full(day), view_marks(day))))
+            .map(|day| (day.name.to_string(), (in_full(day), view_marks(day))))
             .collect();
         let walked = WALKED.with(|w| {
             std::mem::replace(&mut *w.borrow_mut(), (segments.clone(), vec![crate::addressing::Level::default()]))
@@ -5550,11 +5550,11 @@ fn calendars_again(
         // them once their calendar has made them its cells.
         let mut made = Vec::new();
         for day in calendar.children.iter_mut() {
-            if !in_full(day) || before.get(&day.name).is_some_and(|(full, _)| *full) {
+            if !in_full(day) || before.get(day.name.as_str()).is_some_and(|(full, _)| *full) {
                 continue;
             }
             let mut trail = segments.clone();
-            trail.push(day.name.clone());
+            trail.push(day.name.to_string());
             WALKED.with(|w| *w.borrow_mut() = (trail, vec![crate::addressing::Level::default()]));
             for _ in 0..10 {
                 if !resolve_node_templates(day, nodes, &mut missed) {
@@ -5587,7 +5587,7 @@ fn calendars_again(
             if !not_worked_out(day) && day.parameters.iter().any(|(key, _)| key.starts_with(VIEW_PARAMETER)) {
                 targets.insert(path.clone());
             }
-            match before.get(&day.name) {
+            match before.get(day.name.as_str()) {
                 // Made just now, or shown otherwise than it was: every node of it is worked out,
                 // and what reads it.
                 _ if made.contains(&day.name) => shown_otherwise.push(path),
@@ -7719,7 +7719,7 @@ fn collect_sort_keys(
                 for (idx, child) in node.children.iter().enumerate() {
                     // Build context for evaluating against the child; bind as current and provide parent
                     let mut path = current_path.clone();
-                    path.push(child.name.clone());
+                    path.push(child.name.to_string());
                     let ctx = EvaluationContext::new_with_current_and_parent(
                         child,
                         Some(node),

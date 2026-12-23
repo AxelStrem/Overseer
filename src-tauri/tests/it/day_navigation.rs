@@ -25,7 +25,7 @@ fn find_path(nodes: &[OverseerNode], name: &str, prefix: Vec<String>) -> Option<
         let ordinal = nodes[..i].iter().filter(|s| s.name == n.name).count();
         let mut here = prefix.clone();
         here.push(if ordinal == 0 {
-            n.name.clone()
+            n.name.to_string()
         } else {
             format!("{}#{}", n.name, ordinal)
         });

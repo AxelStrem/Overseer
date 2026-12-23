@@ -274,7 +274,7 @@ fn a_secret_by_either_spelling_is_a_secret() {
 fn an_old_calendar_spelling_draws_the_same_range() {
     let _guard = serial();
     let nodes = document();
-    let days = |name: &str| node(&nodes, name).children.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+    let days = |name: &str| node(&nodes, name).children.iter().map(|d| d.name.to_string()).collect::<Vec<_>>();
     assert_eq!(days("Old"), days("Current"));
     assert!(days("Old").contains(&"2026-11-05".to_string()), "the day is missing: {:?}", days("Old"));
     assert!(days("Old").len() == 1, "more than the day: {:?}", days("Old"));

@@ -170,7 +170,7 @@ fn worked_out(nodes: &[OverseerNode]) -> std::collections::BTreeMap<String, Stri
         if overseer::resolver::out_of_view(node) {
             hidden.push(address.to_string());
         }
-        out.insert(address.to_string(), node.name.clone());
+        out.insert(address.to_string(), node.name.to_string());
         for (k, v) in &node.parameters {
             if k.starts_with("_computed_") || k == "_ui_sort_key" || k.ends_with("_out_of_view") {
                 out.insert(format!("{}#{}", address, k), format!("{:?}", v));

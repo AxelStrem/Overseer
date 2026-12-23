@@ -115,7 +115,7 @@ fn value(nodes: &[OverseerNode], address: &str) -> Option<OverseerValue> {
 
 fn history_held(nodes: &[OverseerNode]) -> Vec<String> {
     let list = overseer::addressing::find(nodes, "log/History").expect("History");
-    list.children.iter().map(|entry| entry.name.clone()).collect()
+    list.children.iter().map(|entry| entry.name.to_string()).collect()
 }
 
 /// The files the tracker is kept in: not `other.os`'s, which is too large for a budget of one byte

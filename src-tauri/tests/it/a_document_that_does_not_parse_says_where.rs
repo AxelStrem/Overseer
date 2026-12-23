@@ -17,7 +17,7 @@ const PARSE_ERROR: &str = "_parse_error";
 fn errors_in(nodes: &[OverseerNode], out: &mut Vec<(String, String)>) {
     for node in nodes {
         if let Some(OverseerValue::String(why)) = node.parameters.get(PARSE_ERROR) {
-            out.push((node.name.clone(), why.clone()));
+            out.push((node.name.to_string(), why.clone()));
         }
         errors_in(&node.children, out);
     }

@@ -47,7 +47,7 @@ fn copies_in(node: &OverseerNode) -> Vec<String> {
     node.children
         .iter()
         .filter(|child| overseer::contexts::is_copy(child))
-        .map(|child| child.name.clone())
+        .map(|child| child.name.to_string())
         .collect()
 }
 

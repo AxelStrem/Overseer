@@ -386,7 +386,7 @@ fn keys_held(
                 continue;
             }
             for (other, key) in keys.iter().enumerate() {
-                if !held[other] && context.key_reads[index].words.contains(&key.name) {
+                if !held[other] && context.key_reads[index].words.iter().any(|word| key.name == *word) {
                     held[other] = true;
                     grew = true;
                 }

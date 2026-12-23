@@ -1025,7 +1025,7 @@ impl FormulaEvaluator {
                     walk(&n.children, trail, level, copies, false, out);
                     continue;
                 }
-                let step = if top { n.name.clone() } else { level.segment(&n.name) };
+                let step = if top { n.name.to_string() } else { level.segment(&n.name) };
                 // Named all the same, for the numbering of the names after it.
                 if !mounts_any(std::slice::from_ref(n)) {
                     continue;
@@ -1043,10 +1043,10 @@ impl FormulaEvaluator {
                         n.children.first(),
                     ) {
                         let mut at = trail.clone();
-                        at.push(brought.name.clone());
+                        at.push(brought.name.to_string());
                         let source = match text(n, crate::actions::MOUNT_PATH) {
                             Some(p) if !p.is_empty() => p.split('/').map(str::to_string).collect(),
-                            _ => vec![brought.name.clone()],
+                            _ => vec![brought.name.to_string()],
                         };
                         let reading = crate::actions::ActionExecutor::mounted_reading(&file).map_or(0, |(r, _)| r);
                         let stamp = format!(
@@ -1090,7 +1090,7 @@ impl FormulaEvaluator {
                 if boundary.stamp.rsplit('|').next() != Some(reading.to_string().as_str()) {
                     return None;
                 }
-                let names: Vec<String> = boundary.copies.iter().map(|copy| copy.name.clone()).collect();
+                let names: Vec<String> = boundary.copies.iter().map(|copy| copy.name.to_string()).collect();
                 Some(KeptMount { at: boundary.at, source: boundary.source, outside: reads.reading_from_outside(&names) })
             })
             .collect()
@@ -1986,7 +1986,7 @@ impl FormulaEvaluator {
             // worked out as though it stood under the node asking.
             if let Some(OverseerValue::Formula(f)) = walk.node.parameters.get("value") {
                 let mut at = context.node_path.clone();
-                at.push(walk.node.name.clone());
+                at.push(walk.node.name.to_string());
                 let ctx = EvaluationContext::new_with_current(walk.node, at, context.document_root);
                 return FormulaEvaluator::evaluate_formula(f, &ctx);
             }
@@ -2101,7 +2101,7 @@ impl FormulaEvaluator {
             if crate::contexts::is_copy(next) {
                 return Some((at, steps[i..].to_vec()));
             }
-            at.push(next.name.clone());
+            at.push(next.name.to_string());
             node = next;
         }
         None
@@ -3241,7 +3241,7 @@ impl FormulaEvaluator {
         for child in &node.children {
             let wrapper = crate::addressing::is_wrapper(child);
             if !wrapper {
-                trail.push(child.name.clone());
+                trail.push(child.name.to_string());
                 if child.name == name {
                     return true;
                 }
@@ -4425,9 +4425,9 @@ impl FormulaEvaluator {
                                                 // Append base name if resolvable
                                                 if let Some(bn) = base_node
                                                 {
-                                                    p.push(bn.name.clone());
+                                                    p.push(bn.name.to_string());
                                                 }
-                                                p.push(n.name.clone());
+                                                p.push(n.name.to_string());
                                                 p
                                             },
                                             context.document_root,
@@ -4546,9 +4546,9 @@ impl FormulaEvaluator {
                                                 let mut p = context.node_path.clone();
                                                 if let Some(bn) = base_node
                                                 {
-                                                    p.push(bn.name.clone());
+                                                    p.push(bn.name.to_string());
                                                 }
-                                                p.push(n.name.clone());
+                                                p.push(n.name.to_string());
                                                 p
                                             },
                                             context.document_root,

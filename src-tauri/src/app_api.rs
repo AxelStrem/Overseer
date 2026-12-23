@@ -1242,8 +1242,8 @@ fn run_for_the_viewer_at(
         let owners: Vec<Vec<String>> = nodes
             .iter()
             .filter(|n| n.children.iter().any(|c| c.node_type == "on" && c.name == event))
-            .filter(|n| only.is_none_or(|only| only.contains(&n.name)))
-            .map(|n| vec![n.name.clone()])
+            .filter(|n| only.is_none_or(|only| only.iter().any(|name| n.name == *name)))
+            .map(|n| vec![n.name.to_string()])
             .collect();
         for owner in owners {
             // An unnamed container is no step of any address, so nothing could say which one ran.
@@ -2716,7 +2716,7 @@ pub fn entry_overrides(
                     } else {
                         OverseerNode::new_with_type("div".to_string(), Some(segment.to_string()))
                     };
-                    node.name = segment.to_string();
+                    node.name = segment.into();
                     level.push(node);
                     level.len() - 1
                 }

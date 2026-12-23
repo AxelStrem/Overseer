@@ -104,7 +104,7 @@ fn entries(nodes: &[OverseerNode]) -> Vec<(String, Place)> {
                     .map(|c| text_of(c.parameters.get(marks::COMPUTED_VALUE).or(c.parameters.get("value"))))
                     .unwrap_or_default()
             };
-            (entry.name.clone(), Place { path: field("path"), name: field("name"), folder: field("folder"), label: String::new() })
+            (entry.name.to_string(), Place { path: field("path"), name: field("name"), folder: field("folder"), label: String::new() })
         })
         .filter(|(_, place)| !place.path.is_empty())
         .collect()

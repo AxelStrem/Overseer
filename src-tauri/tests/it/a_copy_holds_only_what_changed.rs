@@ -53,7 +53,7 @@ fn keys_in(nodes: &[OverseerNode], name: &str) -> Vec<String> {
         .unwrap_or_else(|| panic!("`{}` holds no copy of the theme", name))
         .children
         .iter()
-        .map(|key| key.name.clone())
+        .map(|key| key.name.to_string())
         .collect()
 }
 

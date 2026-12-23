@@ -100,7 +100,7 @@ fn worked_out(nodes: &[OverseerNode]) -> std::collections::BTreeMap<String, Stri
             return;
         }
         if !address.ends_with(']') {
-            out.insert(address.to_string(), node.name.clone());
+            out.insert(address.to_string(), node.name.to_string());
         }
         for (k, v) in &node.parameters {
             // A timestamp worked out from the clock is the clock's, read whenever it was.

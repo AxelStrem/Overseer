@@ -294,7 +294,7 @@ pub fn mounts_written(nodes: &[OverseerNode], report: Option<&Changed>) -> Vec<M
             Some(OverseerValue::String(said)) => said.trim().eq_ignore_ascii_case("true"),
             _ => false,
         };
-        out.push(MountWrite { mount: mount.name.clone(), file: file.clone(), text, writable });
+        out.push(MountWrite { mount: mount.name.to_string(), file: file.clone(), text, writable });
     }
     out
 }
@@ -922,7 +922,7 @@ fn list_name_at(nodes: &Vec<OverseerNode>, at: &[usize]) -> String {
     let mut name = String::new();
     for &i in at {
         let Some(node) = level.get(i) else { break };
-        name = node.name.clone();
+        name = node.name.to_string();
         level = &node.children;
     }
     name
@@ -2001,11 +2001,11 @@ impl ActionExecutor {
             // reaches the server. The answer says which box.
             if let OverseerValue::Template(target) = value {
                 let address = Self::secret_box_at(nodes, owner_path, target)?;
-                args.insert(arg.name.clone(), serde_json::json!({ "secret": address }));
+                args.insert(arg.name.to_string(), serde_json::json!({ "secret": address }));
                 continue;
             }
             let value = Self::evaluate_in_context(value, owner_path, nodes)?;
-            args.insert(arg.name.clone(), plain(&value));
+            args.insert(arg.name.to_string(), plain(&value));
         }
         let into = match action.parameters.get("into") {
             None => None,
@@ -3209,7 +3209,7 @@ impl ActionExecutor {
                     collect(&n.children, trail, out);
                     continue;
                 }
-                trail.push(n.name.clone());
+                trail.push(n.name.to_string());
                 if n.node_type == "mount" && wants_preload(n) {
                     let already_loaded = matches!(
                         n.parameters.get(marks::MOUNT_STATUS),
@@ -3244,7 +3244,7 @@ impl ActionExecutor {
     ) -> Result<(), OverseerError> {
         // Call the same logic as execute_load_mount with implicit target = owner
         let action_stub = OverseerNode {
-            name: marks::IMPLICIT.to_string(),
+            name: marks::IMPLICIT.into(),
             node_type: crate::types::Name::new("load_mount"),
             ..Default::default()
         };
@@ -3256,7 +3256,7 @@ impl ActionExecutor {
         owner_indices: &[usize],
     ) -> Result<(), OverseerError> {
         let action_stub = OverseerNode {
-            name: marks::IMPLICIT.to_string(),
+            name: marks::IMPLICIT.into(),
             node_type: crate::types::Name::new("unload_mount"),
             ..Default::default()
         };
@@ -4095,7 +4095,7 @@ impl ActionExecutor {
         } else {
             // Add simple string field if missing
             let mut new_field = OverseerNode {
-                name: field.to_string(),
+                name: field.into(),
                 node_type: crate::types::Name::new("string"),
                 parameters: {
                     let mut m = crate::types::Params::new();
@@ -4243,7 +4243,7 @@ impl ActionExecutor {
                     Self::value_equals_with_key_precision(list_node, v, &key_value)
                 })
             }) {
-                return Ok(found.name.clone());
+                return Ok(found.name.to_string());
             }
             refuse_writing_into_a_given_entry(document, &indices)?;
 
@@ -4306,13 +4306,13 @@ impl ActionExecutor {
             // Assign a unique instance name mirroring resolver reload semantics (e.g., T__1, T__2)
             // This prevents duplicate sibling names that break name-based path resolution during formula evaluation.
             let ordinal = list_node.children.len() + 1; // 1-based index after append
-            new_item.name = format!("{}__{}", template_def.name, ordinal);
+            new_item.name = format!("{}__{}", template_def.name, ordinal).into();
             Self::apply_list_entry_style(&mut new_item, &style_guide);
             Self::mark_the_entry_as_new(&mut new_item);
             new_item
         };
 
-        let made = new_item.name.clone();
+        let made = new_item.name.to_string();
         let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
             Self::not_found("List", list_path)
         })?;
@@ -4548,7 +4548,7 @@ impl ActionExecutor {
         let list_node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("List", named))?;
         let gone = list_node.children.remove(pos);
         // Shape, not value - and only when something was taken out.
-        note_shape(Shape::Removed { list: list_address, entry: gone.name });
+        note_shape(Shape::Removed { list: list_address, entry: gone.name.into() });
         // The list no longer matches the text it was read from. Saying so is what
         // makes the removal stick: the serializer replays a node from its source
         // snapshot while the fingerprint still matches, and every remaining entry
@@ -4667,7 +4667,7 @@ impl ActionExecutor {
         // Shape, not value - see `Shape`. Unsaid, what reached the resolver looked like a change
         // to values: the graph was asked about a document whose entries had moved, and the
         // survivors kept names their text no longer gives them.
-        note_shape(Shape::Removed { list: list_address, entry: gone.name });
+        note_shape(Shape::Removed { list: list_address, entry: gone.name.into() });
         // The list's text no longer matches what was parsed from it, so it has to be written
         // out again rather than replayed - the same reason an edit to a value clears this.
         parent.set_source_fingerprint(None);
@@ -4914,7 +4914,7 @@ impl ActionExecutor {
         while target.children.iter().any(|c| c.name == format!("{}__{}", stem, ordinal)) {
             ordinal += 1;
         }
-        item.name = format!("{}__{}", stem, ordinal);
+        item.name = format!("{}__{}", stem, ordinal).into();
         // Shape, not value, and not one `Shape` can follow - see `note_structural`.
         note_structural();
         let at = before_pos
@@ -5213,7 +5213,7 @@ impl ActionExecutor {
             for child in &node.children {
                 if HOLDS_A_VALUE.contains(&child.node_type.as_str()) || child.node_type == "list" {
                     if !child.name.is_empty() {
-                        trail.push(child.name.clone());
+                        trail.push(child.name.to_string());
                         let found = if child.node_type == "list" { &mut *lists } else { &mut *out };
                         found.push((trail.join("/"), child));
                         trail.pop();
@@ -5223,7 +5223,7 @@ impl ActionExecutor {
                 } else if is_wrapper(child) {
                     fields(child, trail, out, lists);
                 } else if !child.name.is_empty() {
-                    trail.push(child.name.clone());
+                    trail.push(child.name.to_string());
                     fields(child, trail, out, lists);
                     trail.pop();
                 }
@@ -5513,7 +5513,7 @@ impl ActionExecutor {
                             .parameters
                             .insert(marks::EFFECTIVE_LAYOUT.to_string(), OverseerValue::String(opp));
                     }
-                    new_item.name = format!("{}__{}", template_def.name, ordinal);
+                    new_item.name = format!("{}__{}", template_def.name, ordinal).into();
                     // Apply evaluated overrides from action block, after whatever a copy supplies
                     let mut all = Vec::new();
                     for source in other.as_ref().into_iter().chain(source) {
@@ -5542,7 +5542,7 @@ impl ActionExecutor {
                         ))
                     })?;
                     let mut item = OverseerNode {
-                        name: format!("{}__{}", type_name, ordinal),
+                        name: format!("{}__{}", type_name, ordinal).into(),
                         node_type: crate::types::Name::new(type_name),
                         parameters: Default::default(),
                         ..Default::default()
@@ -5569,7 +5569,7 @@ impl ActionExecutor {
             (new_item, style_guide)
         };
 
-        let made = new_item.name.clone();
+        let made = new_item.name.to_string();
         let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
             Self::not_found("List", list_path)
         })?;
@@ -6961,7 +6961,7 @@ mod tests_clone_from_template {
     fn preserves_original_type_when_cloning_instance_template() {
         // Create a pseudo instance-like template with node_type "ComponentName" but _original_type "div"
         let mut t = OverseerNode {
-            name: "ComponentName".to_string(),
+            name: "ComponentName".into(),
             node_type: crate::types::Name::new("ComponentName"),
             parameters: Default::default(),
             ..Default::default()

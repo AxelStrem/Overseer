@@ -72,7 +72,7 @@ fn value_at(nodes: &[OverseerNode], address: &str) -> Option<OverseerValue> {
 
 fn names(nodes: &[OverseerNode], address: &str) -> Vec<String> {
     let calendar = overseer::addressing::find(nodes, address).expect("the calendar");
-    calendar.children.iter().map(|c| c.name.clone()).collect()
+    calendar.children.iter().map(|c| c.name.to_string()).collect()
 }
 
 fn in_view(nodes: &[OverseerNode], address: &str) -> Vec<String> {
@@ -81,7 +81,7 @@ fn in_view(nodes: &[OverseerNode], address: &str) -> Vec<String> {
         .children
         .iter()
         .filter(|c| matches!(c.parameters.get("_in_view"), Some(OverseerValue::Boolean(true))))
-        .map(|c| c.name.clone())
+        .map(|c| c.name.to_string())
         .collect()
 }
 

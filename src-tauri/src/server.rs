@@ -1530,11 +1530,11 @@ fn accepted_field_names(
                 continue;
             }
             let path = if prefix.is_empty() {
-                child.name.clone()
+                child.name.to_string()
             } else {
                 format!("{}/{}", prefix, child.name)
             };
-            all.insert(child.name.clone());
+            all.insert(child.name.to_string());
             all.insert(path.clone());
             // Only what is worth *suggesting*. A field the template computes is derived from
             // the others, so setting it does nothing and offering it invites a second mistake
@@ -1542,7 +1542,7 @@ fn accepted_field_names(
             let computed = matches!(child.parameters.get("value"), Some(OverseerValue::Formula(_)));
             let container = !child.children.is_empty();
             if !computed && !container {
-                settable.insert(child.name.clone());
+                settable.insert(child.name.to_string());
             }
             walk(child, &path, all, settable);
         }

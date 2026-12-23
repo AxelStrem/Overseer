@@ -189,10 +189,9 @@ fn formula_bytes(text: &std::sync::Arc<str>) -> usize {
 fn own_bytes(node: &OverseerNode) -> usize {
     let entry = std::mem::size_of::<(Name, OverseerValue)>();
     let mut total = std::mem::size_of::<OverseerNode>()
-        + node.name.capacity()
         + node.extras_bytes()
         + node.parameters.own_slots().len() * entry;
-    // A parameter's name and the node's type are held once for the whole process, not by the node.
+    // A parameter's name, and the node's name and type, are held once for the whole process, not by the node.
     for (_, v) in node.parameters.own_slots() {
         total += value_bytes(v);
     }
@@ -227,13 +226,12 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
     for node in nodes {
         b.nodes += 1;
         b.params_slack += (node.parameters.capacity() - node.parameters.own_slots().len()) * entry;
-        b.string_slack += node.name.capacity() - node.name.len();
         for (_, v) in node.parameters.own_slots() {
             b.string_slack += value_bytes(v) - value_len(v);
         }
         b.held.count += node.parameters.len() - node.parameters.slots().len();
         b.structs += std::mem::size_of::<OverseerNode>();
-        b.names.add(node.name.capacity());
+        b.names.add(0);
         b.types.add(0);
         if let Some(t) = node.template() {
             b.templates.add(t.len());
@@ -333,8 +331,8 @@ fn report_tree(nodes: &[OverseerNode], measured: usize) {
     row("node structs", Tally { count: b.nodes, bytes: b.structs }, t);
     row("children Vec slack", Tally { count: 0, bytes: b.children_slack }, t);
     row("parameters Vec slack", Tally { count: 0, bytes: b.params_slack }, t);
-    row("names, types, keys, values slack", Tally { count: 0, bytes: b.string_slack }, t);
-    row("names", b.names, t);
+    row("values slack", Tally { count: 0, bytes: b.string_slack }, t);
+    row("names (held once)", b.names, t);
     row("node types (held once)", b.types, t);
     row("template paths", b.templates, t);
     row("raw literals", b.other_strings, t);
@@ -582,7 +580,7 @@ fn report_shape(nodes: &Vec<OverseerNode>) {
             s.with_children += usize::from(!node.children.is_empty());
             if !node.name.is_empty() {
                 s.named += 1;
-                s.names.insert(node.name.clone());
+                s.names.insert(node.name.to_string());
             }
             match node.source_id_parts() {
                 Some(id) if s.sources.insert(id) => s.first_of_source += 1,
@@ -640,18 +638,14 @@ fn report_shape(nodes: &Vec<OverseerNode>) {
         node.param_order.clear();
     });
     report_copy("snapshots and parameter orders held elsewhere", &other);
-    let mut other = nodes.clone();
-    each_node(&mut other, &mut |node| node.name = String::new());
-    report_copy("names held once for the process", &other);
     let mut flat = Vec::with_capacity(s.nodes);
     flattened(nodes.clone(), &mut flat);
     report_copy("every node in one arena", &flat);
     for node in &mut flat {
-        node.name = String::new();
         node.source_snapshot = None;
         node.param_order.clear();
     }
-    report_copy("all three", &flat);
+    report_copy("both", &flat);
 }
 
 fn report_graph(graph: &Graph, measured: usize) {

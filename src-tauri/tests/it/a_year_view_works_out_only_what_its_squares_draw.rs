@@ -72,7 +72,7 @@ fn squares(nodes: &[OverseerNode], calendar: &str) -> Vec<String> {
         .children
         .iter()
         .filter(|c| overseer::resolver::drawn_by_style(c))
-        .map(|c| c.name.clone())
+        .map(|c| c.name.to_string())
         .collect()
 }
 

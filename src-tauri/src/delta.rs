@@ -468,7 +468,7 @@ fn entries_of(
         match stood.get(segment.as_str()) {
             Some(&from) => {
                 kept.push((at, from));
-                entries.push(Entry::Kept { kept: from, name: node.children[at].name.clone() });
+                entries.push(Entry::Kept { kept: from, name: node.children[at].name.to_string() });
             }
             None => entries.push(Entry::New { node: node.children[at].clone() }),
         }
@@ -522,7 +522,7 @@ pub fn apply(nodes: &mut Vec<OverseerNode>, changes: Vec<DocumentChange>) {
                     .into_iter()
                     .filter_map(|entry| match entry {
                         Entry::Kept { kept, name } => before.get_mut(kept)?.take().map(|mut node| {
-                            node.name = name;
+                            node.name = name.into();
                             node
                         }),
                         Entry::New { node } => Some(node),

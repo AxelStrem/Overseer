@@ -128,8 +128,7 @@ fn footprint_in(nodes: &[OverseerNode]) -> usize {
         // carries is part of what the factor at the end stands in for.
         let mut total = std::mem::size_of_val(nodes);
         for node in nodes {
-            // A node's type, like a parameter's name, is held once for the whole process.
-            total += node.name.capacity();
+            // A node's name and type, like a parameter's name, are held once for the whole process.
             total += node.extras_bytes();
             // The marks the parameters hold in a few bytes take no slot - see `types::Params`.
             // The slots a node shares with the other copies of it are counted once, as the
@@ -308,7 +307,7 @@ fn leans_in(nodes: &[OverseerNode], names: &[String]) -> Leans {
     fn named(nodes: &[OverseerNode], names: &[String]) -> bool {
         nodes.iter().any(|node| {
             !crate::contexts::is_copy(node)
-                && ((!crate::contexts::is_context(node) && names.contains(&node.name))
+                && ((!crate::contexts::is_context(node) && names.iter().any(|name| node.name == *name))
                     || named(&node.children, names))
         })
     }

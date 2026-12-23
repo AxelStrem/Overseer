@@ -66,7 +66,7 @@ fn row(nodes: &[OverseerNode]) -> Vec<Option<OverseerValue>> {
 /// The days the calendar keeps as written, nothing of them worked out.
 fn kept_as_written(nodes: &[OverseerNode]) -> Vec<String> {
     let days = overseer::addressing::find(nodes, "week_grid/Days").expect("the calendar");
-    days.children.iter().filter(|d| resolver::not_worked_out(d)).map(|d| d.name.clone()).collect()
+    days.children.iter().filter(|d| resolver::not_worked_out(d)).map(|d| d.name.to_string()).collect()
 }
 
 fn as_json(nodes: &[OverseerNode]) -> serde_json::Value {

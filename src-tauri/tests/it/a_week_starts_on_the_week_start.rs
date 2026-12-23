@@ -40,7 +40,7 @@ fn first_in_view(nodes: &[OverseerNode], address: &str) -> String {
         .children
         .iter()
         .filter(|c| matches!(c.parameters.get("_in_view"), Some(OverseerValue::Boolean(true))))
-        .map(|c| c.name.clone())
+        .map(|c| c.name.to_string())
         .collect();
     assert_eq!(days.len(), 7, "a week is seven days: {:?}", days);
     days[0].clone()

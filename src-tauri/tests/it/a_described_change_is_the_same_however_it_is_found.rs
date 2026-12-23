@@ -235,7 +235,7 @@ mod reference {
                 Some(&from) => {
                     taken.insert(from);
                     kept.push(at);
-                    entries.push(Entry::Kept { kept: from, name: node.children[at].name.clone() });
+                    entries.push(Entry::Kept { kept: from, name: node.children[at].name.to_string() });
                 }
                 None => entries.push(Entry::New { node: node.children[at].clone() }),
             }
@@ -309,11 +309,11 @@ fn change_at(nodes: &mut Vec<OverseerNode>, place: &[usize], kind: usize) {
             }
         }
         4 => {
-            list[at].name.push_str("_renamed");
+            list[at].name = format!("{}_renamed", list[at].name).into();
         }
         5 => {
             let mut fresh = list[at].clone();
-            fresh.name = format!("{}_new", fresh.name);
+            fresh.name = format!("{}_new", fresh.name).into();
             fresh.parameters.insert("value".to_string(), OverseerValue::String("new".to_string()));
             list.insert(at, fresh);
         }

@@ -41,7 +41,7 @@ fn series_len(plot: &OverseerNode) -> Option<usize> {
 fn label(plot: &OverseerNode) -> String {
     match plot.parameters.get("label") {
         Some(OverseerValue::String(s)) => s.clone(),
-        _ => plot.name.clone(),
+        _ => plot.name.to_string(),
     }
 }
 

@@ -27,7 +27,7 @@ fn computed(nodes: &[OverseerNode]) -> std::collections::BTreeMap<String, String
             trail.push(if repeats > 0 {
                 format!("{}#{}", n.name, repeats)
             } else {
-                n.name.clone()
+                n.name.to_string()
             });
             for (k, v) in &n.parameters {
                 if k.starts_with("_computed_") {

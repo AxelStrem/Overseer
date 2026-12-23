@@ -51,7 +51,7 @@ fn names(node: &OverseerNode) -> Vec<String> {
     node.children
         .iter()
         .filter(|c| !c.name.starts_with('_'))
-        .map(|c| c.name.clone())
+        .map(|c| c.name.to_string())
         .collect()
 }
 

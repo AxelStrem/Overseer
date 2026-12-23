@@ -824,7 +824,7 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
                 continue;
             }
             out.push(crate::actions::MountWrite {
-                mount: name.clone(),
+                mount: name.to_string(),
                 file: file.to_string_lossy().into_owned(),
                 text,
                 writable: true,
@@ -857,7 +857,7 @@ fn keys_of(nodes: &[OverseerNode], indices: &[usize], address: &str) -> Option<V
                     }
                 }
                 let mut path = trail.clone();
-                path.push(child.name.clone());
+                path.push(child.name.to_string());
                 let context = crate::formula_evaluator::EvaluationContext::new_with_current_and_parent(
                     child,
                     Some(list),

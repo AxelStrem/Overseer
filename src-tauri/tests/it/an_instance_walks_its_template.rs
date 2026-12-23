@@ -34,7 +34,7 @@ fn outline(node: &OverseerNode) -> String {
         .iter()
         .map(|c| {
             if c.children.is_empty() {
-                c.name.clone()
+                c.name.to_string()
             } else {
                 format!("{} {{ {} }}", c.name, outline(c))
             }

@@ -30,7 +30,7 @@ fn days(nodes: &[OverseerNode]) -> Vec<String> {
     fn find(nodes: &[OverseerNode]) -> Option<&OverseerNode> {
         nodes.iter().find_map(|n| if n.node_type == "calendar" { Some(n) } else { find(&n.children) })
     }
-    find(nodes).expect("the calendar").children.iter().map(|c| c.name.clone()).collect()
+    find(nodes).expect("the calendar").children.iter().map(|c| c.name.to_string()).collect()
 }
 
 fn at_noon(day: u32) -> chrono::DateTime<Utc> {

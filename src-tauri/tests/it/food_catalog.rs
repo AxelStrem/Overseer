@@ -61,7 +61,7 @@ fn entry_named(nodes: &[OverseerNode], handle: &str) -> String {
         let path = vec![
             "food_catalog".to_string(),
             "Catalog".to_string(),
-            child.name.clone(),
+            child.name.to_string(),
             "handle".to_string(),
         ];
         if let Some(h) = child.children.iter().find(|c| c.name == "handle") {
@@ -69,7 +69,7 @@ fn entry_named(nodes: &[OverseerNode], handle: &str) -> String {
                 FormulaEvaluator::get_effective_value_for_node(h, &path, nodes)
             {
                 if s == handle {
-                    return child.name.clone();
+                    return child.name.to_string();
                 }
             }
         }

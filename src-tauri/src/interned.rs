@@ -1,5 +1,6 @@
 //! Names held once for the whole process: a parameter's name is one of a few hundred, and every
-//! node of a document carries eight to ten of them; a node's type is one of a handful.
+//! node of a document carries eight to ten of them; a node's type is one of a handful, and its own
+//! name one of a few hundred.
 //!
 //! A worked-out tracker of 850 thousand parameters held 11 MB of their names, each its own
 //! allocation, for 224 distinct names. A `Name` is a shared pointer into one table, so a name is
@@ -154,9 +155,13 @@ impl std::fmt::Display for Name {
     }
 }
 
+// Held apart, as every node made from `OverseerNode::default()` asks for it: a copy of it takes no
+// look in the table.
+static EMPTY: LazyLock<Name> = LazyLock::new(|| Name::new(""));
+
 impl Default for Name {
     fn default() -> Name {
-        Name::new("")
+        EMPTY.clone()
     }
 }
 

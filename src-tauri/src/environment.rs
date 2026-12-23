@@ -797,8 +797,8 @@ pub fn who() -> String {
 pub fn names() -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for node in declarations() {
-        if !names.contains(&node.name) {
-            names.push(node.name);
+        if !names.iter().any(|name| node.name == *name) {
+            names.push(node.name.into());
         }
     }
     names

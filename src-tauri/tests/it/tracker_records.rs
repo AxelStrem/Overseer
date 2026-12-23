@@ -111,7 +111,7 @@ fn day_with(nodes: &[OverseerNode], date: &str) -> String {
         if let Some(d) = child.children.iter().find(|c| c.name == "date") {
             if let Some(OverseerValue::String(s)) = d.parameters.get("value") {
                 if s == date {
-                    return child.name.clone();
+                    return child.name.to_string();
                 }
             }
         }
@@ -230,9 +230,9 @@ fn day_totals_sum_the_intake() {
                         let p = vec![
                             "tracker_v2".to_string(),
                             "History".to_string(),
-                            day.name.clone(),
+                            day.name.to_string(),
                             "intake".to_string(),
-                            meal.name.clone(),
+                            meal.name.to_string(),
                             "macros".to_string(),
                             macro_name.to_string(),
                         ];
@@ -243,7 +243,7 @@ fn day_totals_sum_the_intake() {
                 let total = vec![
                     "tracker_v2".to_string(),
                     "History".to_string(),
-                    day.name.clone(),
+                    day.name.to_string(),
                     "totals".to_string(),
                     macro_name.to_string(),
                 ];
@@ -483,7 +483,7 @@ fn each_add_button_stores_only_its_own_amount() {
                 "History".to_string(),
                 day.clone(),
                 "intake".to_string(),
-                added.name.clone(),
+                added.name.to_string(),
             ];
             for field in ["portions", "grams"] {
                 let mut p = base.clone();
@@ -551,7 +551,7 @@ fn a_day_record_has_no_stray_children() {
             // arranging the day's summary is not one.
             let actual: Vec<String> = overseer::addressing::effective_children(day)
                 .into_iter()
-                .map(|(_, c)| c.name.clone())
+                .map(|(_, c)| c.name.to_string())
                 .collect();
             let stray: Vec<&String> = actual
                 .iter()
@@ -604,7 +604,7 @@ fn the_meal_record_template_has_no_stray_children() {
         // and a `div` used to arrange the fields is not one.
         let stray: Vec<String> = overseer::addressing::effective_children(meal)
             .into_iter()
-            .map(|(_, c)| c.name.clone())
+            .map(|(_, c)| c.name.to_string())
             .filter(|n| !expected.contains(&n.as_str()))
             .collect();
         assert!(

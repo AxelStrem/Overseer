@@ -68,7 +68,7 @@ fn entries(nodes: &[OverseerNode]) -> Vec<(String, String)> {
                 })
                 .map(|v| format!("{v:?}"))
                 .unwrap_or_default();
-            (c.name.clone(), title)
+            (c.name.to_string(), title)
         })
         .collect()
 }

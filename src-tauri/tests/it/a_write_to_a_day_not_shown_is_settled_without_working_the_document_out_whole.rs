@@ -196,7 +196,7 @@ fn worked_out(nodes: &[OverseerNode]) -> std::collections::BTreeMap<String, Stri
         if resolver::out_of_view(node) || resolver::not_worked_out(node) {
             hidden.push(address.to_string());
         }
-        out.insert(address.to_string(), node.name.clone());
+        out.insert(address.to_string(), node.name.to_string());
         for (k, v) in &node.parameters {
             if k.starts_with("_computed_") {
                 out.insert(format!("{}#{}", address, k), format!("{:?}", v));

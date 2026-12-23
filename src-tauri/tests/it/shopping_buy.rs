@@ -40,7 +40,7 @@ fn the_entry(nodes: &[OverseerNode], handle: &str) -> Vec<String> {
             .map(|v| format!("{:?}", v))
             .unwrap_or_default();
         if stored.contains(handle) {
-            return vec!["shopping".into(), "List".into(), entry.name.clone()];
+            return vec!["shopping".into(), "List".into(), entry.name.to_string()];
         }
     }
     panic!("no entry for {handle} in the fixture");
@@ -51,7 +51,7 @@ fn fields(node: &OverseerNode) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     fn walk(n: &OverseerNode, out: &mut std::collections::HashMap<String, String>) {
         if let Some(v) = n.parameters.get("_computed_value").or(n.parameters.get("value")) {
-            out.insert(n.name.clone(), format!("{:?}", v));
+            out.insert(n.name.to_string(), format!("{:?}", v));
         }
         for c in &n.children {
             walk(c, out);

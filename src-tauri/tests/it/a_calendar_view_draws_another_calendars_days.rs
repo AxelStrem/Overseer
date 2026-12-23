@@ -71,7 +71,7 @@ fn marked(nodes: &[OverseerNode], calendar: &str, mark: &str) -> Vec<String> {
         .children
         .iter()
         .filter(|c| matches!(c.parameters.get(mark), Some(OverseerValue::Boolean(true))))
-        .map(|c| c.name.clone())
+        .map(|c| c.name.to_string())
         .collect()
 }
 

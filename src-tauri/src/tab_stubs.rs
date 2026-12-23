@@ -152,7 +152,7 @@ fn make_stub(tab: &mut OverseerNode, names: &HashSet<String>) {
 /// containers on the way to one. Nothing for the rest.
 fn skeleton(mut node: OverseerNode, names: &HashSet<String>) -> Option<OverseerNode> {
     if node.node_type == "list" {
-        if !names.contains(&node.name) {
+        if !names.contains(node.name.as_str()) {
             return None;
         }
         let records = records_of(&node);

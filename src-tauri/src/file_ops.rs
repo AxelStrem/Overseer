@@ -3268,7 +3268,7 @@ list L(entry=<T>) {
             .expect("list not found");
         list.set_source_fingerprint(None);
         let entry = list.children.first_mut().expect("entry not found");
-        entry.name = "Entry1".to_string();
+        entry.name = "Entry1".into();
         entry.set_source_fingerprint(None);
 
         let output = FileOperations::serialize_nodes(&nodes).expect("serialize");

@@ -350,7 +350,7 @@ fn closing_a_task_moves_it_into_the_history_with_its_difficulty() {
         None
     }
     let open = list(&nodes, "Open").expect("no open list");
-    let first = open.children[0].name.clone();
+    let first = open.children[0].name.to_string();
     let before = open.children.len();
     let path_to_button = vec!["tasks".into(), "Open".into(), first, "done".into()];
     app_api::execute_event(&mut nodes, &path_to_button, "click").expect("click");
@@ -770,7 +770,7 @@ fn button_path(nodes: &[OverseerNode], handle: &str, button: &str) -> Vec<String
                 path_to(entry, button, &mut trail),
                 "no `{button}` button on rule {handle}"
             );
-            let mut path = vec!["tasks".to_string(), "Rules".to_string(), entry.name.clone()];
+            let mut path = vec!["tasks".to_string(), "Rules".to_string(), entry.name.to_string()];
             path.extend(overseer::addressing::path_at(&entry.children, &trail));
             return path;
         }
@@ -832,7 +832,7 @@ fn closing_a_task_keeps_its_tags_in_the_record() {
     app_api::execute_event(&mut nodes, &add, "click").expect("add");
 
     let open = named(&nodes, "Open").expect("no open list");
-    let newest = open.children.last().expect("nothing opened").name.clone();
+    let newest = open.children.last().expect("nothing opened").name.to_string();
     let done = vec![
         "tasks".to_string(),
         "Open".to_string(),

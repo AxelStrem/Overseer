@@ -912,7 +912,7 @@ pub fn held(nodes: &[OverseerNode]) -> Vec<(String, String)> {
 fn names_in(nodes: &[OverseerNode], names: &mut std::collections::HashSet<String>) {
     for node in nodes {
         if !node.name.is_empty() {
-            names.insert(node.name.clone());
+            names.insert(node.name.to_string());
         }
         names_in(&node.children, names);
     }

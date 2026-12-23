@@ -8,7 +8,7 @@ use overseer::types::{OverseerNode, OverseerValue};
 
 fn effective_name(node: &OverseerNode) -> String {
     if !node.name.is_empty() {
-        node.name.clone()
+        node.name.to_string()
     } else {
         node.node_type.to_string()
     }

@@ -15,10 +15,11 @@ pub type Result<T> = std::result::Result<T, OverseerError>;
 /// `extras`; the index, the fingerprint and the source id are numbers, with a niche for none.
 /// That took a node from 240 bytes to 168, and its type, held once for the process as a `Name`
 /// rather than as a string of its own, to 160. The engine's commonest marks, held in eight bytes
-/// of `Params` rather than as parameters of their own, took it back to 168 - see `Params`.
+/// of `Params` rather than as parameters of their own, took it back to 168 - see `Params` - and
+/// its name, a `Name` too, to 160.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OverseerNode {
-    pub name: String,
+    pub name: Name,
     pub parameters: Params,
     pub children: Vec<OverseerNode>,
     pub node_type: Name, // The original type (tab, div, etc.), one of a handful of names
@@ -349,7 +350,7 @@ impl OverseerNode {
 #[derive(Deserialize)]
 #[serde(rename = "OverseerNode")]
 struct NodeIn {
-    name: String,
+    name: Name,
     node_type: Name,
     #[serde(default)]
     template: Option<String>,
@@ -627,7 +628,7 @@ const GIVEN_BITS: usize = 32;
 /// The marks of `HELD`, each as the place, counted from 1, of its value in `HELD_VALUES`, and 0
 /// where the mark is not there, in the bits of the low half `HELD_BITS` gives it; and in the high
 /// half, a bit for each of the first `GIVEN_BITS` listed parameters, set where the parameter's
-/// value is the one its template gave. Eight bytes, so a node is no larger than its 168.
+/// value is the one its template gave. Eight bytes, so a node is no larger than its 160.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Held(u64);
 
@@ -1565,8 +1566,9 @@ fn page_form<T: Serialize, S: serde::Serializer>(value: &T, thinned: bool, seria
 
 impl OverseerNode {
     pub fn new(name: String) -> Self {
+        let name = Name::from(name);
         Self {
-            node_type: Name::new(&name),
+            node_type: name.clone(),
             name,
             parameters: Params::new(),
             children: Vec::new(),
@@ -1609,11 +1611,12 @@ impl OverseerNode {
         // If a name is provided, use it. Otherwise, default the name to the node's type.
         // This is crucial for matching override fields in templates where the override
         // node is unnamed (e.g., `StepTasks { ... }`).
-        let final_name = name.unwrap_or_else(|| node_type.clone());
+        let node_type = Name::from(node_type);
+        let final_name = name.map_or_else(|| node_type.clone(), Name::from);
 
         Self {
             name: final_name,
-            node_type: Name::new(&node_type),
+            node_type,
             parameters: Params::new(),
             children: Vec::new(),
             is_hierarchy_transparent: is_transparent,
@@ -1774,8 +1777,8 @@ mod tests {
     // A worked-out document is mostly nodes, so a field added to every node is paid on all of
     // them: one that few set belongs in `NodeExtras`.
     #[test]
-    fn a_node_is_at_most_168_bytes() {
-        assert!(std::mem::size_of::<OverseerNode>() <= 168, "{}", std::mem::size_of::<OverseerNode>());
+    fn a_node_is_at_most_160_bytes() {
+        assert!(std::mem::size_of::<OverseerNode>() <= 160, "{}", std::mem::size_of::<OverseerNode>());
     }
 
     #[test]

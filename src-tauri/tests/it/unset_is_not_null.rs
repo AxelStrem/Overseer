@@ -46,7 +46,7 @@ fn read(nodes: &[OverseerNode], entry_index: usize, field: &str) -> OverseerValu
     // field's value is not in its `value` parameter, which is the whole subject here.
     overseer::formula_evaluator::FormulaEvaluator::get_effective_value_for_node(
         node,
-        &["t".to_string(), "Meals".to_string(), entry.name.clone()],
+        &["t".to_string(), "Meals".to_string(), entry.name.to_string()],
         nodes,
     )
     .unwrap_or(OverseerValue::Null)

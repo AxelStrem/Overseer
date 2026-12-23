@@ -45,7 +45,7 @@ fn elements(nodes: &[OverseerNode], name: &str) -> Vec<(String, String)> {
                 Some(OverseerValue::String(s)) => s.clone(),
                 other => format!("{:?}", other),
             };
-            (element.name.clone(), said)
+            (element.name.to_string(), said)
         })
         .collect()
 }

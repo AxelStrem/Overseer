@@ -318,7 +318,7 @@ fn step_indexed<'a>(nodes: &'a [OverseerNode], name: &str, which: usize) -> Opti
                 }
                 let mut index: std::collections::HashMap<String, Vec<u32>> = std::collections::HashMap::new();
                 for (at, node) in nodes.iter().enumerate() {
-                    index.entry(node.name.clone()).or_default().push(at as u32);
+                    index.entry(node.name.to_string()).or_default().push(at as u32);
                 }
                 Some(index)
             })
