@@ -152,9 +152,9 @@ describe('a tab sent as a stub is read when shown', () => {
 
   it('asks an open for the tabs it last showed whole, and a show-more for those it holds', async () => {
     sessionStorage.setItem('overseer.tabs-whole|q.os', JSON.stringify({ '[0]': [0, 1] }))
-    invoke.mockImplementation(async (cmd) => (cmd === 'load_overseer_file' ? 'TEXT' : null))
+    invoke.mockImplementation(async (cmd) => (cmd === 'open_overseer_document' ? { nodes: [], version: 'V' } : null))
     await app.loadFile('q.os')
-    const opened = invoke.mock.calls.find(([cmd]) => cmd === 'parse_overseer_content')
+    const opened = invoke.mock.calls.find(([cmd]) => cmd === 'open_overseer_document')
     expect(opened[1].whole_tabs).toEqual([[0, 1]])
 
     app.currentFile = 'p.os'

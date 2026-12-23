@@ -44,8 +44,7 @@ const aBeat = (n) => ({
 const ticks = () => invoke.mock.calls.filter(([cmd]) => cmd === 'run_overseer_tick')
 
 const opening = (doc, onTick) => invoke.mockImplementation(async (cmd, args) => {
-  if (cmd === 'load_overseer_file') return 'tab clock {}\n'
-  if (cmd === 'parse_overseer_content') return doc
+  if (cmd === 'open_overseer_document') return { nodes: doc, version: 'v0' }
   if (cmd === 'run_overseer_tick') return onTick(args)
   return null
 })

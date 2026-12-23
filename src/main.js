@@ -545,20 +545,15 @@ export class OverseerApp {
 
             if (DEBUG_MODE) this.setStatus('DEBUG: Starting file load...')
 
-            // Read file content
-            const content = await this.ask('load_overseer_file', { path: filePath })
-            if (DEBUG_MODE) this.setStatus(`DEBUG: File content loaded, length: ${content?.length || 'unknown'}`)
-
-            // Parse the content
             // The tabs not shown come as stubs, asked for whole when they are - see `readTab`.
             const wholeTabs = rememberedWholeTabs(filePath)
-            const overseerDocument = await this.ask('parse_overseer_content', { content, path: filePath, whole_tabs: wholeTabs, wholeTabs })
-            // The text a resolve starts from, so the first edit need not upload the document.
-            this._currentText = content
-            this._textVersion = null
-            // The version an answer named was the last document's: this one's is worked out from
-            // its text - see `fileVersion`.
-            this._originalVersion = null
+            const { nodes: overseerDocument, version } = await this.ask('open_overseer_document', { path: filePath, whole_tabs: wholeTabs, wholeTabs })
+            // The text is named rather than sent, and fetched if something needs it - see
+            // `textInHand`. A save is checked against the same version - see `fileVersion`.
+            this._currentText = null
+            this._textVersion = version
+            this._originalText = null
+            this._originalVersion = version
             // What another document's mounts read means nothing for this one.
             this._readFromShown = null
             this._readFromHeard = null
@@ -593,7 +588,6 @@ export class OverseerApp {
             // What was typed into another document's textboxes means nothing in this one.
             try { this.renderer.forgetTypedText() } catch(_) {}
             this._adoptDocumentPreserveRoot(overseerDocument)
-            this._originalText = content
             this.isDocumentModified = false
 
             this.updateTitle()
@@ -1940,10 +1934,6 @@ tab Main {
         this._rereading = true
         try {
             await this.loadFile(this.currentFile)
-            try {
-                this._originalText = await this.ask('load_overseer_file', { path: this.currentFile })
-                this._originalVersion = null
-            } catch (_) { /* non-fatal */ }
         } finally {
             this._rereading = false
         }
@@ -2020,6 +2010,8 @@ tab Main {
     /// Draw whoever is looking's own drawer in the pane - their `drawer.os`, or the base where they
     /// have none - as the host names it.
     async openOwnDrawer(element) {
+        // Fetched meanwhile for `openDrawerDocument`, which is what says so if it cannot be had.
+        import('./pane.js').catch(() => {})
         const where = await invoke('drawer_location')
         return where ? this.openDrawerDocument(String(where), element) : null
     }

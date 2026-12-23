@@ -80,8 +80,8 @@ describe('Round-trip save preserves comments around link proxies', () => {
     let currentAST = buildASTStub()
 
     invoke.mockImplementation((cmd, args) => {
-      if (cmd === 'load_overseer_file') return Promise.resolve(ORIGINAL_CONTENT)
-      if (cmd === 'parse_overseer_content') return Promise.resolve(currentAST)
+      if (cmd === 'load_overseer_file' || cmd === 'load_overseer_text') return Promise.resolve(ORIGINAL_CONTENT)
+      if (cmd === 'open_overseer_document') return Promise.resolve({ nodes: currentAST, version: 'V' })
       if (cmd === 'serialize_overseer_nodes') {
         // Return a canonical serialization missing comments (simplified)
         return Promise.resolve('Root {\n    SelectedWeightRecord(link=/Weights[key=\"d2025-09-23\"]/amount) {\n        list intake(hidden=false)\n    }\n    Weights(entry=<WeightRecord>, key=id) {\n        - WeightRecord {\n            id = \"d2025-09-23\"\n            amount = 180\n            intake {\n                calories = 2000\n            }\n        }\n    }\n}\n')

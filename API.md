@@ -593,9 +593,9 @@ A document may hold at most 95 MiB, just under the size at which GitHub turns a 
 that would take a document, or a file it mounts, past that is a 422 that says so, and nothing is
 written. A write that leaves a file already past it no larger goes through, and so does an undo.
 
-The page sends a document whole to open it, in a command body the server limits to about 23 MiB, so
-a document past that is still read and written here but not opened in the page, which says how large
-it is and what the server takes.
+The page opens a document by its name, whatever its size. A command that carries a document's text,
+as the page's text editor and an edit worked out from the text send it, has a body the server limits
+to about 23 MiB, and the page says how large a refused one is and what the server takes.
 
 ## Agents: `/mcp`
 
@@ -710,19 +710,26 @@ it asks for that entry instead of a window: the session is shown it whatever the
 nothing between. A list kept in parts reads only the part that holds the key, and none for a key
 no part holds.
 
-`parse_overseer_content` and `show_more_of_overseer_list` take `whole_tabs`, the index paths of
-the tabs and folds the page wants whole. Each other tab of a tab system is sent as a stub, marked
-`_stub`: its parameters, its `on` and `context` children, and the lists inside it that a
-vocabulary names. Those lists come without their entries, and their chips come as the records of
-`_parts_vocabulary`. A system none of whose tabs is named keeps its first tab that is not hidden.
-A `foldable` div that is `folded` for the session, does not `float`, and is not named is sent as a
-stub too, wherever it is, in the entries of a list as well. Without `whole_tabs` every tab and
-fold is sent whole. `read_overseer_tab` (`tab`, an index path, and `shown_version` or `content`,
-the text the page holds) answers with that tab or fold whole, worked out from that text for the
-session. It answers with nothing when the version is no longer known, or neither stands there. With
-`as_stub`, it answers with that tab or fold as a stub instead, as an open sends it: the page asks
-so for a stub holding the records of a vocabulary's list after a change fell inside it, which it
-does not apply to a stub, so the chips drawn from those records follow the change.
+`open_overseer_document` (`path`) is the page opening a document. It answers with `nodes`, the
+document worked out from its file for the session, and `version`, the version of the text it was
+worked out from. The page names that version as `shown_version` from then on, and asks
+`load_overseer_text` (`path`, `version`) for the text only when it needs it, which answers with
+nothing when that text is no longer kept. `parse_overseer_content` (`content`) works out a text sent
+to it instead, and answers with the nodes alone.
+
+`open_overseer_document`, `parse_overseer_content` and `show_more_of_overseer_list` take
+`whole_tabs`, the index paths of the tabs and folds the page wants whole. Each other tab of a tab
+system is sent as a stub, marked `_stub`: its parameters, its `on` and `context` children, and the
+lists inside it that a vocabulary names. Those lists come without their entries, and their chips
+come as the records of `_parts_vocabulary`. A system none of whose tabs is named keeps its first tab
+that is not hidden. A `foldable` div that is `folded` for the session, does not `float`, and is not
+named is sent as a stub too, wherever it is, in the entries of a list as well. Without `whole_tabs`
+every tab and fold is sent whole. `read_overseer_tab` (`tab`, an index path, and `shown_version` or
+`content`, the text the page holds) answers with that tab or fold whole, worked out from that text
+for the session. It answers with nothing when the version is no longer known, or neither stands
+there. With `as_stub`, it answers with that tab or fold as a stub instead, as an open sends it: the
+page asks so for a stub holding the records of a vocabulary's list after a change fell inside it,
+which it does not apply to a stub, so the chips drawn from those records follow the change.
 
 `read_overseer_stub_texts` (`stubs`, index paths of stubs; `names`, names of fields; and
 `shown_version` or `content`) is how a box that narrows a list reaches a field folded away. It
@@ -730,18 +737,18 @@ answers with one object for each stub, mapping each name that has a field under 
 of every value at and under that field, or `null` for a path where neither a tab nor a fold
 stands. It answers with nothing at all when the version is no longer known.
 
-`parse_overseer_content`, `show_more_of_overseer_list` and `read_overseer_tab` cut a list's
-`_parts_vocabulary` to the records of keys the document's text names: those of the entries in
-parts not read, and of those kept out of view. A key counts as named when some text value or
-parameter in the document holds it as a word, as the whole text, or as one comma-separated part.
-The text of tabs sent as stubs counts too, but an entry's own key field does not. A stub's list
-still gives a record for every entry it holds in view. What is kept for the session holds every
-record. `read_overseer_chip_records` (`lists`, each a list's path of names such as
-`project/History`, and `shown_version` or `content`) answers with every record of each list: its
-entries worked out, those kept out of view, and those in parts not read. A path where no list
-stands gets `null`. It answers with nothing when the version is no longer known. The page asks
-for these once per document, the first time it draws a chip whose key it does not know or a
-chip mark is typed.
+`open_overseer_document`, `parse_overseer_content`, `show_more_of_overseer_list` and
+`read_overseer_tab` cut a list's `_parts_vocabulary` to the records of keys the document's text
+names: those of the entries in parts not read, and of those kept out of view. A key counts as named
+when some text value or parameter in the document holds it as a word, as the whole text, or as one
+comma-separated part. The text of tabs sent as stubs counts too, but an entry's own key field does
+not. A stub's list still gives a record for every entry it holds in view. What is kept for the
+session holds every record. `read_overseer_chip_records` (`lists`, each a list's path of names such
+as `project/History`, and `shown_version` or `content`) answers with every record of each list: its
+entries worked out, those kept out of view, and those in parts not read. A path where no list stands
+gets `null`. It answers with nothing when the version is no longer known. The page asks for these
+once per document, the first time it draws a chip whose key it does not know or a chip mark is
+typed.
 
 A formula whose value the page is sent beside it, `_computed_value` and the like, comes as
 `{"Formula": true}` without its text. `read_overseer_formula` (`node_path`, the field's path of

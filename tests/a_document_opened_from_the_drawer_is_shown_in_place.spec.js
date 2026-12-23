@@ -49,8 +49,7 @@ describe('a document opened in a browser', () => {
 
   const answering = (access) => invoke.mockImplementation(async (cmd, args) => {
     if (cmd === 'access') return access
-    if (cmd === 'load_overseer_file') return `TEXT OF ${args.path}`
-    if (cmd === 'parse_overseer_content') return documentNamed(args.path.replace(/\W/g, '_'))
+    if (cmd === 'open_overseer_document') return { nodes: documentNamed(args.path.replace(/\W/g, '_')), version: 'V' }
     return null
   })
   const asked = (cmd) => invoke.mock.calls.filter(([c]) => c === cmd)
@@ -98,7 +97,7 @@ describe('a document opened in a browser', () => {
     expect(app.currentFile).toBe('ann/notes.os')
     expect(app.account.document).toBe('ann/notes.os')
     expect(asked('access').length).toBe(1)
-    expect(asked('load_overseer_file').map(([, a]) => a.path)).toEqual(['ann/notes.os'])
+    expect(asked('open_overseer_document').map(([, a]) => a.path)).toEqual(['ann/notes.os'])
     expect(document.querySelector('#editor-screen').classList.contains('active')).toBe(true)
     expect(app.switching).toBe(false)
   })

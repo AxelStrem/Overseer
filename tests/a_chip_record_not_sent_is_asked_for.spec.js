@@ -85,6 +85,23 @@ describe('a chip record the open did not send', () => {
     expect(asked[0][1].lists).toEqual(['project/History'])
   })
 
+  it('is asked for again after the server had lost the text shown', async () => {
+    const app = render('after <#old>')
+    app._currentText = null
+    app._textVersion = 'V1'
+    let known = false
+    app.ask = vi.fn(async (command) => command === 'read_overseer_chip_records' && known ? [EVERY] : null)
+    app.currentDocument = doc('after <#gone>')
+    app.renderer.renderDocument(app.currentDocument)
+    await vi.waitFor(() => expect(app.renderer._everyChipRecord.asking).toBeNull())
+    expect(app.ask).toHaveBeenCalledTimes(1)
+    // Caught up, and drawn again.
+    known = true
+    app._textVersion = 'V2'
+    app.renderer.renderDocument(app.currentDocument)
+    await vi.waitFor(() => expect(chipOf('gone').title).toBe('Sent only when asked'))
+  })
+
   it('is not asked for while every chip is known', async () => {
     const app = render('after <#old> and <#new>')
     await Promise.resolve()

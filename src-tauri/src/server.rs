@@ -984,6 +984,15 @@ impl DocumentRoot {
                         .map_err(|e| RequestError::of_command("could not resolve the document", e))?,
                 )
             }
+            // The same from the file itself, in one call: how the page opens a document.
+            "open_overseer_document" => {
+                let (at, named) = self.about(document)?;
+                let opened = |nodes: &[OverseerNode]| {
+                    crate::watch::reads(Path::new(&at), &crate::actions::mounts_held(nodes))
+                };
+                as_json(page_commands::open_file(args, &at, named, session, opened)
+                    .map_err(|e| RequestError::of_command("could not open the document", e))?)
+            }
             // A tab the page was sent as a stub, whole - see `app_api::read_tab_at`.
             "read_overseer_tab" => {
                 let (at, named) = self.about(document)?;

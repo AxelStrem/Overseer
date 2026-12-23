@@ -55,8 +55,8 @@ describe('guarded action roundtrip preserves original text including comment pla
     invoke.mockImplementation((cmd, args) => {
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)
-      if (cmd === 'load_overseer_file') return Promise.resolve(originalContent)
-      if (cmd === 'parse_overseer_content') {
+      if (cmd === 'load_overseer_file' || cmd === 'load_overseer_text') return Promise.resolve(originalContent)
+      if (cmd === 'open_overseer_document') {
         // A handcrafted AST equivalent to originalContent
         if (!currentDoc) {
           currentDoc = [
@@ -72,7 +72,7 @@ describe('guarded action roundtrip preserves original text including comment pla
             ] }
           ]
         }
-        return Promise.resolve(deepClone(currentDoc))
+        return Promise.resolve({ nodes: deepClone(currentDoc), version: 'V' })
       }
       if (cmd === 'execute_overseer_event_with_text') {
         // The set action, /dr/E = 20, worked out from the text the page sent.

@@ -190,15 +190,14 @@ describe('two documents drawn side by side', () => {
     main = new OverseerApp()
     main.currentFile = 'tasks.os'
     invoke.mockImplementation(async (cmd) => {
-      if (cmd === 'load_overseer_file') return 'DRAWER'
-      if (cmd === 'parse_overseer_content') return theDocument('the drawer', '#222222')
+      if (cmd === 'open_overseer_document') return { nodes: theDocument('the drawer', '#222222'), version: 'V' }
       if (cmd === 'catch_up_overseer_document') return { text: 'DRAWER', changes: [] }
       return null
     })
     pane = await main.openDrawerDocument('drawer.os')
     expect(document.getElementById('drawer-document').hidden).toBe(false)
     expect(inPane('said').textContent).toContain('the drawer')
-    const loads = invoke.mock.calls.filter(([cmd]) => cmd === 'load_overseer_file')
+    const loads = invoke.mock.calls.filter(([cmd]) => cmd === 'open_overseer_document')
     expect(loads).toHaveLength(1)
     expect(loads[0][2].headers['Overseer-Document']).toBe('drawer.os')
     expect(document.getElementById('editor-screen').classList.contains('active')).toBe(false)

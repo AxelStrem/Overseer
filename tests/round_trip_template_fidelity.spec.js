@@ -62,10 +62,10 @@ describe('Round-trip template fidelity (no unintended materialization)', () => {
     let currentDoc = []
 
     invoke.mockImplementation((cmd, args) => {
-      if (cmd === 'load_overseer_file') return Promise.resolve(ORIGINAL_SOURCE)
-      if (cmd === 'parse_overseer_content') {
+      if (cmd === 'load_overseer_file' || cmd === 'load_overseer_text') return Promise.resolve(ORIGINAL_SOURCE)
+      if (cmd === 'open_overseer_document') {
         // Let backend parse for real in app code path; we simulate already-parsed empty structure only if needed.
-        return Promise.resolve(deepClone(currentDoc))
+        return Promise.resolve({ nodes: deepClone(currentDoc), version: 'V' })
       }
       if (cmd === 'get_next_timer_due_ms') return Promise.resolve(null)
       if (cmd === 'scheduler_tick') return Promise.resolve(null)

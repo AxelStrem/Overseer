@@ -29,9 +29,8 @@
 //   cold-ttfb is the time to the first byte of the same; doc-kb, the size of that answer
 //   unpacked, in KB;
 // - page: the same open as the page makes it, on servers of its own just started the same way:
-//   the file's text read (load_overseer_file), then worked out with the tabs not shown sent as
-//   stubs (parse_overseer_content), the two calls' time to their last byte together; page-kb,
-//   the size of the second answer unpacked, in KB;
+//   the file worked out with the tabs not shown sent as stubs (open_overseer_document), its time
+//   to the last byte; page-kb, the size of that answer unpacked, in KB;
 // - restart: the same on a server just started, with the disk cache the cold runs left - what a
 //   person waits for after the server was restarted;
 // - warm: the same request again on a server that has just answered it;
@@ -339,17 +338,14 @@ function timed(url, init = {}) {
 const openDoc = (server, name) =>
     timed(`${server.base}/doc/${name.split('/').map(encodeURIComponent).join('/')}`, { headers: { Accept: 'application/json' } })
 
-// The open as the page makes it: the file's text, then the text worked out with no tab asked
-// for whole - see `loadFile` in src/main.js and the bridge in src-tauri/src/bridge.js.
+// The open as the page makes it, with no tab asked for whole - see `loadFile` in src/main.js and
+// the bridge in src-tauri/src/bridge.js.
 async function openAsThePage(server, name) {
-    const ask = (cmd, args) => timed(`${server.base}/api/${encodeURIComponent(cmd)}`, {
+    return timed(`${server.base}/api/open_overseer_document`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ document: name, session: 'bench', args }),
+        body: JSON.stringify({ document: name, session: 'bench', args: { path: name, whole_tabs: [], wholeTabs: [] } }),
     })
-    const text = await ask('load_overseer_file', { path: name })
-    const opened = await ask('parse_overseer_content', { content: JSON.parse(text.body).result, path: name, whole_tabs: [], wholeTabs: [] })
-    return { total: text.total + opened.total, body: opened.body }
 }
 
 function query(params) {

@@ -422,6 +422,9 @@ export class ChipMethods {
                 answer = await app.ask('read_overseer_chip_records', { path: file, lists, content: app._currentText })
             }
             if (this._everyChipRecord !== held || app.currentFile !== file) return
+            // The server no longer has the text shown, as when the file was changed outside it:
+            // left to be asked again, once the page has caught up.
+            if (!answer) return
             const come = new Set()
             lists.forEach((path, at) => {
                 // Asked once whatever came back: a list that could not be read is not asked

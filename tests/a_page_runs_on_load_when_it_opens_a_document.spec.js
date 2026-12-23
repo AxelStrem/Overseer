@@ -44,8 +44,7 @@ const theLoad = {
 const loads = () => invoke.mock.calls.filter(([cmd]) => cmd === 'run_overseer_on_load')
 
 const opening = (doc, onLoad) => invoke.mockImplementation(async (cmd) => {
-  if (cmd === 'load_overseer_file') return 'tab board {}\n'
-  if (cmd === 'parse_overseer_content') return doc
+  if (cmd === 'open_overseer_document') return { nodes: doc, version: 'v0' }
   if (cmd === 'run_overseer_on_load') return onLoad()
   return null
 })

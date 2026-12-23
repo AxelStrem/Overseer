@@ -365,6 +365,16 @@ async fn parse_overseer_content(request: tauri::ipc::Request<'_>) -> Result<ForT
     })
 }
 
+/// The document in a file, worked out from what it says now - see `page_commands::open_file`.
+#[command]
+async fn open_overseer_document(request: tauri::ipc::Request<'_>) -> Result<ForThePage<page_commands::Opened>> {
+    on_the_document(&request, |args, path, document, session| {
+        // What the document mounts is found from its folder, as in `load_overseer_file`.
+        docmgr::manager::DocumentManager::set_current_document(Some(path));
+        page_commands::open_file(args, path, document, session, |_| {})
+    })
+}
+
 #[command]
 async fn parse_overseer_content_selective_with_text(
     request: tauri::ipc::Request<'_>,
@@ -497,6 +507,7 @@ fn main() {
             save_overseer_file,
             save_overseer_file_from_text,
             parse_overseer_content,
+            open_overseer_document,
             parse_overseer_content_selective_with_text,
             parse_overseer_content_selective_update,
             undo_overseer_file,

@@ -179,8 +179,7 @@ describe('an unsaved edit survives a reload', () => {
     setupDOM()
     app = new OverseerApp()
     invoke.mockImplementation(async (cmd) => {
-      if (cmd === 'load_overseer_file') return 'TEXT'
-      if (cmd === 'parse_overseer_content') return theDocument()
+      if (cmd === 'open_overseer_document') return { nodes: theDocument(), version: 'V' }
       return null
     })
     await app.loadFile('t.os')

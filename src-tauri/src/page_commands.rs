@@ -29,7 +29,7 @@
 use crate::app_api::{self, EntryWanted, EntryWrite, ResolvedDocument, ResolvedUpdate, ValueWrite};
 use crate::types::*;
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// The arguments as one spelling each.
@@ -395,6 +395,51 @@ pub fn open(
 ) -> Result<Vec<OverseerNode>> {
     let Open { content, whole_tabs, shown } = read("parse_overseer_content", args)?;
     let _showing = shown.apply();
+    open_text(content, whole_tabs, document, session, opened)
+}
+
+#[derive(Deserialize)]
+struct OpenFile {
+    #[serde(default)]
+    whole_tabs: Option<Vec<Vec<usize>>>,
+    #[serde(flatten)]
+    shown: Shown,
+}
+
+/// A document opened from its file: what `open` answers for the text the file holds, and that
+/// text by its version, which is all a page needs of it until something goes the long way - see
+/// `app_api::text_of_version`.
+#[derive(Serialize)]
+pub struct Opened {
+    pub nodes: Vec<OverseerNode>,
+    pub version: String,
+}
+
+/// The document in the file at `path`, opened by one command. A page that asked for the text and
+/// sent it back up to be worked out waited for two trips, one of them carrying the document.
+pub fn open_file(
+    args: &serde_json::Value,
+    path: &str,
+    document: &str,
+    session: &str,
+    opened: impl FnOnce(&[OverseerNode]),
+) -> Result<Opened> {
+    let OpenFile { whole_tabs, shown } = read("open_overseer_document", args)?;
+    let _showing = shown.apply();
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| OverseerError::IoError(format!("could not read the file: {}", e)))?;
+    let version = app_api::version_of(&content);
+    let nodes = open_text(content, whole_tabs, Some(document), session, opened)?;
+    Ok(Opened { nodes, version })
+}
+
+fn open_text(
+    content: String,
+    whole_tabs: Option<Vec<Vec<usize>>>,
+    document: Option<&str>,
+    session: &str,
+    opened: impl FnOnce(&[OverseerNode]),
+) -> Result<Vec<OverseerNode>> {
     // Worked out as this viewer sees it. Without that, opening a document showed what it authored
     // while the day this viewer had moved to was still being remembered - so the next press
     // stepped back from the remembered day and the display jumped a day at once.
