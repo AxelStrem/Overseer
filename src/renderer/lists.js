@@ -64,9 +64,96 @@ export class ListMethods {
             delete list.dataset.sortable
             delete list.dataset.columnSorts
         }
+        // Drawn again, it starts as it was last seen: starting wide would change its height, and so
+        // where the page is scrolled to, before `watchTableWidth` measured it.
+        list.classList.toggle('table-narrow', !!this._narrowTables?.has(list.dataset.path))
         this.arrangeTable(list)
+        this.watchTableWidth(list)
         // A table can say how the kinds inside it look.
         this.drawInKindLook(list)
+    }
+
+    /**
+     * How wide a table has to be for its columns to hold anything: the widths given in pixels,
+     * and room for a chip or a word in each of the rest, which a percentage would otherwise take
+     * down to nothing beside the fixed ones.
+     */
+    tableWidthNeeded(list) {
+        let columns
+        try { columns = JSON.parse(list.dataset.columns || '[]') } catch (_) { return 0 }
+        if (!Array.isArray(columns)) return 0
+        return columns
+            .filter((c) => !c.span)
+            .reduce((sum, c) => sum + (/^\d+(\.\d+)?px$/.test(c.width || '') ? parseFloat(c.width) : 48), 0)
+    }
+
+    /**
+     * Keep a table in the form its width has room for: columns, or, where they do not fit - on a
+     * phone - each row wrapped into lines (`.table-narrow`).
+     *
+     * Watched rather than measured while drawing, which would lay the page out in the middle of
+     * it; the watcher is told before the first paint. A table on a tab not shown has no width,
+     * and is left as it is until it has one.
+     */
+    watchTableWidth(list) {
+        if (typeof ResizeObserver === 'undefined') return
+        if (list._tableObserver) list._tableObserver.disconnect()
+        const arrange = (narrow) => {
+            list.classList.toggle('table-narrow', narrow)
+            this.arrangeTable(list)
+            if (list.classList.contains('view-tree')) this.drawTreeLines(list)
+        }
+        const observer = new ResizeObserver(() => {
+            if (!list.isConnected) { observer.disconnect(); return }
+            if (!list.clientWidth) return
+            const need = this.tableWidthNeeded(list)
+            const was = list.classList.contains('table-narrow')
+            if ((list.clientWidth < need) !== was) {
+                arrange(!was)
+                // A table as wide as what it holds may be too narrow again once in columns: it
+                // stays wrapped then, rather than going back and forth.
+                if (was && list.clientWidth < need) arrange(true)
+                // Its height changed under its watcher, and under those of the tables it is in,
+                // which the browser would report as an error if they were still watching: they
+                // are taken up again on the next frame.
+                for (let table = list; table; table = table.parentElement?.closest('.view-table')) {
+                    const watcher = table._tableObserver
+                    if (!watcher) continue
+                    watcher.unobserve(table)
+                    requestAnimationFrame(() => {
+                        if (table.isConnected && table._tableObserver === watcher) watcher.observe(table)
+                    })
+                }
+            }
+            if (!this._narrowTables) this._narrowTables = new Set()
+            if (list.classList.contains('table-narrow')) this._narrowTables.add(list.dataset.path)
+            else this._narrowTables.delete(list.dataset.path)
+        })
+        observer.observe(list)
+        list._tableObserver = observer
+    }
+
+    /**
+     * What a wrapped row needs of a cell beyond the stylesheet: the title's kind of column, a
+     * quarter of the table or more or whatever is left, on a line of its own, and the name of a
+     * figure or a time before it, as no heading stands over it. Taken off again in columns.
+     */
+    wrapTableCell(cell, column, narrow) {
+        const width = (column && column.width) || ''
+        const wide = width === 'auto' || (/%$/.test(width) && parseFloat(width) >= 25)
+        cell.classList.toggle('table-wide-cell', narrow && wide)
+        const named = cell.querySelector(':scope > .table-cell-name')
+        const wants = narrow && column && column.label
+            && (cell.classList.contains('number-field') || cell.classList.contains('date-field'))
+            && !cell.classList.contains('icons-field')
+        if (!wants) {
+            if (named) named.remove()
+        } else if (!named) {
+            const name = document.createElement('span')
+            name.className = 'table-cell-name'
+            this.setTextWithIcons(name, column.label)
+            cell.insertBefore(name, cell.firstChild)
+        }
     }
 
     /**
@@ -110,6 +197,8 @@ export class ListMethods {
                 return width || (shared ? 'auto' : '1fr')
             })
             .join(' ')
+        const narrow = list.classList.contains('table-narrow')
+        const described = new Map(across.map((c) => [c.name, c]))
 
         const column = new Map(across.map((c, i) => [c.name, i + 1]))
         const aligned = new Map(columns.map((c) => [c.name, c.align || '']))
@@ -187,6 +276,7 @@ export class ListMethods {
                 const label = cell.querySelector(':scope > label')
                 if (label) label.remove()
                 cell.classList.remove('label-beside', 'label-above')
+                this.wrapTableCell(cell, described.get(name), narrow)
 
                 // Room a table does not have.
                 //
@@ -249,6 +339,8 @@ export class ListMethods {
             if (sortable.includes(c.name)) this.makeHeadingSort(list, cell, c.name, sorts)
             header.appendChild(cell)
         })
+        // Over wrapped rows a heading names no column, and is there only to sort by.
+        header.classList.toggle('nothing-to-sort', !header.querySelector('.sortable'))
         list.insertBefore(header, list.firstChild)
     }
 

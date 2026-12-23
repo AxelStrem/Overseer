@@ -518,8 +518,10 @@ export class EntryDragMethods {
         }
         drag.treeDrop = { depth, parent, prev, next }
         const table = drag.list.classList.contains('view-table')
-        // A tree cell on the row's edge stands in with a row that stands in whole.
-        const inWithRow = table && drag.list.classList.contains('tree-stands') && drag.list.dataset.treeAt === '1'
+        // A tree cell on the row's edge stands in with a row that stands in whole, and so does
+        // every cell of a row wrapped into lines.
+        const inWithRow = table && drag.list.classList.contains('tree-stands')
+            && (drag.list.dataset.treeAt === '1' || drag.list.classList.contains('table-narrow'))
         const startOf = (row) => {
             const cell = table ? row.element.querySelector('.tree-cell') : null
             const r = (cell || row.element).getBoundingClientRect()

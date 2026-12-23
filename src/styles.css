@@ -1976,6 +1976,60 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     opacity: 1;
 }
 
+/* A table narrower than its columns need, as on a phone: each row is wrapped into lines, its cells
+   in their order and as wide as what they hold, with the title on a line of its own. The renderer
+   says when (`watchTableWidth`). */
+.overseer-list.view-table.table-narrow > .table-row,
+.overseer-list.view-table.table-narrow > .table-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 2px;
+}
+.overseer-list.view-table.table-narrow > .table-row > * {
+    flex: 0 1 auto;
+    max-width: 100%;
+}
+/* An empty field still has something to press, and a bar something to fill. */
+.overseer-list.view-table.table-narrow > .table-row > .overseer-field {
+    min-width: 28px;
+}
+.overseer-list.view-table.table-narrow > .table-row > .progress-field {
+    min-width: 96px;
+}
+.overseer-list.view-table.table-narrow > .table-row > .table-wide-cell,
+.overseer-list.view-table.table-narrow > .table-row > .table-own-line,
+.overseer-list.view-table.table-narrow > .table-row > .mark-separator.separator-horizontal {
+    flex: 1 1 100%;
+    min-width: 0;
+}
+.overseer-list.view-table.table-narrow > .table-row > .mark-separator.separator-vertical,
+.overseer-list.view-table.table-narrow > .table-header > .mark-separator,
+.overseer-list.view-table.table-narrow > .table-header > .table-heading:not(.sortable),
+.overseer-list.view-table.table-narrow > .table-header.nothing-to-sort {
+    display: none;
+}
+.table-cell-name {
+    flex: none;
+    margin-right: 4px;
+    color: var(--ov-muted);
+    font-size: var(--ov-table-heading-size, 11px);
+}
+/* A wrapped tree's rows stand in whole, so its cells need no shifting, and the chevron lies at the
+   start of the tree's own cell, wherever in the line that is. */
+.overseer-list.view-tree.view-table.table-narrow.tree-stands > .tree-row > .tree-edge {
+    margin-left: 0 !important;
+}
+.overseer-list.view-tree.view-table.table-narrow.tree-stands > .tree-row > .tree-before {
+    transform: none;
+}
+.overseer-list.view-tree.view-table.table-narrow.tree-stands > .tree-row > .tree-cell {
+    padding-left: calc(var(--ov-table-cell-padding--start, 6px) + var(--tree-indent)) !important;
+}
+.overseer-list.view-tree.view-table.table-narrow.tree-stands > .tree-row > .tree-lines > .tree-chevron {
+    left: calc(var(--tree-indent) / 2 - var(--tree-chevron) / 2);
+}
+
 /* Field Styles */
 .overseer-field {
     border-radius: 6px;

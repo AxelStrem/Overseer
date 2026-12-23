@@ -3564,6 +3564,11 @@ under the cells when it comes last and over them when it comes first - a folded 
 comments under each task. Its `alignment` places its value along that line: `far` puts it at the
 row's end, a stamp in its corner.
 
+A table with less room than its columns need - many of them, on a phone - wraps each row into lines
+instead: the cells follow one another, a column of 25% or more, or `auto`, takes a line of its own,
+figures and times have their label before them, and the heading keeps only the labels a reader can
+sort by. It goes back to columns once there is room.
+
 ```overseer
 list Items (entry=<Item>, view="table", header=true, sticky=true) { }
 div Item (layout="horizontal") {

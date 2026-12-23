@@ -302,7 +302,9 @@ export class TreeMethods {
         // the style of the whole page to answer.
         const unlined = (this.themeAt(element, 'tree-style') || '') === 'none'
         const standSaid = this.themeAt(element, 'tree-stand') || ''
-        const stands = !!treeAt && (standSaid === 'row' || (unlined && standSaid !== 'column'))
+        // A table too narrow for its columns has none to keep aligned, so its rows stand in whole.
+        const narrow = !!treeAt && element.classList.contains('table-narrow')
+        const stands = !!treeAt && (narrow || standSaid === 'row' || (unlined && standSaid !== 'column'))
         const guttered = stands && !unlined
         // Before the rows are measured, as standing them in changes where they lie. A class
         // toggled to what it already is changes nothing to lay out again.
@@ -334,6 +336,8 @@ export class TreeMethods {
                 const bottom = box.bottom - border('Bottom')
                 const cell = el.querySelector(':scope > .tree-cell')
                 measured.set(i, {
+                    // Where the tree's cell begins in a wrapped row, for the chevron to lie over.
+                    start: narrow && cell ? `${cell.offsetLeft}px` : '',
                     gap: above === null ? 0 : Math.max(0, top - above.inner),
                     elbow: elbowSaid || !cell ? '' : `${cell.getBoundingClientRect().top - top + cell.offsetHeight / 2}px`,
                     // A gutter's lines are measured from the row's outside, across its borders,
@@ -371,6 +375,7 @@ export class TreeMethods {
                 if (at) {
                     lines.style.setProperty('--tree-gap', `${at.gap}px`)
                     if (at.elbow) lines.style.setProperty('--tree-elbow-y', at.elbow)
+                    if (at.start) lines.style.left = at.start
                 }
             }
             let gutter = null

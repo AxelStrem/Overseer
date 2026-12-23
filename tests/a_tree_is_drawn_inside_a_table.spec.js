@@ -123,6 +123,17 @@ describe('a tree drawn inside a table', () => {
     }
   })
 
+  it('stands the rows in whole while the table is too narrow for its columns', () => {
+    open(doc([['site', ''], ['pages', 'site']]))
+    list().classList.add('table-narrow')
+    app.renderer.drawTreeLines(list())
+    expect(list().classList.contains('tree-stands')).toBe(true)
+    expect(list().querySelectorAll('.tree-gutter > .tree-elbow')).toHaveLength(1)
+    list().classList.remove('table-narrow')
+    app.renderer.drawTreeLines(list())
+    expect(list().classList.contains('tree-stands')).toBe(false)
+  })
+
   it('draws its lines again once the theme says how', () => {
     open(doc([['site', ''], ['pages', 'site']]))
     list().style.setProperty('--ov-tree-style', 'none')
