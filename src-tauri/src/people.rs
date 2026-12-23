@@ -12,8 +12,9 @@
 
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
+use parking_lot::Mutex;
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 /// The directory's name, at the root of the folder a server serves.
 pub const FILE: &str = "people.os";
@@ -120,7 +121,8 @@ fn everyone(root: &Path) -> Vec<Person> {
     let stamp = std::fs::metadata(&file)
         .ok()
         .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
-    if let Ok(held) = HELD.lock() {
+    {
+        let held = HELD.lock();
         if let Some((then, people)) = held.get(&file) {
             if *then == stamp {
                 return people.clone();
@@ -137,9 +139,7 @@ fn everyone(root: &Path) -> Vec<Person> {
             out
         })
         .unwrap_or_default();
-    if let Ok(mut held) = HELD.lock() {
-        held.insert(file, (stamp, people.clone()));
-    }
+    HELD.lock().insert(file, (stamp, people.clone()));
     people
 }
 

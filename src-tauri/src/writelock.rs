@@ -10,10 +10,11 @@
 //! The lock is the process's, not a `DocumentRoot`'s: two roots over one folder still write one
 //! file.
 
+use parking_lot::{Condvar, Mutex};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 /// One document's: whether someone is writing it, and where the next writer waits.
 #[derive(Default)]
@@ -34,7 +35,7 @@ pub struct Held(Arc<Slot>);
 
 impl Drop for Held {
     fn drop(&mut self) {
-        *self.0.busy.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        *self.0.busy.lock() = false;
         self.0.free.notify_one();
     }
 }
@@ -46,15 +47,15 @@ pub fn lock(path: &Path) -> Held {
     // Two names for one file share a lock; a file not yet there is known by the name given.
     let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let slot = {
-        let mut all = slots().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = slots().lock();
         // A document nobody is writing or waiting on has nothing to keep, so the map stays the
         // size of what is being written rather than of everything ever written.
         all.retain(|_, slot| Arc::strong_count(slot) > 1);
         all.entry(key).or_default().clone()
     };
-    let mut busy = slot.busy.lock().unwrap_or_else(|e| e.into_inner());
+    let mut busy = slot.busy.lock();
     while *busy {
-        busy = slot.free.wait(busy).unwrap_or_else(|e| e.into_inner());
+        slot.free.wait(&mut busy);
     }
     *busy = true;
     drop(busy);

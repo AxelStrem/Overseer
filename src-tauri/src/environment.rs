@@ -20,9 +20,10 @@
 //! or not settings are in force, as `me` is, so a calendar can count on it.
 
 use crate::types::{OverseerNode, OverseerValue};
+use parking_lot::Mutex;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The settings document's name, beside the documents on the server and in the app's settings
 /// folder.
@@ -120,30 +121,22 @@ thread_local! {
 
 /// The settings file for this process - the desktop app's, in its settings folder.
 pub fn set_file(file: Option<PathBuf>) {
-    if let Ok(mut held) = FILE_HERE.lock() {
-        *held = file;
-    }
+    *FILE_HERE.lock() = file;
 }
 
 /// The scheme the desktop app's page last reported.
 pub fn set_scheme(scheme: Option<&str>) {
-    if let Ok(mut held) = SCHEME_HERE.lock() {
-        *held = scheme.map(str::to_string);
-    }
+    *SCHEME_HERE.lock() = scheme.map(str::to_string);
 }
 
 /// The first day of the week the desktop app's page last reported. Anything but a day is left out.
 pub fn set_week_start(day: Option<&str>) {
-    if let Ok(mut held) = WEEK_HERE.lock() {
-        *held = day.and_then(a_day).map(str::to_string);
-    }
+    *WEEK_HERE.lock() = day.and_then(a_day).map(str::to_string);
 }
 
 /// What this process shows documents in, as `host/kind` says it: `"desktop"` for the app.
 pub fn set_kind(kind: &str) {
-    if let Ok(mut held) = KIND_HERE.lock() {
-        *held = Some(kind.to_string());
-    }
+    *KIND_HERE.lock() = Some(kind.to_string());
 }
 
 /// The names of the library's icons, as `host/icons` lists them. The page's build makes them
@@ -151,15 +144,9 @@ pub fn set_kind(kind: &str) {
 /// starts - see `icon_names_in`. Until then the list is empty.
 pub fn set_icons(names: Vec<String>) {
     let records = icon_records(&names);
-    if let Ok(mut held) = ICONS_HERE.lock() {
-        *held = Some(Arc::new(names));
-    }
-    if let Ok(mut held) = ICON_LIST_HERE.lock() {
-        *held = None;
-    }
-    if let Ok(mut held) = ICON_RECORDS_HERE.lock() {
-        *held = Some(Arc::new(records));
-    }
+    *ICONS_HERE.lock() = Some(Arc::new(names));
+    *ICON_LIST_HERE.lock() = None;
+    *ICON_RECORDS_HERE.lock() = Some(Arc::new(records));
 }
 
 /// What a vocabulary takes of each icon, as the resolver says it for the entries of a list's
@@ -204,23 +191,22 @@ fn icon_list(names: &[String]) -> OverseerNode {
 /// `host/icons` with every name, made the first time and held while documents go on reading it.
 fn whole_icon_list() -> Arc<OverseerNode> {
     let now = std::time::Instant::now();
-    if let Ok(mut held) = ICON_LIST_HERE.lock() {
+    {
+        let mut held = ICON_LIST_HERE.lock();
         if let Some((used, list)) = held.as_mut() {
             *used = now;
             return list.clone();
         }
     }
     let list = Arc::new(icon_list(&icons()));
-    if let Ok(mut held) = ICON_LIST_HERE.lock() {
-        *held = Some((now, list.clone()));
-    }
+    *ICON_LIST_HERE.lock() = Some((now, list.clone()));
     list
 }
 
 /// Let go of the list of icons if no document has read it within `limit` - see
 /// `document_cache::let_go_idle_everywhere`. The names stay, and make it again.
 pub fn let_go_of_idle_icons(limit: std::time::Duration) -> usize {
-    let Ok(mut held) = ICON_LIST_HERE.lock() else { return 0 };
+    let mut held = ICON_LIST_HERE.lock();
     let idle = held.as_ref().is_some_and(|(used, _)| used.elapsed() >= limit);
     if idle {
         *held = None;
@@ -232,8 +218,8 @@ pub fn let_go_of_idle_icons(limit: std::time::Duration) -> usize {
 /// names are - for the server's memory report.
 pub fn icons_held() -> (usize, usize) {
     let names: usize = icons().iter().map(|name| std::mem::size_of::<String>() + name.capacity()).sum();
-    let records = ICON_RECORDS_HERE.lock().ok().and_then(|held| held.as_ref().map(|r| r.capacity())).unwrap_or(0);
-    let list = ICON_LIST_HERE.lock().ok().and_then(|held| held.as_ref().map(|(_, list)| list.clone()));
+    let records = ICON_RECORDS_HERE.lock().as_ref().map_or(0, |r| r.capacity());
+    let list = ICON_LIST_HERE.lock().as_ref().map(|(_, list)| list.clone());
     let entries = list.as_ref().map_or(0, |list| list.children.len());
     let tree = list.map_or(0, |list| crate::document_cache::footprint(std::slice::from_ref(&*list)));
     (entries, names + records + tree)
@@ -241,7 +227,7 @@ pub fn icons_held() -> (usize, usize) {
 
 /// The names `host/icons` lists, in its order.
 pub fn icons() -> Vec<String> {
-    ICONS_HERE.lock().ok().and_then(|held| held.as_deref().cloned()).unwrap_or_default()
+    ICONS_HERE.lock().as_deref().cloned().unwrap_or_default()
 }
 
 /// The icon names a built page keeps in `icons/index.json` under `folder`, or none where it has
@@ -331,7 +317,7 @@ pub fn with_icons(declarations: &mut [OverseerNode], read: IconsRead) {
         return;
     }
     let list = if read == IconsRead::AsVocabulary {
-        let records = ICON_RECORDS_HERE.lock().ok().and_then(|held| held.clone());
+        let records = ICON_RECORDS_HERE.lock().clone();
         let mut list = icon_list(&[]);
         let records = records.map(|records| (*records).clone()).unwrap_or_else(|| "[]".to_string());
         list.parameters.insert(
@@ -426,7 +412,7 @@ pub fn file() -> Option<PathBuf> {
     }
     SCOPED_FILE
         .with(|held| held.borrow().clone())
-        .or_else(|| FILE_HERE.lock().ok().and_then(|held| held.clone()))
+        .or_else(|| FILE_HERE.lock().clone())
 }
 
 /// The folder the settings are kept in, whether or not the document at hand is seen through them -
@@ -435,7 +421,7 @@ pub fn file() -> Option<PathBuf> {
 pub fn folder() -> Option<PathBuf> {
     SCOPED_FILE
         .with(|held| held.borrow().clone())
-        .or_else(|| FILE_HERE.lock().ok().and_then(|held| held.clone()))
+        .or_else(|| FILE_HERE.lock().clone())
         .and_then(|file| file.parent().map(Path::to_path_buf))
 }
 
@@ -443,7 +429,7 @@ pub fn folder() -> Option<PathBuf> {
 pub fn scheme() -> &'static str {
     let reported = SCOPED_SCHEME
         .with(|held| held.borrow().clone())
-        .or_else(|| SCHEME_HERE.lock().ok().and_then(|held| held.clone()));
+        .or_else(|| SCHEME_HERE.lock().clone());
     match reported.as_deref() {
         Some("dark") => "dark",
         _ => "light",
@@ -454,7 +440,7 @@ pub fn scheme() -> &'static str {
 pub fn first_weekday() -> &'static str {
     let reported = SCOPED_WEEK
         .with(|held| held.borrow().clone())
-        .or_else(|| WEEK_HERE.lock().ok().and_then(|held| held.clone()));
+        .or_else(|| WEEK_HERE.lock().clone());
     reported.as_deref().and_then(a_day).unwrap_or(DAYS[0])
 }
 
@@ -614,11 +600,7 @@ fn quoted(s: &str) -> String {
 /// `context host`: what this process shows documents in, the themes there are to choose from and
 /// the one the settings chose, and the document open beside this one, where the page said.
 fn host(settings: Option<&[OverseerNode]>) -> OverseerNode {
-    let kind = KIND_HERE
-        .lock()
-        .ok()
-        .and_then(|held| held.clone())
-        .unwrap_or_else(|| BROWSER.to_string());
+    let kind = KIND_HERE.lock().clone().unwrap_or_else(|| BROWSER.to_string());
     let theme = settings.and_then(crate::app_api::chosen_theme).unwrap_or_default();
     let (mode, week_start) = crate::app_api::chosen_look(settings.unwrap_or_default());
     // Whether people sign in here: a server answering a person or a stranger keeps accounts, and
@@ -715,7 +697,7 @@ pub fn key() -> String {
         ),
         _ => String::new(),
     };
-    let kind = KIND_HERE.lock().ok().and_then(|held| held.clone());
+    let kind = KIND_HERE.lock().clone();
     let host = match kind {
         Some(kind) if kind != BROWSER => format!("{};kind={}", host, kind),
         _ => host,
@@ -883,4 +865,23 @@ pub fn theme_folders() -> Vec<PathBuf> {
         folders.push(library.join("themes"));
     }
     folders
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_while_the_icons_are_held_leaves_them_listed() {
+        let before = icons();
+        set_icons(vec!["carrot".to_string()]);
+        let panicked = std::thread::spawn(|| {
+            let _held = ICONS_HERE.lock();
+            panic!("while the icons are held");
+        });
+        assert!(panicked.join().is_err());
+        let listed = icons();
+        set_icons(before);
+        assert_eq!(listed, ["carrot"]);
+    }
 }

@@ -1,6 +1,6 @@
 use crate::types::{OverseerNode, Result};
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
@@ -59,12 +59,8 @@ impl DocumentManager {
             let abs = p.canonicalize().unwrap_or(p);
             abs.parent().map(|d| d.to_path_buf())
         });
-        if let Ok(mut guard) = BASE_DIR.lock() {
-            *guard = dir;
-        }
-        if let Ok(mut guard) = CURRENT_DOCUMENT.lock() {
-            *guard = path.map(PathBuf::from);
-        }
+        *BASE_DIR.lock() = dir;
+        *CURRENT_DOCUMENT.lock() = path.map(PathBuf::from);
     }
 
     /// Run `f` with the directory that document-relative paths resolve against.
@@ -101,7 +97,7 @@ impl DocumentManager {
         if Self::scoped_base_dir().is_some() {
             return None;
         }
-        CURRENT_DOCUMENT.lock().ok().and_then(|g| g.clone())
+        CURRENT_DOCUMENT.lock().clone()
     }
 
     /// The directory of the document being worked on, if one was named.
@@ -116,7 +112,7 @@ impl DocumentManager {
         if let Some(scoped) = Self::scoped_base_dir() {
             return scoped;
         }
-        BASE_DIR.lock().ok().and_then(|g| g.clone())
+        BASE_DIR.lock().clone()
     }
 
     /// The directory a document path implies, for handing to [`Self::with_document`].

@@ -67,7 +67,8 @@ getrandom = { version = "0.2", optional = true }
 # so a container needs no certificates installed; no cookies, no proxies from the environment.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "http2", "charset"] }
 url = "2"
-# Locks that do not poison, so one panic cannot turn the source registry off - tokio compiles it anyway.
+# Locks that do not poison, so one panic cannot turn a cache, the accounts or the source registry off
+# until a restart: every lock in `src` is one of these. tokio compiles it anyway.
 parking_lot = "0.12"
 
 # Telling the kernel which files it need not keep in its cache - see `document_disk::let_go`.

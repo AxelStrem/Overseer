@@ -44,12 +44,12 @@ pub struct Held {
 }
 
 /// Where the files go and how many bytes of them to keep, in place of the build's own.
-static OVERRIDE: std::sync::Mutex<Option<Option<(PathBuf, usize)>>> = std::sync::Mutex::new(None);
+static OVERRIDE: parking_lot::Mutex<Option<Option<(PathBuf, usize)>>> = parking_lot::Mutex::new(None);
 
 /// A folder and a budget for the duration of a test, or `Some(None)` for no disk at all. `None`
 /// hands it back to the build.
 pub fn set_override(setting: Option<Option<(PathBuf, usize)>>) {
-    *OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()) = setting;
+    *OVERRIDE.lock() = setting;
 }
 
 /// Where the files go, and how many bytes of them to keep - or nothing, when nothing is kept.
@@ -61,7 +61,7 @@ pub fn set_override(setting: Option<Option<(PathBuf, usize)>>) {
 /// `set_override(Some(None))`: a document coming back from a file - one it let go a moment ago, or
 /// one another test left - would answer for it.
 pub(crate) fn setting() -> Option<(PathBuf, usize)> {
-    if let Some(asked) = OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    if let Some(asked) = OVERRIDE.lock().clone() {
         return asked;
     }
     static SETTING: std::sync::OnceLock<Option<(PathBuf, usize)>> = std::sync::OnceLock::new();
@@ -95,7 +95,7 @@ pub(crate) fn setting() -> Option<(PathBuf, usize)> {
 /// are a far smaller piece of work, checked as they are read, and keeping them by the build made
 /// every release read every tracker's History whole on its first open.
 pub(crate) fn build() -> Option<&'static str> {
-    if let Some(pretended) = *PRETENDED_BUILD.lock().unwrap_or_else(|e| e.into_inner()) {
+    if let Some(pretended) = *PRETENDED_BUILD.lock() {
         return Some(pretended);
     }
     static BUILD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -114,13 +114,13 @@ pub(crate) fn build() -> Option<&'static str> {
         .as_deref()
 }
 
-static PRETENDED_BUILD: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+static PRETENDED_BUILD: parking_lot::Mutex<Option<&'static str>> = parking_lot::Mutex::new(None);
 
 /// Run as this build would, or as the program itself with `None`. For tests of what a release
 /// keeps: a new program finds no document worked out by the old one.
 #[doc(hidden)]
 pub fn pretend_build(build: Option<&'static str>) {
-    *PRETENDED_BUILD.lock().unwrap_or_else(|e| e.into_inner()) = build;
+    *PRETENDED_BUILD.lock() = build;
 }
 
 /// The file a document worked out from this text in this folder goes in.
@@ -376,8 +376,8 @@ fn unpacked(stored: Stored) -> Option<Held> {
 }
 
 /// How many files are being written, so a test can wait for them - see `settled`.
-static WRITING: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
-static WRITTEN: std::sync::Condvar = std::sync::Condvar::new();
+static WRITING: parking_lot::Mutex<usize> = parking_lot::Mutex::new(0);
+static WRITTEN: parking_lot::Condvar = parking_lot::Condvar::new();
 
 /// Write a document the cache is letting go of, without making whoever let it go wait.
 pub fn store(text: String, base: Option<PathBuf>, seen: String, held: Held) {
@@ -391,17 +391,19 @@ pub fn store(text: String, base: Option<PathBuf>, seen: String, held: Held) {
 
 /// Run a write on a thread of its own, counted so that `settled` waits for it.
 pub fn in_background(work: impl FnOnce() + Send + 'static) {
-    *WRITING.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    *WRITING.lock() += 1;
     // Counted off however the work ends: `settled` would wait for good for one that panicked.
     struct Done;
     impl Drop for Done {
         fn drop(&mut self) {
-            *WRITING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+            *WRITING.lock() -= 1;
             WRITTEN.notify_all();
         }
     }
+    // Made before the thread, so one that cannot be started counts off as well.
+    let done = Done;
     std::thread::spawn(move || {
-        let _done = Done;
+        let _done = done;
         work();
     });
 }
@@ -493,8 +495,8 @@ fn let_go(file: &std::fs::File) {
 pub(crate) fn trim(folder: &Path, budget: usize) {
     // Every writer trims after it writes, each on a thread of its own. Two trims listing the
     // folder at once would each remove a file for the same excess, and together leave it empty.
-    static TRIMMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _trimming = TRIMMING.lock().unwrap_or_else(|e| e.into_inner());
+    static TRIMMING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _trimming = TRIMMING.lock();
     let Ok(listing) = std::fs::read_dir(folder) else { return };
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
     let now = std::time::SystemTime::now();
@@ -520,16 +522,69 @@ fn abandoned(modified: std::time::SystemTime, now: std::time::SystemTime) -> boo
     now.duration_since(modified).is_ok_and(|age| age > std::time::Duration::from_secs(60 * 60))
 }
 
+/// Things to be done in the background, on one thread for all of them: whatever is added while
+/// it works is given to it together, once it is done with what it had.
+pub(crate) struct InTurn<T> {
+    /// What waits, and whether a thread is at work on it.
+    waiting: parking_lot::Mutex<(Vec<T>, bool)>,
+}
+
+/// Says that no thread is at work any more, when a panic ends the one that was. One that ends as
+/// it should has said so itself, and by then another may have started.
+struct StoppedByAPanic<'a, T>(&'a parking_lot::Mutex<(Vec<T>, bool)>);
+
+impl<T> Drop for StoppedByAPanic<'_, T> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.lock().1 = false;
+        }
+    }
+}
+
+impl<T: Send + 'static> InTurn<T> {
+    pub const fn new() -> Self {
+        InTurn { waiting: parking_lot::Mutex::new((Vec::new(), false)) }
+    }
+
+    /// Have `work` done on this and whatever else waits, without waiting for it.
+    pub fn add(&'static self, one: T, work: fn(Vec<T>)) {
+        {
+            let mut waiting = self.waiting.lock();
+            waiting.0.push(one);
+            if std::mem::replace(&mut waiting.1, true) {
+                return;
+            }
+        }
+        // Work that panics ends the thread, and the next thing added starts another: left saying
+        // one is at work, nothing would be done again until the server restarts. Made before the
+        // thread, for one that cannot be started.
+        let stopped = StoppedByAPanic(&self.waiting);
+        in_background(move || {
+            let _stopped = stopped;
+            while let Some(taken) = self.take() {
+                work(taken);
+            }
+        });
+    }
+
+    /// Everything that waits, or nothing, and then the thread that asked is no longer at work.
+    fn take(&self) -> Option<Vec<T>> {
+        let mut waiting = self.waiting.lock();
+        waiting.1 = !waiting.0.is_empty();
+        waiting.1.then(|| std::mem::take(&mut waiting.0))
+    }
+}
+
 /// Wait for the files being written, for no longer than `limit`. Whether they were all written.
 pub fn settled_within(limit: std::time::Duration) -> bool {
-    let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut writing = WRITING.lock();
     let until = std::time::Instant::now() + limit;
     while *writing > 0 {
         let left = until.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return false;
         }
-        writing = WRITTEN.wait_timeout(writing, left).unwrap_or_else(|e| e.into_inner()).0;
+        WRITTEN.wait_for(&mut writing, left);
     }
     true
 }
@@ -583,9 +638,29 @@ pub fn where_kept(text: &str, base: &Option<PathBuf>) -> Option<PathBuf> {
 /// Wait until every file being written has been. For tests, which look for a file straight after
 /// the cache let its document go.
 pub fn settled() {
-    let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut writing = WRITING.lock();
     while *writing > 0 {
-        writing = WRITTEN.wait(writing).unwrap_or_else(|e| e.into_inner());
+        WRITTEN.wait(&mut writing);
+    }
+}
+
+#[cfg(test)]
+mod in_turn {
+    use super::*;
+
+    #[test]
+    fn work_that_panicked_does_not_stop_what_is_added_after_it() {
+        static WORK: InTurn<u32> = InTurn::new();
+        static DONE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let work = |numbers: Vec<u32>| {
+            assert!(!numbers.contains(&0), "work that fails");
+            DONE.fetch_add(numbers.iter().sum(), std::sync::atomic::Ordering::SeqCst);
+        };
+        WORK.add(0, work);
+        assert!(settled_within(std::time::Duration::from_secs(20)));
+        WORK.add(3, work);
+        assert!(settled_within(std::time::Duration::from_secs(20)));
+        assert_eq!(DONE.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }
 

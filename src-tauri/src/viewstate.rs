@@ -16,8 +16,9 @@
 //! and what it writes to a guarded field should evaporate rather than persist.
 
 use crate::types::OverseerValue;
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// How long a viewer's overlay outlives its last use.
@@ -60,7 +61,7 @@ fn store() -> &'static Mutex<HashMap<(String, String), Overlay>> {
 }
 
 fn with<T>(body: impl FnOnce(&mut HashMap<(String, String), Overlay>) -> T) -> T {
-    let mut held = store().lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = store().lock();
     held.retain(|_, overlay| overlay.used.elapsed() < KEPT_FOR);
     body(&mut held)
 }

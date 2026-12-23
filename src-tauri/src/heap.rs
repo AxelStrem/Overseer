@@ -14,9 +14,9 @@
 //! the way, so it stays on in production. The bookkeeping of
 //! requests takes a lock, but once as a request begins and once as it ends.
 
+use parking_lot::Mutex;
 use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Bytes the counted allocations hold now.
@@ -201,8 +201,8 @@ fn fold(in_flight: &mut [InFlight]) {
     }
 }
 
-fn in_flight() -> std::sync::MutexGuard<'static, Vec<InFlight>> {
-    IN_FLIGHT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+fn in_flight() -> parking_lot::MutexGuard<'static, Vec<InFlight>> {
+    IN_FLIGHT.lock()
 }
 
 /// A request being watched, from `begin` until `end` or until it is dropped.

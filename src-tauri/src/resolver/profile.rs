@@ -9,8 +9,8 @@ use crate::types::OverseerValue;
 /// the two documents that hurt most differ by 14x per pass at identical node counts - so the
 /// cost is in what the formulas do, not how many nodes there are.
 static PROFILE_FORMULAS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, (u64, f64)>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    parking_lot::Mutex<std::collections::HashMap<String, (u64, f64)>>,
+> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
 
 pub fn profile_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -21,11 +21,10 @@ pub(super) fn profile_record_formula(src: &str, elapsed: std::time::Duration) {
     if !profile_enabled() {
         return;
     }
-    if let Ok(mut map) = PROFILE_FORMULAS.lock() {
-        let entry = map.entry(src.to_string()).or_insert((0, 0.0));
-        entry.0 += 1;
-        entry.1 += elapsed.as_secs_f64() * 1000.0;
-    }
+    let mut map = PROFILE_FORMULAS.lock();
+    let entry = map.entry(src.to_string()).or_insert((0, 0.0));
+    entry.0 += 1;
+    entry.1 += elapsed.as_secs_f64() * 1000.0;
 }
 
 /// What a pass changed, with OVERSEER_PROFILE=1: every value that came out different from what it
@@ -34,23 +33,22 @@ pub(super) fn profile_record_formula(src: &str, elapsed: std::time::Duration) {
 /// A pass after the first changes only what the first could not finish, so what it moved is the
 /// list of chains still a step behind - which is the question every attempt at fewer passes has
 /// turned on, and which a count of passes cannot answer.
-static PROFILE_MOVED: std::sync::LazyLock<std::sync::Mutex<Vec<String>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(Vec::new()));
+static PROFILE_MOVED: std::sync::LazyLock<parking_lot::Mutex<Vec<String>>> =
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(Vec::new()));
 
 pub(super) fn profile_note_moved(path: &[String], key: &str, was: Option<&OverseerValue>, now: &OverseerValue) {
     if !profile_enabled() {
         return;
     }
-    if let Ok(mut moved) = PROFILE_MOVED.lock() {
-        let short = |v: String| v.chars().take(40).collect::<String>();
-        moved.push(format!(
-            "{}#{}  {} -> {}",
-            path.join("/"),
-            key,
-            short(format!("{:?}", was)),
-            short(format!("{:?}", now))
-        ));
-    }
+    let mut moved = PROFILE_MOVED.lock();
+    let short = |v: String| v.chars().take(40).collect::<String>();
+    moved.push(format!(
+        "{}#{}  {} -> {}",
+        path.join("/"),
+        key,
+        short(format!("{:?}", was)),
+        short(format!("{:?}", now))
+    ));
 }
 
 /// Say what the pass just finished moved, by field and value, and forget it.
@@ -58,7 +56,7 @@ pub(super) fn profile_report_moved(pass: usize) {
     if !profile_enabled() {
         return;
     }
-    let Ok(mut moved) = PROFILE_MOVED.lock() else { return };
+    let mut moved = PROFILE_MOVED.lock();
     if pass > 1 && !moved.is_empty() {
         let mut by_field: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for key in moved.iter() {
@@ -82,20 +80,19 @@ pub fn profile_report_formulas(label: &str) {
     if !profile_enabled() {
         return;
     }
-    if let Ok(mut map) = PROFILE_FORMULAS.lock() {
-        let mut rows: Vec<(String, u64, f64)> =
-            map.iter().map(|(k, (n, ms))| (k.clone(), *n, *ms)).collect();
-        rows.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-        let total: f64 = rows.iter().map(|r| r.2).sum();
-        eprintln!("[PROFILE] {}: {:.1} ms across {} distinct formulas", label, total, rows.len());
-        for (src, count, ms) in rows.iter().take(8) {
-            // On one line, since a formula written over several would break the report up.
-            let shown: String = src.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(76).collect();
-            eprintln!(
-                "[PROFILE]   {:>8.1} ms  {:>5} calls  {:>6.3} ms/call  {}",
-                ms, count, ms / *count as f64, shown
-            );
-        }
-        map.clear();
+    let mut map = PROFILE_FORMULAS.lock();
+    let mut rows: Vec<(String, u64, f64)> =
+        map.iter().map(|(k, (n, ms))| (k.clone(), *n, *ms)).collect();
+    rows.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    let total: f64 = rows.iter().map(|r| r.2).sum();
+    eprintln!("[PROFILE] {}: {:.1} ms across {} distinct formulas", label, total, rows.len());
+    for (src, count, ms) in rows.iter().take(8) {
+        // On one line, since a formula written over several would break the report up.
+        let shown: String = src.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(76).collect();
+        eprintln!(
+            "[PROFILE]   {:>8.1} ms  {:>5} calls  {:>6.3} ms/call  {}",
+            ms, count, ms / *count as f64, shown
+        );
     }
+    map.clear();
 }

@@ -17,9 +17,10 @@
 //! [`within`]; outside that, as in the desktop app, everything may be read and changed.
 
 use crate::marks;
+use parking_lot::Mutex;
 use std::cell::{Cell, RefCell};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 /// The file in a person's folder that says what they share.
 pub const SHARING: &str = "sharing.os";
@@ -523,7 +524,8 @@ pub fn sharing_of(folder: &Path) -> Sharing {
     let stamp = std::fs::metadata(&file)
         .ok()
         .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
-    if let Ok(held) = SHARED.lock() {
+    {
+        let held = SHARED.lock();
         if let Some((then, bases, sharing)) = held.get(&file) {
             if *then == stamp && bases.iter().all(|(base, then)| crate::actions::mount_stamp(base) == *then) {
                 return sharing.clone();
@@ -536,9 +538,7 @@ pub fn sharing_of(folder: &Path) -> Sharing {
             std::fs::read_to_string(&file).ok().map(|text| read_with_bases(&text)).unwrap_or_default()
         })
     };
-    if let Ok(mut held) = SHARED.lock() {
-        held.insert(file, (stamp, bases, sharing.clone()));
-    }
+    SHARED.lock().insert(file, (stamp, bases, sharing.clone()));
     sharing
 }
 

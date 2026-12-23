@@ -19,9 +19,10 @@
 
 use crate::types::{OverseerNode, OverseerValue};
 use serde::{Deserialize, Serialize};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 pub use crate::marks::PARTS_TEMPLATE as TEMPLATE;
 pub use on_disk::{text, Text};
@@ -49,7 +50,8 @@ pub fn keep_template(list: &mut OverseerNode, template: &OverseerNode) {
     let mut hasher = twox_hash::XxHash64::with_seed(0);
     std::hash::Hasher::write(&mut hasher, text.as_bytes());
     let key = format!("{:016x}", std::hash::Hasher::finish(&hasher));
-    if let Ok(mut kept) = TEMPLATES.lock() {
+    {
+        let mut kept = TEMPLATES.lock();
         // A server meets few templates; one that met many would only lose some to make again.
         if kept.len() > 256 {
             kept.clear();
@@ -62,7 +64,7 @@ pub fn keep_template(list: &mut OverseerNode, template: &OverseerNode) {
 /// The template kept under this key, for a document written to disk with the lists that name it -
 /// see `document_disk`.
 pub fn template_kept(key: &str) -> Option<Arc<OverseerNode>> {
-    TEMPLATES.lock().ok()?.get(key).cloned()
+    TEMPLATES.lock().get(key).cloned()
 }
 
 /// Keep a template under the key a document read back from disk names it by.
@@ -74,19 +76,16 @@ pub fn template_kept(key: &str) -> Option<Arc<OverseerNode>> {
 pub fn keep_template_as(key: &str, template: OverseerNode) {
     let mut template = template;
     without_parse_ids(&mut template);
-    if let Ok(mut kept) = TEMPLATES.lock() {
-        if kept.len() > 256 {
-            kept.clear();
-        }
-        kept.entry(key.to_string()).or_insert_with(|| Arc::new(template));
+    let mut kept = TEMPLATES.lock();
+    if kept.len() > 256 {
+        kept.clear();
     }
+    kept.entry(key.to_string()).or_insert_with(|| Arc::new(template));
 }
 
 /// Let go of every template kept, as a server that has just started holds none. For tests.
 pub fn forget_templates() {
-    if let Ok(mut kept) = TEMPLATES.lock() {
-        kept.clear();
-    }
+    TEMPLATES.lock().clear();
 }
 
 /// Take from a tree what ties it to the text it was read from, for one no save writes.
@@ -99,7 +98,7 @@ pub(crate) fn without_parse_ids(node: &mut OverseerNode) {
 /// The template a list's entries are made from, and the key it is kept under.
 pub fn template_of(list: &OverseerNode) -> Option<(&str, Arc<OverseerNode>)> {
     let Some(OverseerValue::String(key)) = list.parameters.get(TEMPLATE) else { return None };
-    let template = TEMPLATES.lock().ok()?.get(key)?.clone();
+    let template = TEMPLATES.lock().get(key)?.clone();
     Some((key.as_str(), template))
 }
 
@@ -244,40 +243,34 @@ pub fn made_entries(key: String, text: Option<Text>, make: impl FnOnce() -> Vec<
     }
     let made = Arc::new(Made { entries: make(), text });
     ENTRIES_MADE.fetch_add(made.entries.len(), std::sync::atomic::Ordering::Relaxed);
-    if let Ok(mut kept) = MADE_ENTRIES.lock() {
-        kept.insert(key, Held::new(made.clone()));
-    }
+    MADE_ENTRIES.lock().insert(key, Held::new(made.clone()));
     made
 }
 
 /// The entries `made_entries` holds under this key: asked first, so that a part whose entries
 /// are made is not read again for them.
 pub fn entries_made_already(key: &str) -> Option<Arc<Made>> {
-    MADE_ENTRIES.lock().ok()?.get_mut(key).map(Held::read)
+    MADE_ENTRIES.lock().get_mut(key).map(Held::read)
 }
 
 /// How many parts' entries `made_entries` holds, and about how many bytes.
 pub fn made_entries_held() -> (usize, usize) {
-    MADE_ENTRIES.lock().map_or((0, 0), |kept| {
-        (kept.len(), kept.values().map(|made| crate::document_cache::footprint(&made.value.entries)).sum())
-    })
+    let kept = MADE_ENTRIES.lock();
+    (kept.len(), kept.values().map(|made| crate::document_cache::footprint(&made.value.entries)).sum())
 }
 
 /// Let go of the entries nobody has asked for within `limit`, and say how many parts' went: for
 /// a piece of work that never came to its end - see `parts::let_go_of_idle_parts`.
 pub fn let_go_of_idle_made_entries(limit: std::time::Duration) -> usize {
-    MADE_ENTRIES.lock().map_or(0, |mut kept| {
-        let before = kept.len();
-        kept.retain(|_, made| !made.idle(limit));
-        before - kept.len()
-    })
+    let mut kept = MADE_ENTRIES.lock();
+    let before = kept.len();
+    kept.retain(|_, made| !made.idle(limit));
+    before - kept.len()
 }
 
 /// Let go of the entries `made_entries` holds, once the document that read them is worked out.
 pub fn let_go_of_made_entries() {
-    if let Ok(mut kept) = MADE_ENTRIES.lock() {
-        kept.clear();
-    }
+    MADE_ENTRIES.lock().clear();
 }
 
 /// What a summary on disk is, and how one is made: raised whenever a summary made from the same
@@ -332,7 +325,8 @@ pub fn summary(
 ) -> Option<Arc<Summary>> {
     let read = || crate::parts::summary_read(Path::new(file));
     let part = format!("{}\t{}", file, stamp);
-    if let Ok(mut kept) = SUMMARIES.lock() {
+    {
+        let mut kept = SUMMARIES.lock();
         if let Some(found) = kept.get_mut(chain).and_then(|parts| parts.get_mut(&part)) {
             return Some(found.read());
         }
@@ -365,7 +359,8 @@ pub fn summary(
             made
         }
     };
-    if let Ok(mut kept) = SUMMARIES.lock() {
+    {
+        let mut kept = SUMMARIES.lock();
         // Bounded by what a server meets: every chain over every part of every list read, a few
         // thousand small summaries. One that met more makes them again as it reads them.
         if kept.values().map(HashMap::len).sum::<usize>() > 50_000 {
@@ -389,7 +384,8 @@ pub fn summary(
 pub fn let_go_of_idle_summaries(limit: std::time::Duration) -> usize {
     let mut gone = 0;
     let mut files = std::collections::HashSet::new();
-    if let Ok(mut kept) = SUMMARIES.lock() {
+    {
+        let mut kept = SUMMARIES.lock();
         for parts in kept.values_mut() {
             parts.retain(|part, summary| {
                 let idle = summary.idle(limit);
@@ -402,7 +398,8 @@ pub fn let_go_of_idle_summaries(limit: std::time::Duration) -> usize {
         }
         kept.retain(|_, parts| !parts.is_empty());
     }
-    if let Ok(mut held) = HELD.lock() {
+    {
+        let mut held = HELD.lock();
         let before = held.len();
         held.retain(|_, summary| !summary.idle(limit));
         gone += before - held.len();
@@ -421,12 +418,8 @@ pub fn summaries_held() -> (usize, usize) {
             bytes += summary.bytes();
         }
     };
-    if let Ok(kept) = SUMMARIES.lock() {
-        kept.values().flatten().for_each(|(part, summary)| count(part, &summary.value));
-    }
-    if let Ok(held) = HELD.lock() {
-        held.iter().for_each(|(key, summary)| count(key, &summary.value));
-    }
+    SUMMARIES.lock().values().flatten().for_each(|(part, summary)| count(part, &summary.value));
+    HELD.lock().iter().for_each(|(key, summary)| count(key, &summary.value));
     on_disk::each_held(&mut count);
     (seen.len(), bytes)
 }
@@ -434,12 +427,8 @@ pub fn summaries_held() -> (usize, usize) {
 /// Let go of every summary held in memory, as a server that has just started holds none. For
 /// tests, which have no other way to tell a summary read from disk from one held.
 pub fn forget_in_memory() {
-    if let Ok(mut kept) = SUMMARIES.lock() {
-        kept.clear();
-    }
-    if let Ok(mut held) = HELD.lock() {
-        held.clear();
-    }
+    SUMMARIES.lock().clear();
+    HELD.lock().clear();
     let_go_of_made_entries();
     on_disk::forget_in_memory();
 }
@@ -459,11 +448,13 @@ pub fn forget_in_memory() {
 /// document reading the part wants it; files no longer asked for go as the folder is trimmed.
 mod on_disk {
     use super::{Held, Summary};
+    use crate::document_disk::InTurn;
     use serde::{Deserialize, Serialize};
+    use parking_lot::Mutex;
     use std::collections::{BTreeMap, HashMap};
     use std::hash::Hasher;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, LazyLock, Mutex};
+    use std::sync::{Arc, LazyLock};
 
     /// The share of the disk cache's budget summaries may take: they are small, and a document
     /// worked out again costs more than any one of them.
@@ -496,19 +487,19 @@ mod on_disk {
         (hash(0, &[text]), hash(1, &[text]), text.len())
     }
 
+    /// What `text_of` has hashed, by the part's file: the stamp it had, and the hashes.
+    static HASHED: LazyLock<Mutex<HashMap<String, (String, Text)>>> = LazyLock::new(Default::default);
+
     /// The part's text as it stood with this stamp, read and hashed once for every chain over it:
     /// an open of a tracker asks for each of its parts half a dozen times.
     pub fn text_of(file: &str, stamp: &str) -> Option<Text> {
-        static HASHED: LazyLock<Mutex<HashMap<String, (String, Text)>>> = LazyLock::new(Default::default);
-        if let Some((was, text)) = HASHED.lock().ok()?.get(file) {
+        if let Some((was, text)) = HASHED.lock().get(file) {
             if was == stamp {
                 return Some(*text);
             }
         }
         let hashed = text(&std::fs::read_to_string(file).ok()?);
-        if let Ok(mut held) = HASHED.lock() {
-            held.insert(file.to_string(), (stamp.to_string(), hashed));
-        }
+        HASHED.lock().insert(file.to_string(), (stamp.to_string(), hashed));
         Some(hashed)
     }
 
@@ -555,7 +546,7 @@ mod on_disk {
     /// which a summary was just let go of: a file read before that summary was written down would
     /// say there is none, and have it made again.
     pub fn let_go_idle(limit: std::time::Duration, parts: &std::collections::HashSet<String>) -> usize {
-        let Ok(mut loaded) = LOADED.lock() else { return 0 };
+        let mut loaded = LOADED.lock();
         let before = loaded.len();
         loaded.retain(|part, file| !file.idle(limit) && !parts.contains(part));
         before - loaded.len()
@@ -563,16 +554,14 @@ mod on_disk {
 
     /// Every summary the files read so far hold, with its chain.
     pub fn each_held(say: &mut impl FnMut(&str, &Arc<Summary>)) {
-        let Ok(loaded) = LOADED.lock() else { return };
+        let loaded = LOADED.lock();
         for file in loaded.values() {
             file.value.1.iter().for_each(|(chain, summary)| say(chain, summary));
         }
     }
 
     pub fn forget_in_memory() {
-        if let Ok(mut loaded) = LOADED.lock() {
-            loaded.clear();
-        }
+        LOADED.lock().clear();
     }
 
     pub struct Key {
@@ -597,7 +586,6 @@ mod on_disk {
         pub fn read(&self) -> Option<Arc<Summary>> {
             let held = LOADED
                 .lock()
-                .ok()?
                 .get_mut(&self.part)
                 .filter(|held| held.value.0 == self.file)
                 .map(|held| held.read().1);
@@ -605,9 +593,7 @@ mod on_disk {
                 Some(chains) => chains,
                 None => {
                     let chains = Arc::new(self.load().unwrap_or_default());
-                    if let Ok(mut loaded) = LOADED.lock() {
-                        loaded.insert(self.part.clone(), Held::new((self.file.clone(), chains.clone())));
-                    }
+                    LOADED.lock().insert(self.part.clone(), Held::new((self.file.clone(), chains.clone())));
                     chains
                 }
             };
@@ -627,21 +613,7 @@ mod on_disk {
 
         /// Write the summary down, without making the open that made it wait.
         pub fn write(self, summary: Arc<Summary>) {
-            let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-            pending.0.push((self, summary));
-            if pending.1 {
-                return;
-            }
-            pending.1 = true;
-            crate::document_disk::in_background(|| loop {
-                let written = {
-                    let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-                    if pending.0.is_empty() {
-                        pending.1 = false;
-                        return;
-                    }
-                    std::mem::take(&mut pending.0)
-                };
+            PENDING.add((self, summary), |written| {
                 let mut by_file: HashMap<PathBuf, Vec<Made>> = HashMap::new();
                 for (key, summary) in written {
                     by_file.entry(key.file.clone()).or_default().push((key, summary));
@@ -656,11 +628,10 @@ mod on_disk {
     /// A summary to write, and the chain and part it is of.
     type Made = (Key, Arc<Summary>);
 
-    /// Summaries made and not yet written, and whether a thread is writing them. One thread
-    /// writes them all, a part's file once for every chain made over it meanwhile: a tracker's
-    /// first open makes a few dozen chains over each part, and each written on its own would
-    /// rewrite a growing file as many times.
-    static PENDING: Mutex<(Vec<Made>, bool)> = Mutex::new((Vec::new(), false));
+    /// Summaries made and not yet written. One thread writes them all, a part's file once for
+    /// every chain made over it meanwhile: a tracker's first open makes a few dozen chains over
+    /// each part, and each written on its own would rewrite a growing file as many times.
+    static PENDING: InTurn<Made> = InTurn::new();
 
     /// Add chains to their part's file: read it, keep what it holds of the same text, add the
     /// chains, and write it back whole. Two servers writing one file at once keep the chains of
@@ -704,28 +675,14 @@ mod on_disk {
         }
     }
 
-    /// Files read and not yet marked as used, and whether a thread is marking them.
-    static TOUCHING: Mutex<(Vec<PathBuf>, bool)> = Mutex::new((Vec::new(), false));
+    /// Files read and not yet marked as used.
+    static TOUCHING: InTurn<PathBuf> = InTurn::new();
 
     /// Mark a file read as used, so a trim lets go of the files touched longest ago first - on a
     /// thread of its own, which marks every file read meanwhile. Marking one is a second opening
     /// of the file, and cost the open that read it more than reading it.
     fn touch_later(file: PathBuf) {
-        let mut touching = TOUCHING.lock().unwrap_or_else(|e| e.into_inner());
-        touching.0.push(file);
-        if touching.1 {
-            return;
-        }
-        touching.1 = true;
-        crate::document_disk::in_background(|| loop {
-            let files = {
-                let mut touching = TOUCHING.lock().unwrap_or_else(|e| e.into_inner());
-                if touching.0.is_empty() {
-                    touching.1 = false;
-                    return;
-                }
-                std::mem::take(&mut touching.0)
-            };
+        TOUCHING.add(file, |files| {
             let now = std::time::SystemTime::now();
             for file in files {
                 if let Ok(file) = std::fs::File::options().write(true).open(&file) {
@@ -762,6 +719,25 @@ mod on_disk {
             .collect::<Vec<_>>()
             .join(" ")
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_panic_while_the_hashes_are_held_leaves_a_part_readable() {
+            let file = std::env::temp_dir().join(format!("overseer_hashed_panic_{}.os", std::process::id()));
+            std::fs::write(&file, "list Items {\n}\n").unwrap();
+            let panicked = std::thread::spawn(|| {
+                let _held = HASHED.lock();
+                panic!("while the hashes are held");
+            });
+            assert!(panicked.join().is_err());
+            let hashed = text_of(&file.to_string_lossy(), "a stamp");
+            let _ = std::fs::remove_file(&file);
+            assert_eq!(hashed, Some(text("list Items {\n}\n")));
+        }
+    }
 }
 
 /// The summary of entries a list holds that nothing has worked out, made by `make` the first
@@ -775,11 +751,12 @@ pub fn summary_of_held(chain: &str, entries: &[&OverseerNode], make: impl FnOnce
             None => return Arc::new(make()),
         }
     }
-    if let Some(found) = HELD.lock().ok().and_then(|mut held| held.get_mut(&key).map(Held::read)) {
+    if let Some(found) = HELD.lock().get_mut(&key).map(Held::read) {
         return found;
     }
     let made = Arc::new(make());
-    if let Ok(mut held) = HELD.lock() {
+    {
+        let mut held = HELD.lock();
         if held.len() > 1024 {
             held.clear();
         }

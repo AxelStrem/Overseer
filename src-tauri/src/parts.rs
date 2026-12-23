@@ -16,8 +16,9 @@
 
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 pub use crate::marks::PART;
 pub use crate::marks::PARTS_FOLDER as FOLDER;
@@ -78,17 +79,22 @@ static READ_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, PartRead>>> =
 /// How many parts are held parsed, or as the entries made from them, and about how many bytes -
 /// for the server's memory report.
 pub fn read_parts_held() -> (usize, usize) {
-    let (drawn, drawn_bytes) = READ_PARTS.lock().map_or((0, 0), |held| (held.len(), held.bytes()));
-    let (summarised, summarised_bytes) =
-        SUMMARISED_PARTS.lock().map_or((0, 0), |held| (held.len(), held.bytes()));
+    let (drawn, drawn_bytes) = {
+        let held = READ_PARTS.lock();
+        (held.len(), held.bytes())
+    };
+    let (summarised, summarised_bytes) = {
+        let held = SUMMARISED_PARTS.lock();
+        (held.len(), held.bytes())
+    };
     let (made, made_bytes) = crate::partsums::made_entries_held();
     (drawn + summarised + made, drawn_bytes + summarised_bytes + made_bytes)
 }
 
 /// Let go of the parts nobody has read within `limit` - see `document_cache::let_go_idle`.
 pub fn let_go_of_idle_parts(limit: std::time::Duration) -> usize {
-    let drawn = READ_PARTS.lock().map_or(0, |mut held| held.let_go_idle(limit));
-    let summarised = SUMMARISED_PARTS.lock().map_or(0, |mut held| held.let_go_idle(limit));
+    let drawn = READ_PARTS.lock().let_go_idle(limit);
+    let summarised = SUMMARISED_PARTS.lock().let_go_idle(limit);
     drawn + summarised + crate::partsums::let_go_of_idle_made_entries(limit)
 }
 
@@ -129,22 +135,18 @@ impl SummaryRead {
 /// document that read them is worked out.
 pub fn let_go_of_summary_reads() {
     crate::partsums::let_go_of_made_entries();
-    if let Ok(mut held) = SUMMARISED_PARTS.lock() {
-        held.take_values();
-    }
+    SUMMARISED_PARTS.lock().take_values();
 }
 
 /// Let go of one part read only for its summaries, its entries made from their template: the
 /// chains still to come read those, and holding both held each entry of a history twice.
 pub fn let_go_of_summary_read(file: &Path) {
-    if let Ok(mut held) = SUMMARISED_PARTS.lock() {
-        held.remove(&file.to_path_buf());
-    }
+    SUMMARISED_PARTS.lock().remove(&file.to_path_buf());
 }
 
 /// How many parts are held as they were parsed for their summaries. For tests.
 pub fn summary_reads_held() -> usize {
-    SUMMARISED_PARTS.lock().map_or(0, |held| held.len())
+    SUMMARISED_PARTS.lock().len()
 }
 
 static PARSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -169,7 +171,8 @@ pub fn parts_parsed_to_summarise() -> usize {
 fn read(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
     let path = file.to_path_buf();
     let stamp = crate::actions::mount_stamp(&file.to_string_lossy());
-    if let Ok(mut held) = READ_PARTS.lock() {
+    {
+        let mut held = READ_PARTS.lock();
         if let Some((was, text, nodes)) = held.get(&path) {
             if *was == stamp {
                 return Some((text.clone(), nodes.clone()));
@@ -179,7 +182,8 @@ fn read(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
     // One held in `SUMMARISED_PARTS` is parsed again: it is held without what a save writes it
     // back from. A part is seldom both summarised and drawn in one piece of work.
     let (text, nodes) = parse(file)?;
-    if let Ok(mut held) = READ_PARTS.lock() {
+    {
+        let mut held = READ_PARTS.lock();
         let bytes = text.len() + crate::document_cache::footprint(&nodes);
         held.insert(path, (stamp, text.clone(), nodes.clone()), bytes, crate::bounded::limit());
     }
@@ -194,14 +198,16 @@ fn read(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
 pub fn summary_read(file: &Path) -> Option<Arc<SummaryRead>> {
     let path = file.to_path_buf();
     let stamp = crate::actions::mount_stamp(&file.to_string_lossy());
-    if let Ok(mut held) = READ_PARTS.lock() {
+    {
+        let mut held = READ_PARTS.lock();
         if let Some((was, text, nodes)) = held.get(&path) {
             if *was == stamp {
                 return Some(Arc::new(SummaryRead { text: crate::partsums::text(text), nodes: nodes.clone() }));
             }
         }
     }
-    if let Ok(mut held) = SUMMARISED_PARTS.lock() {
+    {
+        let mut held = SUMMARISED_PARTS.lock();
         if let Some((was, read)) = held.get(&path) {
             if *was == stamp {
                 return Some(read.clone());
@@ -213,15 +219,13 @@ pub fn summary_read(file: &Path) -> Option<Arc<SummaryRead>> {
     nodes.iter_mut().for_each(without_what_a_save_reads);
     // The registry holds the snapshots too, and the page can name none of a part it never drew -
     // unless the part was drawn meanwhile.
-    let drawn = READ_PARTS.lock().map_or(true, |held| held.values().any(|(_, drawn, _)| *drawn == text));
+    let drawn = READ_PARTS.lock().values().any(|(_, drawn, _)| *drawn == text);
     if !drawn {
         crate::source_registry::SourceRegistry::forget_text(&text);
     }
     let bytes = crate::document_cache::footprint(&nodes);
     let read = Arc::new(SummaryRead { text: crate::partsums::text(&text), nodes });
-    if let Ok(mut held) = SUMMARISED_PARTS.lock() {
-        held.insert(path, (stamp, read.clone()), bytes, usize::MAX);
-    }
+    SUMMARISED_PARTS.lock().insert(path, (stamp, read.clone()), bytes, usize::MAX);
     Some(read)
 }
 
@@ -951,7 +955,8 @@ fn entries_reached(list: &OverseerNode, address: &str, report: Option<&crate::ac
 fn entries_read(file: &Path) -> Option<usize> {
     let stamp = crate::actions::mount_stamp(&file.to_string_lossy());
     let count = |nodes: &[OverseerNode]| nodes.iter().find(|n| n.node_type == "list").map(|l| l.children.len());
-    if let Ok(held) = READ_PARTS.lock() {
+    {
+        let held = READ_PARTS.lock();
         if let Some((was, _text, nodes)) = held.peek(&file.to_path_buf()) {
             if *was == stamp {
                 return count(nodes);

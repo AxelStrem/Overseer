@@ -490,7 +490,7 @@ impl Entry {
     }
 }
 
-static STORE: std::sync::Mutex<Vec<Entry>> = std::sync::Mutex::new(Vec::new());
+static STORE: parking_lot::Mutex<Vec<Entry>> = parking_lot::Mutex::new(Vec::new());
 static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A use: in order, for which entry was asked for least lately, and by the clock, for how long ago.
@@ -573,7 +573,7 @@ fn let_go(entry: Entry) {
 }
 
 fn with<R>(work: impl FnOnce(&mut Vec<Entry>) -> R) -> R {
-    let mut store = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = STORE.lock();
     work(&mut store)
 }
 
@@ -641,7 +641,7 @@ fn owned(nodes: Arc<Vec<OverseerNode>>) -> Vec<OverseerNode> {
 /// use: a page still shows such a tree, and a catch-up is described against what the page holds -
 /// see `app_api::catch_up_at`. Without it the page is sent the whole document, and drawn again
 /// from scratch, each time the bot writes to a file it mounts. Never handed out to work from.
-static SUPERSEDED: std::sync::Mutex<Vec<Entry>> = std::sync::Mutex::new(Vec::new());
+static SUPERSEDED: parking_lot::Mutex<Vec<Entry>> = parking_lot::Mutex::new(Vec::new());
 const SUPERSEDED_KEPT: usize = 2;
 
 fn supersede(mut entry: Entry) {
@@ -652,7 +652,7 @@ fn supersede(mut entry: Entry) {
     // Kept from now, for the page that shows it: when the entry was last asked for is not when
     // that page will ask.
     entry.used = now();
-    let mut kept = SUPERSEDED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kept = SUPERSEDED.lock();
     kept.retain(|held| !(held.text == entry.text && held.base == entry.base && held.seen == entry.seen));
     kept.push(entry);
     let over = kept.len().saturating_sub(SUPERSEDED_KEPT);
@@ -661,7 +661,7 @@ fn supersede(mut entry: Entry) {
 
 /// How many superseded trees are kept, and about how many bytes - for the server's memory report.
 pub fn superseded_held() -> (usize, usize) {
-    let kept = SUPERSEDED.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = SUPERSEDED.lock();
     (kept.len(), kept.iter().filter(|e| e.nodes.is_some()).map(|e| e.tree_bytes).sum())
 }
 
@@ -679,7 +679,7 @@ pub fn worked_out_from(text: &str, reads: &str) -> Option<Vec<OverseerNode>> {
         })
     };
     let found = with(|store| from(store))
-        .or_else(|| from(&SUPERSEDED.lock().unwrap_or_else(|e| e.into_inner())));
+        .or_else(|| from(&SUPERSEDED.lock()));
     found.map(|(nodes, as_it_stands)| as_they_see_it(nodes, as_it_stands))
 }
 
@@ -763,7 +763,7 @@ pub fn put_back_from(text: &str, listened: bool) {
 pub fn superseded_for(text: &str, reads: Option<&str>) -> Option<Vec<OverseerNode>> {
     let want = Want::now();
     let found = {
-        let kept = SUPERSEDED.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = SUPERSEDED.lock();
         let entries: Vec<&Entry> = kept.iter().rev().collect();
         let fits = |entry: &Entry| {
             let nodes = entry.nodes.as_deref()?;
@@ -1302,7 +1302,7 @@ pub fn forget_nodes() {
         }
         store.retain(|entry| entry.graph.is_some());
     });
-    SUPERSEDED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    SUPERSEDED.lock().clear();
 }
 
 /// Drop every graph, keeping the documents.
@@ -1353,7 +1353,7 @@ pub fn let_go_idle(limit: std::time::Duration) -> usize {
     for entry in gone {
         let_go(entry);
     }
-    let mut kept = SUPERSEDED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kept = SUPERSEDED.lock();
     let before = kept.len();
     kept.retain(|entry| !idle(entry));
     count += before - kept.len();

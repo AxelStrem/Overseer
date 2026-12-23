@@ -18,9 +18,10 @@
 //! and what they say is announced beside the version as `read_from`, named as an answer names it -
 //! see `app_api::reads_version`.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 use tokio::sync::broadcast;
 
@@ -61,7 +62,7 @@ fn reading() -> &'static Mutex<Reading> {
 /// `actions::mounts_held`. Kept whether anyone watches it or not, since a page works its document
 /// out before it starts listening.
 pub fn reads(path: &Path, files: &[(String, String)]) {
-    let mut all = reading().lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = reading().lock();
     if files.is_empty() {
         if !all.is_empty() {
             all.remove(&key(path));
@@ -77,7 +78,7 @@ pub fn reads(path: &Path, files: &[(String, String)]) {
 /// What the files the document was last worked out from say now, named as an answer names them -
 /// or, `as_read`, as they stood when it was.
 fn read_from(path: &Path, as_read: bool) -> String {
-    let files = reading().lock().unwrap_or_else(|e| e.into_inner()).get(&key(path)).cloned();
+    let files = reading().lock().get(&key(path)).cloned();
     let Some(files) = files else { return String::new() };
     if as_read {
         return crate::app_api::reads_version(&files);
@@ -111,7 +112,7 @@ pub fn listen(path: &Path) -> (Heard, broadcast::Receiver<Heard>) {
     // Subscribed under the lock, or the next look could forget the entry as nobody's before
     // this listener is counted.
     let (watched_now, listening) = {
-        let mut all = watched().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = watched().lock();
         let one = all
             .entry(key(path))
             .or_insert_with(|| {
@@ -127,7 +128,7 @@ pub fn listen(path: &Path) -> (Heard, broadcast::Receiver<Heard>) {
     };
     // The text first, which the first look only learns, and then what the mounts read now.
     look_again(path, &watched_now);
-    let now = watched_now.seen.lock().unwrap_or_else(|e| e.into_inner()).heard.clone();
+    let now = watched_now.seen.lock().heard.clone();
     look_again(path, &watched_now);
     keep_looking();
     (now, listening)
@@ -135,11 +136,11 @@ pub fn listen(path: &Path) -> (Heard, broadcast::Receiver<Heard>) {
 
 /// Whether any page listens for this file now, and so will ask to catch up once it is written.
 pub fn listened(path: &Path) -> bool {
-    if watched().lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+    if watched().lock().is_empty() {
         return false;
     }
     let key = key(path);
-    let all = watched().lock().unwrap_or_else(|e| e.into_inner());
+    let all = watched().lock();
     all.get(&key).is_some_and(|one| one.to.receiver_count() > 0)
 }
 
@@ -148,7 +149,7 @@ pub fn listened(path: &Path) -> bool {
 /// look at one that has not moved costs a few stamps.
 pub fn wrote(_path: &Path) {
     let now: Vec<(PathBuf, Arc<Watched>)> = {
-        let all = watched().lock().unwrap_or_else(|e| e.into_inner());
+        let all = watched().lock();
         all.iter().map(|(path, one)| (path.clone(), one.clone())).collect()
     };
     for (path, one) in now {
@@ -158,7 +159,7 @@ pub fn wrote(_path: &Path) {
 
 /// Read the file again if it moved, look at what its mounts read, and announce what is new.
 fn look_again(path: &Path, watched: &Watched) {
-    let mut seen = watched.seen.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen = watched.seen.lock();
     let first = seen.heard.version.is_empty();
     let mut moved = false;
     let meta = std::fs::metadata(path).ok();
@@ -196,7 +197,7 @@ fn keep_looking() {
         let _ = std::thread::Builder::new().name("overseer-watch".into()).spawn(|| loop {
             std::thread::sleep(LOOKED_AT_EVERY);
             let now: Vec<(PathBuf, Arc<Watched>)> = {
-                let mut all = watched().lock().unwrap_or_else(|e| e.into_inner());
+                let mut all = watched().lock();
                 all.retain(|_, one| one.to.receiver_count() > 0);
                 all.iter().map(|(path, one)| (path.clone(), one.clone())).collect()
             };

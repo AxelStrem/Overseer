@@ -78,7 +78,7 @@ struct Frame {
 /// of the whole mounted document then, so every thread of the server's pool that had worked out a host
 /// went on holding its copies of what the host mounted - 112 MB a thread for the body weight
 /// tracker, which mounts the food tracker's days - named by no figure of the memory line.
-static FRAMES: std::sync::Mutex<Vec<Frame>> = std::sync::Mutex::new(Vec::new());
+static FRAMES: parking_lot::Mutex<Vec<Frame>> = parking_lot::Mutex::new(Vec::new());
 
 /// What a frame's formulas are worked out in: the mounted file's top, and beside it the host's
 /// copies of the contexts it has at the mount, looked through after the top - see
@@ -98,7 +98,7 @@ pub(super) struct FrameRoots {
 
 /// Every frame sharing a reading of the mounted files' cache, while anything holds it - so that no
 /// two of them with other copies share one, and `copies_beside` cannot take one's for the other's.
-static SHARING: std::sync::Mutex<Vec<std::sync::Weak<FrameRoots>>> = std::sync::Mutex::new(Vec::new());
+static SHARING: parking_lot::Mutex<Vec<std::sync::Weak<FrameRoots>>> = parking_lot::Mutex::new(Vec::new());
 
 thread_local! {
     /// The frames that share a reading, which this thread's pass has handed out - where
@@ -458,7 +458,7 @@ impl FormulaEvaluator {
                 .find(|f| f.file == file && f.stamp == stamp && f.copies == copies)
                 .map(|f| f.roots.clone())
         };
-        if let Some(roots) = found(&FRAMES.lock().unwrap_or_else(|e| e.into_inner())) {
+        if let Some(roots) = found(&FRAMES.lock()) {
             return Some(roots);
         }
         // Read before the lock is taken, so the mounted files' lock is never taken inside it.
@@ -468,14 +468,14 @@ impl FormulaEvaluator {
             return None;
         }
         let own = {
-            let mut frames = FRAMES.lock().unwrap_or_else(|e| e.into_inner());
+            let mut frames = FRAMES.lock();
             // Another thread may have made the same one meanwhile.
             if let Some(roots) = found(&frames) {
                 return Some(roots);
             }
             // Shared, unless a frame with other copies already shares it. Decided under the lock,
             // so two threads cannot both decide to share it.
-            let mut sharing = SHARING.lock().unwrap_or_else(|e| e.into_inner());
+            let mut sharing = SHARING.lock();
             sharing.retain(|f| f.strong_count() > 0);
             let taken = sharing
                 .iter()
@@ -496,7 +496,7 @@ impl FormulaEvaluator {
         // After the file's own top, so a context it declares there is found first.
         top.extend(copies.iter().cloned());
         let roots = std::sync::Arc::new(FrameRoots { top: std::sync::Arc::new(top), copies: Vec::new(), shares: false });
-        let mut frames = FRAMES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut frames = FRAMES.lock();
         // Another thread may have made the same one meanwhile, and one copy is enough.
         if let Some(theirs) = found(&frames) {
             return Some(theirs);
@@ -543,7 +543,7 @@ impl FormulaEvaluator {
     /// a while, its frames go with it - see `document_cache::let_go_idle_everywhere`.
     pub fn let_go_of_stale_frames(unheld: bool) {
         let files: Vec<String> = {
-            let frames = FRAMES.lock().unwrap_or_else(|e| e.into_inner());
+            let frames = FRAMES.lock();
             let mut files: Vec<String> = frames.iter().map(|f| f.file.clone()).collect();
             files.sort();
             files.dedup();
@@ -558,7 +558,7 @@ impl FormulaEvaluator {
                 (file, stamp, readings)
             })
             .collect();
-        FRAMES.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| {
+        FRAMES.lock().retain(|f| {
             let Some((_, stamp, readings)) = standing.iter().find(|(file, _, _)| *file == f.file) else {
                 return true;
             };
@@ -571,7 +571,7 @@ impl FormulaEvaluator {
 
     /// How many frames are held, and about how many bytes - for the server's memory report.
     pub fn frames_held() -> (usize, usize) {
-        let frames = FRAMES.lock().unwrap_or_else(|e| e.into_inner());
+        let frames = FRAMES.lock();
         // A frame that shares its top holds only the copies beside it: the top is counted with the
         // mounted files.
         (

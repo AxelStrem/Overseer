@@ -109,8 +109,8 @@ pub(super) type Guess = Vec<(String, String)>;
 
 /// What each document's last working out reached, by `guess_key`. Shared between threads: the
 /// server works a document out on whichever thread takes the request.
-static GUESSES: std::sync::Mutex<Option<std::collections::HashMap<String, Guess>>> =
-    std::sync::Mutex::new(None);
+static GUESSES: parking_lot::Mutex<Option<std::collections::HashMap<String, Guess>>> =
+    parking_lot::Mutex::new(None);
 
 /// How many documents' guesses are kept; past it they are forgotten and made again.
 const GUESSES_KEPT: usize = 256;
@@ -129,35 +129,26 @@ pub(super) fn guess_key(nodes: &[OverseerNode]) -> String {
 }
 
 pub(super) fn guess_for(key: &str) -> Guess {
-    GUESSES
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().and_then(|g| g.get(key).cloned()))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(list, entry)| !is_held(list, entry))
-        .collect()
+    let guess = GUESSES.lock().as_ref().and_then(|g| g.get(key).cloned()).unwrap_or_default();
+    guess.into_iter().filter(|(list, entry)| !is_held(list, entry)).collect()
 }
 
 pub(super) fn keep_guess(key: String, guess: Guess) {
-    if let Ok(mut guesses) = GUESSES.lock() {
-        let guesses = guesses.get_or_insert_with(std::collections::HashMap::new);
-        if guesses.len() >= GUESSES_KEPT && !guesses.contains_key(&key) {
-            guesses.clear();
-        }
-        if guess.is_empty() {
-            guesses.remove(&key);
-        } else {
-            guesses.insert(key, guess);
-        }
+    let mut guesses = GUESSES.lock();
+    let guesses = guesses.get_or_insert_with(std::collections::HashMap::new);
+    if guesses.len() >= GUESSES_KEPT && !guesses.contains_key(&key) {
+        guesses.clear();
+    }
+    if guess.is_empty() {
+        guesses.remove(&key);
+    } else {
+        guesses.insert(key, guess);
     }
 }
 
 /// Forget every guess - for a test that wants a fresh open's working out, guesses and all.
 pub fn forget_guesses() {
-    if let Ok(mut guesses) = GUESSES.lock() {
-        *guesses = None;
-    }
+    *GUESSES.lock() = None;
 }
 
 /// Reads noted while this lives say whether a guess held - see the comment above `GUESSING`.

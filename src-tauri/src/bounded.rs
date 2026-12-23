@@ -119,21 +119,21 @@ impl<K: Eq + Hash + Clone, V> Bounded<K, V> {
     pub fn let_go_idle(&mut self, limit: std::time::Duration) -> usize {
         let now = std::time::Instant::now();
         let before = self.held.len();
-        let mut freed = 0;
+        // Counted off before each goes, so a value that panics as it goes leaves the count right.
+        let bytes = &mut self.bytes;
         self.held.retain(|_, held| {
             let keep = now.duration_since(held.at) < limit;
             if !keep {
-                freed += held.bytes;
+                *bytes -= held.bytes;
             }
             keep
         });
-        self.bytes -= freed;
         before - self.held.len()
     }
 
     pub fn clear(&mut self) {
-        self.held.clear();
         self.bytes = 0;
+        self.held.clear();
     }
 
     /// What is held, without counting it as a use.
@@ -176,6 +176,34 @@ mod tests {
         assert_eq!((held.len(), held.bytes()), (1, 100), "one alone over the limit is still kept");
         held.insert("d", 5, 5, 25);
         assert_eq!((held.peek(&"d"), held.bytes()), (Some(&5), 5), "put in again, it is counted once");
+    }
+
+    /// A value whose letting go panics when it is told to.
+    struct Fragile(bool);
+
+    impl Drop for Fragile {
+        fn drop(&mut self) {
+            if self.0 {
+                panic!("while it is let go of");
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_that_panics_as_it_goes_leaves_the_bytes_counted_right() {
+        let panics = |work: &mut dyn FnMut()| {
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err());
+        };
+        let mut held: Bounded<&str, Fragile> = Bounded::new();
+        held.insert("a", Fragile(true), 10, 100);
+        panics(&mut || held.clear());
+        assert_eq!((held.len(), held.bytes()), (0, 0));
+
+        held.insert("a", Fragile(true), 10, 100);
+        panics(&mut || {
+            held.let_go_idle(std::time::Duration::ZERO);
+        });
+        assert_eq!((held.len(), held.bytes()), (0, 0));
     }
 
     #[test]

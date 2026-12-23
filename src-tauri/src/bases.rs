@@ -12,8 +12,9 @@
 //! it is, and the document that inherits it supplies the node.
 
 use crate::types::{OverseerNode, OverseerValue};
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 pub use crate::marks::INHERIT_ERROR as ERROR;
 pub use crate::marks::INHERIT_FROM as FROM;
@@ -815,12 +816,13 @@ static CACHE: LazyLock<Mutex<crate::bounded::Bounded<String, Parsed>>> =
 
 /// How many bases are held parsed, and about how many bytes - for the server's memory report.
 pub fn parsed_held() -> (usize, usize) {
-    CACHE.lock().map_or((0, 0), |cache| (cache.len(), cache.bytes()))
+    let cache = CACHE.lock();
+    (cache.len(), cache.bytes())
 }
 
 /// Let go of the bases nobody has read within `limit` - see `document_cache::let_go_idle`.
 pub fn let_go_of_idle_bases(limit: std::time::Duration) -> usize {
-    CACHE.lock().map_or(0, |mut cache| cache.let_go_idle(limit))
+    CACHE.lock().let_go_idle(limit)
 }
 
 /// A base's nodes as parsed, with its own references settled in its scope. Read again only once
@@ -834,7 +836,8 @@ pub fn load(file: &str) -> Result<Arc<Vec<OverseerNode>>, String> {
     }
     let now = stamp(&key);
     if let Some(now) = now {
-        if let Ok(mut cache) = CACHE.lock() {
+        {
+            let mut cache = CACHE.lock();
             if let Some((then, nodes)) = cache.get(&key) {
                 if *then == now {
                     return Ok(nodes.clone());
@@ -846,7 +849,8 @@ pub fn load(file: &str) -> Result<Arc<Vec<OverseerNode>>, String> {
     let text = std::fs::read_to_string(&key).map_err(|_| format!("{} could not be read", shown))?;
     let nodes = Arc::new(parse_as_at(&text, &key)?);
     if let Some(now) = now {
-        if let Ok(mut cache) = CACHE.lock() {
+        {
+            let mut cache = CACHE.lock();
             let bytes = crate::document_cache::footprint(&nodes);
             cache.insert(key, (now, nodes.clone()), bytes, crate::bounded::limit());
         }
@@ -1026,6 +1030,21 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("base.os"), base).unwrap();
         root
+    }
+
+    #[test]
+    fn a_panic_while_the_bases_are_held_leaves_them_kept() {
+        let root = folder_with_a_base("panic", BASE);
+        let file = root.join("base.os").to_string_lossy().replace('\\', "/");
+        let panicked = std::thread::spawn(|| {
+            let _held = CACHE.lock();
+            panic!("while the bases are held");
+        });
+        assert!(panicked.join().is_err());
+        let first = load(&file).unwrap();
+        let second = load(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(Arc::ptr_eq(&first, &second), "the second reading is the first one, kept");
     }
 
     const BASE: &str = "div (hidden=true) {\n    div Row {\n        string label = \"from the base\"\n    }\n}\n";

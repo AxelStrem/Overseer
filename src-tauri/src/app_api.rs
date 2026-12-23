@@ -3376,13 +3376,13 @@ pub fn reads_version(reads: &[(String, String)]) -> String {
 ///
 /// Each with the file it is of: a version is asked for through a document the asker may read, and
 /// must name no other document's text to them.
-static HANDED_OUT: std::sync::Mutex<Vec<(std::path::PathBuf, String, std::sync::Arc<str>)>> =
-    std::sync::Mutex::new(Vec::new());
+static HANDED_OUT: parking_lot::Mutex<Vec<(std::path::PathBuf, String, std::sync::Arc<str>)>> =
+    parking_lot::Mutex::new(Vec::new());
 const HANDED_OUT_KEPT: usize = 12;
 
 /// How many texts are kept for handing back, and how many bytes - for the server's memory report.
 pub fn handed_out_held() -> (usize, usize) {
-    let kept = HANDED_OUT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = HANDED_OUT.lock();
     (kept.len(), kept.iter().map(|(_, _, text)| text.len()).sum())
 }
 
@@ -3395,7 +3395,7 @@ fn as_handed_out(path: &str) -> std::path::PathBuf {
 fn hand_out(path: &str, text: String) -> String {
     let version = version_of(&text);
     let file = as_handed_out(path);
-    let mut kept = HANDED_OUT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kept = HANDED_OUT.lock();
     kept.retain(|(of, held, _)| *of != file || *held != version);
     kept.push((file, version.clone(), std::sync::Arc::from(text)));
     let over = kept.len().saturating_sub(HANDED_OUT_KEPT);
@@ -3428,7 +3428,7 @@ pub(crate) fn put_back_from(path: &std::path::Path, undone: String) {
 /// The text a version names of the document at `path`: one handed out for it lately, or the file if that is what it says now.
 pub fn text_of_version(path: &str, version: &str) -> Option<String> {
     let file = as_handed_out(path);
-    let kept = HANDED_OUT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = HANDED_OUT.lock();
     if let Some((_, _, text)) = kept.iter().rev().find(|(of, held, _)| *of == file && held == version) {
         return Some(text.to_string());
     }

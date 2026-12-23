@@ -1817,20 +1817,19 @@ async fn document(
 /// seconds, not after each of a hundred small reads while someone scrolls a page.
 #[cfg(target_env = "gnu")]
 fn release_free_memory() {
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
     use std::time::{Duration, Instant};
 
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     const NOT_MORE_OFTEN_THAN: Duration = Duration::from_secs(2);
 
-    if let Ok(mut last) = LAST.lock() {
+    {
+        let mut last = LAST.lock();
         let now = Instant::now();
         if last.map(|then| now.duration_since(then) < NOT_MORE_OFTEN_THAN) == Some(true) {
             return;
         }
         *last = Some(now);
-    } else {
-        return;
     }
 
     trim_the_allocator();
@@ -1885,7 +1884,7 @@ fn let_go_when_idle() {
 /// is not a flood; one that grew the heap that much always does, each being a spike worth putting
 /// a name to. On a thread of its own, since measuring the caches walks the trees they hold.
 fn report_after(grown: overseer::heap::Grown) {
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
     use std::time::{Duration, Instant};
 
     const SLOW: Duration = Duration::from_secs(5);
@@ -1900,7 +1899,7 @@ fn report_after(grown: overseer::heap::Grown) {
         if grown.took < SLOW {
             return;
         }
-        let Ok(mut last) = LAST.lock() else { return };
+        let mut last = LAST.lock();
         let now = Instant::now();
         if last.is_some_and(|then| now.duration_since(then) < NOT_MORE_OFTEN_THAN) {
             return;

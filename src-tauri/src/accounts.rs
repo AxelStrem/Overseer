@@ -16,8 +16,8 @@ use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 /// How long an invite may wait to be used.
 pub const INVITE_LASTS: Duration = Duration::days(7);
@@ -375,7 +375,6 @@ impl Accounts {
                 })
                 .collect()
         })
-        .unwrap_or_default()
     }
 
     fn write_directory(&self) -> Result<(), AccountError> {
@@ -401,10 +400,7 @@ impl Accounts {
         now: DateTime<Utc>,
         f: impl FnOnce(&mut Store) -> Result<T, AccountError>,
     ) -> Result<T, AccountError> {
-        let mut held = self
-            .store
-            .lock()
-            .map_err(|_| AccountError::Failed("the accounts are unavailable".into()))?;
+        let mut held = self.store.lock();
         let mut store = held.clone();
         store.prune(now);
         let outcome = f(&mut store)?;
@@ -427,12 +423,12 @@ impl Accounts {
         Ok(outcome)
     }
 
-    fn read<T>(&self, f: impl FnOnce(&Store) -> T) -> Option<T> {
-        self.store.lock().ok().map(|store| f(&store))
+    fn read<T>(&self, f: impl FnOnce(&Store) -> T) -> T {
+        f(&self.store.lock())
     }
 
     pub fn user(&self, username: &str) -> Option<User> {
-        self.read(|s| s.account(username).map(as_user)).flatten()
+        self.read(|s| s.account(username).map(as_user))
     }
 
     /// Make an invite, and give back its token - the only time it is seen. `username` binds it
@@ -471,7 +467,6 @@ impl Accounts {
                     .is_some_and(|u| store.account(u).is_some()),
             })
         })
-        .flatten()
     }
 
     /// Use an invite: make the account it is for, or set its new password. The invite is used
@@ -548,9 +543,7 @@ impl Accounts {
     ) -> Result<(User, String), AccountError> {
         let refused = || AccountError::Refused("wrong username or password".into());
         let username = username.trim().to_lowercase();
-        let hash = self
-            .read(|s| s.account(&username).map(|a| a.password.clone()))
-            .flatten();
+        let hash = self.read(|s| s.account(&username).map(|a| a.password.clone()));
         // Hashed against something even for a name nobody has, so that the time an answer
         // takes does not say whether the account exists.
         let matches = match &hash {
@@ -579,7 +572,6 @@ impl Accounts {
                 .find(|a| a.sessions.iter().any(|s| s.hash == hash && s.expires > now))
                 .map(as_user)
         })
-        .flatten()
     }
 
     pub fn sign_out(&self, token: &str, now: DateTime<Utc>) -> Result<(), AccountError> {
@@ -630,7 +622,6 @@ impl Accounts {
                     .collect()
             })
         })
-        .flatten()
         .unwrap_or_default()
     }
 
@@ -650,15 +641,13 @@ impl Accounts {
     /// written last is older than `KEY_USE_NOTED_EVERY`.
     pub fn by_key(&self, token: &str, now: DateTime<Utc>) -> Option<User> {
         let hash = hashed(token);
-        let (user, stale) = self
-            .read(|store| {
-                store.accounts.iter().find_map(|a| {
-                    let key = a.keys.iter().find(|k| k.hash == hash)?;
-                    let stale = key.used.is_none_or(|used| now - used >= KEY_USE_NOTED_EVERY);
-                    Some((as_user(a), stale))
-                })
+        let (user, stale) = self.read(|store| {
+            store.accounts.iter().find_map(|a| {
+                let key = a.keys.iter().find(|k| k.hash == hash)?;
+                let stale = key.used.is_none_or(|used| now - used >= KEY_USE_NOTED_EVERY);
+                Some((as_user(a), stale))
             })
-            .flatten()?;
+        })?;
         if stale {
             // A key that works is let in whether or not its use could be written down.
             let noted = self.change(now, |store| {
@@ -702,7 +691,6 @@ impl Accounts {
             Some((current, new)) => {
                 let kept = self
                     .read(|s| s.account(username).map(|a| a.password.clone()))
-                    .flatten()
                     .ok_or_else(|| AccountError::Refused("there is no such account".into()))?;
                 if !password_matches(current, &kept) {
                     return Err(AccountError::Refused("the current password is wrong".into()));
@@ -783,4 +771,31 @@ impl Accounts {
 /// refused because the name is taken.
 fn invite_resets(bound: &Option<String>, username: &str) -> bool {
     bound.as_deref() == Some(username)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_during_a_change_leaves_the_accounts_working() {
+        let folder = std::env::temp_dir().join(format!("overseer_accounts_panic_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let accounts = Accounts::open(folder.join("accounts.json")).unwrap();
+        let now = Utc::now();
+        let token = accounts.bootstrap("ada", now).unwrap().unwrap();
+        accounts.join(&token, "ada", "correct horse battery", "correct horse battery", now).unwrap();
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            accounts.change(now, |store| -> Result<(), AccountError> {
+                store.accounts.clear();
+                panic!("a change that fails halfway")
+            })
+        }));
+        assert!(outcome.is_err());
+
+        assert!(accounts.user("ada").is_some(), "the account is there, as it was before the change");
+        assert!(accounts.make_key("ada", "a key", now).is_ok(), "and the next change is made");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

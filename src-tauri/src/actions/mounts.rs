@@ -80,7 +80,6 @@ fn held_for<T>(key: &str, look: impl FnOnce(&Mounted) -> T) -> Option<T> {
     for under in [key.to_string(), held_apart(key)] {
         let Some((reading, within, refused)) = MOUNTED
             .lock()
-            .ok()?
             .peek(&under)
             .map(|held| (held.reading, held.within.clone(), held.refused.clone()))
         else {
@@ -88,7 +87,7 @@ fn held_for<T>(key: &str, look: impl FnOnce(&Mounted) -> T) -> Option<T> {
         };
         // It is theirs when they may read of its files just what whoever it was read for might.
         if within.iter().all(|(file, _)| crate::access::may_read_still(file) != refused.contains(file)) {
-            let mut cache = MOUNTED.lock().ok()?;
+            let mut cache = MOUNTED.lock();
             // Unless it was read again meanwhile, from files not asked about here.
             let held = cache.get(&under).filter(|held| held.reading == reading)?;
             return look.take().map(|look| look(held));
@@ -100,18 +99,19 @@ fn held_for<T>(key: &str, look: impl FnOnce(&Mounted) -> T) -> Option<T> {
 /// Bounded, so every file ever mounted is not held for good - see `bounded`. One let go is read
 /// again when next mounted; a frame asked of it meanwhile is worked out in the host, as for a file
 /// that changed - see `formula_evaluator`'s `frame`.
-static MOUNTED: std::sync::LazyLock<std::sync::Mutex<crate::bounded::Bounded<String, Mounted>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(crate::bounded::Bounded::new()));
+static MOUNTED: std::sync::LazyLock<parking_lot::Mutex<crate::bounded::Bounded<String, Mounted>>> =
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(crate::bounded::Bounded::new()));
 
 /// How many mounted files are held worked out, and about how many bytes - for the server's
 /// memory report.
 pub fn mounted_held() -> (usize, usize) {
-    MOUNTED.lock().map_or((0, 0), |held| (held.len(), held.bytes()))
+    let held = MOUNTED.lock();
+    (held.len(), held.bytes())
 }
 
 /// Let go of the mounted files nobody has read within `limit` - see `document_cache::let_go_idle`.
 pub fn let_go_of_idle_mounts(limit: std::time::Duration) -> usize {
-    MOUNTED.lock().map_or(0, |mut held| held.let_go_idle(limit))
+    MOUNTED.lock().let_go_idle(limit)
 }
 
 thread_local! {
@@ -538,16 +538,12 @@ impl ActionExecutor {
     /// out, a file they may not read would count as refused to them, and their own document, which
     /// has nothing to do with it, would be kept by no cache - see `access::refused_any`.
     pub(crate) fn readings_held(path: &str) -> Vec<u64> {
-        MOUNTED.lock().map_or_else(
-            |_| Vec::new(),
-            |cache| {
-                cache
-                    .iter()
-                    .filter(|(key, _)| key.split(APART).next() == Some(path))
-                    .map(|(_, held)| held.reading)
-                    .collect()
-            },
-        )
+        MOUNTED
+            .lock()
+            .iter()
+            .filter(|(key, _)| key.split(APART).next() == Some(path))
+            .map(|(_, held)| held.reading)
+            .collect()
     }
 
     /// What a mounted file's values read as they were worked out, and which reading of it that
@@ -749,7 +745,8 @@ impl ActionExecutor {
         // that writes into it copies it for itself.
         let ext_nodes = std::sync::Arc::new(ext_nodes);
         if let (Some(stamp), false) = (stamp, circle_met) {
-            if let Ok(mut cache) = cache.lock() {
+            {
+                let mut cache = cache.lock();
                 let reading = READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 let bytes = crate::document_cache::footprint(&ext_nodes) + reads.footprint();
                 cache.insert(
