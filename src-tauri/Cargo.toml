@@ -5,7 +5,10 @@ edition = "2021"
 # The app. Naming it explicitly because the package also builds `overseer-server`, and
 # `cargo run` - which `tauri dev` uses - refuses to guess between two binaries.
 default-run = "overseer"
-rust-version = "1.85"
+# The oldest Rust that builds what is locked; the Dockerfile's image is this one. The resolver
+# makes an update keep to the versions that say they build with it.
+rust-version = "1.91"
+resolver = "3"
 description = "A minimalistic personal data management framework"
 authors = ["Dmitrii XL <axelstrem@gmail.com>"]
 license = "MIT OR Apache-2.0"
@@ -46,9 +49,6 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 
 # Regular expressions for dependency extraction
 regex = "1.10"
-
-# File watching
-notify = "6.0"
 
 # Hashing for source fingerprinting
 twox-hash = "1.6"
