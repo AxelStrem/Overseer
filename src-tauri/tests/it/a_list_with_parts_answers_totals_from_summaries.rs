@@ -228,6 +228,24 @@ fn totals_over_the_parts_not_read_are_those_of_the_list_read_whole() {
     });
 }
 
+/// The entry held and one in a part not read are empty, and so are neither the first nor the last.
+#[test]
+fn the_smallest_and_the_largest_pass_over_the_empty_values_of_the_parts_not_read() {
+    serialised(|| {
+        let extra = r#"    timestamp first_of_p (mutable=false) = $(History.map(|x| x/parent == "p" ? x/done_at : "").min())
+    timestamp last_of_p (mutable=false) = $(History.map(|x| x/parent == "p" ? x/done_at : "").max())
+"#;
+        for window in [true, false] {
+            let (_sandbox, documents) = sandbox("empties", &host(extra, window));
+            let nodes = documents.open("log.os").expect("open");
+            assert_eq!(held(&nodes).len(), if window { 1 } else { 4 }, "a windowed list reads only this week");
+            let at = |text: &str| Some(OverseerValue::String(text.to_string()));
+            assert_eq!(value(&nodes, "log/first_of_p"), at("2026-10-20T08:00:00Z"));
+            assert_eq!(value(&nodes, "log/last_of_p"), at("2026-10-27T08:00:00Z"));
+        }
+    });
+}
+
 #[test]
 fn a_part_is_summarised_once_while_it_stands_as_it_did() {
     serialised(|| {

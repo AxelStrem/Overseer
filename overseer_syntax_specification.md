@@ -491,6 +491,9 @@ as the node it is read from: `Tasks.average(priority)` is `Tasks.average(|x| x/p
 
 What comes to nothing is empty, and joins as nothing: `first()`, `max()`, `min()` and `avg()` of
 no entries, a list that is not there, and what a `map` lambda gives for an entry it fails on.
+`sum`, `avg`, `max()` and `min()` pass over what is empty: `Tasks.map(|x| x/due).min()` is the
+earliest date there is, whichever tasks have none. `max()` and `min()` are empty only when there is
+nothing else.
 
 A `tags` field read by a formula is a list of its labels (see "Tags").
 

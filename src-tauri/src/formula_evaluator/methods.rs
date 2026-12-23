@@ -677,14 +677,31 @@ impl FormulaEvaluator {
 
     /// The value that compares as `wanted` with every other: the largest or the smallest. By
     /// `compare_values`, so that timestamps, dates and text work as numbers do.
+    ///
+    /// What is empty is passed over, as `sum` and `avg` pass over it: compared as text it comes
+    /// before everything, and one entry without a date would be the earliest of them. It is the
+    /// answer only when nothing else is there.
     fn extreme(chain: &Chain<'_>, wanted: std::cmp::Ordering) -> OverseerValue {
+        let empty = |value: &OverseerValue| match value {
+            OverseerValue::Null => true,
+            OverseerValue::String(s) | OverseerValue::Date(s) | OverseerValue::Timestamp(s) => s.is_empty(),
+            _ => false,
+        };
         chain
             .list
             .iter()
             .filter_map(Self::item_to_value)
-            .reduce(|best, v| match Self::compare_values(&v, &best) {
-                Ok(found) if found == wanted => v,
-                _ => best,
+            .reduce(|best, v| {
+                if empty(&v) {
+                    return best;
+                }
+                if empty(&best) {
+                    return v;
+                }
+                match Self::compare_values(&v, &best) {
+                    Ok(found) if found == wanted => v,
+                    _ => best,
+                }
             })
             .unwrap_or(OverseerValue::Null)
     }

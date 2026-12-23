@@ -16,8 +16,34 @@ const DOC: &str = r#"tab t (label="T") {
             int pages = 0
             int read = 0
         }
+        div Task {
+            string title = ""
+            date due = ""
+            string note = ""
+            int minutes = 0
+        }
     }
 
+    list Tasks (entry=<Task>, key="title") {
+        - {
+            - title = "wash"
+        }
+        - {
+            - title = "iron"
+            - due = "2026-08-12"
+            - note = "pear"
+            - minutes = 40
+        }
+        - {
+            - title = "fold"
+        }
+        - {
+            - title = "sort"
+            - due = "2026-08-10"
+            - note = "apple"
+            - minutes = 5
+        }
+    }
     list Books (entry=<Book>, key="title") {
         - {
             - title = "Dune"
@@ -234,6 +260,25 @@ fn max_and_min_are_the_largest_and_the_smallest() {
         ("Books.min()", "Null"),
         ("Silence.max()", "Null"),
         ("Silence.min()", "Null"),
+    ]);
+}
+
+#[test]
+fn max_and_min_pass_over_what_is_empty() {
+    holds(&[
+        ("Tasks.map(|x| x/due).min()", r#"String("2026-08-10")"#),
+        ("Tasks.map(|x| x/due).max()", r#"String("2026-08-12")"#),
+        ("Tasks.map(|x| x/note).min()", r#"String("apple")"#),
+        ("Tasks.map(|x| x/note).max()", r#"String("pear")"#),
+        (r#"Tasks.map(|x| x/minutes > 0 ? x/minutes : "").min()"#, "Integer(5)"),
+        (r#"Tasks.map(|x| x/minutes > 0 ? 0 - x/minutes : "").max()"#, "Integer(-5)"),
+        // Nothing for an entry the lambda fails on.
+        ("Tasks.map(|x| day(x/due)).min()", r#"String("2026-08-10")"#),
+        // Zero is a value.
+        ("Tasks.map(|x| x/minutes).min()", "Integer(0)"),
+        // With nothing else there, what is empty is the answer.
+        (r#"Tasks.filter(|x| x/minutes == 0).map(|x| x/due).min() == """#, "Boolean(true)"),
+        (r#"Tasks.filter(|x| x/minutes == 0).map(|x| x/due).max() == """#, "Boolean(true)"),
     ]);
 }
 

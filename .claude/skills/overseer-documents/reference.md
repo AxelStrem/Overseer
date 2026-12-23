@@ -84,7 +84,7 @@ side is text that doesn't read as a number.
 | `first()`, `first(default)` | the first, or the default when there are none |
 | `count()` | how many |
 | `sum()`, `sum(\|x\| x/f)`, `avg()`/`average()` | total, mean |
-| `max()`, `min()` | of numbers, dates, timestamps or text |
+| `max()`, `min()` | of numbers, dates, timestamps or text, passing over what is empty |
 | `reduce(start, \|acc, x\| expr)` | a fold |
 | `cells()`, `row(n)`, `column(n)`, `at(c, r)` / `at(n)` / `at(date)` | grids, arrays, calendars |
 
