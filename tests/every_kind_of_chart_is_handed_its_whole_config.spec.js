@@ -247,4 +247,28 @@ describe('every kind of chart is handed its whole config', () => {
     render(three(), { kind: { String: 'pie' }, width: { CssSize: { Pixels: 300 } }, 'aspect-ratio': { String: '3:1' } })
     expect(box().querySelector('canvas').style.height).toBe('100px')
   })
+
+  // The stylesheet and Chart.js each size the canvas after the box is made, so both are told.
+  const kinds = {
+    pie: () => [three(), { kind: { String: 'pie' } }],
+    bar: () => [three(), { kind: { String: 'bar' } }],
+    line: () => [[series('a', [[1, 10], [2, 20]])], {}],
+  }
+  for (const [kind, chart] of Object.entries(kinds)) {
+    it(`gives a ${kind} chart's aspect ratio to the page and to Chart.js, unless it states a height`, () => {
+      const [plots, parameters] = chart()
+      const drawnWith = (more) => {
+        drawn.length = 0
+        render(plots, { ...parameters, ...more })
+        const { maintainAspectRatio, aspectRatio } = drawn[0].options
+        return [Number(box().querySelector('canvas').style.aspectRatio) || null, maintainAspectRatio, aspectRatio]
+      }
+      const ratio = { 'aspect-ratio': { String: '4:1' } }
+      expect(drawnWith(ratio)).toEqual([4, true, 4])
+      expect(drawnWith({ ...ratio, width: { CssSize: { Pixels: 300 } } })).toEqual([4, true, 4])
+      expect(drawnWith({})).toEqual([null, false, undefined])
+      expect(drawnWith({ ...ratio, height: { CssSize: { Pixels: 200 } } })).toEqual([null, false, undefined])
+      expect(drawnWith({ ...ratio, height: { CssSize: { Percentage: 50 } } })).toEqual([null, false, undefined])
+    })
+  }
 })

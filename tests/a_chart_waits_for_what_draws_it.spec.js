@@ -34,10 +34,12 @@ describe('a chart drawn before what draws it is here', () => {
     const renderer = new OverseerRenderer()
     expect(library.asked).toBe(0)
 
-    const box = renderer.createChartElement(pie('kept'))
+    const box = renderer.createChartElement(pie('kept', { 'aspect-ratio': { String: '4:1' } }))
     const dropped = renderer.createChartElement(pie('dropped'))
     const canvas = box.querySelector('canvas')
     expect(library.drawn).toEqual([])
+    // Empty, it holds the place in the shape the chart will have.
+    expect(Number(canvas.style.aspectRatio)).toBe(4)
 
     // As the page's cleanup does with whatever chart a box holds.
     dropped._chartInstance.destroy()

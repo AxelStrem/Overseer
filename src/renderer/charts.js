@@ -148,7 +148,12 @@ export class ChartMethods {
     }
 
     createChartElement(node) {
-        const { container, canvas, computeSize } = this.chartBox(node)
+        const { container, canvas, computeSize, ratio } = this.chartBox(node)
+        // Chart.js sizes the canvas from its box, or as half its width, unless told the ratio.
+        const shaped = (config) => {
+            if (config && ratio) Object.assign(config.options, { maintainAspectRatio: true, aspectRatio: ratio })
+            return config
+        }
         const plots = (node.children || []).filter(c => (c.node_type || '').toLowerCase() === 'plot')
 
         // A pie is a different shape of question: not a series over an axis, but a handful of
@@ -156,13 +161,13 @@ export class ChartMethods {
         // the axes and domains of a line chart have nothing to say about it.
         const kind = (this.getParameterValue(node, 'kind') || 'line').toString().toLowerCase()
         if (kind === 'pie' || kind === 'doughnut') {
-            return this.placeChart(container, canvas, this.pieChartConfig(kind, plots))
+            return this.placeChart(container, canvas, shaped(this.pieChartConfig(kind, plots)))
         }
         if (kind === 'bar') {
-            return this.placeChart(container, canvas, this.barChartConfig(plots))
+            return this.placeChart(container, canvas, shaped(this.barChartConfig(plots)))
         }
 
-        const config = this.lineChartConfig(node, plots)
+        const config = shaped(this.lineChartConfig(node, plots))
         if (!config) {
             // Show placeholder when no data is available
             sayOnCanvas(canvas, '#666', ['Chart: ' + (node.name || 'Unnamed'),
@@ -174,7 +179,8 @@ export class ChartMethods {
     }
 
     // The chart's box and its canvas, sized by the chart's width, height and aspect ratio.
-    // `computeSize` sizes the canvas again, for when the box has changed.
+    // `computeSize` sizes the canvas again, for when the box has changed. `ratio` is the aspect
+    // ratio when it decides the height: null without one, or when the chart states a height.
     chartBox(node) {
         const container = document.createElement('div')
         container.className = 'overseer-chart'
@@ -230,6 +236,11 @@ export class ChartMethods {
 
         computeSize()
 
+        // Said to the page as well: the stylesheet leaves a canvas's height to its shape, which
+        // for an empty one, waiting for what draws it, would be 2:1.
+        const ratio = rawH === null || rawH === undefined ? aspect : null
+        if (ratio) canvas.style.aspectRatio = String(ratio)
+
         // A chart given a size in pixels keeps it. The stylesheet stretches a canvas to its
         // container, which is right for a chart that owns a row and wrong for one placed beside
         // other things: in a horizontal group the container has no width of its own, so it
@@ -252,7 +263,7 @@ export class ChartMethods {
             if (isPixelSize(rawH)) container.style.height = height + 'px'
         }
 
-        return { container, canvas, computeSize }
+        return { container, canvas, computeSize, ratio }
     }
 
     // A pie or a bar chart, drawn as it is: unlike a line chart it has no first-time animation
