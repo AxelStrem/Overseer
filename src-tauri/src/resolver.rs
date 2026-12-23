@@ -5488,6 +5488,11 @@ fn in_full(day: &OverseerNode) -> bool {
     !not_worked_out(day) && !drawn_by_style(day)
 }
 
+/// Whether a day is worked out only as far as the square a year draws it as - see `DRAWN_BY_STYLE`.
+fn a_square(day: &OverseerNode) -> bool {
+    !not_worked_out(day) && drawn_by_style(day)
+}
+
 /// The marks making a calendar puts on a day for what shows it, which a day's contexts and the
 /// readers of the calendar may go by. Not what a view's parameters worked out to, which making it
 /// takes off every day - see `calendars_again`.
@@ -5544,6 +5549,12 @@ fn calendars_again(
             calendar.children = days;
             calendar
         };
+        let squares_before: std::collections::HashSet<String> = calendar
+            .children
+            .iter()
+            .filter(|day| a_square(day))
+            .map(|day| day.name.to_string())
+            .collect();
         let before: std::collections::HashMap<String, (bool, Vec<(String, OverseerValue)>)> = calendar
             .children
             .iter()
@@ -5558,7 +5569,12 @@ fn calendars_again(
         // them once their calendar has made them its cells.
         let mut made = Vec::new();
         for day in calendar.children.iter_mut() {
-            if !in_full(day) || before.get(day.name.as_str()).is_some_and(|(full, _)| *full) {
+            // A square that was one already has its colour, and one that was worked out in full is
+            // made; one new to the range is made as any day is, or it would be drawn without its
+            // colour.
+            let was_full = before.get(day.name.as_str()).is_some_and(|(full, _)| *full);
+            let still_a_square = a_square(day) && squares_before.contains(day.name.as_str());
+            if not_worked_out(day) || was_full || still_a_square {
                 continue;
             }
             let mut trail = segments.clone();
@@ -5623,7 +5639,16 @@ fn calendars_again(
             let at = crate::addressing::indices_at_path(nodes, &path)?;
             crate::contexts::resolve_contexts_within(nodes, &at);
             lay_out_within(nodes, &at);
-            targets.extend(paths_within(crate::addressing::node_at_path(nodes, &path)?, &path));
+            let day = crate::addressing::node_at_path(nodes, &path)?;
+            if a_square(day) {
+                // Its style alone, not the fields under it - see `DRAWN_BY_STYLE`.
+                targets.insert(path.clone());
+                for context in day.children.iter().take_while(|c| crate::contexts::is_copy(c)) {
+                    targets.extend(paths_within(context, &format!("{}/{}", path, context.name)));
+                }
+            } else {
+                targets.extend(paths_within(day, &path));
+            }
             changed.push(path.clone());
             under.push(path);
         }
