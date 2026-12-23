@@ -179,7 +179,7 @@ fn try_out(file: &Path, folder: &Path, named: &str, dice: &mut Dice, tried: &mut
                 tried.wrong.push(format!("{}: nothing is found at {}, which is drawn", named, address));
                 continue;
             };
-            let entry = |i: usize| [at.clone(), vec![list.children[i].name.clone()]].concat();
+            let entry = |i: usize| [at.clone(), vec![list.children[i].name.to_string()]].concat();
             let from = entry(dice.roll(list.children.len()));
             let before = Some(dice.roll(list.children.len() + 1)).filter(|&i| i < list.children.len()).map(entry);
             let what = format!("drag {} before {:?}", from.join("/"), before);

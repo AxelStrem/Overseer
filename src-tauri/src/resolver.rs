@@ -3954,8 +3954,10 @@ fn make_entries_from_template(
         } else if let Some(value) = list_item.parameters.get("value") {
             made.parameters.insert("value".to_string(), value.clone());
             instantiate(&mut made, template, Made::Value(&style), copy);
+            keep_its_own_text(&mut made, list_item);
         } else {
             instantiate(&mut made, template, Made::Entry(&style), copy);
+            keep_its_own_text(&mut made, list_item);
         }
         infer_dash_types_from_template(&mut made, template);
         if let Some(stacked) = &stacked {
@@ -3978,6 +3980,21 @@ fn make_entries_from_template(
     progress
 }
 
+/// Gives `made` the entry's own text, rather than its template's: what it wrote is given back from
+/// it, as an instance's is - see `file_ops::rewrite_written` - and what stands beside it is found
+/// by where it was read. An entry that wrote nothing, `- { }`, was read somewhere too.
+fn keep_its_own_text(made: &mut OverseerNode, list_item: &OverseerNode) {
+    if let Some(snap) = list_item
+        .source_snapshot
+        .as_ref()
+        .filter(|snap| matches!(snap.origin, crate::types::SnapshotOrigin::Parsed))
+    {
+        made.source_snapshot = Some(snap.clone());
+        made.set_source_fingerprint(list_item.source_fingerprint());
+        made.source_key = list_item.source_key;
+    }
+}
+
 /// Merges what an entry wrote in its block, `- { ... }`, into `made`, its copy of the template,
 /// and says whether an instance inside it was made on the way.
 fn write_entry_block(
@@ -3998,17 +4015,7 @@ fn write_entry_block(
     step_out(stepped);
     WALKED.with(|w| *w.borrow_mut() = walked);
     merge_node(made, &list_item.children, all_nodes);
-    // The entry's own text, rather than its template's: what it wrote is given back from it, as
-    // an instance's is - see `file_ops::rewrite_written`.
-    if let Some(snap) = list_item
-        .source_snapshot
-        .as_ref()
-        .filter(|snap| matches!(snap.origin, crate::types::SnapshotOrigin::Parsed))
-    {
-        made.source_snapshot = Some(snap.clone());
-        made.set_source_fingerprint(list_item.source_fingerprint());
-        made.source_key = list_item.source_key;
-    }
+    keep_its_own_text(made, list_item);
     for written in list_item.children.iter() {
         if let Some(child) = made.children.iter_mut().find(|c| c.name == written.name) {
             propagate_override_metadata(written, child);

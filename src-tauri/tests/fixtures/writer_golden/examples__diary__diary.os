@@ -88,4 +88,8 @@ tab diary (label="Diary", mutable=true) {
             - day = "golden"
         }
     }
+
+
+    // What the morning recap is mostly made of. The other documents say what was recorded;
+    // these are the only place the day says how it went while it was going.
 }
