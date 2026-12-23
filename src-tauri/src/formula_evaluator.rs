@@ -6083,21 +6083,31 @@ impl FormulaEvaluator {
                             None => return Self::summary_of(&make(&mut written.iter().copied()), chain, context),
                         }
                     }
-                    let made = crate::partsums::made_entries(format!("{} | held{}", made_as, fingerprints), || {
+                    let made = crate::partsums::made_entries(format!("{} | held{}", made_as, fingerprints), None, || {
                         make(&mut written.iter().copied())
                     });
-                    Self::summary_of(&made, chain, context)
+                    Self::summary_of(&made.entries, chain, context)
                 })
             }));
         }
         for (file, stamp) in crate::parts::unread_stamps(list) {
-            let summary = crate::partsums::summary(&kept_as, file, stamp, |entries| {
-                crate::partsums::timed_making(|| {
-                    let made = crate::partsums::made_entries(format!("{} | {}\t{}", made_as, file, stamp), || {
-                        make(&mut entries.iter())
-                    });
-                    Self::summary_of(&made, chain, context)
-                })
+            let summary = crate::partsums::summary(&kept_as, file, stamp, |read| {
+                let key = format!("{} | {}\t{}", made_as, file, stamp);
+                let made = match crate::partsums::entries_made_already(&key) {
+                    Some(made) => made,
+                    None => {
+                        let read = read()?;
+                        let entries = read.entries()?;
+                        let made = crate::partsums::timed_making(|| {
+                            crate::partsums::made_entries(key, Some(read.text), || make(&mut entries.iter()))
+                        });
+                        // Every chain still to come over the part reads the entries just made.
+                        crate::parts::let_go_of_summary_read(std::path::Path::new(file));
+                        made
+                    }
+                };
+                let summary = crate::partsums::timed_making(|| Self::summary_of(&made.entries, chain, context));
+                Some((summary, made.text?))
             })
             .ok_or_else(|| "one of its parts cannot be read".to_string())?;
             summaries.push(summary);

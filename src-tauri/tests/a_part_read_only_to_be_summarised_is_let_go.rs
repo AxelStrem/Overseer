@@ -166,6 +166,26 @@ fn an_open_parses_each_part_once_however_many_chains_go_over_them() {
 }
 
 #[test]
+fn a_part_is_not_held_as_parsed_once_its_entries_are_made() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let sandbox = sandbox("made", false);
+    overseer::partsums::forget_in_memory();
+    overseer::parts::let_go_of_summary_reads();
+    let file = sandbox.0.join("documents/log.os");
+    // Worked out and not handed to the document cache, which would let go of everything read.
+    overseer::docmgr::manager::DocumentManager::with_document_file(Some(file), || {
+        let (_, mut nodes) = overseer::parser::parse_document(DOCUMENT).unwrap();
+        overseer::resolver::resolve_document(&mut nodes);
+        assert_eq!(totals(&nodes), TOTALS.map(int));
+    });
+    assert_eq!(overseer::parts::summary_reads_held(), 0, "no part is held as it was parsed");
+    let (made, bytes) = overseer::partsums::made_entries_held();
+    assert!(made == 4 && bytes > 0, "the entries of the four old parts are, for the chains to come: {made}");
+    overseer::parts::let_go_of_summary_reads();
+    assert_eq!(overseer::partsums::made_entries_held(), (0, 0), "until the document is worked out");
+}
+
+#[test]
 fn summaries_nobody_asks_for_leave_memory_and_are_read_back_from_disk() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let zero = std::time::Duration::ZERO;

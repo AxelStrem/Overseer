@@ -75,26 +75,30 @@ type PartRead = (String, String, Vec<OverseerNode>);
 static READ_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, PartRead>>> =
     LazyLock::new(|| Mutex::new(crate::bounded::Bounded::new()));
 
-/// How many parts are held parsed, and about how many bytes - for the server's memory report.
+/// How many parts are held parsed, or as the entries made from them, and about how many bytes -
+/// for the server's memory report.
 pub fn read_parts_held() -> (usize, usize) {
     let (drawn, drawn_bytes) = READ_PARTS.lock().map_or((0, 0), |held| (held.len(), held.bytes()));
     let (summarised, summarised_bytes) =
         SUMMARISED_PARTS.lock().map_or((0, 0), |held| (held.len(), held.bytes()));
-    (drawn + summarised, drawn_bytes + summarised_bytes)
+    let (made, made_bytes) = crate::partsums::made_entries_held();
+    (drawn + summarised + made, drawn_bytes + summarised_bytes + made_bytes)
 }
 
 /// Let go of the parts nobody has read within `limit` - see `document_cache::let_go_idle`.
 pub fn let_go_of_idle_parts(limit: std::time::Duration) -> usize {
     let drawn = READ_PARTS.lock().map_or(0, |mut held| held.let_go_idle(limit));
     let summarised = SUMMARISED_PARTS.lock().map_or(0, |mut held| held.let_go_idle(limit));
-    drawn + summarised
+    drawn + summarised + crate::partsums::let_go_of_idle_made_entries(limit)
 }
 
 /// How a part's file stood when it was parsed to be summarised, and what was parsed.
 type HeldSummaryRead = (String, Arc<SummaryRead>);
 
-/// Parts parsed only to be summarised, held apart from `READ_PARTS` while the document that
-/// reads them is worked out - see `let_go_of_summary_reads`.
+/// Parts parsed only to be summarised, held apart from `READ_PARTS` until their entries are made
+/// from their template, which is what every chain over them reads - see `partsums::made_entries`
+/// and `let_go_of_summary_read` - or until the document that reads them is worked out, for one
+/// only counted or asked for its keys - see `let_go_of_summary_reads`.
 ///
 /// Apart, so that parsing a whole history for its summaries does not push out of `READ_PARTS`
 /// the parts the window draws, which every write to the history reads again.
@@ -102,15 +106,15 @@ type HeldSummaryRead = (String, Arc<SummaryRead>);
 /// Not bounded: every chain over a history goes over all of its parts in the same order, which
 /// is the worst case for letting go of the least lately used. A bound smaller than the history
 /// had each part evicted before the next chain reached it, and an open parsed every part once per
-/// chain. They are held for one piece of work only - let go once the document is worked out, and
-/// by `let_go_of_idle_parts` should that never come.
+/// chain. They are held for one piece of work at most, and by `let_go_of_idle_parts` should its
+/// end never come.
 static SUMMARISED_PARTS: LazyLock<Mutex<crate::bounded::Bounded<PathBuf, HeldSummaryRead>>> =
     LazyLock::new(|| Mutex::new(crate::bounded::Bounded::new()));
 
-/// A part parsed only to be summarised: its text, and the nodes parsed from it. Shared by every
-/// chain that summarises the part, so none of them copies it.
+/// A part parsed only to be summarised: what its text was, and the nodes parsed from it without
+/// what only a save reads. Shared by those that summarise the part, so none of them copies it.
 pub struct SummaryRead {
-    pub text: String,
+    pub text: crate::partsums::Text,
     nodes: Vec<OverseerNode>,
 }
 
@@ -121,23 +125,26 @@ impl SummaryRead {
     }
 }
 
+/// Let go of every part read only for its summaries, and of the entries made from them, once the
+/// document that read them is worked out.
 pub fn let_go_of_summary_reads() {
     crate::partsums::let_go_of_made_entries();
-    let gone = match SUMMARISED_PARTS.lock() {
-        Ok(mut held) => held.take_values(),
-        Err(_) => return,
-    };
-    if gone.is_empty() {
-        return;
+    if let Ok(mut held) = SUMMARISED_PARTS.lock() {
+        held.take_values();
     }
-    let texts: Vec<String> = gone.into_iter().map(|(_, read)| read.text.clone()).collect();
-    let forget: Vec<&String> = match READ_PARTS.lock() {
-        Ok(held) => texts.iter().filter(|text| !held.values().any(|(_, drawn, _)| drawn == *text)).collect(),
-        Err(_) => return,
-    };
-    for text in forget {
-        crate::source_registry::SourceRegistry::forget_text(text);
+}
+
+/// Let go of one part read only for its summaries, its entries made from their template: the
+/// chains still to come read those, and holding both held each entry of a history twice.
+pub fn let_go_of_summary_read(file: &Path) {
+    if let Ok(mut held) = SUMMARISED_PARTS.lock() {
+        held.remove(&file.to_path_buf());
     }
+}
+
+/// How many parts are held as they were parsed for their summaries. For tests.
+pub fn summary_reads_held() -> usize {
+    SUMMARISED_PARTS.lock().map_or(0, |held| held.len())
 }
 
 static PARSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -169,19 +176,9 @@ fn read(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
             }
         }
     }
-    // A part parsed for its summaries and now read for drawing or a write moves to where such
-    // parts are held.
-    let summarised = SUMMARISED_PARTS.lock().ok().and_then(|mut held| {
-        let fresh = matches!(held.peek(&path), Some((was, _)) if *was == stamp);
-        if fresh { held.remove(&path) } else { None }
-    });
-    let (text, nodes) = match summarised {
-        Some((_, read)) => match Arc::try_unwrap(read) {
-            Ok(read) => (read.text, read.nodes),
-            Err(shared) => (shared.text.clone(), shared.nodes.clone()),
-        },
-        None => parse(file)?,
-    };
+    // One held in `SUMMARISED_PARTS` is parsed again: it is held without what a save writes it
+    // back from. A part is seldom both summarised and drawn in one piece of work.
+    let (text, nodes) = parse(file)?;
     if let Ok(mut held) = READ_PARTS.lock() {
         let bytes = text.len() + crate::document_cache::footprint(&nodes);
         held.insert(path, (stamp, text.clone(), nodes.clone()), bytes, crate::bounded::limit());
@@ -189,15 +186,18 @@ fn read(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
     Some((text, nodes))
 }
 
-/// A part read only for a summary of it, which is then held only until the document is worked
-/// out - see `SUMMARISED_PARTS`. `None` when it cannot be read, as for `read`.
+/// A part read only for a summary of it, held until its entries are made or the document is
+/// worked out - see `SUMMARISED_PARTS`. `None` when it cannot be read, as for `read`.
+///
+/// Held without its text and its snapshots, which are more than half of what a parse takes and
+/// are read only by a save: nothing summarised is ever drawn or written.
 pub fn summary_read(file: &Path) -> Option<Arc<SummaryRead>> {
     let path = file.to_path_buf();
     let stamp = crate::actions::mount_stamp(&file.to_string_lossy());
     if let Ok(mut held) = READ_PARTS.lock() {
         if let Some((was, text, nodes)) = held.get(&path) {
             if *was == stamp {
-                return Some(Arc::new(SummaryRead { text: text.clone(), nodes: nodes.clone() }));
+                return Some(Arc::new(SummaryRead { text: crate::partsums::text(text), nodes: nodes.clone() }));
             }
         }
     }
@@ -209,13 +209,28 @@ pub fn summary_read(file: &Path) -> Option<Arc<SummaryRead>> {
         }
     }
     PARSED_TO_SUMMARISE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (text, nodes) = parse(file)?;
-    let bytes = text.len() + crate::document_cache::footprint(&nodes);
-    let read = Arc::new(SummaryRead { text, nodes });
+    let (text, mut nodes) = parse(file)?;
+    nodes.iter_mut().for_each(without_what_a_save_reads);
+    // The registry holds the snapshots too, and the page can name none of a part it never drew -
+    // unless the part was drawn meanwhile.
+    let drawn = READ_PARTS.lock().map_or(true, |held| held.values().any(|(_, drawn, _)| *drawn == text));
+    if !drawn {
+        crate::source_registry::SourceRegistry::forget_text(&text);
+    }
+    let bytes = crate::document_cache::footprint(&nodes);
+    let read = Arc::new(SummaryRead { text: crate::partsums::text(&text), nodes });
     if let Ok(mut held) = SUMMARISED_PARTS.lock() {
         held.insert(path, (stamp, read.clone()), bytes, usize::MAX);
     }
     Some(read)
+}
+
+/// Take from a tree what only writing it back to its file reads.
+fn without_what_a_save_reads(node: &mut OverseerNode) {
+    node.set_source_id(None);
+    node.source_snapshot = None;
+    node.param_order = Default::default();
+    node.children.iter_mut().for_each(without_what_a_save_reads);
 }
 
 /// A part's text and its nodes, parsed from its file, as `read` describes.
@@ -324,16 +339,19 @@ const KEYS: &str = "keys in the part";
 fn holds_a_key(file: &Path, field: &str, keys: &[String]) -> bool {
     let named = file.to_string_lossy().into_owned();
     let stamp = crate::actions::mount_stamp(&named);
-    let summary = crate::partsums::summary(&format!("{} | {}", KEYS, field), &named, &stamp, |entries| {
-        crate::partsums::Summary {
-            values: entries
+    let summary = crate::partsums::summary(&format!("{} | {}", KEYS, field), &named, &stamp, |read| {
+        let read = read()?;
+        let summary = crate::partsums::Summary {
+            values: read
+                .entries()?
                 .iter()
                 .filter(|e| is_an_entry(e))
                 .filter_map(|e| crate::app_api::find_node_by_path_transparent(&e.children, &[field]))
                 .filter_map(|held| held.parameters.get("value").cloned())
                 .collect(),
             ..Default::default()
-        }
+        };
+        Some((summary, read.text))
     });
     summary.is_some_and(|summary| {
         summary.values.iter().any(|value| matches!(value, OverseerValue::String(s) if keys.contains(s)))
@@ -491,9 +509,11 @@ fn set_unread(list: &mut OverseerNode, address: &str, keys: &[String], stamps: &
 fn entries_in_all(stamps: &[String]) -> Option<i64> {
     let mut count = 0;
     for (file, stamp) in stamps.iter().filter_map(|line| line.split_once('\t')) {
-        let summary = crate::partsums::summary(ENTRY_COUNT, file, stamp, |entries| crate::partsums::Summary {
-            values: vec![OverseerValue::Integer(entries.iter().filter(|e| is_an_entry(e)).count() as i64)],
-            ..Default::default()
+        let summary = crate::partsums::summary(ENTRY_COUNT, file, stamp, |read| {
+            let read = read()?;
+            let entries = read.entries()?.iter().filter(|e| is_an_entry(e)).count();
+            let values = vec![OverseerValue::Integer(entries as i64)];
+            Some((crate::partsums::Summary { values, ..Default::default() }, read.text))
         })?;
         match summary.values.first() {
             Some(OverseerValue::Integer(n)) => count += n,

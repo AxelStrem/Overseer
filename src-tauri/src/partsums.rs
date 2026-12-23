@@ -24,6 +24,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 pub use crate::marks::PARTS_TEMPLATE as TEMPLATE;
+pub use on_disk::{text, Text};
 
 /// The templates the entries of lists with unread parts are made from, by a hash of the template.
 ///
@@ -213,10 +214,19 @@ pub fn timed_making<R>(make: impl FnOnce() -> R) -> R {
     made
 }
 
+/// Entries made from their template, and what the text of the part they are of was; `None` for
+/// entries the document's own list holds.
+pub struct Made {
+    pub entries: Vec<OverseerNode>,
+    pub text: Option<Text>,
+}
+
 /// Entries made from their template, by the template and the entries they were made from - see
 /// `made_entries`.
-static MADE_ENTRIES: LazyLock<Mutex<HashMap<String, Arc<Vec<OverseerNode>>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+///
+/// Not bounded: the parse they were made from is let go of as they are made, so with room for
+/// fewer than a history's parts every chain would parse them all again.
+static MADE_ENTRIES: LazyLock<Mutex<HashMap<String, Held<Arc<Made>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The entries `make` makes from their template, made once for every chain over them.
 ///
@@ -228,20 +238,39 @@ static MADE_ENTRIES: LazyLock<Mutex<HashMap<String, Arc<Vec<OverseerNode>>>>> =
 /// stand - a part's file and stamp, or the entries' own fingerprints - so entries that changed
 /// are made again. Held until the document that read them
 /// is worked out, with the parts read for summaries - see `parts::let_go_of_summary_reads`.
-pub fn made_entries(key: String, make: impl FnOnce() -> Vec<OverseerNode>) -> Arc<Vec<OverseerNode>> {
-    if let Some(found) = MADE_ENTRIES.lock().ok().and_then(|made| made.get(&key).cloned()) {
+pub fn made_entries(key: String, text: Option<Text>, make: impl FnOnce() -> Vec<OverseerNode>) -> Arc<Made> {
+    if let Some(found) = entries_made_already(&key) {
         return found;
     }
-    let made = Arc::new(make());
-    ENTRIES_MADE.fetch_add(made.len(), std::sync::atomic::Ordering::Relaxed);
+    let made = Arc::new(Made { entries: make(), text });
+    ENTRIES_MADE.fetch_add(made.entries.len(), std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut kept) = MADE_ENTRIES.lock() {
-        // An open reads a few lists of a dozen parts each; one that read far more makes them again.
-        if kept.len() > 1024 {
-            kept.clear();
-        }
-        kept.insert(key, made.clone());
+        kept.insert(key, Held::new(made.clone()));
     }
     made
+}
+
+/// The entries `made_entries` holds under this key: asked first, so that a part whose entries
+/// are made is not read again for them.
+pub fn entries_made_already(key: &str) -> Option<Arc<Made>> {
+    MADE_ENTRIES.lock().ok()?.get_mut(key).map(Held::read)
+}
+
+/// How many parts' entries `made_entries` holds, and about how many bytes.
+pub fn made_entries_held() -> (usize, usize) {
+    MADE_ENTRIES.lock().map_or((0, 0), |kept| {
+        (kept.len(), kept.values().map(|made| crate::document_cache::footprint(&made.value.entries)).sum())
+    })
+}
+
+/// Let go of the entries nobody has asked for within `limit`, and say how many parts' went: for
+/// a piece of work that never came to its end - see `parts::let_go_of_idle_parts`.
+pub fn let_go_of_idle_made_entries(limit: std::time::Duration) -> usize {
+    MADE_ENTRIES.lock().map_or(0, |mut kept| {
+        let before = kept.len();
+        kept.retain(|_, made| !made.idle(limit));
+        before - kept.len()
+    })
 }
 
 /// Let go of the entries `made_entries` holds, once the document that read them is worked out.
@@ -285,7 +314,9 @@ fn version() -> u32 {
     }
 }
 
-/// The summary of a part for a chain, made by `make` from the part's entries the first time.
+/// The summary of a part for a chain, made by `make` the first time, from the part it is given a
+/// way to read. It says what the text it made the summary from was, and reads the part only if it
+/// needs to: the entries another chain made of it will do - see `made_entries`.
 ///
 /// `chain` names the chain and the template together, `file` and `stamp` the part as it stood when
 /// the list was read: a part that changes is a new summary, and its old one is never asked for
@@ -297,8 +328,9 @@ pub fn summary(
     chain: &str,
     file: &str,
     stamp: &str,
-    make: impl FnOnce(&[OverseerNode]) -> Summary,
+    make: impl FnOnce(&dyn Fn() -> Option<Arc<crate::parts::SummaryRead>>) -> Option<(Summary, Text)>,
 ) -> Option<Arc<Summary>> {
+    let read = || crate::parts::summary_read(Path::new(file));
     let part = format!("{}\t{}", file, stamp);
     if let Ok(mut kept) = SUMMARIES.lock() {
         if let Some(found) = kept.get_mut(chain).and_then(|parts| parts.get_mut(&part)) {
@@ -315,14 +347,12 @@ pub fn summary(
                     found
                 }
                 None => {
-                    // From the parse the part's other chains share: parsing it for each chain
-                    // made a fresh server's first open a third slower than one keeping nothing.
-                    let read = crate::parts::summary_read(Path::new(file))?;
-                    let made = Arc::new(make(read.entries()?));
+                    let (made, made_from) = make(&read)?;
+                    let made = Arc::new(made);
                     MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     // Written down only under the text it was made from, should the part have
                     // changed between the two reads.
-                    if on_disk::text(&read.text) == text {
+                    if made_from == text {
                         key.write(made.clone());
                     }
                     made
@@ -330,8 +360,7 @@ pub fn summary(
             }
         }
         None => {
-            let read = crate::parts::summary_read(Path::new(file))?;
-            let made = Arc::new(make(read.entries()?));
+            let made = Arc::new(make(&read)?.0);
             MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             made
         }
