@@ -26,7 +26,7 @@ impl Drop for Server {
 const DOCUMENT: &str = "tab t (mutable=true) {\n    int n = 1\n}\n";
 
 fn start(port: u16) -> Server {
-    let root = std::env::temp_dir().join(format!("overseer-watch-several-{}", std::process::id())).join("documents");
+    let root = std::env::temp_dir().join(format!("overseer-watch-several-{}-{}", std::process::id(), port)).join("documents");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("a.os"), DOCUMENT).unwrap();
