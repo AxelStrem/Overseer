@@ -302,7 +302,7 @@ taken as UTC, and a bare date as its midnight.
 | `now()` | the moment now, a timestamp |
 | `days_since(x)`, `minutes_since(x)` | whole days or minutes from `x` to now, negative when `x` is still to come - `minutes_since(due) > 0` is overdue |
 | `date_add_days(x, n)` | `n` days after `x`: a date stays a date, a timestamp a timestamp |
-| `date_add_hours(x, n)` | `n` hours after `x`, a timestamp; `n` may be fractional, and is kept to the second: `date_add_hours(now(), 90 / 3600)` is a minute and a half from now |
+| `date_add_hours(x, n)` | `n` hours after `x`, a timestamp; `n` may be fractional, and is kept to the second: `date_add_hours(now(), 90 / 3600)` is a minute and a half from now. Either one is an error when the result is outside the years 0000 to 9999 |
 | `same_day(a, b)` | whether two moments fall on the same local day |
 | `weekday(x)`, `day_of_month(x)`, `month_of(x)` | of the local day: 1 for Monday to 7 for Sunday; 1 to 31; 1 to 12 |
 | `day(x)`, `week(x)`, `month(x)`, `year(x)` | the local day, ISO week, month or year `x` falls in, as text that sorts in time order: `"2026-11-03"`, `"2026-W45"`, `"2026-11"`, `"2026"`. A week belongs to the ISO year of its Thursday, so 2026-12-31 is `"2026-W53"` and 2027-01-04 is `"2027-W01"` |

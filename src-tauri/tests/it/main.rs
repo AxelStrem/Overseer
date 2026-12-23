@@ -74,6 +74,7 @@ mod a_context_is_addressed_once;
 mod a_context_is_seen_by_everything_inside_it;
 mod a_copy_carries_an_entrys_lists;
 mod a_copy_holds_only_what_changed;
+mod a_date_moved_too_far_is_an_error;
 mod a_day_keeps_what_it_was_aiming_at;
 mod a_described_change_is_the_same_however_it_is_found;
 #[cfg(feature = "server")]

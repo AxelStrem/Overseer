@@ -4,7 +4,7 @@ use crate::resolver;
 use crate::types::{
     NodeSourceSnapshot, OverseerError, OverseerNode, OverseerValue, SnapshotOrigin,
 };
-use chrono::{Duration, Local, Utc};
+use chrono::{Local, TimeDelta, Utc};
 
 #[derive(Clone, Debug, Default)]
 struct ListEntryStyleGuide {
@@ -2031,7 +2031,7 @@ impl ActionExecutor {
             "clear_list" => Self::run_clear_list(nodes, owner_path, action),
             "set_now" => Self::set_value(nodes, owner_path, &path()?, Self::today_on(action)),
             // A trailing `.param` on the path sets that parameter, as `set_value` reads it.
-            "set_now_ts" => Self::set_value(nodes, owner_path, &path()?, Self::now_with_offset(action)),
+            "set_now_ts" => Self::set_value(nodes, owner_path, &path()?, Self::now_with_offset(action)?),
             "ensure_in_list" => Self::run_ensure_in_list(nodes, owner_path, action),
             "remove_from_list" | "remove" => Self::run_remove(nodes, owner_path, action),
             "set_in_list" => Self::run_set_in_list(nodes, owner_path, action),
@@ -2371,7 +2371,7 @@ impl ActionExecutor {
     }
 
     /// The moment `set_now_ts` writes: now, moved by `offset=` seconds.
-    fn now_with_offset(action: &OverseerNode) -> OverseerValue {
+    fn now_with_offset(action: &OverseerNode) -> Result<OverseerValue, OverseerError> {
         let offset_secs: i64 = match action.parameters.get("offset").or(action.parameters.get("offsetSeconds")) {
             Some(OverseerValue::Integer(i)) => *i,
             Some(OverseerValue::Float(f)) => *f as i64,
@@ -2379,7 +2379,9 @@ impl ActionExecutor {
             _ => 0,
         };
         let base = crate::formula_evaluator::FormulaEvaluator::get_time_override().unwrap_or_else(Utc::now);
-        OverseerValue::Timestamp((base + Duration::seconds(offset_secs)).to_rfc3339())
+        crate::formula_evaluator::FormulaEvaluator::moved(base, TimeDelta::try_seconds(offset_secs))
+            .map(|at| OverseerValue::Timestamp(at.to_rfc3339()))
+            .ok_or_else(|| OverseerError::ValidationError("set_now_ts: the result is out of range".to_string()))
     }
 
     /// The `key-field=` a list action names, or nothing for the list's own key.

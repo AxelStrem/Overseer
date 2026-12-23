@@ -1,6 +1,6 @@
 use crate::marks;
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, TimeDelta, Utc};
 use nom::{
     branch::alt,
     bytes::complete::{tag, take_while1},
@@ -2502,9 +2502,13 @@ impl FormulaEvaluator {
                         // To the second, so that `date_add_hours(now(), 10 / 3600)` is ten
                         // seconds from now - what `set_now_ts`'s offset gave.
                         let seconds = (hours * 3600.0).round() as i64;
-                        Ok(OverseerValue::Timestamp(
-                            (dt + chrono::Duration::seconds(seconds)).to_rfc3339(),
-                        ))
+                        Self::moved(dt, TimeDelta::try_seconds(seconds))
+                            .map(|dt| OverseerValue::Timestamp(dt.to_rfc3339()))
+                            .ok_or_else(|| {
+                                OverseerError::FormulaError(
+                                    "date_add_hours: the result is out of range".to_string(),
+                                )
+                            })
                     }
                     None => Err(OverseerError::FormulaError(
                         "date_add_hours: unable to parse timestamp/date".to_string(),
@@ -2532,6 +2536,17 @@ impl FormulaEvaluator {
                         ))
                     }
                 };
+                let by = TimeDelta::try_days(n_days);
+                let out_of_range = || {
+                    OverseerError::FormulaError(
+                        "date_add_days: the result is out of range".to_string(),
+                    )
+                };
+                let moved_day = |day: chrono::NaiveDate| {
+                    Self::moved(day.and_time(chrono::NaiveTime::MIN).and_utc(), by)
+                        .map(|dt| OverseerValue::Date(crate::addressing::date_name(dt.date_naive())))
+                        .ok_or_else(out_of_range)
+                };
                 match val {
                     OverseerValue::Date(ref d) => {
                         let nd =
@@ -2540,20 +2555,18 @@ impl FormulaEvaluator {
                                     "date_add_days: invalid date".to_string(),
                                 )
                             })?;
-                        let nd2 = nd + chrono::Duration::days(n_days);
-                        Ok(OverseerValue::Date(nd2.format("%Y-%m-%d").to_string()))
+                        moved_day(nd)
                     }
                     OverseerValue::Timestamp(ref ts) | OverseerValue::String(ref ts) => {
                         // A bare date stays a date: adding a day to "2026-08-12" should not
                         // hand back an instant with a midnight in it.
                         if let Ok(nd) = chrono::NaiveDate::parse_from_str(ts.trim(), "%Y-%m-%d") {
-                            let nd2 = nd + chrono::Duration::days(n_days);
-                            return Ok(OverseerValue::Date(nd2.format("%Y-%m-%d").to_string()));
+                            return moved_day(nd);
                         }
                         match Self::to_utc(&val) {
-                            Some(dt) => Ok(OverseerValue::Timestamp(
-                                (dt + chrono::Duration::days(n_days)).to_rfc3339(),
-                            )),
+                            Some(dt) => Self::moved(dt, by)
+                                .map(|dt| OverseerValue::Timestamp(dt.to_rfc3339()))
+                                .ok_or_else(out_of_range),
                             None => Err(OverseerError::FormulaError(
                                 "date_add_days: unable to parse timestamp/date".to_string(),
                             )),
@@ -2959,6 +2972,14 @@ impl FormulaEvaluator {
         ))
     }
 
+    /// A moment moved by a duration, or nothing when the duration is more than one can hold or
+    /// the result falls outside the years 0000 to 9999. The library reaches further, but a year
+    /// past those is written with a sign, and a timestamp written so is not read back.
+    pub(crate) fn moved(from: DateTime<Utc>, by: Option<TimeDelta>) -> Option<DateTime<Utc>> {
+        use chrono::Datelike;
+        from.checked_add_signed(by?).filter(|to| (0..=9999).contains(&to.year()))
+    }
+
     /// A date value as a local calendar date, however it was written.
     ///
     /// Timestamps are instants and dates are not, so turning one into the other needs a
@@ -2968,7 +2989,7 @@ impl FormulaEvaluator {
     /// the 12th to whoever wrote it, and west of Greenwich the round trip would make it the
     /// 11th.
     pub(crate) fn to_local_date(v: &OverseerValue) -> Option<chrono::NaiveDate> {
-        use chrono::{DateTime, Local, NaiveDate};
+        use chrono::{NaiveDate, Offset};
         if let OverseerValue::Date(d) = v {
             return NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok();
         }
@@ -2977,7 +2998,10 @@ impl FormulaEvaluator {
                 return Some(nd);
             }
         }
-        Self::to_utc(v).map(|dt| DateTime::<Local>::from(dt).date_naive())
+        let moment = Self::to_utc(v)?;
+        // `date_naive` panics when the zone's offset takes a moment past the last day there is.
+        let offset = DateTime::<Local>::from(moment).offset().fix();
+        moment.naive_utc().checked_add_offset(offset).map(|local| local.date())
     }
 }
 
