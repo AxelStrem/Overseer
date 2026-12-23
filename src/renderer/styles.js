@@ -1,5 +1,8 @@
 import { CHIP_MARKS } from './shared.js'
 
+// Whether a parameter says anything. Not the same as truthy: `width=0` comes bare, as 0.
+const isStated = (v) => v !== undefined && v !== null && v !== ''
+
 // Layout and styles of a node, hover text, and CSS values read from parameters.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
 export class StyleMethods {
@@ -181,6 +184,57 @@ export class StyleMethods {
         return false
     }
 
+    /** The node's width and height, and the limits on its width, put on the element drawn for it. */
+    applySizes(element, node) {
+        const params = node.parameters
+        if (!params) return
+
+        // Width parameter. A width in parts (`2fr`) or `auto` is a share of what a horizontal row
+        // has left once its other widths and gaps are taken; it is no CSS width, so it goes on as
+        // a class the row's flex rules read (see `.takes-parts`). Outside a row, parts mean nothing.
+        const width = isStated(params.width) ? this.convertCssSizeValue(params.width) : ''
+        const parts = /^(\d+(?:\.\d+)?)fr$/.exec(String(width))
+        element.classList.toggle('takes-parts', !!parts)
+        element.classList.toggle('takes-rest', width === 'auto')
+        if (parts) element.style.setProperty('--ov-parts', parts[1])
+        else element.style.removeProperty('--ov-parts')
+        if (isStated(params.width) && !parts) {
+            element.style.width = width
+        }
+        // A width in pixels is a size the document asked for, not a share of the row: in a row too
+        // narrow for it, the row wraps or scrolls rather than squeezing it (see `.keeps-width`).
+        const widthCss = isStated(params.width) ? String(element.style.width) : ''
+        element.classList.toggle('keeps-width', widthCss.endsWith('px'))
+        // One as wide as its content is placed where an aligning parent says, not stretched (see
+        // `.fits-content` in styles.css).
+        element.classList.toggle('fits-content', widthCss === 'fit-content')
+
+        // Limits on the width: with `width=fit-content` a card grows with what it holds between
+        // the two. On a `flow` container `min-width` is how narrow its columns may get, not a
+        // size of its own (see `applyFlowColumns`), so it is left off the container there.
+        const maxWidth = params['max-width'] !== undefined && params['max-width'] !== null
+            ? this.convertCssSizeValue(this.getParameterValue(node, 'max-width')) : ''
+        element.style.maxWidth = maxWidth || ''
+        const minWidth = params['min-width'] !== undefined && params['min-width'] !== null &&
+            this.getEffectiveLayout(node) !== 'flow'
+            ? this.convertCssSizeValue(this.getParameterValue(node, 'min-width')) : ''
+        element.style.minWidth = minWidth || ''
+
+        // Height parameter. A height in parts is a share of what a column has left once its other
+        // children are drawn, as a width in parts is of a row's; at the top of a document the
+        // column is the window (see `.takes-height-parts`).
+        const height = isStated(params.height) ? this.convertCssSizeValue(params.height) : ''
+        const heightParts = /^(\d+(?:\.\d+)?)fr$/.exec(String(height))
+        element.classList.toggle('takes-height-parts', !!heightParts)
+        if (heightParts) {
+            element.style.setProperty('--ov-height-parts', heightParts[1])
+            element.style.height = ''
+        } else element.style.removeProperty('--ov-height-parts')
+        if (isStated(params.height) && !heightParts) {
+            element.style.height = height
+        }
+    }
+
     applyNodeStyles(element, node) {
         if (!node.parameters) return
         
@@ -248,53 +302,8 @@ export class StyleMethods {
             }
         }
 
-        // Width parameter. A width in parts (`2fr`) or `auto` is a share of what a horizontal row
-        // has left once its other widths and gaps are taken; it is no CSS width, so it goes on as
-        // a class the row's flex rules read (see `.takes-parts`). Outside a row, parts mean nothing.
-        // Stated is not the same as truthy: `width=0` comes bare, as 0.
-        const stated = (v) => v !== undefined && v !== null && v !== ''
-        const width = stated(params.width) ? this.convertCssSizeValue(params.width) : ''
-        const parts = /^(\d+(?:\.\d+)?)fr$/.exec(String(width))
-        element.classList.toggle('takes-parts', !!parts)
-        element.classList.toggle('takes-rest', width === 'auto')
-        if (parts) element.style.setProperty('--ov-parts', parts[1])
-        else element.style.removeProperty('--ov-parts')
-        if (stated(params.width) && !parts) {
-            element.style.width = width
-        }
-        // A width in pixels is a size the document asked for, not a share of the row: in a row too
-        // narrow for it, the row wraps or scrolls rather than squeezing it (see `.keeps-width`).
-        const widthCss = stated(params.width) ? String(element.style.width) : ''
-        element.classList.toggle('keeps-width', widthCss.endsWith('px'))
-        // One as wide as its content is placed where an aligning parent says, not stretched (see
-        // `.fits-content` in styles.css).
-        element.classList.toggle('fits-content', widthCss === 'fit-content')
+        this.applySizes(element, node)
 
-        // Limits on the width: with `width=fit-content` a card grows with what it holds between
-        // the two. On a `flow` container `min-width` is how narrow its columns may get, not a
-        // size of its own (see `applyFlowColumns`), so it is left off the container there.
-        const maxWidth = params['max-width'] !== undefined && params['max-width'] !== null
-            ? this.convertCssSizeValue(this.getParameterValue(node, 'max-width')) : ''
-        element.style.maxWidth = maxWidth || ''
-        const minWidth = params['min-width'] !== undefined && params['min-width'] !== null &&
-            this.getEffectiveLayout(node) !== 'flow'
-            ? this.convertCssSizeValue(this.getParameterValue(node, 'min-width')) : ''
-        element.style.minWidth = minWidth || ''
-
-        // Height parameter. A height in parts is a share of what a column has left once its other
-        // children are drawn, as a width in parts is of a row's; at the top of a document the
-        // column is the window (see `.takes-height-parts`).
-        const height = stated(params.height) ? this.convertCssSizeValue(params.height) : ''
-        const heightParts = /^(\d+(?:\.\d+)?)fr$/.exec(String(height))
-        element.classList.toggle('takes-height-parts', !!heightParts)
-        if (heightParts) {
-            element.style.setProperty('--ov-height-parts', heightParts[1])
-            element.style.height = ''
-        } else element.style.removeProperty('--ov-height-parts')
-        if (stated(params.height) && !heightParts) {
-            element.style.height = height
-        }
-        
         // Explicit overflow control parameters. They arrive wrapped - `auto` as {"CssSize":"Auto"},
         // `hidden` as {"String":"hidden"} - and were once assigned as they came, which the browser
         // ignores, so no container could ever scroll.
@@ -309,8 +318,8 @@ export class StyleMethods {
         // else its neighbours' (see `.scrolls` in styles.css).
         const clipsDown = (overflowY || overflow || 'visible') !== 'visible'
         element.classList.toggle('scrolls', clipsDown)
-        element.classList.toggle('scrolls-free-width', clipsDown && !stated(params.width))
-        element.classList.toggle('states-height', stated(params.height))
+        element.classList.toggle('scrolls-free-width', clipsDown && !isStated(params.width))
+        element.classList.toggle('states-height', isStated(params.height))
 
         // Border style parameter (prefer computed value)
         {

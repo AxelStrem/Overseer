@@ -44,6 +44,12 @@ const parseDim = (raw, parentPx, fallback) => {
     return isNaN(n) ? fallback : Math.max(10, n)
 }
 
+// A size in pixels: a number, with `px` or no unit. Any other - a share, `em`, `calc()` - is the
+// page's to work out.
+const isPixelSize = (v) => /^-?\d+(\.\d+)?(px)?$/.test(String(v ?? '').trim())
+const isPercent = (v) => String(v ?? '').trim().endsWith('%')
+const isParts = (v) => /^\d+(\.\d+)?fr$/.test(String(v ?? '').trim())
+
 // How a line goes from one point to the next: `straight`, `smooth` or `step`. Smooth is
 // monotone, so a curve never bulges past the points it joins - a week of the same figure stays
 // flat.
@@ -201,11 +207,11 @@ export class ChartMethods {
         const rawH = asCss(this.getParameterValue(node, 'height'))
         const aspect = parseAspectRatio(this.getParameterValue(node, 'aspect-ratio')) // width/height
 
-        // The box is not in the page yet, so a share of its width is taken of the window's, and a
-        // share of its height is not known: it starts at the height of a chart that states none.
-        const isPixelSize = (v) => v !== null && v !== undefined && !String(v).trim().endsWith('%')
+        // The box is not in the page yet, so a share of its width is taken of the window's, any
+        // other width the page works out starts as the window's, and a share of its height is not
+        // known: it starts at the height of a chart that states none.
         const most = Math.max(10, document.documentElement.clientWidth || 0, window.innerWidth || 0)
-        const asked = parseDim(rawW, most, most)
+        const asked = isPixelSize(rawW) || isPercent(rawW) ? parseDim(rawW, most, most) : most
         const defaultH = aspect ? Math.max(10, Math.round(asked / aspect)) : Math.max(200, Math.round(asked * 0.5))
         const width = Math.max(50, Math.min(asked, most))
         const height = Math.max(50, isPixelSize(rawH) ? parseDim(rawH, 0, defaultH) : defaultH)
@@ -219,28 +225,33 @@ export class ChartMethods {
         if (ratio) canvas.style.aspectRatio = String(ratio)
 
         // A height in percent is a share of what the chart stands in - beside a list, the list's
-        // height. The box takes the height and the canvas follows the box, lying over it, so the
-        // drawing never holds the box open: a canvas in the flow would keep the row as tall as it
-        // once was after the list beside it got shorter. In a row, whose height comes only from
-        // its tallest member, a percentage never resolves, so there the stylesheet stretches the
-        // chart to the row instead.
-        const isPercent = (v) => v !== null && v !== undefined && String(v).trim().endsWith('%')
-        if (isPercent(rawH)) container.classList.add('fills')
+        // height - and one in parts a share of what its column has left. The box takes the height
+        // and the canvas follows the box, lying over it, so the drawing never holds the box open:
+        // a canvas in the flow would keep the row as tall as it once was after the list beside it
+        // got shorter. In a row, whose height comes only from its tallest member, a percentage
+        // never resolves, so there the stylesheet stretches the chart to the row instead.
+        const fills = isPercent(rawH) || isParts(rawH)
+        if (fills) container.classList.add('fills')
 
-        // A width in percent goes on the box, whatever the kind of chart, and the canvas follows it.
-        // Without it the box is as wide as its container, or in a row folds to nothing.
+        // The box takes its size as any node does, whatever the kind of chart, and the canvas
+        // follows it. A percentage is written from the value read above, which has a formula's
+        // worked out.
+        this.applySizes(container, node)
         if (isPercent(rawW)) container.style.width = rawW
 
-        // A chart given a size in pixels keeps it. The stylesheet stretches a canvas to its
-        // container, which is right for a chart that owns a row and wrong for one placed beside
-        // other things: in a horizontal group the container has no width of its own, so it
-        // collapses and takes the chart with it - a bordered box with nothing in it.
-        if (isPixelSize(rawW) || isPixelSize(rawH)) {
-            container.classList.add('sized')
+        // A chart given a width in pixels, or a height of its own, keeps it. The stylesheet
+        // stretches a canvas to its container, which is right for a chart that owns a row and
+        // wrong for one placed beside other things: in a horizontal group the container has no
+        // width of its own, so it collapses and takes the chart with it - a bordered box with
+        // nothing in it.
+        const statesHeight = rawH !== null && rawH !== undefined && !fills
+            && !['auto', 'fit-content'].includes(String(rawH).trim())
+        if (isPixelSize(rawW) || statesHeight) container.classList.add('sized')
+        if (isPixelSize(rawW)) {
             container.style.flex = '0 0 auto'
-            if (isPixelSize(rawW)) container.style.width = width + 'px'
-            if (isPixelSize(rawH)) container.style.height = height + 'px'
+            container.style.width = width + 'px'
         }
+        if (isPixelSize(rawH)) container.style.height = height + 'px'
 
         return { container, canvas, ratio }
     }

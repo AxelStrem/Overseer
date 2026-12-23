@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 
 // What each kind of chart hands Chart.js - a pie, a doughnut, bars with and without limits, and
 // lines - and how the box around it is sized. jsdom draws nothing, so the configuration and the
@@ -145,6 +146,59 @@ describe('every kind of chart is handed its whole config', () => {
   it.each(['pie', 'doughnut', 'bar', 'line'])('gives the box of a %s chart that states no width none', (kind) => {
     render(plotsOf(kind), { kind: { String: kind } })
     expect(box().style.width).toBe('')
+  })
+
+  // Only a size in pixels is one the box keeps against its row. Any other is the page's to work
+  // out, and read as pixels - `1fr` as 1 - it drew the chart at the floor of 50.
+  it.each(['pie', 'bar', 'line'])('leaves a width of a %s chart that is not in pixels to the page', (kind) => {
+    const sized = (width) => {
+      render(plotsOf(kind), { kind: { String: kind }, width })
+      expect(box().classList.contains('sized')).toBe(false)
+      expect(box().style.flex).toBe('')
+      return box()
+    }
+    const parts = sized({ CssSize: { Fraction: 2 } })
+    expect(parts.classList.contains('takes-parts')).toBe(true)
+    expect(parts.style.getPropertyValue('--ov-parts')).toBe('2')
+    expect(parts.style.width).toBe('')
+    expect(sized({ CssSize: { Em: 20 } }).style.width).toBe('20em')
+    expect(sized({ String: 'calc(50% - 8px)' }).style.width).toBe('calc(50% - 8px)')
+    expect(sized({ CssSize: 'Auto' }).classList.contains('takes-rest')).toBe(true)
+    expect(sized({ CssSize: 'FitContent' }).classList.contains('fits-content')).toBe(true)
+  })
+
+  it.each(['pie', 'bar', 'line'])('keeps a width of a %s chart in pixels against its row', (kind) => {
+    for (const width of [{ CssSize: { Pixels: 260 } }, { Integer: 260 }]) {
+      render(plotsOf(kind), { kind: { String: kind }, width })
+      expect(box().classList.contains('sized')).toBe(true)
+      expect(box().style.width).toBe('260px')
+      expect(box().style.flex).toBe('0 0 auto')
+    }
+  })
+
+  it.each(['pie', 'bar', 'line'])('lets a height of a %s chart in parts fill its share of the column', (kind) => {
+    render(plotsOf(kind), { kind: { String: kind }, height: { CssSize: { Fraction: 2 } } })
+    expect(box().classList.contains('fills')).toBe(true)
+    expect(box().classList.contains('sized')).toBe(false)
+    expect(box().classList.contains('takes-height-parts')).toBe(true)
+    expect(box().style.getPropertyValue('--ov-height-parts')).toBe('2')
+    expect(box().style.height).toBe('')
+  })
+
+  it.each(['pie', 'bar', 'line'])('gives a %s chart a height in em as it is written', (kind) => {
+    render(plotsOf(kind), { kind: { String: kind }, height: { CssSize: { Em: 10 } } })
+    expect(box().classList.contains('sized')).toBe(true)
+    expect(box().style.height).toBe('10em')
+    expect(box().style.flex).toBe('')
+  })
+
+  // jsdom lays nothing out, so what the browser is given is what is read here.
+  it('has the stylesheet share a row and a column among charts', () => {
+    const styles = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(styles).toMatch(/\.overseer-chart\.fills\.takes-height-parts \{\s*min-height: 200px;/)
+    expect(styles).toMatch(/\.overseer-chart\.fits-content \{\s*width: auto !important;/)
+    expect(styles).toMatch(/\.layout-horizontal > \.overseer-chart\.fits-content \{\s*flex: 1 1 0;/)
+    expect(styles).toMatch(/\.layout-horizontal > \.overseer-chart\.takes-rest,/)
   })
 
   it('draws bars without limits as the figures themselves, on an axis in their unit', () => {
