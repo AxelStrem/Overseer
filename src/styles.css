@@ -2712,15 +2712,17 @@ body:not(.drawer-folded) #main-bar:not(:has(.tab-button + .tab-button)) {
     min-height: 200px;
 }
 
-/* A chart has no width of its own to fit: its canvas takes the width of its box. So `fit-content`
-   and `auto` both mean the width there is - in a row, an equal share of it, starting from
-   nothing. */
+/* A chart has no width of its own to fit: its canvas takes the width of its box. So `fit-content`,
+   `auto` and no width at all mean the width there is - in a row, an equal share of it, starting
+   from nothing. */
 .overseer-chart.fits-content {
     width: auto !important;
 }
 
 .overseer-div.layout-horizontal > .overseer-chart.takes-rest,
 .overseer-list.layout-horizontal > .overseer-chart.takes-rest,
+.overseer-div.layout-horizontal > .overseer-chart.states-no-width,
+.overseer-list.layout-horizontal > .overseer-chart.states-no-width,
 .overseer-div.layout-horizontal > .overseer-chart.fits-content,
 .overseer-list.layout-horizontal > .overseer-chart.fits-content {
     flex: 1 1 0;

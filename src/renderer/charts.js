@@ -238,6 +238,8 @@ export class ChartMethods {
         // worked out.
         this.applySizes(container, node)
         if (isPercent(rawW)) container.style.width = rawW
+        // The stylesheet gives one that states no width a share of its row, where it would fold.
+        container.classList.toggle('states-no-width', rawW === null || rawW === undefined || rawW === '')
 
         // A chart given a width in pixels, or a height of its own, keeps it. The stylesheet
         // stretches a canvas to its container, which is right for a chart that owns a row and

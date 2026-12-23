@@ -3310,7 +3310,7 @@ chart trend (height=320px, width=100%) {
 
 A `height` in percent is a share of what the chart stands in; in a row it is stretched to the row,
 so `height=100%` beside a list is as tall as the list. A chart has no width of its own to fit, so
-`auto` and `fit-content` both give it a share of its row, as `1fr` does. The axes, grid and legend are drawn in the
+with `auto`, `fit-content` or no `width` it takes a share of its row, as with `1fr`. The axes, grid and legend are drawn in the
 theme's `muted` and `line`.
 
 `curve` says how a line goes from one point to the next: `straight`, unless it says `smooth` or

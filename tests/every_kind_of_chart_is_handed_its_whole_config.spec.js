@@ -192,6 +192,20 @@ describe('every kind of chart is handed its whole config', () => {
     expect(box().style.flex).toBe('')
   })
 
+  // Its canvas follows its box, so in a row a chart that says no width has nothing to be as wide as.
+  it.each(['pie', 'bar', 'line'])('marks a %s chart that states no width, whatever its height', (kind) => {
+    const marked = (sizes) => {
+      render(plotsOf(kind), { kind: { String: kind }, ...sizes })
+      return box().classList.contains('states-no-width')
+    }
+    expect(marked({})).toBe(true)
+    expect(marked({ height: { CssSize: { Pixels: 150 } } })).toBe(true)
+    expect(marked({ height: { CssSize: { Percentage: 100 } } })).toBe(true)
+    for (const width of [{ Pixels: 260 }, { Percentage: 50 }, { Fraction: 1 }, 'Auto']) {
+      expect(marked({ width: { CssSize: width } })).toBe(false)
+    }
+  })
+
   // jsdom lays nothing out, so what the browser is given is what is read here.
   it('has the stylesheet share a row and a column among charts', () => {
     const styles = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
@@ -199,6 +213,7 @@ describe('every kind of chart is handed its whole config', () => {
     expect(styles).toMatch(/\.overseer-chart\.fits-content \{\s*width: auto !important;/)
     expect(styles).toMatch(/\.layout-horizontal > \.overseer-chart\.fits-content \{\s*flex: 1 1 0;/)
     expect(styles).toMatch(/\.layout-horizontal > \.overseer-chart\.takes-rest,/)
+    expect(styles).toMatch(/\.layout-horizontal > \.overseer-chart\.states-no-width,/)
   })
 
   it('draws bars without limits as the figures themselves, on an axis in their unit', () => {
