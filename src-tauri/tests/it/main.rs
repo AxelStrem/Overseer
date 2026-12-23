@@ -132,6 +132,7 @@ mod a_hold_runs_its_own_actions;
 mod a_key_acts_as_its_account;
 #[cfg(feature = "server")]
 mod every_route_answers_each_asker_what_they_may;
+mod every_way_a_node_is_written_keeps_its_form;
 #[cfg(feature = "server")]
 mod several_documents_are_watched_in_one_stream;
 mod a_key_two_entries_share_is_refused;
