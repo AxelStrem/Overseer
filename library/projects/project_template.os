@@ -364,31 +364,12 @@ tab project (label=$(name), mutable=true) {
             context theme {
                 - text = $(waiting > 0 ? muted : "inherit")
                 - backdrop {
-                    - working_mark {
-                        - kind = $(working ? "icon" : "none")
-                        - source = "cog"
-                        - color = "#22c55e"
-                        - opacity = 0.85
-                        - size = "20px"
-                        - position = $("left calc(14% - " + (34 + depth() * 16) + "px) top " + (worker_by != "" ? 33 : 12) + "px")
-                        - motion = "turn"
-                        - period = "3s"
-                    }
                     - worker_mark {
                         - kind = $(working && worker != "" && worker_by == "" ? "text" : "none")
                         - text = $(worker)
                         - color = "#22c55e"
                         - size = "14px"
                         - position = "right 8px top 1px"
-                    }
-                    - asked_mark {
-                        - kind = $(asked && !working ? "icon" : "none")
-                        - source = "message-circle-question"
-                        - color = "#fcd34d"
-                        - size = "20px"
-                        - position = $("left calc(14% - " + (34 + depth() * 16) + "px) top 12px")
-                        - motion = "breathe"
-                        - period = "2.4s"
                     }
                     - asked_corner {
                         - kind = $(asked ? "gradient" : "none")
@@ -430,7 +411,31 @@ tab project (label=$(name), mutable=true) {
                   + (../worker != "" ? " · " + ../worker : ""))
             mark (type="grip")
             timestamp added (hidden=true) = "2026-01-01T00:00:00Z"
-            string handle (label="id", font-size=11px, width=14%) = ""
+            string handle (label="id", font-size=11px, width=14%, padding-right=$(working || asked ? "28px" : "")) = "" {
+                context theme {
+                    - backdrop (base=none) {
+                        - working_mark {
+                            - kind = $(working ? "icon" : "none")
+                            - source = "cog"
+                            - color = "#22c55e"
+                            - opacity = 0.85
+                            - size = "20px"
+                            - position = "right 4px center"
+                            - motion = "turn"
+                            - period = "3s"
+                        }
+                        - asked_mark {
+                            - kind = $(asked && !working ? "icon" : "none")
+                            - source = "message-circle-question"
+                            - color = "#fcd34d"
+                            - size = "20px"
+                            - position = "right 4px center"
+                            - motion = "breathe"
+                            - period = "2.4s"
+                        }
+                    }
+                }
+            }
             mark (type="separator")
             enum owner (label="by", vocabulary="/project/people/People", chip="icon", placeholder="", clearable=true, font-size=11px, width=32px,
                         alignment="center",
@@ -1008,17 +1013,17 @@ tab project (label=$(name), mutable=true) {
                     border-style=none, hidden=$(/project/Inbox.count() == 0)) { }
 
         div NewTask (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none) {
-            textbox handle (label="", placeholder="id", width=10%) = $(fresh_key(/project/Items, /project/History, /project/Discussion))
-            textbox title (label="", placeholder="what needs doing", width=18%) = ""
-            textbox parent (label="", placeholder="under", vocabulary="/project/Items", limit=1, width=8%) = ""
+            textbox handle (label="", placeholder="id", width=10%, min-width=90px) = $(fresh_key(/project/Items, /project/History, /project/Discussion))
+            textbox title (label="", placeholder="what needs doing", width=18%, min-width=220px) = ""
+            textbox parent (label="", placeholder="under", vocabulary="/project/Items", limit=1, width=8%, min-width=90px) = ""
             textbox after (label="", placeholder="after", vocabulary="/project/Items, /project/History",
-                           width=8%) = ""
-            textbox labels (label="", placeholder="tags", vocabulary="/project/Labels", width=8%) = ""
+                           width=8%, min-width=90px) = ""
+            textbox labels (label="", placeholder="tags", vocabulary="/project/Labels", width=8%, min-width=90px) = ""
             textbox milestones (label="", placeholder="milestones", vocabulary="/project/Milestones",
-                                shape="slant", width=9%) = ""
-            textbox flags (label="", placeholder="flags", vocabulary="/project/Flags", width=8%) = "manual"
-            textbox points (label="", placeholder="pts", width=7%) = "5"
-            button add (label="+ task", margin=0, width=12%) {
+                                shape="slant", width=9%, min-width=120px) = ""
+            textbox flags (label="", placeholder="flags", vocabulary="/project/Flags", width=8%, min-width=110px) = "manual"
+            textbox points (label="", placeholder="pts", width=7%, min-width=60px) = "5"
+            button add (label="+ task", margin=0, width=12%, min-width=100px) {
                 on click {
                     if (cond=$(../handle == "")) {
                         refuse = "say an id"
