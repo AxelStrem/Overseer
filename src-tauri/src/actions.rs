@@ -1,3 +1,4 @@
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::marks;
 use crate::formula_evaluator::{BoundValue, EvaluationContext, FormulaEvaluator};
 use crate::resolver;
@@ -226,7 +227,7 @@ impl ActionExecutor {
             }
         };
 
-        let owner = Self::node_by_indices(nodes, &owner_indices).ok_or_else(|| {
+        let owner = node_at_indices(nodes, &owner_indices).ok_or_else(|| {
             OverseerError::ValidationError(format!("Owner node not found at path {:?}", node_path))
         })?;
         // Build an internal, disambiguated path for evaluation contexts. Read from the document
@@ -393,7 +394,7 @@ impl ActionExecutor {
             let value = match item {
                 BoundItem::Node { address, indices, seen_at } => {
                     match Self::found_again(nodes, address.as_deref(), &indices, seen_at)
-                        .and_then(|at| Self::node_by_indices(nodes, &at))
+                        .and_then(|at| node_at_indices(nodes, &at))
                     {
                         Some(node) => BoundValue::Node(node, None),
                         None => continue,
@@ -418,7 +419,7 @@ impl ActionExecutor {
         }
         match address {
             Some(address) => crate::delta::indices_of(nodes, address),
-            None => Self::node_by_indices(nodes, indices).map(|_| indices.to_vec()),
+            None => node_at_indices(nodes, indices).map(|_| indices.to_vec()),
         }
     }
 
@@ -656,7 +657,7 @@ impl ActionExecutor {
     ) -> Result<Option<ToPress>, OverseerError> {
         let target = Self::require_string(&action.parameters, "path")?;
         let indices = Self::target_at(nodes, owner_path, &target)?;
-        let block = Self::node_by_indices(nodes, &indices)
+        let block = node_at_indices(nodes, &indices)
             .and_then(|node| node.children.iter().find(|c| c.node_type == "on" && c.name == "click").cloned())
             .ok_or_else(|| OverseerError::ValidationError(format!("{} has no on click to press", target)))?;
         let pressed_path = Self::build_disambiguated_path(nodes, &indices);
@@ -757,7 +758,7 @@ impl ActionExecutor {
     fn run_fold(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
         let target = Self::require_string(&action.parameters, "path")?;
         let indices = Self::target_at(nodes, owner_path, &target)?;
-        let foldable = Self::node_by_indices(nodes, &indices).is_some_and(|node| {
+        let foldable = node_at_indices(nodes, &indices).is_some_and(|node| {
             node.node_type == "div" && node.parameters.get("foldable").is_some_and(Self::to_bool)
         });
         if !foldable {
@@ -780,7 +781,7 @@ impl ActionExecutor {
     fn run_narrow(nodes: &mut Vec<OverseerNode>, owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
         let target = Self::require_string(&action.parameters, "path")?;
         let indices = Self::target_at(nodes, owner_path, &target)?;
-        let narrows = Self::node_by_indices(nodes, &indices).is_some_and(|node| {
+        let narrows = node_at_indices(nodes, &indices).is_some_and(|node| {
             node.kind() == "textbox" && node.parameters.contains_key("narrows")
         });
         if !narrows {
@@ -949,7 +950,7 @@ impl ActionExecutor {
                 .ok_or_else(|| OverseerError::ValidationError("Missing key-value".to_string()))?;
             let key_value = Self::evaluate_in_context(key_value, owner_path, nodes)?;
             let list_indices = Self::list_at(nodes, owner_path, &list_path, "set(from-list)")?;
-            let list_node = Self::get_node_ref_by_indices(nodes, &list_indices)
+            let list_node = node_at_indices(nodes, &list_indices)
                 .ok_or_else(|| Self::not_found("List", &list_path))?;
             // The first entry holding key-value in key-field.
             list_node
@@ -971,14 +972,14 @@ impl ActionExecutor {
                 }
             };
             let (src_indices, _) = Self::found_at(nodes, owner_path, &from_path, "Source not found")?;
-            Self::get_node_ref_by_indices(nodes, &src_indices).cloned()
+            node_at_indices(nodes, &src_indices).cloned()
         } else {
             None
         }
         .ok_or_else(|| OverseerError::ValidationError("Source item not found for set(from*)".to_string()))?;
 
         if let Some((at, list)) = target_indices.split_last() {
-            if let Some(list_node) = Self::get_node_ref_by_indices(nodes, list).filter(|n| n.node_type == "list") {
+            if let Some(list_node) = node_at_indices(nodes, list).filter(|n| n.node_type == "list") {
                 let named = Self::build_disambiguated_path(nodes, list).join("/");
                 Self::refuse_a_key_already_held(list_node, &source_node, Some(*at), &named, "change")?;
             }
@@ -986,7 +987,7 @@ impl ActionExecutor {
 
         // Clear any computed shadows so values recompute in the new context
         Self::clear_computed_recursive(&mut source_node);
-        let target_node = Self::get_node_mut_by_indices(nodes, &target_indices)
+        let target_node = node_at_indices_mut(nodes, &target_indices)
             .ok_or_else(|| Self::not_found("Target", target))?;
         // Clone parameters and children into the target, preserving target name/type and what it
         // was made from. Which of its children were written comes with the source,
@@ -1027,13 +1028,13 @@ impl ActionExecutor {
         let indices = Self::list_at(nodes, owner_path, &target, "clear_list")?;
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         // What the template gave is the template's, and stays, as `remove` leaves it.
-        let list = Self::get_node_ref_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", &target))?;
+        let list = node_at_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", &target))?;
         let given = crate::resolver::given_entries(list);
         for at in given..list.children.len() {
             let entry: Vec<usize> = indices.iter().copied().chain([at]).collect();
             Self::keep_if_pressed(nodes, owner_path, &entry);
         }
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", &target))?;
+        let node = node_at_indices_mut(nodes, &indices).ok_or_else(|| Self::not_found("List", &target))?;
         node.children.truncate(given);
         // Shape, not value - see `note_structural`. Unsaid, what reached the resolver looked like a
         // change to values: the graph was asked about a document whose entries had moved, and the
@@ -1167,7 +1168,7 @@ impl ActionExecutor {
         };
         let (indices, key_field) =
             Self::keyed_list_at(nodes, owner_path, &list_path, &Self::key_field_of(action), "set_in_list")?;
-        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", &list_path))?;
+        let list_node = node_at_indices_mut(nodes, &indices).ok_or_else(|| Self::not_found("List", &list_path))?;
         let at = Self::the_entry_holding(list_node, &key_field, &key_value, &list_path, "change", |v| {
             Self::value_equals(v, &key_value)
         })?;
@@ -1177,13 +1178,13 @@ impl ActionExecutor {
         // entry the template gives is not written into.
         if let Some(field) = Self::list_in_entry(nodes, &entry, &field_name) {
             Self::set_value_at(nodes, &field, &field_name, None, new_value)?;
-            if let Some(field) = Self::get_node_mut_by_indices(nodes, &field) {
+            if let Some(field) = node_at_indices_mut(nodes, &field) {
                 field.authored_dash = true;
             }
             return Ok(());
         }
         refuse_writing_into_a_given_entry(nodes, &entry)?;
-        if let Some(item) = Self::get_node_mut_by_indices(nodes, &entry) {
+        if let Some(item) = node_at_indices_mut(nodes, &entry) {
             Self::set_field_value_on_item(item, &field_name, new_value, Written::Value);
         }
         // Said, as every write of one field is: what follows the write - the graph, a list's

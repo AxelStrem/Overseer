@@ -1,5 +1,6 @@
 //! What an action writes into a new entry, and which of its fields the file has to say.
 
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::marks;
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use super::ActionExecutor;
@@ -22,9 +23,9 @@ impl ActionExecutor {
         // a bare `list History`, without the parameters the base gives it. Inside an entry a list
         // keeps the form it has always been written in, `list Comments { ... }`.
         let in_an_entry = (1..indices.len()).any(|depth| {
-            Self::get_node_ref_by_indices(nodes, &indices[..depth]).is_some_and(|n| n.node_type == "list")
+            node_at_indices(nodes, &indices[..depth]).is_some_and(|n| n.node_type == "list")
         });
-        let Some(child) = Self::get_node_mut_by_indices(nodes, indices) else { return };
+        let Some(child) = node_at_indices_mut(nodes, indices) else { return };
         Self::record_written(child, "value", Written::Holds);
         if !in_an_entry
             && child.node_type == "list"
@@ -34,7 +35,7 @@ impl ActionExecutor {
         }
         let name = child.name.clone();
         if indices.len() >= 2 {
-            if let Some(parent) = Self::get_node_mut_by_indices(nodes, &indices[..indices.len() - 1]) {
+            if let Some(parent) = node_at_indices_mut(nodes, &indices[..indices.len() - 1]) {
                 Self::name_written(&mut parent.parameters, &name);
             }
         }
@@ -51,13 +52,13 @@ impl ActionExecutor {
     fn mark_named_divs_up_to_the_entry(nodes: &mut Vec<OverseerNode>, indices: &[usize]) {
         // The entry: the nearest ancestor whose parent is a list.
         let Some(entry_depth) = (2..=indices.len()).rev().find(|&depth| {
-            Self::get_node_ref_by_indices(nodes, &indices[..depth - 1]).is_some_and(|parent| parent.node_type == "list")
+            node_at_indices(nodes, &indices[..depth - 1]).is_some_and(|parent| parent.node_type == "list")
         }) else {
             return;
         };
         for depth in entry_depth + 1..indices.len() {
             let at = &indices[..depth];
-            let unmarked_named_div = Self::get_node_ref_by_indices(nodes, at).is_some_and(|node| {
+            let unmarked_named_div = node_at_indices(nodes, at).is_some_and(|node| {
                 node.node_type == "div"
                     && !node.name.is_empty()
                     && !crate::addressing::is_wrapper(node)
@@ -134,7 +135,7 @@ impl ActionExecutor {
                             if let Some(indices) = Self::resolve_target_indices(
                                 snapshot, owner_path, anchored, &segments,
                             ) {
-                                if let Some(src) = Self::get_node_ref_by_indices(snapshot, &indices)
+                                if let Some(src) = node_at_indices(snapshot, &indices)
                                 {
                                     if src.node_type == "list" {
                                         // Deep copy list items
@@ -202,7 +203,7 @@ impl ActionExecutor {
                             if let Some(indices) = Self::resolve_target_indices(
                                 snapshot, owner_path, anchored, &segments,
                             ) {
-                                if let Some(src) = Self::get_node_ref_by_indices(snapshot, &indices)
+                                if let Some(src) = node_at_indices(snapshot, &indices)
                                 {
                                     if src.node_type == "list" {
                                         new_child.children = src.children.clone();

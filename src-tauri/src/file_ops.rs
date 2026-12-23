@@ -662,7 +662,7 @@ impl FileOperations {
         // with the template's own overrides beside it.
         if is_template_child
             && Self::is_a_nested_instance(child)
-            && Self::written_mark(child).is_none()
+            && crate::resolver::written_mark(child).is_none()
             && Self::holds_a_marked_edit(child)
         {
             Self::start_line(output);
@@ -1951,20 +1951,6 @@ impl FileOperations {
         })
     }
 
-    /// Where in its block a node was written, and how many unnamed nodes below the block's own
-    /// node it landed - what the resolver's walk recorded when it merged the block.
-    fn written_mark(node: &OverseerNode) -> Option<(usize, usize)> {
-        match (
-            node.parameters.get(marks::WRITTEN_AT),
-            node.parameters.get(marks::WRITTEN_UP),
-        ) {
-            (Some(OverseerValue::Integer(at)), Some(OverseerValue::Integer(up))) => {
-                Some((*at as usize, *up as usize))
-            }
-            _ => None,
-        }
-    }
-
     /// Whether a node came from a template: it carries a `_template_*` marker.
     ///
     /// Every `_template_*` marker is left by a template, on what it made - a parameter it gave
@@ -2057,7 +2043,7 @@ impl FileOperations {
             // the `- fibre = 1` of a `<Nutrients> per_100g { ... }` an entry's template holds,
             // merged with the entry's `- per_100g { ... }` before the two were resolved as one.
             // It has no place in this block's text, and is read as anything else the template gave.
-            let mark = Self::written_mark(child).filter(|_| !Self::is_a_templates_copy(child));
+            let mark = crate::resolver::written_mark(child).filter(|_| !Self::is_a_templates_copy(child));
             if let (true, Some((at, child_up))) = (marks, mark) {
                 if child_up == up {
                     pieces.push(BlockPiece::Written(at, child));
@@ -2862,7 +2848,7 @@ impl FileOperations {
         unit: &str,
         only_marked: bool,
     ) -> Result<()> {
-        let given = Self::is_template_derived(node) || Self::written_mark(node).is_some();
+        let given = Self::is_template_derived(node) || crate::resolver::written_mark(node).is_some();
         if !given || node.node_type == "list" {
             let mut text = String::from("\n");
             Self::serialize_node_context(node, &mut text, At::level(indent.len() / unit.len().max(1), unit))?;

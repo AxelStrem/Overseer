@@ -1,8 +1,9 @@
 //! The entries of a list: found by key, made from the list's template, added and removed.
 
+use crate::addressing::{is_wrapper, node_at_indices, node_at_indices_mut};
 use crate::marks;
 use crate::formula_evaluator::FormulaEvaluator;
-use crate::types::{NodeSourceSnapshot, OverseerError, OverseerNode, OverseerValue};
+use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use super::{ActionExecutor, MOUNT_FILE};
 use super::pressing::Written;
 use super::report::{Shape, note_acted, note_emptied, note_shape};
@@ -152,7 +153,7 @@ impl ActionExecutor {
         // Clone children and mark entire subtree as template-derived so we don't save inherited fields
         let mut children = template.children.clone();
         for ch in children.iter_mut() {
-            Self::mark_template_child_recursive_action(ch);
+            crate::resolver::mark_template_child_recursive(ch);
             Self::clear_computed_recursive(ch);
             Self::forget_where_the_template_came_from(ch);
         }
@@ -202,36 +203,6 @@ impl ActionExecutor {
         entry.parameters.insert("value".to_string(), value);
     }
 
-    // Mark a node and its subtree as template-derived for serializer filtering
-    fn mark_template_child_recursive_action(node: &mut OverseerNode) {
-        if let Some(existing_snapshot) = node.source_snapshot.clone() {
-            let fingerprint = existing_snapshot.fingerprint;
-            node.source_snapshot = Some(NodeSourceSnapshot::template_clone_of(&existing_snapshot));
-            node.set_source_fingerprint(Some(fingerprint));
-        } else {
-            node.set_source_fingerprint(None);
-        }
-        node.set_source_id(None);
-        // What the template's own instances wrote is the template's now, not this clone's.
-        node.parameters.remove(marks::WRITTEN_AT);
-        node.parameters.remove(marks::WRITTEN_UP);
-        node.parameters.remove(crate::file_ops::EDITED_HERE);
-        node.parameters
-            .insert(marks::TEMPLATE_NODE.to_string(), OverseerValue::Boolean(true));
-        node.parameters.mark_given(|k| !k.starts_with('_'));
-        // A list's entries are given, as the resolver marks them - see `resolver::GIVEN_ENTRY`.
-        let is_a_list = node.node_type == "list";
-        for ch in node.children.iter_mut() {
-            Self::mark_template_child_recursive_action(ch);
-            if is_a_list {
-                ch.parameters.insert(
-                    crate::resolver::GIVEN_ENTRY.to_string(),
-                    OverseerValue::Boolean(true),
-                );
-            }
-        }
-    }
-
     /// The field of an entry with this name, among its own fields and those of the unnamed divs
     /// that lay it out - where `get_field_value` reads it.
     fn field_of_item_mut<'a>(item: &'a mut OverseerNode, field: &str) -> Option<&'a mut OverseerNode> {
@@ -240,7 +211,7 @@ impl ActionExecutor {
         }
         item.children
             .iter_mut()
-            .filter(|c| c.is_hierarchy_transparent && (c.name.is_empty() || c.name == c.node_type))
+            .filter(|c| is_wrapper(c))
             .find_map(|c| Self::field_of_item_mut(c, field))
     }
 
@@ -353,13 +324,20 @@ impl ActionExecutor {
     }
 
     fn field_value_in<'a>(item: &'a OverseerNode, field: &str) -> Option<&'a OverseerValue> {
-        if let Some(found) = item.children.iter().find(|c| c.name == field) {
-            return found.parameters.get("value");
+        Self::read_in_entry(item, field, &|found| found.parameters.get("value"))
+    }
+
+    /// What `read` gives of an entry's field, by name, among the entry's own fields and those of
+    /// its unnamed rows. A row whose field gives nothing is passed over for the next.
+    fn read_in_entry<'a>(
+        entry: &'a OverseerNode,
+        field: &str,
+        read: &impl Fn(&'a OverseerNode) -> Option<&'a OverseerValue>,
+    ) -> Option<&'a OverseerValue> {
+        if let Some(found) = entry.children.iter().find(|c| c.name == field) {
+            return read(found);
         }
-        item.children
-            .iter()
-            .filter(|c| c.is_hierarchy_transparent && (c.name.is_empty() || c.name == c.node_type))
-            .find_map(|c| Self::field_value_in(c, field))
+        entry.children.iter().filter(|c| is_wrapper(c)).find_map(|c| Self::read_in_entry(c, field, read))
     }
 
     /// Make sure the list has an entry with this key, and leave it alone if it already does.
@@ -393,7 +371,7 @@ impl ActionExecutor {
         let mut lists_to_copy = Vec::new();
         let new_item = {
             let document: &Vec<OverseerNode> = nodes;
-            let list_node = Self::get_node_ref_by_indices(document, &indices)
+            let list_node = node_at_indices(document, &indices)
                 .ok_or_else(|| Self::not_found("List", list_path))?;
 
             // Already there: nothing to make, and the caller is told which one it is. Saying so
@@ -479,7 +457,7 @@ impl ActionExecutor {
         };
 
         let made = new_item.name.to_string();
-        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
+        let list_node = node_at_indices_mut(nodes, &indices).ok_or_else(|| {
             Self::not_found("List", list_path)
         })?;
         let at = match goes {
@@ -617,14 +595,9 @@ impl ActionExecutor {
 
     /// What an entry's key field shows, among its own fields and those of its unnamed rows.
     fn shown_key_of<'a>(entry: &'a OverseerNode, field: &str) -> Option<&'a OverseerValue> {
-        if let Some(found) = entry.children.iter().find(|c| c.name == field) {
-            return found.parameters.get(marks::COMPUTED_VALUE).or_else(|| found.parameters.get("value"));
-        }
-        entry
-            .children
-            .iter()
-            .filter(|c| c.is_hierarchy_transparent && (c.name.is_empty() || c.name == c.node_type))
-            .find_map(|c| Self::shown_key_of(c, field))
+        Self::read_in_entry(entry, field, &|found| {
+            found.parameters.get(marks::COMPUTED_VALUE).or_else(|| found.parameters.get("value"))
+        })
     }
 
     /// Refuse `wanted` as the key of an entry of this list: empty, or held by another entry than
@@ -669,16 +642,16 @@ impl ActionExecutor {
     /// The list a field is the key of, and which of its entries the field is in - none for any
     /// other field. The unnamed rows between the two are layout, and are passed over.
     fn list_keyed_by(nodes: &[OverseerNode], field: &[usize]) -> Option<(Vec<usize>, usize)> {
-        let name = &Self::get_node_ref_by_indices(nodes, field)?.name;
+        let name = &node_at_indices(nodes, field)?.name;
         let mut entry = &field[..field.len() - 1];
         while !entry.is_empty() {
             let (at, above) = entry.split_last()?;
             // At the top of the document there is no list to be in.
-            let holder = Self::get_node_ref_by_indices(nodes, above)?;
+            let holder = node_at_indices(nodes, above)?;
             if holder.node_type == "list" {
                 return (crate::addressing::key_field(holder) == Some(name.as_str())).then(|| (above.to_vec(), *at));
             }
-            if !crate::addressing::is_wrapper(Self::get_node_ref_by_indices(nodes, entry)?) {
+            if !is_wrapper(node_at_indices(nodes, entry)?) {
                 return None;
             }
             entry = above;
@@ -696,7 +669,7 @@ impl ActionExecutor {
     ) -> Result<(), OverseerError> {
         let Some((list, at)) = Self::list_keyed_by(nodes, field) else { return Ok(()) };
         let (Some(list_node), Some(field)) =
-            (Self::get_node_ref_by_indices(nodes, &list), Self::get_node_ref_by_indices(nodes, field))
+            (node_at_indices(nodes, &list), node_at_indices(nodes, field))
         else {
             return Ok(());
         };
@@ -711,10 +684,10 @@ impl ActionExecutor {
     /// The same for a key cleared, which leaves the entry the one its list's template gives.
     pub(super) fn refuse_clearing_a_key(nodes: &[OverseerNode], field: &[usize]) -> Result<(), OverseerError> {
         let Some((list, _)) = Self::list_keyed_by(nodes, field) else { return Ok(()) };
-        let given = Self::get_node_ref_by_indices(nodes, &list)
+        let given = node_at_indices(nodes, &list)
             .and_then(Self::entry_template_name)
             .and_then(|template| Self::template_for(nodes, &list, &template))
-            .zip(Self::get_node_ref_by_indices(nodes, field))
+            .zip(node_at_indices(nodes, field))
             .and_then(|(template, field)| Self::field_value_in(&template, &field.name).cloned());
         Self::refuse_a_key_another_entry_holds(nodes, field, &given.unwrap_or(OverseerValue::Null))
     }
@@ -730,7 +703,7 @@ impl ActionExecutor {
         if stood.is_empty() || !owner_path.starts_with(&stood) {
             return;
         }
-        if let Some(node) = Self::node_by_indices(nodes, entry) {
+        if let Some(node) = node_at_indices(nodes, entry) {
             FormulaEvaluator::keep_the_pressed_entry(stood, node.clone());
         }
     }
@@ -745,7 +718,7 @@ impl ActionExecutor {
         let (indices, effective_key_field) = Self::keyed_list_at(nodes, owner_path, list_path, key_field, "remove")?;
         // As the graph names the list - see `Shape`.
         let list_address = Self::build_disambiguated_path(nodes, &indices).join("/");
-        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
+        let list_node = node_at_indices_mut(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
 
         let pos = Self::the_entry_holding(list_node, &effective_key_field, key_value, list_path, "remove", |v| {
             Self::value_equals_with_key_precision(list_node, v, key_value)
@@ -761,7 +734,7 @@ impl ActionExecutor {
         let Some((&pos, list)) = entry.split_last() else {
             return Err(OverseerError::ValidationError(format!("remove: {} names no entry of a list", path)));
         };
-        let in_a_list = Self::node_by_indices(nodes, list).is_some_and(|parent| parent.node_type == "list");
+        let in_a_list = node_at_indices(nodes, list).is_some_and(|parent| parent.node_type == "list");
         if !in_a_list {
             return Err(OverseerError::ValidationError(format!(
                 "remove: {} is not an entry of a list, so there is nothing to remove it from",
@@ -782,11 +755,11 @@ impl ActionExecutor {
         named: &str,
     ) -> Result<(), OverseerError> {
         refuse_writing_into_a_given_entry(nodes, indices)?;
-        let list_node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("List", named))?;
+        let list_node = node_at_indices_mut(nodes, indices).ok_or_else(|| Self::not_found("List", named))?;
         refuse_a_given_entry(&list_node.children[pos], "be removed")?;
         let entry: Vec<usize> = indices.iter().copied().chain([pos]).collect();
         Self::keep_if_pressed(nodes, owner_path, &entry);
-        let list_node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("List", named))?;
+        let list_node = node_at_indices_mut(nodes, indices).ok_or_else(|| Self::not_found("List", named))?;
         let gone = list_node.children.remove(pos);
         // Shape, not value - and only when something was taken out.
         note_shape(Shape::Removed { list: list_address, entry: gone.name.into() });
@@ -879,7 +852,7 @@ impl ActionExecutor {
             }
         };
         let (at, _) = Self::found_at(snapshot, owner_path, &from_path, "Source not found")?;
-        Self::get_node_ref_by_indices(snapshot, &at).cloned().ok_or_else(|| Self::not_found("Source", &from_path))
+        node_at_indices(snapshot, &at).cloned().ok_or_else(|| Self::not_found("Source", &from_path))
     }
 
     /// What a copy from `source` puts into an entry made from this template: the overrides for its
@@ -908,9 +881,6 @@ impl ActionExecutor {
     ) -> (Vec<OverseerNode>, Vec<(String, OverseerNode)>) {
         const HOLDS_A_VALUE: [&str; 11] =
             ["string", "text", "textbox", "int", "float", "bool", "checkbox", "date", "timestamp", "tags", "enum"];
-        fn is_wrapper(node: &OverseerNode) -> bool {
-            node.is_hierarchy_transparent && (node.name.is_empty() || node.name == node.node_type)
-        }
         type Found<'a> = Vec<(String, &'a OverseerNode)>;
         /// Every field and every list under a node, by the names that lead to it.
         fn fields<'a>(node: &'a OverseerNode, trail: &mut Vec<String>, out: &mut Found<'a>, lists: &mut Found<'a>) {
@@ -996,7 +966,7 @@ impl ActionExecutor {
             node.children.iter().find(|c| c.name == name).or_else(|| {
                 node.children
                     .iter()
-                    .filter(|c| crate::addressing::is_wrapper(c))
+                    .filter(|c| is_wrapper(c))
                     .find_map(|c| field(c, name))
             })
         }
@@ -1015,7 +985,7 @@ impl ActionExecutor {
         let mut at = entry.to_vec();
         for name in path.split('/') {
             loop {
-                let node = Self::get_node_ref_by_indices(nodes, &at)?;
+                let node = node_at_indices(nodes, &at)?;
                 if let Some(i) = node.children.iter().position(|c| c.name == name) {
                     at.push(i);
                     break;
@@ -1023,7 +993,7 @@ impl ActionExecutor {
                 let i = node
                     .children
                     .iter()
-                    .position(|c| crate::addressing::is_wrapper(c) && Self::holds_named(c, name))?;
+                    .position(|c| is_wrapper(c) && Self::holds_named(c, name))?;
                 at.push(i);
             }
         }
@@ -1147,7 +1117,7 @@ impl ActionExecutor {
 
         let (new_item, style_guide) = {
             let document: &Vec<OverseerNode> = nodes;
-            let list_node = Self::get_node_ref_by_indices(document, &indices).ok_or_else(|| {
+            let list_node = node_at_indices(document, &indices).ok_or_else(|| {
                 Self::not_found("List", list_path)
             })?;
             if list_node.node_type != "list" {
@@ -1301,7 +1271,7 @@ impl ActionExecutor {
         };
 
         let made = new_item.name.to_string();
-        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
+        let list_node = node_at_indices_mut(nodes, &indices).ok_or_else(|| {
             Self::not_found("List", list_path)
         })?;
         let at = match goes {

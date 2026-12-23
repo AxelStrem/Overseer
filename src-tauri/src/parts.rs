@@ -14,6 +14,7 @@
 //! writes them, against the document's template, so what an entry leaves out is still its
 //! template's. Nothing works a part out on its own; it is only ever read into its document.
 
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
 use parking_lot::Mutex;
@@ -594,24 +595,6 @@ fn lists_with_parts(nodes: &[OverseerNode]) -> Vec<Vec<usize>> {
     out
 }
 
-fn at<'a>(nodes: &'a [OverseerNode], indices: &[usize]) -> Option<&'a OverseerNode> {
-    let (first, rest) = indices.split_first()?;
-    let mut node = nodes.get(*first)?;
-    for i in rest {
-        node = node.children.get(*i)?;
-    }
-    Some(node)
-}
-
-fn at_mut<'a>(nodes: &'a mut [OverseerNode], indices: &[usize]) -> Option<&'a mut OverseerNode> {
-    let (first, rest) = indices.split_first()?;
-    let mut node = nodes.get_mut(*first)?;
-    for i in rest {
-        node = node.children.get_mut(*i)?;
-    }
-    Some(node)
-}
-
 /// What a write left in a document's parts: each part file whose text it changed, with the text
 /// that file should now say, as a write through a mount is said - see `actions::mounts_written`.
 ///
@@ -632,11 +615,11 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
     // Two lists of one name keep their parts in one folder, and each reads the other's entries as
     // its own. Neither is written to its parts until one of them is renamed.
     let folders: Vec<Option<OverseerValue>> =
-        lists.iter().map(|place| at(nodes, place).and_then(|l| l.parameters.get(FOLDER).cloned())).collect();
+        lists.iter().map(|place| node_at_indices(nodes, place).and_then(|l| l.parameters.get(FOLDER).cloned())).collect();
     let mut out = Vec::new();
     for (place, indices) in lists.into_iter().enumerate() {
         if folders.iter().enumerate().any(|(other, f)| other != place && *f == folders[place]) {
-            if let Some(list) = at_mut(nodes, &indices) {
+            if let Some(list) = node_at_indices_mut(nodes, &indices) {
                 let why = format!("another list named '{}' keeps its parts in the same folder", list.name);
                 list.parameters.insert(PROBLEM.to_string(), OverseerValue::String(why));
             }
@@ -653,7 +636,7 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
         let Some(keys) = keys_of(nodes, &indices, &address) else { continue };
         // A part the list has not read, that an entry is now to go into, is read in first: it is
         // written from the entries the list holds of it.
-        let into_unread: Vec<String> = match at(nodes, &indices) {
+        let into_unread: Vec<String> = match node_at_indices(nodes, &indices) {
             Some(list) if leaves_parts_unread(list) => {
                 let unread = unread_of(list);
                 let mut hit: Vec<String> = keys
@@ -671,12 +654,12 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
         let keys = if into_unread.is_empty() {
             keys
         } else {
-            let Some(list) = at_mut(nodes, &indices) else { continue };
+            let Some(list) = node_at_indices_mut(nodes, &indices) else { continue };
             bring_in_for_a_write(list, &into_unread);
             let Some(keys) = keys_of(nodes, &indices, &address) else { continue };
             keys
         };
-        let Some(list) = at_mut(nodes, &indices) else { continue };
+        let Some(list) = node_at_indices_mut(nodes, &indices) else { continue };
         let Some(OverseerValue::String(folder)) = list.parameters.get(FOLDER).cloned() else { continue };
         let folder = PathBuf::from(folder);
         let mut problems = Vec::new();
@@ -721,7 +704,7 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
                     // One read from a part is written into the document as a new entry: where it
                     // was read is the part's text.
                     if child.parameters.remove(PART).is_some() {
-                        forget_where_it_was_read(child);
+                        child.forget_where_it_was_read();
                         the_documents_entries_moved = true;
                     }
                     let named = child.name.clone();
@@ -760,7 +743,7 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
                     let entry = &mut list.children[*at];
                     entry.parameters.remove(PART);
                     if from.is_some() {
-                        forget_where_it_was_read(entry);
+                        entry.forget_where_it_was_read();
                         list.set_source_fingerprint(None);
                     }
                 }
@@ -781,7 +764,7 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
             // text, at that file's depth, and take the indent it was read at for the part's unit.
             for (at, from) in &members {
                 if from.as_deref() != Some(key.as_str()) {
-                    forget_where_it_was_read(&mut list.children[*at]);
+                    list.children[*at].forget_where_it_was_read();
                 }
             }
             let any_out_of_place = members.iter().any(|(at, _)| !at_its_depth(&list.children[*at]));
@@ -797,7 +780,7 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
                         let mut entry = list.children[*at].clone();
                         entry.parameters.remove(PART);
                         if afresh && !at_its_depth(&entry) {
-                            forget_where_it_was_read(&mut entry);
+                            entry.forget_where_it_was_read();
                         }
                         entry
                     })
@@ -865,7 +848,7 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
 /// what it was written with, so a key reading a field its template gives would come out wrong,
 /// and nothing has changed it: whatever reaches it works it out first.
 fn keys_of(nodes: &[OverseerNode], indices: &[usize], address: &str) -> Option<Vec<Option<Result<String, String>>>> {
-    let list = at(nodes, indices)?;
+    let list = node_at_indices(nodes, indices)?;
     let lambda = key_of(list)?;
     let trail: Vec<String> = address.split('/').map(|s| s.to_string()).collect();
     Some(
@@ -964,16 +947,6 @@ fn entries_read(file: &Path) -> Option<usize> {
         }
     }
     read(file).and_then(|(_text, nodes)| count(&nodes))
-}
-
-/// Let go of where a node and everything in it were read, so it is written from what it holds.
-fn forget_where_it_was_read(node: &mut OverseerNode) {
-    node.source_snapshot = None;
-    node.set_source_id(None);
-    node.set_source_fingerprint(None);
-    for child in node.children.iter_mut() {
-        forget_where_it_was_read(child);
-    }
 }
 
 /// Whether an entry stands as a part's writer would put it: each line inside it one indent deeper,

@@ -72,7 +72,7 @@ pub use windows::{
     make_what_an_entry_holds, name_entries_as_parsed, not_worked_out, note_missed_under,
     out_of_view, paths_within, reading_more, reading_more_key, window_again, WHOLE,
 };
-pub(crate) use merge::merge_node;
+pub(crate) use merge::{mark_template_child_recursive, merge_node, written_mark};
 pub(crate) use passes::note_whole_walk;
 pub(crate) use templates::{
     as_a_template, mark_as_template_copy, note_the_stack, overridden_in, with_stacked,

@@ -1,6 +1,7 @@
 //! A field's value: converted to its type, set, counted up, toggled, cleared, and recorded as
 //! written.
 
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::marks;
 use crate::formula_evaluator::FormulaEvaluator;
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
@@ -190,14 +191,14 @@ impl ActionExecutor {
         let viewers = is_the_viewers(nodes, indices);
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         let value = if key == "value" {
-            let field = Self::get_node_ref_by_indices(nodes, indices).ok_or_else(|| Self::not_found("Target", target))?;
+            let field = node_at_indices(nodes, indices).ok_or_else(|| Self::not_found("Target", target))?;
             let value = as_the_field_holds(field, value)?;
             Self::refuse_a_key_another_entry_holds(nodes, indices, &value)?;
             value
         } else {
             value
         };
-        let node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("Target", target))?;
+        let node = node_at_indices_mut(nodes, indices).ok_or_else(|| Self::not_found("Target", target))?;
         // Equality-aware override: don't mark as override if value is unchanged
         let same = node.parameters.get(&key) == Some(&value);
         if !same {
@@ -237,7 +238,7 @@ impl ActionExecutor {
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_ref_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
+        let node = node_at_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         let cur_val = Self::get_effective(&node.parameters, &key)
             .or_else(|| node.parameters.get(&key))
@@ -263,7 +264,7 @@ impl ActionExecutor {
         if key == "value" {
             Self::refuse_a_key_another_entry_holds(nodes, &indices, &new_val)?;
         }
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
+        let node = node_at_indices_mut(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         node.parameters.insert(key.clone(), new_val.clone());
         Self::record_written(node, &key, Written::Value);
         if key == "value" {
@@ -352,13 +353,13 @@ impl ActionExecutor {
     /// reads which of an instance's children - or descendants, through the unnamed divs that lay
     /// it out - were written.
     pub(super) fn name_on_the_instance_above(nodes: &mut [OverseerNode], indices: &[usize]) {
-        let Some(name) = Self::get_node_ref_by_indices(nodes, indices).map(|n| n.name.clone()) else {
+        let Some(name) = node_at_indices(nodes, indices).map(|n| n.name.clone()) else {
             return;
         };
         let mut above = indices.to_vec();
         above.pop();
         while !above.is_empty() {
-            if let Some(parent) = Self::get_node_mut_by_indices(nodes, &above) {
+            if let Some(parent) = node_at_indices_mut(nodes, &above) {
                 let is_instance = matches!(
                     parent.parameters.get(marks::FROM_TEMPLATE),
                     Some(OverseerValue::Boolean(true))
@@ -382,7 +383,7 @@ impl ActionExecutor {
         Self::invalidate_source_fingerprints(nodes, &indices);
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
+        let node = node_at_indices_mut(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         let cur_val = Self::get_effective(&node.parameters, &key)
             .or_else(|| node.parameters.get(&key))
@@ -413,7 +414,7 @@ impl ActionExecutor {
         }
         let mut path = indices.to_vec();
         while !path.is_empty() {
-            if let Some(node) = Self::get_node_mut_by_indices(nodes, &path) {
+            if let Some(node) = node_at_indices_mut(nodes, &path) {
                 node.set_source_fingerprint(None);
             }
             path.pop();
@@ -433,7 +434,7 @@ impl ActionExecutor {
         if key == "value" {
             Self::refuse_clearing_a_key(nodes, &indices)?;
         }
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
+        let node = node_at_indices_mut(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         // What the template says stands again, as it does for a field nobody wrote. Left holding
         // nothing, the field read as empty until the document was opened again, whatever its
         // template gave it.

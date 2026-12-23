@@ -1695,6 +1695,16 @@ impl OverseerNode {
         result
     }
 
+    /// Let go of where this node and everything in it were read, so it is written from what it holds.
+    pub(crate) fn forget_where_it_was_read(&mut self) {
+        self.source_snapshot = None;
+        self.set_source_id(None);
+        self.set_source_fingerprint(None);
+        for child in self.children.iter_mut() {
+            child.forget_where_it_was_read();
+        }
+    }
+
     /// Convert this node (and its descendants) to a synthetic snapshot clone of their existing snapshots.
     /// Used when duplicating already-parsed structures (e.g., template children) so we preserve authored
     /// trivia but mark them as synthetic clones.

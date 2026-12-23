@@ -1,5 +1,6 @@
 //! Moving an entry within its list, and sorting a list.
 
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::formula_evaluator::{BoundValue, EvaluationContext, FormulaEvaluator};
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use super::ActionExecutor;
@@ -28,7 +29,7 @@ impl ActionExecutor {
         // Borrow lists mutably via indices carefully
         if same_list {
             let list_node =
-                Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
+                node_at_indices_mut(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
             let pos = Self::the_entry_holding(list_node, &effective_key_field, key_value, from_path, "move", |v| {
                 Self::value_equals(v, key_value)
             })?;
@@ -36,7 +37,7 @@ impl ActionExecutor {
                 refuse_a_given_entry(&list_node.children[pos], "be moved")?;
                 let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
                 Self::keep_if_pressed(nodes, owner_path, &entry);
-                let list_node = Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| {
+                let list_node = node_at_indices_mut(nodes, &from_indices).ok_or_else(|| {
                     Self::not_found("List", from_path)
                 })?;
                 let item = list_node.children.remove(pos);
@@ -54,7 +55,7 @@ impl ActionExecutor {
             // Different lists: remove from source, push/insert into dest
             let item_opt = {
                 let from_node =
-                    Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
+                    node_at_indices_mut(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
                 let pos = Self::the_entry_holding(from_node, &effective_key_field, key_value, from_path, "move", |v| {
                     Self::value_equals(v, key_value)
                 })?;
@@ -68,7 +69,7 @@ impl ActionExecutor {
                 }
                 Self::keep_if_pressed(nodes, owner_path, &entry);
                 let from_node =
-                    Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
+                    node_at_indices_mut(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
                 let mut item = from_node.children.remove(pos);
                 // Gone from the list it was pressed in, which is what a press answers.
                 crate::pressed::let_go(&mut item);
@@ -89,7 +90,7 @@ impl ActionExecutor {
             };
             if let Some(item) = item_opt {
                 let to_node =
-                    Self::get_node_mut_by_indices(nodes, &to_indices).ok_or_else(|| Self::not_found("List", to_path))?;
+                    node_at_indices_mut(nodes, &to_indices).ok_or_else(|| Self::not_found("List", to_path))?;
                 // Already taken out of the list it came from; a refused press writes nothing, so
                 // that is undone with the rest of it.
                 Self::refuse_a_key_already_held(to_node, &item, None, to_path, "move")?;
@@ -119,7 +120,7 @@ impl ActionExecutor {
         // taken to be reordered - not against a copy of the whole document.
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         let snapshot: &Vec<OverseerNode> = nodes;
-        let cur: &OverseerNode = Self::node_by_indices(snapshot, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
+        let cur: &OverseerNode = node_at_indices(snapshot, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
 
         // Every key is worked out before the children are taken, so a refused sort leaves the
         // list as it was. A key that fails is refused rather than sorted as empty: a field left
@@ -161,7 +162,7 @@ impl ActionExecutor {
             Ok::<_, OverseerError>(keys)
         })?;
 
-        let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
+        let list_node = node_at_indices_mut(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
         // What the template gave stays first, in its own order: only the instance's are sorted.
         let given = crate::resolver::given_entries(list_node);
         let mut taken = std::mem::take(&mut list_node.children);

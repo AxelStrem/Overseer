@@ -362,7 +362,17 @@ pub fn indices_at_path(nodes: &[OverseerNode], path: &str) -> Option<Vec<usize>>
     look(nodes, wanted, &mut trail).then_some(trail)
 }
 
-/// The node these child indices reach from the top, to change.
+/// The node these child indices reach from the top; no indices reach none.
+pub(crate) fn node_at_indices<'a>(nodes: &'a [OverseerNode], at: &[usize]) -> Option<&'a OverseerNode> {
+    let (first, rest) = at.split_first()?;
+    let mut node = nodes.get(*first)?;
+    for i in rest {
+        node = node.children.get(*i)?;
+    }
+    Some(node)
+}
+
+/// The node `node_at_indices` reaches, to change.
 pub(crate) fn node_at_indices_mut<'a>(nodes: &'a mut [OverseerNode], at: &[usize]) -> Option<&'a mut OverseerNode> {
     let (first, rest) = at.split_first()?;
     let mut node = nodes.get_mut(*first)?;

@@ -55,6 +55,7 @@
 //! environment's `mode` from what is inside it, where a context the document declares itself would
 //! be refused, since a document that never asked for a theme cannot be told its names are taken.
 
+use crate::addressing::node_at_indices_mut;
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
 use std::collections::HashMap;
@@ -460,7 +461,7 @@ pub fn resolve_contexts(nodes: &mut Vec<OverseerNode>) {
     walk_scope(nodes, nodes, &[], &mut seen, at_the_top, &mut work, &mut way, Taken::default(), Views::None);
 
     for (at, why) in work.refused {
-        if let Some(node) = node_at_mut(nodes, &at) {
+        if let Some(node) = node_at_indices_mut(nodes, &at) {
             node.parameters.insert(
                 crate::bases::ERROR.to_string(),
                 OverseerValue::String(why),
@@ -473,7 +474,7 @@ pub fn resolve_contexts(nodes: &mut Vec<OverseerNode>) {
         let children = if at.is_empty() {
             Some(&mut *nodes)
         } else {
-            node_at_mut(nodes, &at).map(|node| &mut node.children)
+            node_at_indices_mut(nodes, &at).map(|node| &mut node.children)
         };
         if let Some(children) = children {
             if after {
@@ -498,13 +499,13 @@ pub fn resolve_contexts_within(nodes: &mut [OverseerNode], at: &[usize]) {
     // below gives it from the calendar - see `view_contexts_of`.
     let a_day = at
         .split_last()
-        .is_some_and(|(_, above)| !above.is_empty() && node_at_mut(nodes, above).is_some_and(|n| n.node_type == "calendar"));
-    let Some(container) = node_at_mut(nodes, at) else {
+        .is_some_and(|(_, above)| !above.is_empty() && node_at_indices_mut(nodes, above).is_some_and(|n| n.node_type == "calendar"));
+    let Some(container) = node_at_indices_mut(nodes, at) else {
         return;
     };
     leave_out_copies(&mut container.children);
     let given = leave_out_what_entries_took(nodes, Some(at));
-    let Some(container) = node_at_mut(nodes, at) else {
+    let Some(container) = node_at_indices_mut(nodes, at) else {
         return;
     };
     // An entry whose declarations are all its template's holds none of them by now.
@@ -524,13 +525,13 @@ pub fn resolve_contexts_within(nodes: &mut [OverseerNode], at: &[usize]) {
     walk_scope(nodes, nodes, &[], &mut seen, at_the_top, &mut work, &mut way, Taken::default(), Views::None);
     let within = |place: &Vec<usize>| place.starts_with(at);
     for (place, why) in work.refused.into_iter().filter(|(place, _)| within(place)) {
-        if let Some(node) = node_at_mut(nodes, &place) {
+        if let Some(node) = node_at_indices_mut(nodes, &place) {
             node.parameters.insert(crate::bases::ERROR.to_string(), OverseerValue::String(why));
         }
     }
     // Deepest first, as above. The containers on the way down hold their copies already.
     for (place, copies, after) in work.copies.into_iter().filter(|(place, _, _)| within(place)).rev() {
-        if let Some(node) = node_at_mut(nodes, &place) {
+        if let Some(node) = node_at_indices_mut(nodes, &place) {
             if after {
                 node.children.extend(copies);
             } else {
@@ -556,7 +557,7 @@ fn leave_out_what_entries_took(nodes: &mut [OverseerNode], only: Option<&[usize]
     taken.sort_unstable_by(|a, b| b.cmp(a));
     for place in taken {
         let Some((last, entry)) = place.split_last() else { continue };
-        if let Some(entry) = node_at_mut(nodes, entry) {
+        if let Some(entry) = node_at_indices_mut(nodes, entry) {
             if *last < entry.children.len() {
                 entry.children.remove(*last);
             }
@@ -678,7 +679,7 @@ pub fn bring_back(nodes: &mut [OverseerNode], entry_at: &[usize], name: &str) ->
     };
     let (mut declaration, before) = declaration;
     crate::resolver::mark_as_template_copy(&mut declaration);
-    let Some(entry) = node_at_mut(nodes, entry_at) else { return false };
+    let Some(entry) = node_at_indices_mut(nodes, entry_at) else { return false };
     // After the copies, which a lookup is to meet first.
     let after_copies = entry.children.iter().take_while(|c| is_copy(c)).count();
     let place = before
@@ -779,15 +780,6 @@ fn declarations_of<'a>(level: &[(Vec<usize>, &'a OverseerNode)], takes: &'a [Ove
     }
     declared.extend(own.iter().copied().filter(|o| !takes.iter().any(|t| t.name == o.name)));
     declared
-}
-
-fn node_at_mut<'a>(nodes: &'a mut [OverseerNode], at: &[usize]) -> Option<&'a mut OverseerNode> {
-    let (first, rest) = at.split_first()?;
-    let mut node = nodes.get_mut(*first)?;
-    for index in rest {
-        node = node.children.get_mut(*index)?;
-    }
-    Some(node)
 }
 
 /// The nodes of one container's level, looked through its wrappers - an unnamed div or tab, an
@@ -1150,7 +1142,9 @@ fn override_with(
         .parameters
         .insert(CONTEXT_COPY.to_string(), OverseerValue::Boolean(true));
     crate::environment::settle(&mut worked_out);
-    forget_the_text(&mut worked_out);
+    // A copy is no text of the document's: nothing of it is to be written, or found by the writer
+    // as though it were.
+    worked_out.forget_where_it_was_read();
     worked_out
 }
 
@@ -1165,15 +1159,4 @@ fn take_refusal(nodes: &mut [OverseerNode]) -> Option<String> {
         }
     }
     None
-}
-
-/// A copy is no text of the document's: nothing of it is to be written, or found by the writer as
-/// though it were.
-fn forget_the_text(node: &mut OverseerNode) {
-    node.source_snapshot = None;
-    node.set_source_id(None);
-    node.set_source_fingerprint(None);
-    for child in node.children.iter_mut() {
-        forget_the_text(child);
-    }
 }

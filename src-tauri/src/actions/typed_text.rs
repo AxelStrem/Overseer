@@ -1,5 +1,6 @@
 //! Text typed in the page and not written yet, put in its fields while a press reads them.
 
+use crate::addressing::node_at_indices_mut;
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
 use super::ActionExecutor;
@@ -32,7 +33,7 @@ pub fn put_typed_text(nodes: &mut [OverseerNode], typed: &[(Vec<String>, Oversee
     let mut held = std::collections::HashMap::new();
     for (path, value) in typed {
         let Some(indices) = ActionExecutor::owner_indices_by_path(nodes, path) else { continue };
-        let Some(node) = ActionExecutor::get_node_mut_by_indices(nodes, &indices) else { continue };
+        let Some(node) = node_at_indices_mut(nodes, &indices) else { continue };
         // What is typed into a secret box is never put on the document, even for one press: a
         // page sends it only to the operation a `call` names it for.
         if node.kind() != "textbox" || is_secret_box(node) {

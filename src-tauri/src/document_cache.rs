@@ -27,6 +27,7 @@
 //! So is a document declined for being too large: it goes to disk as it arrives, once both its
 //! tree and its graph are in - see `trim`.
 
+use crate::addressing::node_at_indices;
 use crate::types::OverseerNode;
 use std::sync::Arc;
 
@@ -1134,7 +1135,7 @@ impl<'a> Grown<'a> {
     fn of(nodes: &'a [OverseerNode], made: &[(Vec<usize>, String)]) -> Option<Grown<'a>> {
         let mut grown = Grown { lists: Vec::new(), entries: Vec::new() };
         for (place, name) in made {
-            let list = node_at(nodes, place)?;
+            let list = node_at_indices(nodes, place)?;
             if !grown.lists.iter().any(|held| std::ptr::eq(*held, list)) {
                 grown.lists.push(list);
             }
@@ -1142,15 +1143,6 @@ impl<'a> Grown<'a> {
         }
         Some(grown)
     }
-}
-
-fn node_at<'a>(nodes: &'a [OverseerNode], place: &[usize]) -> Option<&'a OverseerNode> {
-    let (first, rest) = place.split_first()?;
-    let mut node = nodes.get(*first)?;
-    for &index in rest {
-        node = node.children.get(index)?;
-    }
-    Some(node)
 }
 
 fn add_new(held: &mut Vec<(String, String)>, more: Vec<(String, String)>) {
@@ -1220,7 +1212,7 @@ pub fn reads_as_taken(text: &str, nodes: &[OverseerNode], made: &[(Vec<usize>, S
     })?;
     let mut reads = held;
     for (place, _) in made {
-        add_new(&mut reads, crate::actions::mounts_held_in(std::slice::from_ref(node_at(nodes, place)?)));
+        add_new(&mut reads, crate::actions::mounts_held_in(std::slice::from_ref(node_at_indices(nodes, place)?)));
     }
     Some(reads)
 }

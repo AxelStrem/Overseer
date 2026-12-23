@@ -1,5 +1,6 @@
 //! What the server and the page ask of an entry directly: add, remove, move, copy and set.
 
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use super::ActionExecutor;
 use super::entries::{refuse_a_given_entry, refuse_writing_into_a_given_entry};
@@ -81,7 +82,7 @@ impl ActionExecutor {
         let list_address = Self::build_disambiguated_path(nodes, parent_indices).join("/");
         refuse_writing_into_a_given_entry(nodes, parent_indices)?;
 
-        let parent = Self::get_node_mut_by_indices(nodes, parent_indices).ok_or_else(|| {
+        let parent = node_at_indices_mut(nodes, parent_indices).ok_or_else(|| {
             OverseerError::ValidationError(format!("No list holds {}", entry_path))
         })?;
         if parent.node_type != "list" {
@@ -160,12 +161,12 @@ impl ActionExecutor {
         }
 
         let item = {
-            let source = Self::get_node_ref_by_indices(nodes, &from)
+            let source = node_at_indices(nodes, &from)
                 .filter(|n| n.node_type == "list")
                 .ok_or_else(|| {
                     OverseerError::ValidationError(format!("{} is not in a list", entry_path))
                 })?;
-            let target = Self::get_node_ref_by_indices(nodes, &to)
+            let target = node_at_indices(nodes, &to)
                 .filter(|n| n.node_type == "list")
                 .ok_or_else(|| {
                     OverseerError::ValidationError(format!("{} is not a list", to_list_path))
@@ -233,7 +234,7 @@ impl ActionExecutor {
 
         // Shape, not value, and not one `Shape` can follow - see `note_structural`.
         note_structural();
-        let source = Self::get_node_mut_by_indices(nodes, &from)
+        let source = node_at_indices_mut(nodes, &from)
             .ok_or_else(|| OverseerError::ValidationError(format!("{} is not in a list", entry_path)))?;
         source.children.remove(from_pos);
         // Neither list matches its text any more, and a list that still does is replayed from it
@@ -241,7 +242,7 @@ impl ActionExecutor {
         // in, which can move the list it left: out of an entry's own list, to before that entry.
         source.set_source_fingerprint(None);
         Self::mark_field_explicit_override(nodes, &from);
-        let target = Self::get_node_mut_by_indices(nodes, &to)
+        let target = node_at_indices_mut(nodes, &to)
             .ok_or_else(|| OverseerError::ValidationError(format!("{} is not a list", to_list_path)))?;
         // Never above what the template gave, which stands first.
         let at = before_pos
@@ -302,12 +303,12 @@ impl ActionExecutor {
             )));
         }
         let (mut item, template) = {
-            let source = Self::get_node_ref_by_indices(nodes, &from)
+            let source = node_at_indices(nodes, &from)
                 .filter(|n| n.node_type == "list")
                 .ok_or_else(|| {
                     OverseerError::ValidationError(format!("{} is not in a list", entry_path))
                 })?;
-            let target = Self::get_node_ref_by_indices(nodes, &to)
+            let target = node_at_indices(nodes, &to)
                 .filter(|n| n.node_type == "list")
                 .ok_or_else(|| {
                     OverseerError::ValidationError(format!("{} is not a list", to_list_path))
@@ -342,7 +343,7 @@ impl ActionExecutor {
         refuse_writing_into_a_given_entry(nodes, &to)?;
         // A name no sibling has, as an appended entry gets; its place settles it afterwards - see
         // `resolver::name_entries_as_parsed`.
-        let target = Self::get_node_mut_by_indices(nodes, &to)
+        let target = node_at_indices_mut(nodes, &to)
             .ok_or_else(|| OverseerError::ValidationError(format!("{} is not a list", to_list_path)))?;
         let stem = template.unwrap_or_else(|| item.node_type.to_string());
         let mut ordinal = target.children.len() + 1;
@@ -373,13 +374,13 @@ impl ActionExecutor {
             Some(_) => Some(false),
             None => None,
         };
-        let Some(node) = Self::get_node_ref_by_indices(nodes, list) else { return false };
+        let Some(node) = node_at_indices(nodes, list) else { return false };
         if let Some(said) = says(node) {
             return said;
         }
         match Self::tree_root_of(nodes, list) {
             Some(root) if root.as_slice() != list => {
-                Self::get_node_ref_by_indices(nodes, &root).and_then(says).unwrap_or(false)
+                node_at_indices(nodes, &root).and_then(says).unwrap_or(false)
             }
             _ => false,
         }
@@ -402,12 +403,12 @@ impl ActionExecutor {
         let target = format!("/{}", path.join("/"));
         let (at, _) = Self::found_at(nodes, &[], &target, "Target not found")?;
         // Reordered within its own lane: the value is what it was, and nothing changed it.
-        let held = Self::get_node_ref_by_indices(nodes, &at).and_then(|n| n.parameters.get("value"));
+        let held = node_at_indices(nodes, &at).and_then(|n| n.parameters.get("value"));
         if held == Some(&value) {
             return Ok(());
         }
         Self::assign_value(nodes, &target, value)?;
-        let handles = Self::get_node_ref_by_indices(nodes, &at)
+        let handles = node_at_indices(nodes, &at)
             .is_some_and(|n| n.children.iter().any(|c| c.node_type == "on" && c.name == "change"));
         if handles {
             Self::settle_for_what_comes_next(nodes);
@@ -445,12 +446,12 @@ impl ActionExecutor {
     /// entries hold their children in are made from the template, which says nothing of it: the
     /// tree's root list speaks for every level of it.
     fn movable_at(nodes: &[OverseerNode], list: &[usize]) -> Movable {
-        let Some(node) = Self::get_node_ref_by_indices(nodes, list) else { return Movable::No };
+        let Some(node) = node_at_indices(nodes, list) else { return Movable::No };
         if let Some(said) = Self::says_movable(node) {
             return said;
         }
         match Self::tree_root_of(nodes, list) {
-            Some(root) if root.as_slice() != list => Self::get_node_ref_by_indices(nodes, &root)
+            Some(root) if root.as_slice() != list => node_at_indices(nodes, &root)
                 .and_then(Self::says_movable)
                 .unwrap_or(Movable::No),
             _ => Movable::No,
@@ -461,7 +462,7 @@ impl ActionExecutor {
     /// list itself, or one of the lists named by its `tree=` that its entries, and theirs, hold
     /// their children in. Unnamed divs between them are layout, and are passed over.
     pub(crate) fn tree_root_of(nodes: &[OverseerNode], list: &[usize]) -> Option<Vec<usize>> {
-        let at = |i: usize| Self::get_node_ref_by_indices(nodes, &list[..i]);
+        let at = |i: usize| node_at_indices(nodes, &list[..i]);
         if at(list.len()).is_none_or(|n| n.node_type != "list") {
             return None;
         }
@@ -504,12 +505,12 @@ impl ActionExecutor {
             Self::resolve_target_indices(nodes, &[], anchored, &segments)
         };
         let (Some(entry_at), Some(to)) = (find(entry_path), find(to_list_path)) else { return Ok(()) };
-        let Some(list) = Self::get_node_ref_by_indices(nodes, &to) else { return Ok(()) };
+        let Some(list) = node_at_indices(nodes, &to) else { return Ok(()) };
         let Some(tree) = Self::tree_of(list) else { return Ok(()) };
         if field.len() != 1 || field[0] != tree {
             return Ok(());
         }
-        let Some(entry) = Self::get_node_ref_by_indices(nodes, &entry_at) else { return Ok(()) };
+        let Some(entry) = node_at_indices(nodes, &entry_at) else { return Ok(()) };
         let wanted = crate::addressing::key_of_value(value).unwrap_or_default();
         let had = crate::addressing::key_of(entry, &tree).unwrap_or_default();
         if wanted != had && Self::movable_at(nodes, &to) != Movable::Anywhere {

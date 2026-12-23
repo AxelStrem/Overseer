@@ -1,5 +1,6 @@
 //! Finding a node by the path an action names it by, and making the days and cells it names.
 
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::marks;
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use super::ActionExecutor;
@@ -118,15 +119,15 @@ impl ActionExecutor {
             let Some(indices) = Self::resolve_target_indices(nodes, owner_path, anchored, &calendar_segments) else {
                 continue;
             };
-            let is_calendar = Self::node_by_indices(nodes, &indices).is_some_and(|n| n.node_type == "calendar");
+            let is_calendar = node_at_indices(nodes, &indices).is_some_and(|n| n.node_type == "calendar");
             if !is_calendar {
                 continue;
             }
-            let held = Self::node_by_indices(nodes, &indices).is_some_and(|n| n.children.iter().any(|c| c.name == day));
+            let held = node_at_indices(nodes, &indices).is_some_and(|n| n.children.iter().any(|c| c.name == day));
             if !held {
-                let cell = Self::node_by_indices(nodes, &indices)
+                let cell = node_at_indices(nodes, &indices)
                     .and_then(|calendar| crate::resolver::calendar_day_cell(calendar, &day, nodes));
-                if let (Some(cell), Some(calendar)) = (cell, Self::get_node_mut_by_indices(nodes, &indices)) {
+                if let (Some(cell), Some(calendar)) = (cell, node_at_indices_mut(nodes, &indices)) {
                     if crate::resolver::add_calendar_day(calendar, cell) {
                         note_structural();
                     }
@@ -143,7 +144,7 @@ impl ActionExecutor {
     fn make_owners_day_written(nodes: &mut Vec<OverseerNode>, owner_path: &[String], anchored: bool, segments: &[String]) {
         let Some(owner) = Self::find_indices_by_name_path(nodes, owner_path) else { return };
         let calendars: Vec<usize> = (0..owner.len())
-            .filter(|&at| Self::node_by_indices(nodes, &owner[..=at]).is_some_and(|n| n.node_type == "calendar"))
+            .filter(|&at| node_at_indices(nodes, &owner[..=at]).is_some_and(|n| n.node_type == "calendar"))
             .collect();
         if calendars.is_empty() {
             return;
@@ -154,14 +155,14 @@ impl ActionExecutor {
             if !target.starts_with(cell) {
                 continue;
             }
-            let Some(day) = Self::node_by_indices(nodes, cell).map(|n| n.name.clone()) else { continue };
+            let Some(day) = node_at_indices(nodes, cell).map(|n| n.name.clone()) else { continue };
             Self::make_day_new(nodes, &owner[..=at], &day);
         }
     }
 
     /// Marks a calendar's day as new and freezes its fields, unless the day was written already.
     fn make_day_new(nodes: &mut [OverseerNode], calendar: &[usize], day: &str) {
-        let Some(calendar) = Self::get_node_mut_by_indices(nodes, calendar) else { return };
+        let Some(calendar) = node_at_indices_mut(nodes, calendar) else { return };
         // A day the block wrote is named among the calendar's overrides when it is read; any
         // other is a cell the template gave, which this write is the first to reach.
         let written = matches!(
@@ -231,7 +232,7 @@ impl ActionExecutor {
     /// node or the parameter is no formula.
     pub fn formula_at(nodes: &Vec<OverseerNode>, address: &str, parameter: &str) -> Option<String> {
         let (indices, _) = Self::found_at(nodes, &[], address, "Target not found").ok()?;
-        match Self::get_node_ref_by_indices(nodes, &indices)?.parameters.get(parameter)? {
+        match node_at_indices(nodes, &indices)?.parameters.get(parameter)? {
             OverseerValue::Formula(text) => Some(text.to_string()),
             _ => None,
         }
@@ -251,7 +252,7 @@ impl ActionExecutor {
         doing: &str,
     ) -> Result<Vec<usize>, OverseerError> {
         let (indices, _) = Self::found_at(nodes, owner_path, path, "List not found")?;
-        let list = Self::get_node_ref_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", path))?;
+        let list = node_at_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", path))?;
         if list.node_type != "list" {
             return Err(OverseerError::ValidationError(format!("{}: {} is not a list", doing, path)));
         }
@@ -271,7 +272,7 @@ impl ActionExecutor {
         if !key_field.is_empty() {
             return Ok((indices, key_field.to_string()));
         }
-        match Self::get_node_ref_by_indices(nodes, &indices).and_then(|list| list.parameters.get("key")) {
+        match node_at_indices(nodes, &indices).and_then(|list| list.parameters.get("key")) {
             Some(OverseerValue::String(key)) => Ok((indices, key.clone())),
             _ => Err(OverseerError::ValidationError(format!(
                 "{}: no key-field said, and {} has no key",
@@ -334,7 +335,7 @@ impl ActionExecutor {
                             break;
                         }
                         let landed_on_wrapper = Self::find_indices_by_name_path(nodes, &abs)
-                            .and_then(|indices| Self::node_by_indices(nodes, &indices))
+                            .and_then(|indices| node_at_indices(nodes, &indices))
                             .map(crate::addressing::is_wrapper)
                             .unwrap_or(false);
                         if !landed_on_wrapper {
@@ -369,15 +370,6 @@ impl ActionExecutor {
             }
         }
         None
-    }
-
-    pub(super) fn node_by_indices<'a>(nodes: &'a [OverseerNode], indices: &[usize]) -> Option<&'a OverseerNode> {
-        let (first, rest) = indices.split_first()?;
-        let mut node = nodes.get(*first)?;
-        for index in rest {
-            node = node.children.get(*index)?;
-        }
-        Some(node)
     }
 
     pub(crate) fn find_indices_by_name_path(nodes: &[OverseerNode], path: &[String]) -> Option<Vec<usize>> {
@@ -593,21 +585,6 @@ impl ActionExecutor {
             chain.append(&mut tail);
             Some(chain)
         })
-    }
-
-    pub(super) fn get_node_mut_by_indices<'a>(
-        nodes: &'a mut [OverseerNode],
-        indices: &[usize],
-    ) -> Option<&'a mut OverseerNode> {
-        let (first, rest) = indices.split_first()?;
-        rest.iter().try_fold(nodes.get_mut(*first)?, |node, index| node.children.get_mut(*index))
-    }
-
-    pub(super) fn get_node_ref_by_indices<'a>(
-        nodes: &'a [OverseerNode],
-        indices: &[usize],
-    ) -> Option<&'a OverseerNode> {
-        Self::node_by_indices(nodes, indices)
     }
 
     /// The indices of the node a press or typed text names by its path of names.

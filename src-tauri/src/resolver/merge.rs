@@ -1,5 +1,6 @@
 //! What an instance writes, merged onto the copy of its template.
 
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::marks;
 use crate::types::{NodeSourceSnapshot, OverseerNode, OverseerValue};
 use super::GIVEN_ENTRY;
@@ -20,33 +21,6 @@ fn find_accessible_child_path(node: &OverseerNode, target_name: &str) -> Option<
                 let mut path = vec![i];
                 path.append(&mut subpath);
                 return Some(path);
-            }
-        }
-    }
-    None
-}
-
-/// Helper: get a mutable reference to a child using an index path
-fn get_child_mut_by_path<'a>(
-    node: &'a mut OverseerNode,
-    path: &[usize],
-) -> Option<&'a mut OverseerNode> {
-    if path.is_empty() {
-        return None;
-    }
-    let mut current: *mut OverseerNode = node as *mut _;
-    // SAFETY: We ensure at most one mutable reference is active by walking iteratively.
-    for (depth, &idx) in path.iter().enumerate() {
-        unsafe {
-            let current_ref = &mut *current;
-            if idx >= current_ref.children.len() {
-                return None;
-            }
-            let child_ptr: *mut OverseerNode = &mut current_ref.children[idx];
-            if depth == path.len() - 1 {
-                return Some(&mut *child_ptr);
-            } else {
-                current = child_ptr;
             }
         }
     }
@@ -119,18 +93,10 @@ fn find_unnamed_from(
     walk_paths(container, &mut Vec::new(), &mut paths);
     paths.into_iter().find(|path| {
         path.as_slice() >= cursor
-            && get_child_by_path(container, path)
+            && node_at_indices(&container.children, path)
                 .map(|candidate| is_unnamed(candidate) && unnamed_types_match(wanted, candidate))
                 .unwrap_or(false)
     })
-}
-
-fn get_child_by_path<'a>(node: &'a OverseerNode, path: &[usize]) -> Option<&'a OverseerNode> {
-    let mut current = node;
-    for &idx in path {
-        current = current.children.get(idx)?;
-    }
-    Some(current)
 }
 
 /// The position just after the node at `path`, at its own depth.
@@ -197,7 +163,7 @@ pub(crate) fn merge_node(template: &mut OverseerNode, overrides: &[OverseerNode]
             let parent = if parent_path.is_empty() {
                 Some(&mut *template)
             } else {
-                get_child_mut_by_path(template, parent_path)
+                node_at_indices_mut(&mut template.children, parent_path)
             };
             if let Some(parent) = parent {
                 let index = (*index).min(parent.children.len());
@@ -219,7 +185,7 @@ pub(crate) fn merge_node(template: &mut OverseerNode, overrides: &[OverseerNode]
                     return None;
                 }
                 find_accessible_child_path(template, &override_field.name).filter(|path| {
-                    get_child_by_path(template, path)
+                    node_at_indices(&template.children, path)
                         .map(|found| !is_unnamed(found))
                         .unwrap_or(false)
                 })
@@ -230,7 +196,7 @@ pub(crate) fn merge_node(template: &mut OverseerNode, overrides: &[OverseerNode]
 
         match path {
             Some(path) => {
-                if let Some(template_field) = get_child_mut_by_path(template, &path) {
+                if let Some(template_field) = node_at_indices_mut(&mut template.children, &path) {
                     // A mount holds what its file brings in, so there is nothing of the template's
                     // node to merge it into: it takes the node's place whole, a template's empty
                     // default for a mount an instance may give. Merged, it kept the template's type
@@ -291,15 +257,21 @@ fn mark_written_unless_marked(node: &mut OverseerNode, merged: &OverseerNode, po
     }
 }
 
-/// Whether a node was written into the block of the node it is a direct child of, and where.
-pub(super) fn written_here(node: &OverseerNode) -> Option<usize> {
+/// Where in its block a node was written, and how many unnamed nodes below the block's own node
+/// it landed - what the walk recorded when it merged the block.
+pub(crate) fn written_mark(node: &OverseerNode) -> Option<(usize, usize)> {
     match (
         node.parameters.get(marks::WRITTEN_AT),
         node.parameters.get(marks::WRITTEN_UP),
     ) {
-        (Some(OverseerValue::Integer(at)), Some(OverseerValue::Integer(0))) => Some(*at as usize),
+        (Some(OverseerValue::Integer(at)), Some(OverseerValue::Integer(up))) => Some((*at as usize, *up as usize)),
         _ => None,
     }
+}
+
+/// Whether a node was written into the block of the node it is a direct child of, and where.
+pub(super) fn written_here(node: &OverseerNode) -> Option<usize> {
+    written_mark(node).filter(|(_, up)| *up == 0).map(|(at, _)| at)
 }
 
 /// Whether a node was written with a `{ }` block of its own, as it was read.
@@ -522,7 +494,7 @@ pub(super) fn merge_into_field(template_field: &mut OverseerNode, override_field
 }
 
 /// Mark a node and its subtree as template-derived by adding _template_ markers for present params
-pub(super) fn mark_template_child_recursive(node: &mut OverseerNode) {
+pub(crate) fn mark_template_child_recursive(node: &mut OverseerNode) {
     if let Some(existing_snapshot) = node.source_snapshot.clone() {
         let fingerprint = existing_snapshot.fingerprint;
         node.source_snapshot = Some(NodeSourceSnapshot::template_clone_of(&existing_snapshot));

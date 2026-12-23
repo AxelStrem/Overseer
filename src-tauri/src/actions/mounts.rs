@@ -1,6 +1,7 @@
 //! Mounted files: each held as it was last read, brought into a document and let go, and what a
 //! change wrote into them.
 
+use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::marks;
 use crate::resolver;
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
@@ -286,7 +287,7 @@ pub fn mounts_written(nodes: &[OverseerNode], report: Option<&Changed>) -> Vec<M
     let every_one = report.is_none_or(|changed| changed.shape_unknown);
     let mut out = Vec::new();
     for indices in loaded {
-        let Some(mount) = ActionExecutor::get_node_ref_by_indices(document, &indices) else { continue };
+        let Some(mount) = node_at_indices(document, &indices) else { continue };
         if !every_one {
             let address = ActionExecutor::build_disambiguated_path(document, &indices).join("/");
             let under = |reached: &str| reached == address || reached.starts_with(&format!("{}/", address));
@@ -777,7 +778,7 @@ impl ActionExecutor {
                 owner_indices.to_vec()
             };
         // Use immutable borrow to read source before mutating
-        let mount_ro = Self::get_node_ref_by_indices(nodes, &target_indices).ok_or_else(|| {
+        let mount_ro = node_at_indices(nodes, &target_indices).ok_or_else(|| {
             OverseerError::ValidationError("load_mount target not found".to_string())
         })?;
         if mount_ro.node_type != "mount" {
@@ -864,7 +865,7 @@ impl ActionExecutor {
         // Asked before it is copied. Those that bring in many count once for all of them.
         let _counting = RESOLVE_AFTER_MOUNT.with(|flag| flag.get()).then(|| resolver::counting(nodes));
         let named = format!("{}/{}", read_from.as_ref().map_or("", |(file, _)| file), internal_path.join("/"));
-        let room = Self::get_node_ref_by_indices(nodes, &target_indices)
+        let room = node_at_indices(nodes, &target_indices)
             .map_or(Ok(()), |mount| resolver::take_for_mount(mount, &named, found));
         let target_node_opt = match room {
             Ok(()) => found.cloned(),
@@ -875,7 +876,7 @@ impl ActionExecutor {
         };
         // Mutate the mount node and set status
         let mount_node =
-            Self::get_node_mut_by_indices(nodes, &target_indices).ok_or_else(|| {
+            node_at_indices_mut(nodes, &target_indices).ok_or_else(|| {
                 OverseerError::ValidationError("load_mount target not found".to_string())
             })?;
         // Which file this came from and how it stood, whether it loaded or not: a document held
@@ -947,7 +948,7 @@ impl ActionExecutor {
                 owner_indices.to_vec()
             };
         let mount_node =
-            Self::get_node_mut_by_indices(nodes, &target_indices).ok_or_else(|| {
+            node_at_indices_mut(nodes, &target_indices).ok_or_else(|| {
                 OverseerError::ValidationError("unload_mount target not found".to_string())
             })?;
         if mount_node.node_type != "mount" {

@@ -90,15 +90,6 @@ pub(super) fn refresh_sort_keys_holding(
     }
     let mut found = Vec::new();
     find(nodes, &mut Vec::new(), &mut Vec::new(), &mut Vec::new(), &touched, &mut found, &mut crate::addressing::Level::default());
-
-    fn at_mut<'a>(nodes: &'a mut [OverseerNode], at: &[usize]) -> Option<&'a mut OverseerNode> {
-        let (first, rest) = at.split_first()?;
-        let mut node = nodes.get_mut(*first)?;
-        for i in rest {
-            node = node.children.get_mut(*i)?;
-        }
-        Some(node)
-    }
     for list in found {
         let keys: Vec<OverseerValue> = {
             let root: &[OverseerNode] = nodes;
@@ -119,7 +110,7 @@ pub(super) fn refresh_sort_keys_holding(
                 })
                 .collect()
         };
-        if let Some(node) = at_mut(nodes, &list.at) {
+        if let Some(node) = crate::addressing::node_at_indices_mut(nodes, &list.at) {
             for (child, key) in node.children.iter_mut().zip(keys) {
                 child.parameters.insert(marks::UI_SORT_KEY.to_string(), key);
             }
