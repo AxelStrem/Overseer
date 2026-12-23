@@ -99,7 +99,7 @@ fn at(day: &str) -> chrono::DateTime<Utc> {
 ///
 /// Another working out at `then` comes between the two, as another document of the same top name
 /// is on a server. It leaves the guess of what a working out will reach that is right for `then`
-/// - see `resolver::Guessing` - and with that the calendar is made again in place. With a guess
+/// (see `resolver::Guessing`), and with that the calendar is made again in place. With a guess
 /// that fails the document is worked out whole, and nothing here would be tested.
 fn values_held_and_fresh(source: &str, first: &str, then: &str) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
     let forget = || {
