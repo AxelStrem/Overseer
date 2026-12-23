@@ -415,4 +415,6 @@ mod what_a_bases_mount_brings_in_is_not_written_into_the_document;
 mod what_a_value_was_worked_out_from;
 mod what_a_viewer_is_looking_at;
 mod where_a_days_calories_came_from;
+mod every_formula_function_gives_its_answer_or_says_what_is_wrong;
+mod every_list_method_gives_its_answer_or_says_what_is_wrong;
 mod wrapper_transparency;

@@ -1,5 +1,6 @@
 //! What the tests share.
 
+use overseer::types::{OverseerError, OverseerValue};
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// What the crate keeps for the whole process - the snapshots of every parse, the documents held
@@ -71,4 +72,21 @@ pub fn first_difference(was: &str, now: &str) -> String {
         ),
         None => format!("same lines, different length: {} bytes became {}", was.len(), now.len()),
     }
+}
+
+/// Works out each row's formula and holds it to the row's answer: a value as `Debug` writes it,
+/// `Integer(3)`, or the whole text of an error. Every row that differs is said, not the first
+/// alone.
+pub fn every_row_holds(rows: &[(&str, &str)], eval: impl Fn(&str) -> Result<OverseerValue, OverseerError>) {
+    let differ: Vec<String> = rows
+        .iter()
+        .filter_map(|(formula, expected)| {
+            let got = match eval(formula) {
+                Ok(value) => format!("{value:?}"),
+                Err(error) => error.to_string(),
+            };
+            (got != *expected).then(|| format!("{formula}\n  expected {expected}\n  got      {got}"))
+        })
+        .collect();
+    assert!(differ.is_empty(), "{} of {} rows differ:\n{}", differ.len(), rows.len(), differ.join("\n"));
 }
