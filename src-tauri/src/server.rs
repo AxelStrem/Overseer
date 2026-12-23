@@ -1750,10 +1750,25 @@ pub struct SearchedEntry {
 /// A node as an answer gives it: without the worked-out copies of contexts, which have no address
 /// and are no part of what the document holds - see `contexts`. The declarations stay, so a
 /// caller sees what the document says, and the children line up with `child_addresses`.
+///
+/// Nor which files its mounts were read from and how each stood, as the page is not told them.
 fn answered(node: &OverseerNode) -> OverseerNode {
+    fn leave_out_files(node: &mut OverseerNode) {
+        if node.node_type == "mount" {
+            for mark in [marks::MOUNT_FILE, marks::MOUNT_STAMP, marks::MOUNT_WITHIN] {
+                node.parameters.remove(mark);
+            }
+        }
+        node.children.iter_mut().for_each(leave_out_files);
+    }
     let mut node = node.clone();
     crate::contexts::leave_out_copies(&mut node.children);
+    leave_out_files(&mut node);
     node
+}
+
+fn not_there_to_replace(document: &str) -> RequestError {
+    RequestError::Stale(format!("'{}' is not there to replace", document))
 }
 
 /// The address of each immediate child of a node sitting at `address`.
@@ -2285,7 +2300,11 @@ impl DocumentRoot {
         let document = self.named(name);
         let relative = self.checked_name(&document)?.to_path_buf();
         let created = !self.root.join(&relative).exists();
-        let path = if created { self.new_document(&document, &relative)? } else { self.resolve_for(name, crate::access::Need::EditSource)? };
+        let path = if created {
+            self.new_document(&document, &relative, matches!(expect, Expect::Version(_)))?
+        } else {
+            self.resolve_for(name, crate::access::Need::EditSource)?
+        };
         let _held = crate::writelock::lock(&path);
         match (std::fs::read_to_string(&path).ok(), &expect) {
             (Some(_), Expect::Absent) => {
@@ -2307,9 +2326,7 @@ impl DocumentRoot {
                     )));
                 }
             }
-            (None, Expect::Version(_)) => {
-                return Err(RequestError::Stale(format!("'{}' is not there to replace", document)));
-            }
+            (None, Expect::Version(_)) => return Err(not_there_to_replace(&document)),
             (None, _) => {}
         }
         self.write_document(&path, &document, text)?;
@@ -2324,8 +2341,11 @@ impl DocumentRoot {
 
     /// Where a document not there yet is to go, for whoever is asking: refused unless they may
     /// write the text of a document of that name, and made only inside the root, its folders
-    /// included.
-    fn new_document(&self, document: &str, relative: &Path) -> std::result::Result<PathBuf, RequestError> {
+    /// included. `replacing` one that was to be there is refused before any folder is made.
+    ///
+    /// Someone who may not is told what they are told of a document that is there and not shared
+    /// with them, or the difference would say which names are taken.
+    fn new_document(&self, document: &str, relative: &Path, replacing: bool) -> std::result::Result<PathBuf, RequestError> {
         use crate::access::{allows, Asker, Need};
         let asker = crate::access::asker();
         let may = match &asker {
@@ -2335,7 +2355,15 @@ impl DocumentRoot {
             Asker::Visitor => false,
         };
         if !may {
-            return Err(RequestError::ReadOnly(format!("'{}' may not be made by you", document)));
+            return Err(match &asker {
+                Asker::Person(me) if relative.components().next() != Some(Component::Normal(me.as_ref())) => {
+                    RequestError::NotFound(format!("no document '{}'", document))
+                }
+                _ => RequestError::ReadOnly(format!("'{}' may not be made by you", document)),
+            });
+        }
+        if replacing {
+            return Err(not_there_to_replace(document));
         }
         let candidate = self.root.join(relative);
         let folder = candidate.parent().unwrap_or(&self.root);

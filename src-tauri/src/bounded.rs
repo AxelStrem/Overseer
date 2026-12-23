@@ -141,6 +141,11 @@ impl<K: Eq + Hash + Clone, V> Bounded<K, V> {
         self.held.values().map(|held| &held.value)
     }
 
+    /// The same, each with the key it is held under.
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.held.iter().map(|(key, held)| (key, &held.value))
+    }
+
     /// Let go of everything held, handing it back.
     pub fn take_values(&mut self) -> Vec<V> {
         self.bytes = 0;

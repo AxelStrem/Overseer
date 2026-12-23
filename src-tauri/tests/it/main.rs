@@ -127,6 +127,8 @@ mod a_hold_runs_its_own_actions;
 #[cfg(feature = "server")]
 mod a_key_acts_as_its_account;
 #[cfg(feature = "server")]
+mod every_route_answers_each_asker_what_they_may;
+#[cfg(feature = "server")]
 mod several_documents_are_watched_in_one_stream;
 mod a_key_two_entries_share_is_refused;
 mod a_large_derived_document_saves_only_its_edits;

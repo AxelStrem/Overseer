@@ -1232,7 +1232,7 @@ impl Params {
             .and_then(|of| self.given_position(of))
             .map(|at| (template_name(&self.listed[at].0), &self.listed[at].1));
         self.own()
-            .filter(|(k, _)| !only_for_writing_back(k) && !only_for_the_parts(k))
+            .filter(|(k, _)| !only_for_writing_back(k) && !only_for_the_parts(k) && !only_for_the_mounts(k))
             .chain(template_type)
             .map(|(k, v)| (k, self.for_the_page(k, v)))
     }
@@ -1297,6 +1297,13 @@ fn only_for_writing_back(key: &str) -> bool {
                 | marks::WRITTEN_UP
                 | marks::INHERIT_FROM
         )
+}
+
+/// Which file a mount was read from, how it stood, and the same of the files that one read: paths
+/// on the server's disk, and signs of whether something is there, which no one opening the
+/// document is to be told. The page reads none of them.
+fn only_for_the_mounts(key: &str) -> bool {
+    matches!(key, marks::MOUNT_FILE | marks::MOUNT_STAMP | marks::MOUNT_WITHIN)
 }
 
 /// A note the server keeps on a list with parts to read and write them - the folder they are in,

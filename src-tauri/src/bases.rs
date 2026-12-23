@@ -549,6 +549,14 @@ pub fn library_name(file: &Path) -> Option<String> {
     })
 }
 
+/// Whether a file is in one of the libraries, once links are followed.
+pub fn in_a_library(file: &Path) -> bool {
+    let Some(file) = canonical(file) else {
+        return false;
+    };
+    libraries().iter().filter_map(|dir| canonical(dir)).any(|dir| file.starts_with(dir))
+}
+
 /// Every file a document inherits from, as its text names them: the bases its instances and lists
 /// name, found as the resolver finds them from the document's folder, and those each of these
 /// names in turn. Only files that are there, each once, in the order they are first named.

@@ -47,10 +47,11 @@ The token stays what it was: whoever holds it may do anything.
   name, chip colour, chip icon, chip shape, bot flag or password, and answers as `GET` does - `color`,
   `icon` and `shape` are `null` for none. A display
   name is inline markdown (see the specification's "Tags"): it shows at most 64 characters, and is
-  at most 1000 as written, its markup included.
+  at most 1000 as written, its markup included. A new password signs the account out everywhere
+  but where it was changed.
 - **`POST /account/invite`**, for an admin or the token, answers `{"link": "/join?invite=...",
   "expires": ...}`. With `{"reset": "<username>"}` the link sets a new password for that account
-  instead, and signs it out everywhere.
+  instead, and signs it out everywhere; using one ends any other made for that account.
 - **`POST /account/sharing`** makes the person's `sharing.os` (see below) when they have none,
   with a form that adds an entry, and answers `{"document": "<username>/sharing.os"}`; one that
   is there already is left as it is. The page's "Sharing" opens it.
@@ -117,7 +118,8 @@ page, each a tick of its own:
 
 An entry that ticks none of them still lets whoever it is with read the document in the page. An
 entry written before there were ticks, `can = "edit"`, means `edit`. `sharing.os` itself is never
-shared, whatever it says.
+shared, whatever it says. It may be made from a template in the same folder or a library, and
+from nowhere else - and whoever may edit that template changes what is shared.
 
 The text accesses guard the API's text routes only. The page itself is handed a document's text
 to draw it, and saves what is changed in it as a whole text, under `read` and `edit`: someone who

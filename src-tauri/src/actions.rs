@@ -53,7 +53,11 @@ pub use crate::marks::MOUNT_PATH;
 type FileStamp = (std::time::SystemTime, u64);
 struct Mounted {
     stamp: FileStamp,
-    within: Vec<(String, String)>,
+    /// The files it was worked out from beside its own, and how each stood: what its mounts read
+    /// and the bases its templates came from.
+    within: std::sync::Arc<Vec<(String, String)>>,
+    /// Those of them whoever it was read for may not read, and so was not shown - see `held_for`.
+    refused: std::sync::Arc<Vec<String>>,
     /// The entries its windows leave out that it was worked out with all the same, because a
     /// host read them - see `resolver::holding`.
     held: Vec<(String, String)>,
@@ -73,6 +77,45 @@ impl Mounted {
     fn current(&self, stamp: FileStamp) -> bool {
         self.stamp == stamp && self.within.iter().all(|(file, was)| mount_stamp(file) == *was)
     }
+}
+
+/// Between a mounted file and whoever a reading of it was kept apart for - see `held_apart`.
+const APART: char = '\u{1f}';
+
+/// What a mounted file read without a file its asker may not read is held under: apart from the
+/// reading that shows it whole, which is for whoever may read all of it.
+fn held_apart(key: &str) -> String {
+    format!("{}{}{:?}", key, APART, crate::access::asker())
+}
+
+/// Look at the reading of a mounted file that is for whoever is asking. A file one person may read
+/// can mount, or be made from, one they may not: what it holds as its owner sees it is no more
+/// theirs than that file is.
+///
+/// Who may read what is asked without the cache's lock, since a `sharing.os` is worked out for it.
+fn held_for<T>(key: &str, look: impl FnOnce(&Mounted) -> T) -> Option<T> {
+    if !crate::access::may_read_still(key) {
+        return None;
+    }
+    let mut look = Some(look);
+    for under in [key.to_string(), held_apart(key)] {
+        let Some((reading, within, refused)) = MOUNTED
+            .lock()
+            .ok()?
+            .peek(&under)
+            .map(|held| (held.reading, held.within.clone(), held.refused.clone()))
+        else {
+            continue;
+        };
+        // It is theirs when they may read of its files just what whoever it was read for might.
+        if within.iter().all(|(file, _)| crate::access::may_read_still(file) != refused.contains(file)) {
+            let mut cache = MOUNTED.lock().ok()?;
+            // Unless it was read again meanwhile, from files not asked about here.
+            let held = cache.get(&under).filter(|held| held.reading == reading)?;
+            return look.take().map(|look| look(held));
+        }
+    }
+    None
 }
 
 /// Bounded, so every file ever mounted is not held for good - see `bounded`. One let go is read
@@ -3393,23 +3436,36 @@ impl ActionExecutor {
     /// that is still what the files say, without a copy of it.
     pub(crate) fn mounted_as_held(path: &str) -> Option<std::sync::Arc<Vec<OverseerNode>>> {
         let stamp = file_stamp(path)?;
-        let mut cache = MOUNTED.lock().ok()?;
-        let held = cache.get(&path.to_string())?;
-        held.current(stamp).then(|| held.nodes.clone())
+        held_for(path, |held| held.current(stamp).then(|| held.nodes.clone())).flatten()
     }
 
     /// A mounted file's document as it was last read, and which reading that was - without asking
     /// whether the file has changed since, which the mount that read it answers for.
     pub(crate) fn mounted_reading(path: &str) -> Option<(u64, std::sync::Arc<Vec<OverseerNode>>)> {
-        let mut cache = MOUNTED.lock().ok()?;
-        cache.get(&path.to_string()).map(|held| (held.reading, held.nodes.clone()))
+        held_for(path, |held| (held.reading, held.nodes.clone()))
+    }
+
+    /// Which readings of a mounted file are held, whoever they are for and without counting it as
+    /// a use: for tidying up what was made from them. Asked as whoever's page happens to be worked
+    /// out, a file they may not read would count as refused to them, and their own document, which
+    /// has nothing to do with it, would be kept by no cache - see `access::refused_any`.
+    pub(crate) fn readings_held(path: &str) -> Vec<u64> {
+        MOUNTED.lock().map_or_else(
+            |_| Vec::new(),
+            |cache| {
+                cache
+                    .iter()
+                    .filter(|(key, _)| key.split(APART).next() == Some(path))
+                    .map(|(_, held)| held.reading)
+                    .collect()
+            },
+        )
     }
 
     /// What a mounted file's values read as they were worked out, and which reading of it that
     /// was - see `Mounted::reads`.
     pub(crate) fn mounted_reads(path: &str) -> Option<(u64, std::sync::Arc<crate::dependencies::Graph>)> {
-        let mut cache = MOUNTED.lock().ok()?;
-        cache.get(&path.to_string()).map(|held| (held.reading, held.reads.clone()))
+        held_for(path, |held| (held.reading, held.reads.clone()))
     }
 
     /// Reads again the mounts in `nodes` of these files, as they stand with what is held now - for
@@ -3478,13 +3534,9 @@ impl ActionExecutor {
         }
     }
 
-    /// The files a mounted file's own mounts read, as it was last read.
+    /// The files a mounted file was worked out from beside its own, as it was last read.
     fn mounted_within(path: &str) -> Vec<(String, String)> {
-        MOUNTED
-            .lock()
-            .ok()
-            .and_then(|cache| cache.peek(&path.to_string()).map(|held| held.within.clone()))
-            .unwrap_or_default()
+        held_for(path, |held| held.within.to_vec()).unwrap_or_default()
     }
 
     /// Parse and resolve a mounted document, reusing the last result while the file on disk
@@ -3520,31 +3572,27 @@ impl ActionExecutor {
         let mut wanted = crate::resolver::held_now();
         let mut held_before: Vec<(String, String)> = Vec::new();
         if let Some(stamp) = stamp {
-            if let Ok(mut cache) = cache.lock() {
-                if let Some(held) = cache.get(&key) {
-                    if held.current(stamp) {
-                        // One walk of the file for all of them. The entries name a list or two, and
-                        // a walk of the whole file for each one grew with every round: for a host
-                        // reaching fifty days it was a quarter of the time the file took to read.
-                        let lists: std::collections::HashSet<&str> =
-                            wanted.iter().map(|(list, _)| list.as_str()).collect();
-                        // The first node at each address, as `addressing::find` would take.
-                        let mut found: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
-                        if !lists.is_empty() {
-                            crate::addressing::walk(&held.nodes, &mut |address, n| {
-                                if lists.contains(address) && !found.contains_key(address) {
-                                    let windowed = crate::resolver::is_windowed(n) || n.node_type == "calendar";
-                                    found.insert(address.to_string(), windowed);
-                                }
-                            });
+            let kept = held_for(&key, |held| held.current(stamp).then(|| (held.nodes.clone(), held.held.clone())));
+            if let Some((nodes, held)) = kept.flatten() {
+                // One walk of the file for all of them. The entries name a list or two, and
+                // a walk of the whole file for each one grew with every round: for a host
+                // reaching fifty days it was a quarter of the time the file took to read.
+                let lists: std::collections::HashSet<&str> = wanted.iter().map(|(list, _)| list.as_str()).collect();
+                // The first node at each address, as `addressing::find` would take.
+                let mut found: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+                if !lists.is_empty() {
+                    crate::addressing::walk(&nodes, &mut |address, n| {
+                        if lists.contains(address) && !found.contains_key(address) {
+                            let windowed = crate::resolver::is_windowed(n) || n.node_type == "calendar";
+                            found.insert(address.to_string(), windowed);
                         }
-                        wanted.retain(|(list, _)| found.get(list).copied().unwrap_or(false));
-                        if wanted.iter().all(|entry| held.held.contains(entry)) {
-                            return Ok(held.nodes.clone());
-                        }
-                        held_before = held.held.clone();
-                    }
+                    });
                 }
+                wanted.retain(|(list, _)| found.get(list).copied().unwrap_or(false));
+                if wanted.iter().all(|entry| held.contains(entry)) {
+                    return Ok(nodes);
+                }
+                held_before = held;
             }
         }
         // Read again with what it held before as well, so a host reading a day each time does not
@@ -3578,17 +3626,30 @@ impl ActionExecutor {
         // Recorded as it is worked out, so a host can take what reads nothing of its own as it is
         // here rather than work it out again - see `Mounted::reads`.
         let folder = std::path::Path::new(path).parent().map(|dir| dir.to_path_buf());
-        let ((), reads) = crate::dependencies::recorded_apart(|| {
+        let (bases, reads) = crate::dependencies::recorded_apart(|| {
             crate::environment::without(|| {
                 crate::docmgr::manager::DocumentManager::with_document(folder, || {
                     crate::docmgr::manager::DocumentManager::without_document_file(|| {
                         Self::preload_mounts(&mut ext_nodes);
-                        crate::resolver::resolve_document(&mut ext_nodes)
+                        crate::resolver::resolve_document(&mut ext_nodes);
+                        crate::bases::held(&ext_nodes)
                     })
                 })
             })
         });
-        let within = mounts_held(&ext_nodes);
+        let mut within = mounts_held(&ext_nodes);
+        for base in bases {
+            if !within.contains(&base) {
+                within.push(base);
+            }
+        }
+        let refused: Vec<String> = within
+            .iter()
+            .map(|(file, _)| file)
+            .filter(|file| !crate::access::may_read_still(file))
+            .cloned()
+            .collect();
+        let held_under = if refused.is_empty() { key } else { held_apart(&key) };
 
         // Not kept when a mount inside it was refused for a circle: read from elsewhere, the same
         // file may well open whole.
@@ -3601,8 +3662,8 @@ impl ActionExecutor {
                 let reading = READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 let bytes = crate::document_cache::footprint(&ext_nodes) + reads.footprint();
                 cache.insert(
-                    key,
-                    Mounted { stamp, within, held: held_now, reading, nodes: ext_nodes.clone(), reads: std::sync::Arc::new(reads) },
+                    held_under,
+                    Mounted { stamp, within: within.into(), refused: refused.into(), held: held_now, reading, nodes: ext_nodes.clone(), reads: std::sync::Arc::new(reads) },
                     bytes,
                     crate::bounded::limit(),
                 );

@@ -74,12 +74,19 @@ struct Asking {
     asker: Asker,
     /// The folder the people's folders are in.
     root: PathBuf,
+    /// What was answered of the files asked about over and over - see `may_read_still`.
+    read: RefCell<std::collections::HashMap<String, bool>>,
 }
 
 thread_local! {
     static ASKING: RefCell<Option<Asking>> = const { RefCell::new(None) };
     /// Whether anything was refused since the request began - see `refused_any`.
     static REFUSED: Cell<bool> = const { Cell::new(false) };
+    /// The folder whose `sharing.os` is being worked out, if one is. What it is made from is then
+    /// what is in that folder and in the libraries, whoever happened to ask: read on the asker's
+    /// terms it would need the terms being worked out, without end, and what was held of it would
+    /// be as they were allowed.
+    static SHARING_READ: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 /// Work as `asker`, whose documents are in folders under `root`.
@@ -88,6 +95,7 @@ pub fn within<T>(asker: Asker, root: &Path, f: impl FnOnce() -> T) -> T {
         held.replace(Some(Asking {
             asker,
             root: root.to_path_buf(),
+            read: RefCell::default(),
         }))
     });
     let refused_before = REFUSED.with(|r| r.replace(false));
@@ -121,9 +129,16 @@ pub fn refused_any() -> bool {
 /// Whether whoever is asking may do `need` with this file.
 ///
 /// A file that is not there is allowed: reading it fails as a missing file does, which is
-/// what a refusal must look like anyway. So is one outside the root - the templates that ship
-/// with Overseer, a theme - which belongs to no one.
+/// what a refusal must look like anyway. One outside the root is open to the token alone, but
+/// for the libraries bases are found in, which every document may be made from: a mount or a base
+/// may name any path, and what else is on the server's disk - the documents themselves, beside
+/// the examples a visitor is shown - is not for whoever writes one.
 pub fn may(file: &Path, need: Need) -> bool {
+    if let Some(folder) = SHARING_READ.with(|held| held.borrow().clone()) {
+        return !need.writes()
+            && (crate::bases::in_a_library(file)
+                || matches!((file.canonicalize(), folder.canonicalize()), (Ok(file), Ok(folder)) if file.starts_with(&folder)));
+    }
     let allowed = ASKING.with(|held| {
         let held = held.borrow();
         let Some(asking) = held.as_ref() else {
@@ -136,7 +151,11 @@ pub fn may(file: &Path, need: Need) -> bool {
             // The templates that ship with Overseer are read by every document a server works
             // out, and a page may open the drawer's base itself - see `drawer` - but nothing a
             // request does changes them for everyone.
-            return !need.writes() || !crate::drawer::in_shipped_library(&file);
+            return if asking.asker == Asker::Anyone {
+                !need.writes() || !crate::drawer::in_shipped_library(&file)
+            } else {
+                !need.writes() && crate::bases::in_a_library(&file)
+            };
         };
         // The directory of people is the server's to write, from its accounts, and nobody's
         // through a document - the token's included, or a name could be changed past the profile.
@@ -188,6 +207,32 @@ pub fn may_write_part(part: &Path, document: &Path) -> bool {
 /// The same, for a path as the engine keeps it.
 pub fn may_read(file: &str) -> bool {
     may(Path::new(file), Need::Read)
+}
+
+/// The same, asked once per file for as long as the request lasts: for what is asked of the same
+/// files again and again while one document is worked out.
+pub fn may_read_still(file: &str) -> bool {
+    if SHARING_READ.with(|held| held.borrow().is_some()) {
+        return may_read(file);
+    }
+    let known = ASKING.with(|held| match held.borrow().as_ref() {
+        None => Some(true),
+        Some(asking) if asking.asker == Asker::Anyone => Some(true),
+        Some(asking) => asking.read.borrow().get(file).copied(),
+    });
+    if let Some(known) = known {
+        if !known {
+            REFUSED.with(|r| r.set(true));
+        }
+        return known;
+    }
+    let allowed = may_read(file);
+    ASKING.with(|held| {
+        if let Some(asking) = held.borrow().as_ref() {
+            asking.read.borrow_mut().insert(file.to_string(), allowed);
+        }
+    });
+    allowed
 }
 
 /// The rule itself, for a file named relative to the root.
@@ -452,8 +497,27 @@ impl Sharing {
 
 type Stamp = Option<(std::time::SystemTime, u64)>;
 
-static SHARED: LazyLock<Mutex<std::collections::HashMap<PathBuf, (Stamp, Sharing)>>> =
+/// A `sharing.os` as it was read: how it stood then, how the files it is made from did, and what
+/// it says.
+type Read = (Stamp, Vec<(String, String)>, Sharing);
+
+static SHARED: LazyLock<Mutex<std::collections::HashMap<PathBuf, Read>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// Says whose `sharing.os` is being worked out for as long as it lives - see `SHARING_READ`.
+struct SharingRead(Option<PathBuf>);
+
+impl SharingRead {
+    fn of(folder: &Path) -> Self {
+        SharingRead(SHARING_READ.with(|held| held.replace(Some(folder.to_path_buf()))))
+    }
+}
+
+impl Drop for SharingRead {
+    fn drop(&mut self) {
+        SHARING_READ.with(|held| *held.borrow_mut() = self.0.take());
+    }
+}
 
 /// What the owner of this folder shares.
 pub fn shared_by(folder: &Path) -> Vec<Share> {
@@ -461,25 +525,27 @@ pub fn shared_by(folder: &Path) -> Vec<Share> {
 }
 
 /// What the owner of this folder shares, with the groups its entries may name, read again only
-/// once their `sharing.os` has changed.
+/// once their `sharing.os` has changed, or a file it is made from.
 pub fn sharing_of(folder: &Path) -> Sharing {
     let file = folder.join(SHARING);
     let stamp = std::fs::metadata(&file)
         .ok()
         .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
     if let Ok(held) = SHARED.lock() {
-        if let Some((then, sharing)) = held.get(&file) {
-            if *then == stamp {
+        if let Some((then, bases, sharing)) = held.get(&file) {
+            if *then == stamp && bases.iter().all(|(base, then)| crate::actions::mount_stamp(base) == *then) {
                 return sharing.clone();
             }
         }
     }
-    let sharing = std::fs::read_to_string(&file)
-        .ok()
-        .map(|text| read_sharing(&text))
-        .unwrap_or_default();
+    let (sharing, bases) = {
+        let _reading = SharingRead::of(folder);
+        crate::docmgr::manager::DocumentManager::with_document(Some(folder.to_path_buf()), || {
+            std::fs::read_to_string(&file).ok().map(|text| read_with_bases(&text)).unwrap_or_default()
+        })
+    };
     if let Ok(mut held) = SHARED.lock() {
-        held.insert(file, (stamp, sharing.clone()));
+        held.insert(file, (stamp, bases, sharing.clone()));
     }
     sharing
 }
@@ -493,13 +559,19 @@ pub fn read_shares(text: &str) -> Vec<Share> {
 /// The entries and the groups of a `sharing.os`: an entry of any of its lists with a `document`
 /// and a `with` is a share, and one with a `name` and `members` a group.
 pub fn read_sharing(text: &str) -> Sharing {
+    read_with_bases(text).0
+}
+
+/// The same, with the files its templates came from and how each stood.
+fn read_with_bases(text: &str) -> (Sharing, Vec<(String, String)>) {
     let Ok((_, mut nodes)) = crate::parser::parse_document(text) else {
-        return Sharing::default();
+        return Default::default();
     };
     crate::environment::without(|| crate::resolver::resolve_document(&mut nodes));
     let mut sharing = Sharing::default();
     collect(&nodes, &mut sharing);
-    sharing
+    let bases = crate::bases::held(&nodes);
+    (sharing, bases)
 }
 
 fn collect(nodes: &[crate::types::OverseerNode], out: &mut Sharing) {

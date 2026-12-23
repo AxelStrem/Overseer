@@ -1372,7 +1372,7 @@ impl FormulaEvaluator {
     }
 
     /// Lets go of the frames nothing will ask for again: those of files that have changed since
-    /// they were read, and those of an older reading of a mounted file than the one held now, from
+    /// they were read, and those of an older reading of a mounted file than those held now, from
     /// which the next frame of it would be made. A pass that is reading one keeps it - see
     /// `Boundary::frame`.
     ///
@@ -1389,23 +1389,21 @@ impl FormulaEvaluator {
             files
         };
         // Read before the lock is taken again, so the mounted files' lock is never taken inside it.
-        let standing: Vec<(String, String, Option<String>)> = files
+        let standing: Vec<(String, String, Vec<u64>)> = files
             .into_iter()
             .map(|file| {
                 let stamp = crate::actions::mount_stamp(&file);
-                let reading = crate::actions::ActionExecutor::mounted_reading(&file).map(|(r, _)| r.to_string());
-                (file, stamp, reading)
+                let readings = crate::actions::ActionExecutor::readings_held(&file);
+                (file, stamp, readings)
             })
             .collect();
         FRAMES.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| {
-            let Some((_, stamp, reading)) = standing.iter().find(|(file, _, _)| *file == f.file) else {
+            let Some((_, stamp, readings)) = standing.iter().find(|(file, _, _)| *file == f.file) else {
                 return true;
             };
             let own = f.stamp.split('|').next().unwrap_or_default();
-            let current = match reading {
-                Some(r) => f.stamp.rsplit('|').next() == Some(r.as_str()),
-                None => !unheld,
-            };
+            let of = f.stamp.rsplit('|').next().and_then(|r| r.parse::<u64>().ok());
+            let current = if readings.is_empty() { !unheld } else { of.is_some_and(|r| readings.contains(&r)) };
             own == stamp && current
         });
     }

@@ -448,6 +448,19 @@ async fn require_access(
     next: axum::middleware::Next,
 ) -> Response {
     let headers = request.headers();
+    // Without a token or accounts there is no cookie another site's page would have to do without:
+    // it could make the browser of whoever visits it write here, and the browser says that it did.
+    if !service.access.is_restricted()
+        && service.accounts.is_none()
+        && !request.method().is_safe()
+        && headers.get("sec-fetch-site").is_some_and(|v| v == "cross-site")
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "requests from other sites are not taken here" })),
+        )
+            .into_response();
+    }
     let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -520,7 +533,6 @@ fn to_sign_in(uri: &axum::http::Uri) -> Response {
     redirect(&format!("/signin?next={}", escaped_for_query(&here)), None)
 }
 
-/// The account the token says it acts for, in `X-Overseer-As`.
 /// What an `Authorization: Bearer ...` header presents.
 fn bearer_secret(value: &str) -> Option<&str> {
     value
@@ -530,6 +542,7 @@ fn bearer_secret(value: &str) -> Option<&str> {
         .filter(|v| !v.is_empty())
 }
 
+/// The account the token says it acts for, in `X-Overseer-As`.
 fn acting_for(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-overseer-as")
@@ -543,6 +556,7 @@ fn acting_for(headers: &HeaderMap) -> Option<String> {
 /// This runs before the check above, because presenting the token is how a browser gets in.
 async fn sign_in(
     State(service): State<Service>,
+    headers: HeaderMap,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let presented = params.get("token").map(|s| s.as_str());
@@ -557,9 +571,10 @@ async fn sign_in(
     let cookie = format!(
         // HttpOnly: no part of the page needs to read this, and nothing that cannot read it
         // can leak it. SameSite=Strict: another site must not be able to ride the session.
-        "{}={}; Path=/; HttpOnly; SameSite=Strict",
+        "{}={}; Path=/; HttpOnly; SameSite=Strict{}",
         TOKEN_COOKIE,
-        presented.unwrap_or_default()
+        presented.unwrap_or_default(),
+        if over_https(&headers) { "; Secure" } else { "" }
     );
     Response::builder()
         .status(StatusCode::SEE_OTHER)
@@ -570,10 +585,18 @@ async fn sign_in(
 }
 
 
-/// Refuse to bounce anywhere but back into this server.
+/// Refuse to bounce anywhere but back into this server. A browser reads `\` as `/` and passes over
+/// a tab or a line break, so an address holding any of them may lead elsewhere - and a line break
+/// is no header at all.
 fn staying_here(next: Option<&str>) -> &str {
     match next {
-        Some(next) if next.starts_with('/') && !next.starts_with("//") => next,
+        Some(next)
+            if next.starts_with('/')
+                && !next.starts_with("//")
+                && !next.contains(|c: char| c == '\\' || c.is_control()) =>
+        {
+            next
+        }
         _ => "/",
     }
 }
@@ -608,6 +631,14 @@ fn redirect(to: &str, cookie: Option<String>) -> Response {
     response.body(Body::empty()).expect("static response")
 }
 
+/// Whether the browser's request came over HTTPS, as the proxy in front of the server says.
+fn over_https(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+}
+
 /// The cookie that keeps someone signed in, or with no token, the one that ends it.
 ///
 /// SameSite=Lax rather than the token cookie's Strict: a link to a document, followed from a
@@ -615,10 +646,6 @@ fn redirect(to: &str, cookie: Option<String>) -> Response {
 /// HTTPS, as it does through Railway's proxy, and not otherwise, so that a server on a laptop
 /// can still be signed in to.
 fn session_cookie(headers: &HeaderMap, token: Option<&str>) -> String {
-    let secure = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case("https"));
     let lasts = match token {
         Some(_) => overseer::accounts::SESSION_LASTS.num_seconds(),
         None => 0,
@@ -628,7 +655,7 @@ fn session_cookie(headers: &HeaderMap, token: Option<&str>) -> String {
         SESSION_COOKIE,
         token.unwrap_or_default(),
         lasts,
-        if secure { "; Secure" } else { "" }
+        if over_https(headers) { "; Secure" } else { "" }
     )
 }
 
@@ -922,6 +949,7 @@ struct OwnChange {
 async fn change_me(
     State(service): State<Service>,
     Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
     Json(body): Json<OwnChange>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let accounts = service.accounts.as_ref().ok_or_else(|| {
@@ -951,6 +979,7 @@ async fn change_me(
             body.shape.as_deref(),
             body.bot,
             password,
+            cookie_named(&headers, SESSION_COOKIE).as_deref(),
             chrono::Utc::now(),
         )
         .map_err(account_refusal)?;
@@ -1063,8 +1092,8 @@ async fn invite(
                 Json(json!({ "error": "only an admin may invite" })),
             ));
         }
-        Caller::Stranger => return Err(sign_in_first()),
-        _ => {}
+        Caller::Stranger | Caller::Visitor => return Err(sign_in_first()),
+        Caller::Person(_) | Caller::Service => {}
     }
     if let Some(username) = body.reset.as_deref() {
         if accounts.user(&username.trim().to_lowercase()).is_none() {

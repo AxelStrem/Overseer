@@ -429,12 +429,13 @@ fn a_text_is_made_as_given_and_never_written_over_unasked() {
 fn a_text_reaches_only_where_its_writer_may_write() {
     let _shared = shared();
     let (documents, root) = documents("reach");
-    // A folder shared for editing takes new documents too; anywhere else of ap31's does not.
+    // A folder shared for editing takes new documents too; anywhere else of ap31's does not, and says
+    // what it says of a document that is there and not shared.
     assert_eq!(
         put(&documents, bob(), "ap31/shared/plan.os", TRACKER, Expect::Anything),
         Ok(("ap31/shared/plan.os".into(), true))
     );
-    assert!(matches!(put(&documents, bob(), "ap31/private/plan.os", TRACKER, Expect::Anything), Err(RequestError::ReadOnly(_))));
+    assert!(matches!(put(&documents, bob(), "ap31/private/plan.os", TRACKER, Expect::Anything), Err(RequestError::NotFound(_))));
     assert!(!root.join("ap31/private").exists(), "no folder is made for a write refused");
     // Shared to read, not to change.
     let version = overseer::app_api::version_of(FOODS);
@@ -446,7 +447,7 @@ fn a_text_reaches_only_where_its_writer_may_write() {
         Err(RequestError::ReadOnly(overseer::access::NO_EDIT_SOURCE.into()))
     );
     assert_eq!(std::fs::read_to_string(root.join("ap31/page/plan.os")).unwrap(), TRACKER);
-    assert!(matches!(put(&documents, bob(), "ap31/page/new.os", TRACKER, Expect::Anything), Err(RequestError::ReadOnly(_))));
+    assert!(matches!(put(&documents, bob(), "ap31/page/new.os", TRACKER, Expect::Anything), Err(RequestError::NotFound(_))));
     assert!(!root.join("ap31/page/new.os").exists());
     // Nobody signed in, a path that climbs, and the shipped library.
     assert_eq!(put(&documents, Asker::Stranger, "ap31/shared/x.os", TRACKER, Expect::Anything), Err(RequestError::SignIn));

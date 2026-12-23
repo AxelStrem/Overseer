@@ -91,7 +91,7 @@ fn a_claim_records_the_account_that_pressed_it() {
         let file = file.to_string_lossy().to_string();
 
         let asker = overseer::access::Asker::Person("bot".into());
-        overseer::access::within(asker, &root, || press_claim(&file, FIRST)).expect("the claim");
+        overseer::access::within(asker, &root.canonicalize().unwrap(), || press_claim(&file, FIRST)).expect("the claim");
         let claimed = std::fs::read_to_string(&file).unwrap();
         assert!(claimed.contains("- working = true"), "{}", claimed);
         assert_eq!(claimed.matches("- worker_by = \"bot\"").count(), 1, "{}", claimed);

@@ -127,6 +127,7 @@ impl Previews {
             return kept;
         }
         let lock = self.reading.lock().entry(url.to_string()).or_default().clone();
+        let _done = DoneReading { reading: &self.reading, url };
         let _reading = lock.lock().await;
         // Another card may have read it while this one waited.
         if let Some(kept) = self.fresh(url) {
@@ -140,7 +141,6 @@ impl Previews {
             }
         };
         self.keep(url, read.clone());
-        self.reading.lock().remove(url);
         read
     }
 
@@ -168,6 +168,23 @@ impl Previews {
         };
         if let (Some(file), Some(kept)) = (&self.options.file, snapshot) {
             write_kept(file, &kept);
+        }
+    }
+}
+
+/// Lets go of an address's lock once nobody else is reading it or waiting to - also when whoever
+/// asked hung up before the page was read.
+struct DoneReading<'a> {
+    reading: &'a parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    url: &'a str,
+}
+
+impl Drop for DoneReading<'_> {
+    fn drop(&mut self) {
+        let mut reading = self.reading.lock();
+        // The map's own, and this one's, which is dropped after it.
+        if reading.get(self.url).is_some_and(|lock| Arc::strong_count(lock) <= 2) {
+            reading.remove(self.url);
         }
     }
 }
@@ -258,7 +275,10 @@ fn public_v6(a: Ipv6Addr) -> bool {
         || (s[0] & 0xfe00) == 0xfc00            // fc00::/7, unique local
         || (s[0] & 0xffc0) == 0xfe80            // fe80::/10, link-local
         || (s[0] & 0xffc0) == 0xfec0            // fec0::/10, the old site-local
+        || (s[0] == 0x2001 && s[1] < 0x0200)    // 2001::/23, Teredo among it, which wraps IPv4
         || (s[0] == 0x2001 && s[1] == 0x0db8)   // documentation
+        || s[0] == 0x2002                       // 2002::/16, 6to4, which wraps an IPv4 address
+        || (s[0] == 0x64 && s[1] == 0xff9b)     // NAT64 within one network - see `embedded_v4`
         || s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 // discard-only
         || s[0] == 0)                           // ::/16 - the v4-compatible and the reserved
 }

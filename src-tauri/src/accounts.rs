@@ -476,7 +476,8 @@ impl Accounts {
 
     /// Use an invite: make the account it is for, or set its new password. The invite is used
     /// up, and the person is signed in - the second value is their session's token. A reset
-    /// signs every other session of theirs out, since a forgotten password may be a stolen one.
+    /// signs every other session of theirs out, since a forgotten password may be a stolen one,
+    /// and uses up the other links made for them: one left in a message would still take the account.
     pub fn join(
         &self,
         token: &str,
@@ -508,6 +509,7 @@ impl Accounts {
                     // its own from the account page if it is the one that leaked.
                     account.sessions.clear();
                     account.admin |= invite.admin;
+                    store.invites.retain(|i| i.username.as_deref() != Some(username.as_str()));
                 }
                 Some(_) => {
                     return Err(AccountError::Refused(format!(
@@ -677,7 +679,8 @@ impl Accounts {
     /// Change one's own display name, chip colour, chip icon, chip shape, whether the account is a
     /// bot, or password, or any of them. An empty colour or shape goes back to the default, and an
     /// empty icon to none. A new password needs the current one: a session left open on
-    /// someone else's phone must not be enough to take the account.
+    /// someone else's phone must not be enough to take the account. It signs out every session
+    /// but `staying`, the token of the one it was changed from.
     #[allow(clippy::too_many_arguments, reason = "each is one thing a person may change of their own")]
     pub fn change_own(
         &self,
@@ -688,6 +691,7 @@ impl Accounts {
         shape: Option<&str>,
         bot: Option<bool>,
         password: Option<(&str, &str)>,
+        staying: Option<&str>,
         now: DateTime<Utc>,
     ) -> Result<User, AccountError> {
         let name = name.map(valid_name).transpose()?;
@@ -735,6 +739,8 @@ impl Accounts {
             }
             if let Some(hash) = password_hash {
                 account.password = hash;
+                let staying = staying.map(hashed);
+                account.sessions.retain(|s| Some(&s.hash) == staying.as_ref());
             }
             Ok(as_user(account))
         })
