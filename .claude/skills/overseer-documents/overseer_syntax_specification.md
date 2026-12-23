@@ -1322,6 +1322,23 @@ div (hidden=true) {
 }
 ```
 
+A `list`, `grid`, `array`, `calendar`, `chart`, `mount`, `context` or `plot` cannot be a template.
+A reference to one is refused, saying why, and so is an action that would make an entry from one.
+To use one again, give it a name in a div and make the div the template:
+
+```overseer
+div (hidden=true) {
+    div Person { string name = "" }
+    div Team { list People (entry=<Person>, layout="vertical") { } }
+}
+
+<Team> editors {
+    - People {
+        - { - name = "Ann" }
+    }
+}
+```
+
 An instance's type is its template's name, so a template cannot be named after a type - `tags`,
 `list`, `button` and the rest under "Reserved Keywords", in any case. A reference to one is
 refused, saying why, as a reference to a missing node is: nothing is copied, and the instance is

@@ -149,6 +149,7 @@ mod the_label_of_the_document_open_beside_is_read_from_the_tree_held;
 mod a_list_keeps_its_entries_in_parts;
 mod a_list_of_plain_values;
 mod a_list_on_its_parents_line_takes_an_append;
+mod a_list_or_a_grid_is_no_template;
 mod a_list_shows_part_of_itself;
 mod a_large_tracker_reads_no_old_part_for_its_stats;
 mod a_list_with_parts_answers_totals_from_summaries;

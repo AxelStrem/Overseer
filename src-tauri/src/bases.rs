@@ -277,6 +277,44 @@ pub fn is_type(name: &str) -> bool {
     TYPES.iter().any(|ty| ty.eq_ignore_ascii_case(name.trim()))
 }
 
+/// The kinds of node that cannot be a template. The engine and the page choose what to do with
+/// each by its `node_type`, which on an instance is the template's name: an instance of a list kept
+/// its entries as written, one of a grid had no cells, and nothing said so. A tab, a div, a field,
+/// a button and a mark are known by `OverseerNode::kind`, and can be.
+const NO_TEMPLATES: &[&str] = &["list", "grid", "array", "calendar", "chart", "mount", "context", "plot"];
+
+/// Why nothing can be made from `template`, found by the reference `path`: it is one of
+/// `NO_TEMPLATES`, or made from one, `<Rows> More { }` being the list `Rows` is. `None` when it
+/// can be a template.
+///
+/// Not part of `find_or_why`, which also finds what is no template: the context a `base=` or a
+/// `theme=` names, and the node an element starts over from.
+pub fn why_no_template(document: &[OverseerNode], path: &str, template: &OverseerNode) -> Option<String> {
+    let kind_of = |node: &OverseerNode| {
+        let kind = node.kind();
+        NO_TEMPLATES.iter().copied().find(|no| no.eq_ignore_ascii_case(kind))
+    };
+    let mut kind = kind_of(template);
+    let mut from = template.template().map(str::to_string);
+    // Up what it is made from, where it is still as written. A chain that comes back round to
+    // itself is said elsewhere, so it is only followed so far.
+    for _ in 0..16 {
+        if kind.is_some() {
+            break;
+        }
+        let Some(base) = from.and_then(|path| find(document, &path)) else { break };
+        kind = kind_of(&base);
+        from = base.template().map(str::to_string);
+    }
+    let kind = kind?;
+    Some(format!(
+        "'{}' is {} {}, and cannot be a template: put it in a div, and make the div the template",
+        reference(path).name,
+        if kind.starts_with('a') { "an" } else { "a" },
+        kind
+    ))
+}
+
 /// As `find`, saying why a file the reference names could not be read, or why the node it names
 /// cannot be a template. A node that is not there is `Ok(None)`, as it is for a template of the
 /// document's own, which may yet be made.

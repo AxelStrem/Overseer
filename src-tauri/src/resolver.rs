@@ -3234,11 +3234,15 @@ fn brought_in(path: &str) -> Option<OverseerNode> {
 }
 
 /// As `bases::find_or_why`, finding first a template an instance the walk is inside of wrote
-/// onto - see `BroughtIn`.
+/// onto - see `BroughtIn` - and refusing a node nothing can be made from, such as a list.
 fn find_template_or_why(all_nodes: &[OverseerNode], path: &str) -> Result<Option<OverseerNode>, String> {
-    match brought_in(path) {
-        Some(found) => Ok(Some(found)),
-        None => crate::bases::find_or_why(all_nodes, path),
+    let found = match brought_in(path) {
+        Some(found) => Some(found),
+        None => crate::bases::find_or_why(all_nodes, path)?,
+    };
+    match found.as_ref().and_then(|found| crate::bases::why_no_template(all_nodes, path, found)) {
+        Some(why) => Err(why),
+        None => Ok(found),
     }
 }
 

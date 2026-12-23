@@ -3409,6 +3409,29 @@ impl ActionExecutor {
     /// see `resolver::as_a_template` - or a copy into it found none of the fields it inherits, and
     /// a list kept by one of them refused the entry for having no key.
     pub(crate) fn template_for(document: &[OverseerNode], indices: &[usize], name: &str) -> Option<OverseerNode> {
+        Self::template_and_why_not(document, indices, name).map(|(template, _)| template)
+    }
+
+    /// As `template_for`, for making an entry: refused when the template is not there, or is a
+    /// node nothing can be made from - see `bases::why_no_template`.
+    fn template_to_make_from(
+        document: &[OverseerNode],
+        indices: &[usize],
+        name: &str,
+    ) -> Result<OverseerNode, OverseerError> {
+        match Self::template_and_why_not(document, indices, name) {
+            Some((template, None)) => Ok(template),
+            Some((_, Some(why))) => Err(OverseerError::ValidationError(why)),
+            None => Err(OverseerError::ValidationError(format!("Template not found: {}", name))),
+        }
+    }
+
+    /// The template `template_for` finds, and why nothing can be made from it, if so.
+    fn template_and_why_not(
+        document: &[OverseerNode],
+        indices: &[usize],
+        name: &str,
+    ) -> Option<(OverseerNode, Option<String>)> {
         let mut level: &[OverseerNode] = document;
         let mut mounted_from = None;
         let mut overridden = None;
@@ -3428,7 +3451,8 @@ impl ActionExecutor {
             level = &node.children;
         }
         let worked_out = |found: OverseerNode, within: &[OverseerNode]| {
-            crate::resolver::as_a_template(found, name, within, &mut Vec::new())
+            let why_not = crate::bases::why_no_template(within, name, &found);
+            (crate::resolver::as_a_template(found, name, within, &mut Vec::new()), why_not)
         };
         if let Some(found) = overridden {
             return Some(worked_out(found, document));
@@ -4451,9 +4475,7 @@ impl ActionExecutor {
                 ));
             };
             let tn = tn.as_str();
-            let template_def = Self::template_for(document, &indices, tn).ok_or_else(|| {
-                OverseerError::ValidationError(format!("Template not found: {}", tn))
-            })?;
+            let template_def = Self::template_to_make_from(document, &indices, tn)?;
             let template_def = &template_def;
             let style_guide = Self::derive_list_entry_style(list_node, goes == WhereItGoes::First);
             let mut new_item = Self::clone_from_template(template_def);
@@ -5740,13 +5762,7 @@ impl ActionExecutor {
                         })?),
                         None => None,
                     };
-                    let template_def = Self::template_for(document, &indices, &chosen_template_name)
-                        .ok_or_else(|| {
-                            OverseerError::ValidationError(format!(
-                                "Template not found: {}",
-                                chosen_template_name
-                            ))
-                        })?;
+                    let template_def = Self::template_to_make_from(document, &indices, &chosen_template_name)?;
                     let mut stacked_from = Vec::new();
                     let template_def = if stack.is_empty() {
                         template_def
