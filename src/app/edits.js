@@ -3,6 +3,7 @@
 import { profileMark, now } from '../profile.js'
 import { plainOf } from '../renderer.js'
 import { wholeTabsIn } from '../tab_stubs.js'
+import { refusalIn } from '../renderer/shared.js'
 import { DEBUG_MODE } from './shared.js'
 
 export class EditMethods {
@@ -238,10 +239,15 @@ export class EditMethods {
             // move and to rebuild. It answers with the document when that is not the one this
             // page shows - something else wrote since, see `showing` - or when it has none.
             let update = null
+            let refused = null
             if (instruction) {
                 this._writingByInstruction = (this._writingByInstruction || 0) + 1
                 try {
                     update = await this.ask('write_overseer_values', instruction).catch((e) => {
+                        // Said no to for what it writes - a key another entry holds, a word in a
+                        // number. Going on from the text would put the same value in it, and
+                        // the save after that would write what was just refused.
+                        refused = refusalIn(e)
                         // Swallowing this is what let a whole class of trouble look like a
                         // backend fault: the page falls back to sending the document, shows the
                         // new value, and nothing is written. Say so at least.
@@ -250,6 +256,10 @@ export class EditMethods {
                     })
                 } finally {
                     this._writingByInstruction -= 1
+                }
+                if (refused !== null) {
+                    this.takeBackRefused(fieldChanges, refused)
+                    return { domOnly: false, success: false, refused }
                 }
             } else {
                 update = await this.ask('parse_overseer_content_selective_update', { content: await contentNow(), changedFields: changedFieldPaths, changedFieldValues: changedValuesMap }).catch(() => null)
@@ -317,6 +327,38 @@ export class EditMethods {
                 return { domOnly: false, success: false }
             }
         }
+    }
+
+    /// Values the file was not given, taken off the page again: each field goes back to what it
+    /// held, and why is said beside it. `held` in a change is what the field's node held before
+    /// the edit; without it the old value is all there is to go by. A field given something else
+    /// since keeps that, which has a write of its own.
+    takeBackRefused(changes, said) {
+        const back = []
+        for (const ch of changes || []) {
+            const node = ch && ch.path ? this.nodeAtDrawnPath(ch.path) : null
+            if (!node || !node.parameters) continue
+            const p = node.parameters
+            const typed = this.coerceToOverseerValue(node, ch.newValue)
+            if (!this.valuesEqual(p.value, typed) && !this.valuesEqual(p._computed_value, typed)) continue
+            const held = ch.held || { value: this.coerceToOverseerValue(node, ch.oldValue) }
+            for (const [name, value] of [['value', held.value], ['_computed_value', held.computed]]) {
+                if (value === undefined) delete p[name]
+                else p[name] = value
+            }
+            this._pendingUserEdits.delete(ch.path)
+            back.push({ node, path: ch.path })
+        }
+        // The save the edit asked for has nothing to write.
+        this.alreadyWritten(null)
+        if (back.length === 0) return
+        try {
+            this.renderer.repaintNodes(back.map((b) => b.node), this.currentDocument)
+        } catch (e) {
+            console.error('Render error (refused edit):', e)
+            try { this.renderer.renderDocument(this.currentDocument) } catch (_) {}
+        }
+        this.renderer.sayRefused(this.renderer.drawnElementAt(back[0].path.split('/'), null), said)
     }
 
     /// Something changed. `atOnce` for a change that is one thing a person did.

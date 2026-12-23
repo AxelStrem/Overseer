@@ -117,17 +117,36 @@ fn edit(nodes: &mut Vec<OverseerNode>) -> Applied {
     let mut applied = Applied { writes: 0, appends: 0, removes: 0 };
     // A write the document refuses - a value its rules turn away, a path through a view - is
     // passed over: what is recorded is what the writer made of the ones it took.
+    //
+    // The keys 1, 2, 3 each go one up, and the first would take the second's before it has moved
+    // on: those refused are tried again from the last, when the one after each has gone.
+    let mut refused = Vec::new();
     for (path, value) in edits.writes {
+        match ActionExecutor::assign_value(nodes, &path, value.clone()) {
+            Ok(()) => applied.writes += 1,
+            Err(_) => refused.push((path, value)),
+        }
+    }
+    for (path, value) in refused.into_iter().rev() {
         if ActionExecutor::assign_value(nodes, &path, value).is_ok() {
             applied.writes += 1;
         }
     }
-    // A keyed list refuses an entry without its key, so the new one is given one no example
-    // uses; an unkeyed list gets an entry of nothing but its template.
+    // A keyed list refuses an entry without its key, or with one that is not of the key's type, so
+    // the new one is given the first it takes of a text, a day and a number no example uses; an
+    // unkeyed list gets an entry of nothing but its template.
+    let keys = [
+        OverseerValue::String("golden".into()),
+        OverseerValue::Date("2001-02-03".into()),
+        OverseerValue::Integer(987654),
+    ];
     for (list, key) in edits.lists {
-        let fields: std::collections::HashMap<String, OverseerValue> =
-            key.into_iter().map(|k| (k, OverseerValue::String("golden".into()))).collect();
-        if ActionExecutor::append_entry(nodes, &list, &app_api::entry_overrides(&fields)).is_ok() {
+        let took = keys.iter().any(|value| {
+            let fields: std::collections::HashMap<String, OverseerValue> =
+                key.iter().map(|k| (k.clone(), value.clone())).collect();
+            ActionExecutor::append_entry(nodes, &list, &app_api::entry_overrides(&fields)).is_ok()
+        });
+        if took {
             applied.appends += 1;
         }
     }

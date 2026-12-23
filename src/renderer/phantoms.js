@@ -1,4 +1,4 @@
-import { DEBUG_MODE, isWrapperNode } from './shared.js'
+import { DEBUG_MODE, isWrapperNode, refusalIn } from './shared.js'
 
 // Phantom entries: a preview of a list entry that is not written yet, and making it real.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -369,6 +369,9 @@ export class PhantomMethods {
                     ...this.app.showing?.(),
                     wanted,
                 }).catch((e) => {
+                    // The sentence, for whoever asked to show it.
+                    const said = refusalIn(e)
+                    if (said !== null) options.refused = said
                     if (DEBUG_MODE) console.warn('[Overseer] the entry was refused', e)
                     return null
                 })

@@ -2100,6 +2100,20 @@ two entries hold, so that which one is meant is not clear - refuses the whole pr
 it is written; so does an action of a name the table does not have. A press that should take an
 entry away only if it is there says so: `if (cond=$(../Tasks.filter(|x| x/handle == ../handle).count() > 0)) { remove (...) }`.
 
+What an action writes has to fit where it goes, and a press that would write anything else is
+refused:
+
+- **The field's type.** A value that reads as the type is written as it: `"12"` in an `int` is 12,
+  `"3,5"` in a `float` is 3.5, `"yes"` in a `bool` is `true`, and a moment in a `date` is its day.
+  One that does not - `"words"` in an `int` - refuses. Text, `tags` and an `enum` take any value,
+  every field can be emptied, and a number that is not whole stays as it is in an `int`.
+- **The key of a list.** An entry's key cannot be emptied, or be one another entry of the list
+  holds, whether an `append` brings the entry or a `set` changes it. It is looked at with every
+  action, so two entries trade keys through a third value.
+
+The same holds for what is typed in the page - the field goes back to what it held, and why is said
+beside it - and for a value sent to the server's API.
+
 #### Going through a list
 
 `each (in=$(list), as="t") { ... }` runs its actions once for each item of the list the formula

@@ -107,6 +107,15 @@ impl RequestError {
         }
     }
 
+    /// What writing a value the caller gave failed with. One its field cannot hold, or a key taken,
+    /// is refused by a sentence, and here it is the asker's mistake: no press said no.
+    fn of_a_value(doing: &str, error: OverseerError) -> RequestError {
+        match error {
+            OverseerError::Refused(said) => RequestError::Rejected(said),
+            other => RequestError::from_event(doing, other),
+        }
+    }
+
     /// What one of the page's commands failed with - see `page_commands`. As `from_event`, but a
     /// command asked of what it cannot do - an argument missing or malformed, an event nothing
     /// declares - is the asker's mistake, and said as one.
@@ -2434,7 +2443,7 @@ impl DocumentRoot {
             }
             reject_duplicate_key(target, fields)?;
             ActionExecutor::append_entry_with(nodes, &format!("/{}", path.join("/")), &overrides, with)
-                .map_err(|e| RequestError::Failed(format!("could not append: {}", e)))
+                .map_err(|e| RequestError::of_a_value("could not append", e))
         }, |nodes| crate::addressing::find(nodes, address).map(answered))?;
 
         self.journal(serde_json::json!({
@@ -2472,7 +2481,7 @@ impl DocumentRoot {
                 RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name))
             })?;
             ActionExecutor::assign_value(nodes, &format!("/{}", path.join("/")), value.clone())
-                .map_err(|e| RequestError::Failed(format!("could not set the value: {}", e)))
+                .map_err(|e| RequestError::of_a_value("could not set the value", e))
         }, |nodes| crate::addressing::find(nodes, address).map(answered))?;
 
         self.journal(serde_json::json!({

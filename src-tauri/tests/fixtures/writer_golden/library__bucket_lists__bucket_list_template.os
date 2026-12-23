@@ -201,7 +201,7 @@ tab bucket (label="Bucket list", mutable=true) {
                                      mutable=false) = $("All · " + /bucket/All.count())
                     list All (entry=<Thing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) {
                         - {
-                            - added = "golden"
+                            - added = "2001-02-03"
                         }
                     }
                 }
@@ -210,7 +210,7 @@ tab bucket (label="Bucket list", mutable=true) {
                                          mutable=false) = $("Planned · " + /bucket/Planned.count())
                     list Planned (entry=<PlannedThing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) {
                         - {
-                            - added = "golden"
+                            - added = "2001-02-03"
                         }
                     }
                 }
@@ -219,7 +219,7 @@ tab bucket (label="Bucket list", mutable=true) {
                                       mutable=false) = $("Done · " + /bucket/Done.count())
                     list Done (entry=<DoneThing>, key="added", movable=true, layout="vertical", spacing=6, border-style=none, padding=0) {
                         - {
-                            - added = "golden"
+                            - added = "2001-02-03"
                         }
                     }
                 }

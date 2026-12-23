@@ -24,12 +24,12 @@
             - shelf = ""
         }
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - Archive {
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - shelves_header = "### <icon=library> Shelves (golden)"

@@ -67,7 +67,7 @@
             }
         }
         - {
-            - date = "2026-01-02"
+            - date = "2026-08-07"
             div targets {
                 - target_calories = 0.5
                 - target_protein = 0.5
@@ -84,7 +84,7 @@
             }
         }
         - {
-            - date = "2026-01-02"
+            - date = "2026-08-08"
             div targets {
                 - target_calories = 0.5
                 - target_protein = 0.5
@@ -107,7 +107,7 @@
             }
         }
         - {
-            - date = "golden"
+            - date = "2001-02-03"
         }
     }
 }

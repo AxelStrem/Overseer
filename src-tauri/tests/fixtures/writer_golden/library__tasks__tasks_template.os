@@ -489,7 +489,7 @@ tab tasks (label="Tasks", mutable=true) {
     list Open (entry=<Task>, key="added", layout="vertical",
                sort-by=$(|x| 0 - x/rank), spacing=6) {
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
 

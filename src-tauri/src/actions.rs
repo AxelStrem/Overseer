@@ -1137,6 +1137,68 @@ pub(crate) fn converted(value: &OverseerValue, to: &str) -> Option<OverseerValue
     }
 }
 
+/// A value as this field is to hold it, or a refusal when it does not read as the field's type.
+///
+/// Every value written to a field comes through here or through `copied_into`, which leaves out
+/// what it cannot convert: a form offers whatever it holds, but a `set` or a line of a block names
+/// one value for one field, and dropping it would answer a press with less than it said.
+///
+/// Only a number, a flag and a day or a moment are held to: anything can be said as text. A value
+/// that reads as the type already is given back as it is, so that writing what a field holds stays
+/// no change. So is a formula, whose value is not known yet, and nothing, which empties the field;
+/// and a number that is not whole in an `int`, as `resolver::hold_numbers_as_declared` keeps it.
+fn as_the_field_holds(field: &OverseerNode, value: OverseerValue) -> Result<OverseerValue, OverseerError> {
+    use OverseerValue::{Boolean, Date, Float, Formula, Integer, Null, String as Text, Template, Timestamp};
+    let declared = match field.parameters.get(marks::ORIGINAL_TYPE) {
+        Some(Text(original)) => original.as_str(),
+        _ => field.node_type.as_str(),
+    };
+    match &value {
+        Null | Formula(_) | Template(_) => return Ok(value),
+        Text(s) | Date(s) | Timestamp(s) if s.trim().is_empty() => return Ok(value),
+        _ => {}
+    }
+    let (takes, held) = match declared {
+        "int" | "float" => {
+            let held = match &value {
+                Integer(_) | Float(_) => Some(value.clone()),
+                Text(_) => converted(&value, declared),
+                _ => None,
+            };
+            (if declared == "int" { "a whole number" } else { "a number" }, held)
+        }
+        "bool" | "checkbox" => {
+            ("true or false", if matches!(value, Boolean(_)) { Some(value.clone()) } else { converted(&value, declared) })
+        }
+        "date" => {
+            let held = match &value {
+                Text(s) | Date(s) | Timestamp(s)
+                    if chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").is_ok() =>
+                {
+                    Some(value.clone())
+                }
+                // A moment is the day it falls on here, as every formula reading one as a date
+                // takes it.
+                _ => FormulaEvaluator::to_local_date(&value).map(|day| Date(day.to_string())),
+            };
+            ("a date such as 2026-01-31", held)
+        }
+        "timestamp" => (
+            "a moment such as 2026-01-31T09:30:00Z",
+            FormulaEvaluator::to_utc(&value).is_some().then(|| value.clone()),
+        ),
+        _ => return Ok(value),
+    };
+    held.ok_or_else(|| {
+        let given = as_text(&value).unwrap_or_else(|| format!("{:?}", value));
+        let mut said: String = given.chars().take(60).collect();
+        if said.len() < given.len() {
+            said.push_str("...");
+        }
+        OverseerError::Refused(format!("{} takes {}, not \"{}\"; nothing was changed", field.name, takes, said))
+    })
+}
+
 /// Something ran that may have changed the document.
 pub(crate) fn note_acted() {
     REPORT.with(|r| {
@@ -2156,6 +2218,13 @@ impl ActionExecutor {
         }
         .ok_or_else(|| OverseerError::ValidationError("Source item not found for set(from*)".to_string()))?;
 
+        if let Some((at, list)) = target_indices.split_last() {
+            if let Some(list_node) = Self::get_node_ref_by_indices(nodes, list).filter(|n| n.node_type == "list") {
+                let named = Self::build_disambiguated_path(nodes, list).join("/");
+                Self::refuse_a_key_already_held(list_node, &source_node, Some(*at), &named, "change")?;
+            }
+        }
+
         // Clear any computed shadows so values recompute in the new context
         Self::clear_computed_recursive(&mut source_node);
         let target_node = Self::get_node_mut_by_indices(nodes, &target_indices)
@@ -3141,8 +3210,16 @@ impl ActionExecutor {
         // is nowhere near the file. Doing this here rather than at the caller is what keeps the
         // document untouched: there is nothing to undo afterwards, and nothing to serialize.
         let viewers = is_the_viewers(nodes, indices);
-        let node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
+        let value = if key == "value" {
+            let field = Self::get_node_ref_by_indices(nodes, indices).ok_or_else(|| Self::not_found("Target", target))?;
+            let value = as_the_field_holds(field, value)?;
+            Self::refuse_a_key_another_entry_holds(nodes, indices, &value)?;
+            value
+        } else {
+            value
+        };
+        let node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("Target", target))?;
         // Equality-aware override: don't mark as override if value is unchanged
         let same = node.parameters.get(&key) == Some(&value);
         if !same {
@@ -3739,7 +3816,7 @@ impl ActionExecutor {
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
+        let node = Self::get_node_ref_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         let cur_val = Self::get_effective(&node.parameters, &key)
             .or_else(|| node.parameters.get(&key))
@@ -3762,6 +3839,10 @@ impl ActionExecutor {
                 ))
             }
         };
+        if key == "value" {
+            Self::refuse_a_key_another_entry_holds(nodes, &indices, &new_val)?;
+        }
+        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         node.parameters.insert(key.clone(), new_val.clone());
         Self::record_written(node, &key, Written::Value);
         if key == "value" {
@@ -3927,8 +4008,11 @@ impl ActionExecutor {
         refuse_writing_into_a_given_entry(nodes, &indices)?;
         let address = Self::build_disambiguated_path(nodes, &indices).join("/");
         let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
+        if key == "value" {
+            Self::refuse_clearing_a_key(nodes, &indices)?;
+        }
+        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         // What the template says stands again, as it does for a field nobody wrote. Left holding
         // nothing, the field read as empty until the document was opened again, whatever its
         // template gave it.
@@ -4289,10 +4373,14 @@ impl ActionExecutor {
                 lists_to_copy = lists;
                 Self::apply_overrides_evaluated(&mut new_item, &copied, owner_path, document)?;
             }
+            let key_value = match Self::field_of_item_mut(&mut new_item, &effective_key_field) {
+                Some(field) => as_the_field_holds(field, key_value)?,
+                None => key_value,
+            };
             Self::set_field_value_on_item(&mut new_item, &effective_key_field, key_value, Written::Made);
             // As an entry appended is refused: one with no key would have no address.
             if crate::addressing::key_field(list_node) == Some(effective_key_field.as_str()) {
-                Self::refuse_a_key_already_held(list_node, &new_item, list_path, "add")?;
+                Self::refuse_a_key_already_held(list_node, &new_item, None, list_path, "add")?;
             }
             // Apply layout opposite to parent list's effective layout (to match default alternation rule)
             if let Some(OverseerValue::String(parent_eff)) =
@@ -4433,49 +4521,124 @@ impl ActionExecutor {
     /// it out, since a template often wraps its fields in a row. A key still a formula is left to
     /// the resolver: what it comes to is not known yet, and every entry made from that template
     /// would look the same until it is.
+    ///
+    /// `instead_of` is the place of the entry this one is written over, which is no other entry.
     fn refuse_a_key_already_held(
         list: &OverseerNode,
         entry: &OverseerNode,
+        instead_of: Option<usize>,
         list_path: &str,
         doing: &str,
     ) -> Result<(), OverseerError> {
-        let Some(OverseerValue::String(field)) = list.parameters.get("key") else { return Ok(()) };
-        if field.is_empty() || entry.children.is_empty() {
+        let Some(field) = crate::addressing::key_field(list) else { return Ok(()) };
+        if entry.children.is_empty() {
             return Ok(());
         }
-        fn key_of<'a>(entry: &'a OverseerNode, field: &str) -> Option<&'a OverseerValue> {
-            if let Some(found) = entry.children.iter().find(|c| c.name == field) {
-                return found.parameters.get(marks::COMPUTED_VALUE).or_else(|| found.parameters.get("value"));
-            }
-            entry
-                .children
-                .iter()
-                .filter(|c| c.is_hierarchy_transparent && (c.name.is_empty() || c.name == c.node_type))
-                .find_map(|c| key_of(c, field))
+        Self::refuse_as_a_key(list, field, Self::shown_key_of(entry, field), instead_of, list_path, doing)
+    }
+
+    /// What an entry's key field shows, among its own fields and those of its unnamed rows.
+    fn shown_key_of<'a>(entry: &'a OverseerNode, field: &str) -> Option<&'a OverseerValue> {
+        if let Some(found) = entry.children.iter().find(|c| c.name == field) {
+            return found.parameters.get(marks::COMPUTED_VALUE).or_else(|| found.parameters.get("value"));
         }
-        let wanted = key_of(entry, field);
+        entry
+            .children
+            .iter()
+            .filter(|c| c.is_hierarchy_transparent && (c.name.is_empty() || c.name == c.node_type))
+            .find_map(|c| Self::shown_key_of(c, field))
+    }
+
+    /// Refuse `wanted` as the key of an entry of this list: empty, or held by another entry than
+    /// the one at `instead_of`.
+    fn refuse_as_a_key(
+        list: &OverseerNode,
+        field: &str,
+        wanted: Option<&OverseerValue>,
+        instead_of: Option<usize>,
+        list_path: &str,
+        doing: &str,
+    ) -> Result<(), OverseerError> {
         if matches!(wanted, Some(OverseerValue::Formula(_))) {
             return Ok(());
         }
         let wanted_text = wanted.and_then(as_text).unwrap_or_default();
-        if wanted_text.trim().is_empty() {
-            return Err(OverseerError::ValidationError(format!(
+        let Some(wanted) = wanted.filter(|_| !wanted_text.trim().is_empty()) else {
+            return Err(OverseerError::Refused(format!(
                 "{} is kept by {}, and the entry to {} has none; nothing was changed",
                 list_path, field, doing
             )));
-        }
-        let wanted = wanted.unwrap();
-        let taken = list.children.iter().filter_map(|it| key_of(it, field)).any(|held| {
-            Self::value_equals_with_key_precision(list, held, wanted)
-                || as_text(held).is_some_and(|t| t == wanted_text)
-        });
+        };
+        let taken = list
+            .children
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| Some(*at) != instead_of)
+            .filter_map(|(_, it)| Self::shown_key_of(it, field))
+            .any(|held| {
+                Self::value_equals_with_key_precision(list, held, wanted)
+                    || as_text(held).is_some_and(|t| t == wanted_text)
+            });
         if taken {
-            return Err(OverseerError::ValidationError(format!(
+            return Err(OverseerError::Refused(format!(
                 "{} already holds an entry with {} = {}, so the entry to {} would share its address; nothing was changed",
                 list_path, field, wanted_text, doing
             )));
         }
         Ok(())
+    }
+
+    /// The list a field is the key of, and which of its entries the field is in - none for any
+    /// other field. The unnamed rows between the two are layout, and are passed over.
+    fn list_keyed_by(nodes: &[OverseerNode], field: &[usize]) -> Option<(Vec<usize>, usize)> {
+        let name = &Self::get_node_ref_by_indices(nodes, field)?.name;
+        let mut entry = &field[..field.len() - 1];
+        while !entry.is_empty() {
+            let (at, above) = entry.split_last()?;
+            // At the top of the document there is no list to be in.
+            let holder = Self::get_node_ref_by_indices(nodes, above)?;
+            if holder.node_type == "list" {
+                return (crate::addressing::key_field(holder) == Some(name.as_str())).then(|| (above.to_vec(), *at));
+            }
+            if !crate::addressing::is_wrapper(Self::get_node_ref_by_indices(nodes, entry)?) {
+                return None;
+            }
+            entry = above;
+        }
+        None
+    }
+
+    /// Refuse a value written into an entry's key when it would leave the entry with none, or with
+    /// one another entry of its list holds. The key it has already can be written again, in a list
+    /// that holds it twice too: that makes nothing worse.
+    fn refuse_a_key_another_entry_holds(
+        nodes: &[OverseerNode],
+        field: &[usize],
+        value: &OverseerValue,
+    ) -> Result<(), OverseerError> {
+        let Some((list, at)) = Self::list_keyed_by(nodes, field) else { return Ok(()) };
+        let (Some(list_node), Some(field)) =
+            (Self::get_node_ref_by_indices(nodes, &list), Self::get_node_ref_by_indices(nodes, field))
+        else {
+            return Ok(());
+        };
+        let held = field.parameters.get(marks::COMPUTED_VALUE).or_else(|| field.parameters.get("value"));
+        if held == Some(value) || held.and_then(as_text).is_some_and(|held| Some(held) == as_text(value)) {
+            return Ok(());
+        }
+        let named = Self::build_disambiguated_path(nodes, &list).join("/");
+        Self::refuse_as_a_key(list_node, &field.name, Some(value), Some(at), &named, "change")
+    }
+
+    /// The same for a key cleared, which leaves the entry the one its list's template gives.
+    fn refuse_clearing_a_key(nodes: &[OverseerNode], field: &[usize]) -> Result<(), OverseerError> {
+        let Some((list, _)) = Self::list_keyed_by(nodes, field) else { return Ok(()) };
+        let given = Self::get_node_ref_by_indices(nodes, &list)
+            .and_then(Self::entry_template_name)
+            .and_then(|template| Self::template_for(nodes, &list, &template))
+            .zip(Self::get_node_ref_by_indices(nodes, field))
+            .and_then(|(template, field)| Self::field_value_in(&template, &field.name).cloned());
+        Self::refuse_a_key_another_entry_holds(nodes, field, &given.unwrap_or(OverseerValue::Null))
     }
 
     /// Keeps the entry at `entry`, about to be taken out of its list, for the rest of the press
@@ -4773,7 +4936,7 @@ impl ActionExecutor {
                         source.name, target.name
                     )));
                 }
-                Self::refuse_a_key_already_held(target, &item, to_list_path, "move")?;
+                Self::refuse_a_key_already_held(target, &item, None, to_list_path, "move")?;
             }
             item
         };
@@ -4901,7 +5064,7 @@ impl ActionExecutor {
                     source.name, target.name
                 )));
             }
-            Self::refuse_a_key_already_held(target, &item, to_list_path, "copy")?;
+            Self::refuse_a_key_already_held(target, &item, None, to_list_path, "copy")?;
             (item, template)
         };
         refuse_writing_into_a_given_entry(nodes, &to)?;
@@ -5565,7 +5728,7 @@ impl ActionExecutor {
             };
             Self::apply_list_entry_style(&mut new_item, &style_guide);
             Self::mark_the_entry_as_new(&mut new_item);
-            Self::refuse_a_key_already_held(list_node, &new_item, list_path, verb)?;
+            Self::refuse_a_key_already_held(list_node, &new_item, None, list_path, verb)?;
             (new_item, style_guide)
         };
 
@@ -5889,7 +6052,10 @@ impl ActionExecutor {
                             }
                         }
                     }
-                    let eval = Self::evaluate_in_context(v, owner_path, snapshot)?;
+                    let mut eval = Self::evaluate_in_context(v, owner_path, snapshot)?;
+                    if k == "value" {
+                        eval = as_the_field_holds(child, eval)?;
+                    }
                     if k == "value" && only_value_override {
                         if let Some(template_val) = child.parameters.get("value") {
                             if Self::value_equals(&eval, template_val) {
@@ -6141,7 +6307,7 @@ impl ActionExecutor {
                     Self::get_node_mut_by_indices(nodes, &to_indices).ok_or_else(|| Self::not_found("List", to_path))?;
                 // Already taken out of the list it came from; a refused press writes nothing, so
                 // that is undone with the rest of it.
-                Self::refuse_a_key_already_held(to_node, &item, to_path, "move")?;
+                Self::refuse_a_key_already_held(to_node, &item, None, to_path, "move")?;
                 let idx = Self::place_of(at_index, to_node.children.len());
                 let idx = idx.max(crate::resolver::given_entries(to_node));
                 to_node.children.insert(idx, item);
@@ -6908,7 +7074,7 @@ div Ext {
             div (hidden=true) {
                 div Exercise {
                     int id = 0
-                    button done { on click { append(list="/Root/History", template="<ExerciseRecord>") { - eid = $(../id) - time = "t" } } }
+                    button done { on click { append(list="/Root/History", template="<ExerciseRecord>") { - eid = $(../id) - time = "2026-01-02T03:04:05Z" } } }
                 }
             }
             list Exercises (entry=<Exercise>, key="id") {

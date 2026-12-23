@@ -6,12 +6,12 @@
             - commentary = " (golden)"
             list measurements {
                 - {
-                    - time = "golden"
+                    - time = "2001-02-03"
                 }
             }
         }
         - {
-            - started = "golden"
+            - started = "2001-02-03"
         }
     }
 }

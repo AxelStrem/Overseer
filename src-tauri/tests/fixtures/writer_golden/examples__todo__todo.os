@@ -105,7 +105,7 @@
             - notes = " (golden)"
         }
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - Done {
@@ -132,7 +132,7 @@
             - open = true
         }
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - Lists {

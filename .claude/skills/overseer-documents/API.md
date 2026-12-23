@@ -461,7 +461,10 @@ curl -H "$A" -H "$J" $B/v1/node --url-query document=$D \
      -d '{"value": {"String": "the mint one"}}'
 ```
 
-Answers with the node it set. Without `value`: `400 {"error":"'value' is required"}`.
+Answers with the node it set. Without `value`: `400 {"error":"'value' is required"}`. So is a value
+that does not read as the field's type - text in an `int` - and, for the field a list is keyed by, a
+key another entry holds or an empty one. One that does read as it, `"12"` in an `int`, is written as
+the number.
 
 ## Appending an entry: `POST /v1/append`
 
@@ -474,8 +477,8 @@ curl -H "$A" -H "$J" $B/v1/append --url-query document=$D --url-query address=sh
 
 The entry is made from the list's `entry=` template, so a field left out takes the template's
 value and is not written. A nested field is named with a slash: `"per_100g/calories"`. Answers with
-the list. A field the template does not have, or a key already in the list, is a 400 that says
-which.
+the list. A field the template does not have, a value that does not read as its field's type, or a
+key already in the list, is a 400 that says which.
 
 `"with"` beside `"fields"` stacks more on the template for this entry, as a document writes it
 after the dash (`- <FOODS/Catalog/[apple]> { }`, see "Stacking templates" in the specification):

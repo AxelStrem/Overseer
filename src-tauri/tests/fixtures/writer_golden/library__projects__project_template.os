@@ -998,7 +998,7 @@ tab project (label=$(name), mutable=true) {
         list Inbox (entry=<Request>, key="added", hover-text="Waiting to be filed by an agent", layout="vertical", spacing=2,
                     border-style=none, hidden=$(/project/Inbox.count() == 0)) {
             - {
-                - added = "golden"
+                - added = "2001-02-03"
             }
         }
 
@@ -1141,7 +1141,7 @@ tab project (label=$(name), mutable=true) {
         }
         list Areas (entry=<Area>, key="added", view="canvas", x="x", y="y", w="w", h="h") {
             - {
-                - added = "golden"
+                - added = "2001-02-03"
             }
         }
     }

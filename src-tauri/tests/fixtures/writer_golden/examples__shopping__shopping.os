@@ -43,7 +43,7 @@
             - commentary = " (golden)"
         }
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - types_header = "## Types (golden)"

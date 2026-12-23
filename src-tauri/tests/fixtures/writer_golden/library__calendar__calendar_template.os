@@ -1479,7 +1479,7 @@ tab schedule (label="Calendar", mutable=true) {
             - { - n = 13 }
             - { - n = 14 }
             - {
-                - n = "golden"
+                - n = 987654
             }
         }
     }

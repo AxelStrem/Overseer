@@ -2977,7 +2977,7 @@ impl FormulaEvaluator {
     /// A bare date is taken as written rather than run through UTC and back: "2026-08-12" is
     /// the 12th to whoever wrote it, and west of Greenwich the round trip would make it the
     /// 11th.
-    fn to_local_date(v: &OverseerValue) -> Option<chrono::NaiveDate> {
+    pub(crate) fn to_local_date(v: &OverseerValue) -> Option<chrono::NaiveDate> {
         use chrono::{DateTime, Local, NaiveDate};
         if let OverseerValue::Date(d) = v {
             return NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok();

@@ -6,7 +6,7 @@
     - description = " (golden)"
     - Inbox {
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - Items {
@@ -331,7 +331,7 @@
             - h = 320.5
         }
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - overview_header = "### <icon=gauge> Overview (golden)"

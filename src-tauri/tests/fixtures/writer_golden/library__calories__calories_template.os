@@ -498,7 +498,7 @@ tab tracker_v2 (label="Calories", mutable=true) {
     // genuinely unread rather than quietly wrong.
     list History (entry=<DayRecord>, key="date", key-precision="day", window=3, sort-by=$(|x| 0 - millis_since_epoch(x/date))) {
         - {
-            - date = "golden"
+            - date = "2001-02-03"
         }
     }
 }

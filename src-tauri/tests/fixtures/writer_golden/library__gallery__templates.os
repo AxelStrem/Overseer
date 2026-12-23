@@ -60,7 +60,7 @@ tab gallery (label="Templates") {
                 - { - n = 5 }
                 - { - n = 6 }
                 - {
-                    - n = "golden"
+                    - n = 987654
                 }
             }
             int shown (hidden=true) = 2

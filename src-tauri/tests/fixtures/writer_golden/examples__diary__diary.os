@@ -85,7 +85,7 @@ tab diary (label="Diary", mutable=true) {
     list Days (entry=<Day>, key="day", layout="vertical", spacing=10,
                sort-by=$(|x| 0 - millis_since_epoch(x/day))) {
         - {
-            - day = "golden"
+            - day = "2001-02-03"
         }
     }
 

@@ -235,7 +235,7 @@ fn an_entry_with_no_usable_key_stays_in_the_document() {
     serialised(|| {
         let (sandbox, documents) = sandbox("nokey", HOST);
         let mut odd = done("f", "", 1);
-        odd.insert("done_at".to_string(), OverseerValue::String("not a moment".to_string()));
+        odd.insert("done_at".to_string(), OverseerValue::String(String::new()));
         documents.append_at("log.os", "log/History", &odd).expect("the append");
         assert!(on_disk(&sandbox.0, "log.os").contains("- handle = \"f\""), "it stays where it can be seen");
         let nodes = documents.open("log.os").expect("reopen");
@@ -304,11 +304,11 @@ fn an_entry_whose_key_stops_naming_a_part_comes_back_into_the_document() {
     serialised(|| {
         let (sandbox, documents) = sandbox("comesback", HOST);
         documents
-            .set_at("log.os", "log/History/[a]/done_at", OverseerValue::String("not a moment".into()))
+            .set_at("log.os", "log/History/[a]/done_at", OverseerValue::String("".into()))
             .expect("the set");
         let host = on_disk(&sandbox.0, "log.os");
         assert!(
-            host.contains("- handle = \"a\"") && host.contains("- done_at = \"not a moment\"") && host.contains("- points = 3"),
+            host.contains("- handle = \"a\"") && host.contains("- done_at = \"\"") && host.contains("- points = 3"),
             "it is written into the document whole: {}",
             host
         );

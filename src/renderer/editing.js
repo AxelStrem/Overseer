@@ -451,20 +451,35 @@ export class EditingMethods {
         edit.prevDisplay = this.textOf(element)
         edit.isFormula = typeof edit.newValue === 'string' && /\$\([\s\S]*\)/.test(edit.newValue.trim())
         this.closeEditor(edit)
+        // Whatever an earlier edit was told no with is old news once another is made.
+        this.sayRefused(null, null)
 
         if (!edit.isFormula) this.showTypedValue(edit)
 
         // Awaited only under a phantom: an ordinary edit is written before `finish` first
         // yields, so the document holds it as soon as the editor is left.
         edit.madePath = edit.phantom ? await this.materialisePhantomEdit(edit) : null
+        if (typeof edit.refused === 'string') {
+            // Nothing was made and nothing written: the preview shows what it did.
+            this.showTypedValue({ element, node: edit.node, newValue: edit.prevDisplay })
+            this.sayRefused(element, edit.refused)
+            return
+        }
         if (edit.madePath) edit.fieldPath = edit.madePath
 
         edit.snapshot = this.explicitValueSnapshot(edit.fieldPath)
+        edit.held = { value: edit.snapshot, computed: this.nodeOfEdit(edit)?.parameters?._computed_value }
         if (edit.madePath && this.madeEntryShowsEdit(edit)) return
 
         if (await this.writeEdit(edit)) return
         const skipElementEvent = await this.refreshAfterEdit(edit)
         if (!skipElementEvent) await this.emitEditChange(edit)
+    }
+
+    /// The node of the document in hand an edit writes to.
+    nodeOfEdit({ fieldPath }) {
+        const doc = this.app && this.app.currentDocument
+        return fieldPath && doc ? this.findNodeByPath(doc, String(fieldPath).split('/')) : null
     }
 
     /// The link preview standing in for an entry not made yet, which the element is drawn under.
@@ -507,7 +522,8 @@ export class EditingMethods {
     /// once - so making the entry and writing what was typed is one file write and one press of
     /// Undo. The ordinary commit still writes the value; finding the file already says it, that
     /// write records no step of its own.
-    async materialisePhantomEdit({ element, node, newValue, phantom: p }) {
+    async materialisePhantomEdit(edit) {
+        const { element, node, newValue, phantom: p } = edit
         let realPath = null
         try {
             const meta = JSON.parse(p.getAttribute('data-link-phantom') || '{}')
@@ -544,8 +560,10 @@ export class EditingMethods {
             try {
                 asAValue = this.app.coerceToOverseerValue(node, newValue)
             } catch (_) { asAValue = undefined }
-            realPath = (await this._materializePhantomAndComputePath(
-                metaWithTail, { position, value: asAValue })) || null
+            const options = { position, value: asAValue }
+            realPath = (await this._materializePhantomAndComputePath(metaWithTail, options)) || null
+            edit.refused = options.refused
+            if (!realPath && typeof edit.refused === 'string') return null
 
             if (DEBUG_MODE) console.debug('[Overseer] Phantom materialized on edit. Computed realPath:', realPath)
             // After materialization, switch the proxy container from phantom preview to the real target
@@ -728,7 +746,13 @@ export class EditingMethods {
             let target = null
             try { target = this.findNodeByPath(this.app.currentDocument, String(fieldPath).split('/')) } catch(_) {}
             const value = this.app.coerceToOverseerValue(target || node, newValue)
-            try { await this.emitEvent(node, element, 'change', value) } catch(_) {}
+            try {
+                const taken = await this.emitEvent(node, element, 'change', value)
+                // Refused, by the handler or for the value itself, and said: neither was written.
+                if (taken === false && typeof this._lastSaid === 'string') {
+                    this.app.takeBackRefused([{ path: fieldPath, newValue: value, held: edit.held }], this._lastSaid)
+                }
+            } catch(_) {}
             return true
         }
         return false
@@ -761,7 +785,7 @@ export class EditingMethods {
     /// when there is one. Returns whether the field's `change` is to be left untold: after a
     /// successful selective update it is, which keeps a chart from redrawing - unless the field
     /// has a handler of its own, which is then asked for after the value is in.
-    async refreshAfterEdit({ fieldPath, oldValue, newValue, handled, madePath }) {
+    async refreshAfterEdit({ fieldPath, oldValue, newValue, handled, madePath, held }) {
         if (this.app && this.app.markDocumentModified) {
             this.app.markDocumentModified()
         }
@@ -776,8 +800,11 @@ export class EditingMethods {
         const updateResult = await this.app.reevaluateDocumentSelective([fieldPath], [{
             path: fieldPath,
             oldValue: oldValue,
-            newValue: newValue
+            newValue: newValue,
+            held
         }])
+        // Taken back and said by then, and nothing changed for a handler to be told of.
+        if (updateResult && updateResult.refused) return true
         const skipElementEvent = !!(updateResult && updateResult.success && !handled)
         if (skipElementEvent && DEBUG_MODE) {
             console.log(updateResult.domOnly

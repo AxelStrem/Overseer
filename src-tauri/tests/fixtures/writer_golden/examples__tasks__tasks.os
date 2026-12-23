@@ -15,7 +15,7 @@
             - comment = " (golden)"
         }
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - rules_header = "## Rules (golden)"

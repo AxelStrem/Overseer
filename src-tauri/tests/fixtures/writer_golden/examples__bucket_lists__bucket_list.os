@@ -24,12 +24,12 @@
             - labels = ""
         }
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - Planned {
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - Done {
@@ -57,7 +57,7 @@
             - rating = 984.5
         }
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
     - tags_header = "Tags (golden)"

@@ -64,7 +64,7 @@ export class EventMethods {
 
             const options = { position, press }
             const realPath = await this._materializePhantomAndComputePath(metaWithTail, options)
-            if (!realPath) return null
+            if (!realPath) return typeof options.refused === 'string' ? { refused: options.refused } : null
 
             // The preview is now backed by a real entry, so stop advertising it as a phantom.
             try {
@@ -300,6 +300,10 @@ export class EventMethods {
                 ? { event: eventName, typed: this.typedText() }
                 : null
             const made = await this._materializePhantomForEvent(element, press)
+            if (made && typeof made.refused === 'string') {
+                this.sayRefused(element, made.refused)
+                return false
+            }
             if (made && made.path) path = made.path
             if (made && made.ran) {
                 this.emptyTextboxes(Array.isArray(made.answer?.emptied) ? made.answer.emptied : [])

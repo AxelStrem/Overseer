@@ -417,7 +417,7 @@ tab todo (label="To-do", mutable=true) {
         list Todos (entry=<Todo>, key="added", layout="vertical", spacing=8, padding=0, border-style=none,
                     sort-by=$(|x| (x/due == "" ? "~" : x/due + "") + (x/starred ? "0" : "1"))) {
             - {
-                - added = "golden"
+                - added = "2001-02-03"
             }
         }
 
@@ -444,7 +444,7 @@ tab todo (label="To-do", mutable=true) {
         list Done (entry=<Todo>, key="added", layout="vertical", spacing=8, padding=0, border-style=none, window=50,
                    sort-by=$(|x| 0 - millis_since_epoch(x/done_at))) {
             - {
-                - added = "golden"
+                - added = "2001-02-03"
             }
         }
     }

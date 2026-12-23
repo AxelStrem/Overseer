@@ -205,7 +205,7 @@ tab notes (label="Notes", mutable=true) {
         div (overflow-x=auto, margin=0, padding=0, border-style=none) {
             list Notes (entry=<Note>, key="added", view="board", by="shelf", movable=true, spacing=10, padding=0, border-style=none) {
                 - {
-                    - added = "golden"
+                    - added = "2001-02-03"
                 }
             }
         }
@@ -220,7 +220,7 @@ tab notes (label="Notes", mutable=true) {
         list Archive (entry=<Note>, key="added", layout="flow", min-width=240px, spacing=10, padding=0, border-style=none,
                       window=60, sort-by=$(|x| 0 - millis_since_epoch(x/archived))) {
             - {
-                - added = "golden"
+                - added = "2001-02-03"
             }
         }
     }

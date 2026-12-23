@@ -126,7 +126,7 @@ tab shopping (label="Shopping", mutable=true) {
 
     list List (entry=<Item>, key="added", layout="vertical") {
         - {
-            - added = "golden"
+            - added = "2001-02-03"
         }
     }
 

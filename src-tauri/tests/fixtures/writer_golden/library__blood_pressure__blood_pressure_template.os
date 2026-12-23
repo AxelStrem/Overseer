@@ -97,7 +97,7 @@ tab blood_pressure (label="Blood Pressure", mutable=true) {
     list History (entry=<Reading>, key="started", layout="vertical",
                sort-by=$(|x| 0 - millis_since_epoch(x/started))) {
         - {
-            - started = "golden"
+            - started = "2001-02-03"
         }
     }
 }
