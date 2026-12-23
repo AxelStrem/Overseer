@@ -1701,14 +1701,17 @@ impl FileOperations {
 
     /// A template instance, or a list entry made from one, whose block can be given back as it
     /// was written: it was parsed from this document and has a block of its own to splice into.
+    /// A calendar or a grid needs none: its cells are told from its template's only here, and the
+    /// first one written is what gives it a block - see `rewrite_written`.
     fn is_a_written_instance(node: &OverseerNode) -> bool {
         matches!(
             node.parameters.get(marks::FROM_TEMPLATE),
             Some(OverseerValue::Boolean(true))
         ) && Self::snapshot_for(node).is_some_and(|snap| {
+            let without_a_block = snap.open().is_none() && snap.close().is_none() && snap.value().is_none();
             matches!(snap.origin, SnapshotOrigin::Parsed)
-                && snap.open().is_some()
-                && snap.close().is_some()
+                && ((snap.open().is_some() && snap.close().is_some())
+                    || (without_a_block && matches!(node.node_type.as_str(), "calendar" | "grid" | "array")))
         })
     }
 
@@ -2145,7 +2148,22 @@ impl FileOperations {
                 BlockPiece::Written(..) => None,
             })
             .collect();
-        if !added.is_empty() {
+        if !added.is_empty() && snap.open().is_none() && snap.value().is_none() {
+            // Written without a block, `calendar Days (...)`, and given one by the first thing
+            // written into it: the first note on any day of such a calendar was written as `{ }`,
+            // the note gone.
+            let Some(header_end) = rel(snap.header_span().1) else {
+                return Ok(None);
+            };
+            let mut block = String::from(" {\n");
+            for (_, child) in &added {
+                Self::write_added(child, &mut block, &inner_indent, unit, false)?;
+            }
+            block.push_str(indent);
+            block.push('}');
+            let at = full[..header_end].trim_end().len();
+            replacements.push((at, at, block));
+        } else if !added.is_empty() {
             let (Some(open), Some(close)) = (
                 snap.open(),
                 snap.close(),

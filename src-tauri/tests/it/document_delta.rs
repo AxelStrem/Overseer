@@ -345,3 +345,18 @@ fn a_div_without_a_name_is_told_what_changed_about_it() {
         changes.iter().map(|c| (c.address(), c.path().to_vec())).collect::<Vec<_>>()
     );
 }
+
+/// A change names a node by where it is in the new document, so at the top, where nothing above
+/// can say that the nodes moved along, one put in or taken out is no change that can be
+/// described: `c` was written over `b`, and then taken away with it.
+#[test]
+fn a_node_put_in_or_taken_out_at_the_top_is_not_described() {
+    let _serial = serial();
+    DocumentManager::set_current_document(None);
+    let opened = |text: &str| app_api::load_document(text.to_string()).unwrap();
+    let all = opened("int a = 1\nint b = 2\nint c = 3\n");
+    assert!(!delta::describes(&all, &opened("int a = 1\nint c = 4\n")));
+    assert!(!delta::describes(&opened("int a = 1\nint c = 3\n"), &all));
+    assert!(!delta::describes(&all, &opened("int a = 1\nint c = 3\nint b = 2\n")));
+    assert!(delta::describes(&all, &opened("int a = 1\nint b = 5\nint c = 3\n")));
+}

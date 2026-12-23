@@ -205,3 +205,47 @@ fn nothing_else_in_the_document_moves() {
     let removed: Vec<&str> = before.lines().filter(|l| !after.lines().any(|a| a == *l)).collect();
     assert!(removed.is_empty(), "the write removed lines: {:?}", removed);
 }
+
+/// A calendar or a grid written without a block, `calendar Days (...)`, is given one by the first
+/// day or cell written. The write answered success and left `{ }`, with the note gone.
+#[test]
+fn the_first_write_into_a_calendar_or_a_grid_without_a_block_reaches_the_file() {
+    let _serial = serial();
+    for (header, cell) in [
+        (r#"calendar Days (entry=<Day>, from="2026-12-01", to="2026-12-08")"#, "2026-12-05"),
+        (r#"grid Days (entry=<Day>, columns=2, rows=2)"#, "B2"),
+    ] {
+        for after in ["", "  // Kept as it is."] {
+            let text = |block: &str| {
+                format!(
+                    concat!(
+                        "tab t (mutable=true) {{\n",
+                        "    div (hidden=true) {{\n        div Day {{\n            string note = \"\"\n        }}\n    }}\n\n",
+                        "    {}{}{}\n\n    int after = 1\n}}\n",
+                    ),
+                    header, block, after
+                )
+            };
+            let root = std::env::temp_dir().join(format!("overseer_noblock_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("d.os"), text("")).unwrap();
+            overseer::app_api::forget_baseline();
+            let documents = DocumentRoot::new(&root).unwrap();
+            documents
+                .set_at("d.os", &format!("t/Days/{}/note", cell), OverseerValue::String("tea".into()))
+                .expect("the write");
+            let block = format!(" {{\n        - {} {{\n            - note = \"tea\"\n        }}\n    }}", cell);
+            let written = std::fs::read_to_string(root.join("d.os")).unwrap();
+            if after.is_empty() {
+                assert_eq!(written, text(&block));
+            } else {
+                // Where a comment goes when the node before it gets a block is the writer's
+                // own matter; that it and the write are both there is what is held here.
+                assert!(written.contains(&block), "{written}");
+                assert_eq!(written.matches(after.trim()).count(), 1, "{written}");
+            }
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+}

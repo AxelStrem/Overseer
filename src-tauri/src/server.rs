@@ -2044,7 +2044,7 @@ impl DocumentRoot {
     ) -> std::result::Result<(), RequestError> {
         // Every write the server makes itself comes through here - see `access`.
         let allowed = crate::access::may(path, crate::access::Need::Edit);
-        app_api::write_keeping_a_step_back(path, name, text, allowed).map_err(|not| match not {
+        app_api::write_keeping_a_step_back(path, name, text, allowed).map(|_| ()).map_err(|not| match not {
             app_api::NotWritten::ReadOnly => RequestError::ReadOnly(crate::access::READ_ONLY.into()),
             app_api::NotWritten::Refused(why) => RequestError::Refused(why),
             app_api::NotWritten::Failed(e) => {

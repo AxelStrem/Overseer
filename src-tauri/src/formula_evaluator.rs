@@ -2227,12 +2227,34 @@ impl FormulaEvaluator {
         })
     }
 
-    /// The same comparison the formula language uses, for a caller putting things in order.
+    /// The order two values are put in by a caller sorting: nothing and the empty text first, then
+    /// numbers, then text.
     ///
-    /// Two values it cannot compare are called equal rather than refused, because the caller is
-    /// sorting and a sort wants an answer for every pair.
+    /// A comparison in a formula takes each pair by its own rule, a number and a text as texts, and
+    /// those rules make a circle: 9 before 10, 10 before `"5"`, `"5"` before 9. The standard sort
+    /// panics on one, which took down the opening of a windowed list with a mixed `sort-by`.
     pub fn compare_for_sort(a: &OverseerValue, b: &OverseerValue) -> std::cmp::Ordering {
-        Self::compare_values(a, b).unwrap_or(std::cmp::Ordering::Equal)
+        fn kind(value: &OverseerValue) -> u8 {
+            match value {
+                OverseerValue::Null => 0,
+                OverseerValue::String(s) if s.is_empty() => 0,
+                OverseerValue::Integer(_) | OverseerValue::Float(_) => 1,
+                _ => 2,
+            }
+        }
+        kind(a).cmp(&kind(b)).then_with(|| match (a, b) {
+            (OverseerValue::Integer(x), OverseerValue::Integer(y)) => x.cmp(y),
+            _ if kind(a) == 1 => {
+                let of = |value: &OverseerValue| match value {
+                    OverseerValue::Integer(i) => *i as f64,
+                    OverseerValue::Float(f) => *f,
+                    _ => 0.0,
+                };
+                let (x, y) = (of(a), of(b));
+                x.partial_cmp(&y).unwrap_or_else(|| x.total_cmp(&y))
+            }
+            _ => Self::value_to_string(a).cmp(&Self::value_to_string(b)),
+        })
     }
 
     /// Compare values (numbers/strings/bools/dates/timestamps) with sensible defaults.

@@ -149,6 +149,21 @@ pub fn diff(before: &[OverseerNode], after: &[OverseerNode]) -> Vec<DocumentChan
     walk.changes
 }
 
+/// Whether what `diff` says of these two can be applied: whether the nodes at the top are the same
+/// ones in the same places.
+///
+/// Below the top a node whose children changed shape says so itself, by its entries or whole.
+/// Nothing stands above the top to say it, and a change names a node by where it is in the new
+/// document: with a node put in or taken out before it, that is another node's place in the
+/// document the changes are applied to. The whole document is sent then.
+pub fn describes(before: &[OverseerNode], after: &[OverseerNode]) -> bool {
+    let (old, new) = (addressing::drawn_roots(before), addressing::drawn_roots(after));
+    before.len() == after.len()
+        && old.len() == new.len()
+        && old.iter().zip(&new).all(|((was, _), (now, _))| was == now)
+        && addressing::segments_for(None, &old) == addressing::segments_for(None, &new)
+}
+
 /// Every address below this node, with the child indices that reach it.
 fn every_address_inside(node: &OverseerNode, address: &str, path: &[usize], out: &mut HashMap<String, Vec<usize>>) {
     let children = addressing::drawn_children(node);
@@ -322,6 +337,12 @@ impl Walk {
             self.whole(node);
             return;
         };
+        // A day of a calendar or an entry of a list is a bare dash until something makes it, and
+        // has its template's type after; only a node sent whole says so.
+        if was.node_type != node.node_type || was.is_hierarchy_transparent != node.is_hierarchy_transparent {
+            self.whole(node);
+            return;
+        }
         // The page holds an entry the window leaves out cut down to its own fields - see
         // `types::kept_out_of_view` - so nothing inside one can be pointed at there. One that is
         // out of view on either side goes whole when anything in it differs, and comes cut when it

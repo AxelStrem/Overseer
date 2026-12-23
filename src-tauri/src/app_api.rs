@@ -808,7 +808,7 @@ fn finish_update_with(
     // these entries - see `document_cache::own_nodes_as_taken`.
     as_taken: Option<Vec<(Vec<usize>, String)>>,
 ) -> Result<ResolvedUpdate> {
-    let described = baseline.map(|before| {
+    let described = baseline.filter(|before| crate::delta::describes(before, &resolved)).map(|before| {
         let changes = timed("diff", || crate::delta::diff(&before, &resolved));
         if keep_before && was != text {
             timed("kept for catching up", || keep_for_catching_up(was, Some(before)));
@@ -1504,6 +1504,15 @@ pub(crate) fn write_settled(
     }
     refuse_outgrowing(to.named, to.path, wrote.then_some(settled.text.as_str()), &through_mounts)
         .map_err(NotWritten::Refused)?;
+    // Everything here that writes a document waits its turn - see `writelock` - but a sync, or an
+    // editor open on the file, does not, and a change is worked out for as long as the document is
+    // large. The text it was worked out from is written whole, so what came meanwhile was lost.
+    if wrote && std::fs::read_to_string(to.path).is_ok_and(|now| now != to.as_it_stood) {
+        return Err(NotWritten::Refused(format!(
+            "'{}' was changed outside Overseer while this change was being worked out, and writing it would lose that, so nothing was written. Try it again.",
+            to.named
+        )));
+    }
     let theirs = !to.held_for_the_viewer.is_empty() || !settled.viewers.is_empty();
     for (address, value) in settled.viewers {
         crate::viewstate::set(to.session, to.viewer, &address, value);
@@ -2360,8 +2369,9 @@ fn follow_the_shape(
         }
     }
     // Every node of an entry just made: nothing has worked it out, and the graph has never seen
-    // it. One made from a template is copied from the template as the document already has it,
-    // so there is nothing left to instantiate - and one that is not is not followed.
+    // it. One made from a template of the document's own is copied from it as the document already
+    // has it, with nothing left to instantiate; what one from another file's template still holds
+    // unmade is made first.
     for shape in shapes {
         if let Shape::Added { list, entry } = shape {
             let entry = renames.get(list.as_str()).and_then(|r| r.get(entry)).unwrap_or(entry);
@@ -2369,11 +2379,12 @@ fn follow_the_shape(
             // Its contexts worked out first, as a whole work-out does after the templates, so
             // that its copies are among what is worked out below.
             let at = crate::addressing::indices_at_path(nodes, &path)?;
-            crate::contexts::resolve_contexts_within(nodes, &at);
-            let node = crate::addressing::node_at_path(nodes, &path)?;
-            if node.node_type == "-" {
+            if !resolver::make_what_an_entry_holds(nodes, &at, &path) {
+                not_followed(format!("{} holds something that could not be made", path));
                 return None;
             }
+            crate::contexts::resolve_contexts_within(nodes, &at);
+            let node = crate::addressing::node_at_path(nodes, &path)?;
             targets.extend(resolver::paths_within(node, &path));
             to_lay_out.push(path);
         }
@@ -3482,6 +3493,7 @@ pub fn write_file_keeping_a_step_back(path: &str, text: &str) -> std::io::Result
     // may not let change this document - see `access`.
     let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
     write_keeping_a_step_back(at, &named, text, crate::access::may(at, crate::access::Need::Edit))
+        .map(|_| ())
         .map_err(std::io::Error::from)
 }
 
@@ -3508,19 +3520,21 @@ impl From<NotWritten> for std::io::Error {
 
 /// The same, once whoever is asking has been asked about the file - `allowed` is the answer -
 /// with `name` the document as it is to be called in a refusal. Every write either door makes of
-/// a document comes through here.
+/// a document comes through here. Answers with the name of the step kept, when there was
+/// something to keep and it could be.
 pub(crate) fn write_keeping_a_step_back(
     at: &std::path::Path,
     name: &str,
     text: &str,
     allowed: bool,
-) -> std::result::Result<(), NotWritten> {
+) -> std::result::Result<Option<String>, NotWritten> {
     if !allowed {
         return Err(NotWritten::ReadOnly);
     }
     refuse_oversized(name, at, text).map_err(NotWritten::Refused)?;
     // Before the write, and only when there is something to keep: a document being created has
     // nothing to go back to.
+    let mut step = None;
     if let Ok(previous) = std::fs::read_to_string(at) {
         // A write that says what the file already says is not a change, and recording a step
         // for it makes an undo that does nothing. That was not rare once every change began
@@ -3528,15 +3542,29 @@ pub(crate) fn write_keeping_a_step_back(
         // correctly leaves the file alone, so every press left an empty step behind and the
         // count stopped meaning how many undos would move anything.
         if previous == text {
-            return Ok(());
+            return Ok(None);
         }
-        if let Some((beside, named)) = crate::undo::beside(at) {
-            crate::undo::remember(&beside, &named, &previous);
-        }
+        step = keep_a_step(at, Some(&previous), text);
     }
-    crate::writelock::replace(at, text.as_bytes()).map_err(NotWritten::Failed)?;
+    if let Err(e) = crate::writelock::replace(at, text.as_bytes()) {
+        forget_a_step(at, step);
+        return Err(NotWritten::Failed(e));
+    }
     crate::watch::wrote(at);
-    Ok(())
+    Ok(step)
+}
+
+/// Keep what the file at `at` says, before `leaves` is written over it - see `undo::remember`.
+fn keep_a_step(at: &std::path::Path, text: Option<&str>, leaves: &str) -> Option<String> {
+    let (beside, named) = crate::undo::beside(at)?;
+    crate::undo::remember(&beside, &named, text, leaves)
+}
+
+/// Let go of a step kept for a write that then failed, which would take back nothing.
+fn forget_a_step(at: &std::path::Path, step: Option<String>) {
+    if let (Some(step), Some((beside, named))) = (step, crate::undo::beside(at)) {
+        crate::undo::forget_named(&beside, &named, &step);
+    }
 }
 
 /// The most a document may hold, in bytes: just under the 100 MiB at which GitHub turns a file
@@ -3636,20 +3664,29 @@ pub fn write_through_mounts(
     let mut along = Vec::new();
     for write in writes {
         // A file this makes - a list's new part - has nothing to be put back to, and taking the
-        // write back takes the file away. Its step says so by being empty.
+        // write back takes the file away, which its step says.
         let at = std::path::Path::new(&write.file);
         let allowed = crate::access::may_write_part(at, document);
+        let mut made = None;
         if allowed && !at.exists() {
             if let Some(folder) = at.parent() {
                 std::fs::create_dir_all(folder)?;
             }
-            if let Some((beside, named)) = crate::undo::beside(at) {
-                crate::undo::remember(&beside, &named, "");
-            }
+            made = keep_a_step(at, None, &write.text);
         }
         let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-        write_keeping_a_step_back(at, &named, &write.text, allowed)?;
-        along.push(crate::undo::Along { file: write.file, wrote: write.text });
+        let step = match write_keeping_a_step_back(at, &named, &write.text, allowed) {
+            Ok(step) => step.or(made),
+            Err(not) => {
+                forget_a_step(at, made);
+                return Err(not.into());
+            }
+        };
+        along.push(crate::undo::Along {
+            file: write.file,
+            wrote: write.text,
+            step: Some(step.unwrap_or_default()),
+        });
     }
     Ok(along)
 }
@@ -3664,8 +3701,9 @@ pub fn one_step_with(path: &std::path::Path, wrote_itself: bool, text_now: &str,
         return;
     }
     let Some((beside, named)) = crate::undo::beside(path) else { return };
-    if !wrote_itself {
-        crate::undo::remember(&beside, &named, text_now);
+    if !wrote_itself && crate::undo::remember(&beside, &named, Some(text_now), text_now).is_none() {
+        // No step to hang it on: the newest is another write's.
+        return;
     }
     crate::undo::along_with_newest(&beside, &named, along);
 }
@@ -3683,19 +3721,26 @@ pub fn take_back_along(document: &std::path::Path, along: Vec<crate::undo::Along
         let at = std::path::Path::new(&went.file);
         let named = at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let still = std::fs::read_to_string(at).is_ok_and(|now| now == went.wrote);
-        let taken = still && crate::access::may_write_part(at, document) && {
-            match crate::undo::beside(at).and_then(|(beside, file)| crate::undo::take(&beside, &file)) {
-                Some(previous) if previous.is_empty() => std::fs::remove_file(at)
-                    .inspect(|_| crate::watch::wrote(at))
-                    .is_ok(),
-                Some(previous) => {
-                    crate::writelock::replace(at, previous.as_bytes())
-                        .inspect(|_| crate::watch::wrote(at))
-                        .is_ok()
-                }
-                None => false,
+        // The step this write left there, and only while it is the newest: the file can say what
+        // was written and have been changed and changed back since, and the newest step then puts
+        // back what it said in between.
+        let step = crate::undo::beside(at)
+            .filter(|_| still && crate::access::may_write_part(at, document))
+            .and_then(|(beside, file)| crate::undo::newest(&beside, &file))
+            .filter(|step| went.step.as_ref().is_none_or(|left| *left == step.name()));
+        let taken = step.is_some_and(|step| {
+            let put_back = if step.made_the_file() {
+                std::fs::remove_file(at)
+            } else {
+                crate::writelock::replace(at, step.text.as_bytes())
+            };
+            let done = put_back.is_ok();
+            if done {
+                crate::watch::wrote(at);
+                step.forget();
             }
-        };
+            done
+        });
         if !taken {
             left_alone.push(named);
         }
@@ -3717,24 +3762,40 @@ pub fn undo_document(path: &str) -> Result<(usize, Vec<String>)> {
 /// The same, with `name` the document as it is to be called in a refusal - the server's name as
 /// asked, never a path on this machine, since the refusal is shown to whoever asked. A refusal is
 /// a `ValidationError`, a file that could not be written an `IoError`.
+///
+/// Refused, too, when the file no longer says what its last write here left: an editor or a sync
+/// has changed it since, and no step holds what it says now, so putting the older text over it
+/// would lose that for good. The rule a mounted file already goes by - see `take_back_along`.
 pub fn undo_named(at: &std::path::Path, name: &str) -> Result<(usize, Vec<String>)> {
     let _held = crate::writelock::lock(at);
     let Some((beside, named)) = crate::undo::beside(at) else {
         return Err(OverseerError::ValidationError(format!("'{}' is not a document", name)));
     };
-    let Some((previous, along)) = crate::undo::take_along(&beside, &named) else {
+    let Some(step) = crate::undo::newest(&beside, &named) else {
         return Err(OverseerError::ValidationError(format!(
             "there is nothing to take back for '{}'",
             name
         )));
     };
-    let undone = std::fs::read_to_string(at).ok();
-    crate::writelock::replace(at, previous.as_bytes())
+    let undone = match std::fs::read_to_string(at) {
+        Ok(now) => Some(now),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(OverseerError::IoError(format!("could not read '{}': {}", name, e))),
+    };
+    if undone.as_ref().is_some_and(|now| !step.stands(now)) {
+        return Err(OverseerError::ValidationError(format!(
+            "'{}' was changed outside Overseer since its last change here, and undo would lose that, so nothing was taken back",
+            name
+        )));
+    }
+    crate::writelock::replace(at, step.text.as_bytes())
         .map_err(|e| OverseerError::IoError(format!("could not replace '{}': {}", name, e)))?;
     crate::watch::wrote(at);
-    if let Some(undone) = undone.filter(|undone| *undone != previous) {
+    let along = step.along.clone();
+    if let Some(undone) = undone.filter(|undone| *undone != step.text) {
         put_back_from(at, undone);
     }
+    step.forget();
     let left_alone = take_back_along(at, along);
     Ok((crate::undo::depth(&beside, &named), left_alone))
 }
@@ -4612,4 +4673,33 @@ fn file_in(
         return Err(IconRefused::NotAName(format!("'{}' is too large to be {}", name, what)));
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The change is worked out from the text read when it began. A sync writing the file before
+    /// it was done had its write put back to what it was, and the press answered success.
+    #[test]
+    fn a_change_made_outside_while_one_is_worked_out_is_not_written_over() {
+        let file = std::env::temp_dir().join(format!("overseer_outside_{}.os", std::process::id()));
+        std::fs::write(&file, "int hits = 0\nint pulled = 0\n").unwrap();
+        let press = |outside: Option<&str>| {
+            change_or_look(&file.to_string_lossy(), "d.os", "page", true, |nodes| {
+                if let Some(outside) = outside {
+                    std::fs::write(&file, outside).unwrap();
+                }
+                crate::actions::ActionExecutor::assign_value(nodes, "hits", OverseerValue::Integer(1))
+            })
+        };
+        let pulled = "int hits = 0\nint pulled = 1\n";
+        let refused = press(Some(pulled));
+        assert!(matches!(&refused, Err(OverseerError::Refused(why)) if why.contains("outside Overseer")));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), pulled);
+
+        press(None).expect("the same press, tried again");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "int hits = 1\nint pulled = 1\n");
+        let _ = std::fs::remove_file(&file);
+    }
 }

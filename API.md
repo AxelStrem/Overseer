@@ -544,6 +544,10 @@ through the document's mounts goes back with it; `left_alone` names the mounted 
 not - written by something else since, or not the undoer's to change - and were kept as they are. With nothing left to
 take back: `400 {"error":"there is nothing to take back for 'shopping/shopping.os'"}`.
 
+A document changed from outside since its last write here - by a sync, or by hand - is not put back,
+since the undo would take that change with it: `400`, saying so, and the step stays for when the
+document again reads as that write left it.
+
 ## Watching: `GET /v1/watch`
 
 ```bash
@@ -596,6 +600,10 @@ written. A write that leaves a file already past it no larger goes through, and 
 The page opens a document by its name, whatever its size. A command that carries a document's text,
 as the page's text editor and an edit worked out from the text send it, has a body the server limits
 to about 23 MiB, and the page says how large a refused one is and what the server takes.
+
+A write is worked out from the document as it stood when the request came. If something outside the
+server writes the file meanwhile, the write is a 422 that says so and nothing is written: make the
+same request again.
 
 ## Agents: `/mcp`
 
@@ -683,7 +691,7 @@ disk:
 | 404 | no such document, or one not shared with whoever is asking, or nothing at that address |
 | 412 | a `PUT /v1/source` found the document otherwise than it said: there when it should not be, or at another version |
 | 413 | a file kept beside a document over its cap |
-| 422 | the document refused the press, or the write would make it too large (`refused` holds the sentence) |
+| 422 | the document refused the press, the write would make it too large, or the file was changed from outside while the write was worked out (`refused` holds the sentence) |
 | 500 | the write failed |
 
 ## The page's bridge

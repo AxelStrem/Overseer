@@ -385,6 +385,9 @@ pub struct Changed {
     /// says what it holds, so a tree written so is measured again when it is held - see
     /// `document_cache::own_nodes_as_taken`.
     pub parameters_written: bool,
+    /// Whether a field was given back to its template, whose value for it only the document's text
+    /// leads to - see `app_api::read_again_from_its_text`.
+    pub read_again: bool,
     /// Writes the document said belong to whoever is looking rather than to the document -
     /// `mutable="guarded"`, in force here or anywhere above. They are named and their values
     /// carried out rather than written down, and the caller decides where a viewer's state
@@ -814,6 +817,16 @@ fn note_parameter_written() {
     });
 }
 
+/// What was written can only be told by reading the document's text again - see
+/// `Changed::read_again`.
+fn note_read_again() {
+    REPORT.with(|r| {
+        if let Some(changed) = r.borrow_mut().as_mut() {
+            changed.read_again = true;
+        }
+    });
+}
+
 /// One value moved, at this address.
 fn note_field(address: String) {
     REPORT.with(|r| {
@@ -874,7 +887,7 @@ fn plain(value: &OverseerValue) -> serde_json::Value {
             .map(serde_json::Value::Number)
             .unwrap_or_else(|| serde_json::Value::String(crate::numbers::write_float(*f))),
         OverseerValue::Boolean(b) => serde_json::Value::Bool(*b),
-        other => serde_json::Value::String(ActionExecutor::value_to_string(other)),
+        other => serde_json::Value::String(FormulaEvaluator::value_to_string(other)),
     }
 }
 
@@ -2018,7 +2031,7 @@ impl ActionExecutor {
     /// page shows the sentence beside what was pressed, and the bot is told it.
     fn run_refuse(nodes: &mut [OverseerNode], owner_path: &[String], action: &OverseerNode) -> Result<(), OverseerError> {
         let said = match action.parameters.get("value") {
-            Some(v) => Self::value_to_string(&Self::evaluate_in_context(v, owner_path, nodes)?),
+            Some(v) => FormulaEvaluator::value_to_string(&Self::evaluate_in_context(v, owner_path, nodes)?),
             None => String::new(),
         };
         let said = if said.trim().is_empty() { "refused".to_string() } else { said };
@@ -2094,6 +2107,7 @@ impl ActionExecutor {
         // Whole nodes copied in: a change of shape, not of a value.
         note_structural();
         let target_indices = Self::target_at(nodes, owner_path, target)?;
+        refuse_writing_into_a_given_entry(nodes, &target_indices)?;
         let mut source_node = if let Some(from_list) =
             crate::spellings::param(&action.parameters, "from-list", &["fromList"])
         {
@@ -2183,8 +2197,16 @@ impl ActionExecutor {
             _ => return Err(OverseerError::ValidationError("clear_list.list required".to_string())),
         };
         let indices = Self::list_at(nodes, owner_path, &target, "clear_list")?;
+        refuse_writing_into_a_given_entry(nodes, &indices)?;
+        // What the template gave is the template's, and stays, as `remove` leaves it.
+        let list = Self::get_node_ref_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", &target))?;
+        let given = crate::resolver::given_entries(list);
+        for at in given..list.children.len() {
+            let entry: Vec<usize> = indices.iter().copied().chain([at]).collect();
+            Self::keep_if_pressed(nodes, owner_path, &entry);
+        }
         let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("List", &target))?;
-        node.children.clear();
+        node.children.truncate(given);
         // Shape, not value - see `note_structural`. Unsaid, what reached the resolver looked like a
         // change to values: the graph was asked about a document whose entries had moved, and the
         // survivors kept names their text no longer gives them.
@@ -2319,13 +2341,23 @@ impl ActionExecutor {
         let at = Self::the_entry_holding(list_node, &key_field, &key_value, &list_path, "change", |v| {
             Self::value_equals(v, &key_value)
         })?;
-        if let Some(item) = list_node.children.get_mut(at) {
+        let mut entry = indices.clone();
+        entry.push(at);
+        // Written as `set` writes it: a field that is the viewer's is not put in the file, and an
+        // entry the template gives is not written into.
+        if let Some(field) = Self::list_in_entry(nodes, &entry, &field_name) {
+            Self::set_value_at(nodes, &field, &field_name, None, new_value)?;
+            if let Some(field) = Self::get_node_mut_by_indices(nodes, &field) {
+                field.authored_dash = true;
+            }
+            return Ok(());
+        }
+        refuse_writing_into_a_given_entry(nodes, &entry)?;
+        if let Some(item) = Self::get_node_mut_by_indices(nodes, &entry) {
             Self::set_field_value_on_item(item, &field_name, new_value, Written::Value);
         }
         // Said, as every write of one field is: what follows the write - the graph, a list's
         // parts - goes by what the report names.
-        let mut entry = indices.clone();
-        entry.push(at);
         let address = Self::build_disambiguated_path(nodes, &entry).join("/");
         note_field(format!("{}/{}", address, field_name));
         Ok(())
@@ -3089,16 +3121,27 @@ impl ActionExecutor {
         value: OverseerValue,
     ) -> Result<(), OverseerError> {
         let (indices, explicit_param) = Self::found_to_write(nodes, owner_path, target)?;
-        refuse_writing_into_a_given_entry(nodes, &indices)?;
+        Self::set_value_at(nodes, &indices, target, explicit_param, value)
+    }
+
+    /// `set_value`, once it is known where the value goes. `target` is how the action named it.
+    fn set_value_at(
+        nodes: &mut Vec<OverseerNode>,
+        indices: &[usize],
+        target: &str,
+        explicit_param: Option<String>,
+        value: OverseerValue,
+    ) -> Result<(), OverseerError> {
+        refuse_writing_into_a_given_entry(nodes, indices)?;
         // Named before the borrow, in the form the dependency graph uses, so whatever reads
         // this value can be found without working the document out again.
-        let address = Self::build_disambiguated_path(nodes, &indices).join("/");
+        let address = Self::build_disambiguated_path(nodes, indices).join("/");
         // A field the document says is the viewer's is not written down. The value is carried
         // out in the report instead, and the caller decides where a viewer's state lives - which
         // is nowhere near the file. Doing this here rather than at the caller is what keeps the
         // document untouched: there is nothing to undo afterwards, and nothing to serialize.
-        let viewers = is_the_viewers(nodes, &indices);
-        let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
+        let viewers = is_the_viewers(nodes, indices);
+        let node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
         // Equality-aware override: don't mark as override if value is unchanged
         let same = node.parameters.get(&key) == Some(&value);
@@ -3124,7 +3167,7 @@ impl ActionExecutor {
         if key == "value" {
             // Whatever it was worked out as before is stale now, even when nothing moved.
             node.parameters.remove(marks::COMPUTED_VALUE);
-            Self::name_on_the_instance_above(nodes, &indices);
+            Self::name_on_the_instance_above(nodes, indices);
         }
         Ok(())
     }
@@ -3886,14 +3929,40 @@ impl ActionExecutor {
         let viewers = is_the_viewers(nodes, &indices);
         let node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| Self::not_found("Target", target))?;
         let key = explicit_param.unwrap_or_else(|| "value".to_string());
-        node.parameters.remove(&key);
+        // What the template says stands again, as it does for a field nobody wrote. Left holding
+        // nothing, the field read as empty until the document was opened again, whatever its
+        // template gave it.
+        let stands = node.parameters.get(&marks::template_of(&key)).cloned();
+        // A field an entry or an instance wrote does not hold what its template gave it: the text,
+        // read again without the line, does.
+        let from_the_text = stands.is_none() && node.parameters.contains_key(marks::EXPLICIT_CHILD_OVERRIDE);
+        match &stands {
+            Some(value) => {
+                node.parameters.insert(key.clone(), value.clone());
+                if key == "value" {
+                    node.parameters.remove(marks::EXPLICIT_CHILD_OVERRIDE);
+                }
+            }
+            None => {
+                node.parameters.remove(&key);
+            }
+        }
+        if key == "value" {
+            node.parameters.remove(marks::COMPUTED_VALUE);
+        }
         // Same fault `inc` had: without clearing the fingerprint the serializer writes the node
         // back as the text it was read from, so clearing a field changes nothing on disk.
         node.set_source_fingerprint(None);
-        node.parameters.remove(&marks::template_of(&key));
-        // A cleared value has nothing to carry, so the viewer is given null to hold instead.
+        // A cleared value with no template has nothing to carry, so the viewer is given null to
+        // hold instead.
         let named = if key == "value" { address } else { format!("{}/{}", address, key) };
-        note_write(viewers, named, OverseerValue::Null);
+        note_write(viewers, named, stands.unwrap_or(OverseerValue::Null));
+        if key != "value" {
+            note_parameter_written();
+        }
+        if from_the_text {
+            note_read_again();
+        }
         Ok(())
     }
 
@@ -4110,14 +4179,25 @@ impl ActionExecutor {
     /// own fields and those of the unnamed divs that lay it out, as addresses and
     /// `refuse_a_key_already_held` do: a project's closed record keeps its handle in such a row,
     /// and a `remove` by that handle found nothing and quietly left the record where it was.
+    ///
+    /// An entry out of a window's view that lacks the field is said to be reached: it holds only
+    /// what the file writes of it, and what its template says of the field is still to come.
     fn get_field_value<'a>(item: &'a OverseerNode, field: &str) -> Option<&'a OverseerValue> {
+        let found = Self::field_value_in(item, field);
+        if found.is_none() {
+            crate::resolver::note_reached(item);
+        }
+        found
+    }
+
+    fn field_value_in<'a>(item: &'a OverseerNode, field: &str) -> Option<&'a OverseerValue> {
         if let Some(found) = item.children.iter().find(|c| c.name == field) {
             return found.parameters.get("value");
         }
         item.children
             .iter()
             .filter(|c| c.is_hierarchy_transparent && (c.name.is_empty() || c.name == c.node_type))
-            .find_map(|c| Self::get_field_value(c, field))
+            .find_map(|c| Self::field_value_in(c, field))
     }
 
     /// Make sure the list has an entry with this key, and leave it alone if it already does.
@@ -4148,6 +4228,7 @@ impl ActionExecutor {
         // makes one, see `put_entry_in`, and for the same reason: a copy of the whole document
         // taken to read the template from while the list was held open was over twenty
         // milliseconds of making the first entry of a day.
+        let mut lists_to_copy = Vec::new();
         let new_item = {
             let document: &Vec<OverseerNode> = nodes;
             let list_node = Self::get_node_ref_by_indices(document, &indices)
@@ -4164,6 +4245,7 @@ impl ActionExecutor {
             }) {
                 return Ok(found.name.clone());
             }
+            refuse_writing_into_a_given_entry(document, &indices)?;
 
             // Find template by name (accept both "Record" and "<Record>" forms)
             let tn = if template_name.starts_with('<')
@@ -4174,9 +4256,21 @@ impl ActionExecutor {
             } else {
                 template_name.to_string()
             };
-            let tn = if !tn.is_empty() {
+            // Made from the list's own template whatever is named, as `append` makes one - see
+            // `put_entry_at` - and filled from the node named, when that is another.
+            let entry = match list_node.parameters.get("entry") {
+                Some(OverseerValue::Template(t)) => Some(t.as_str()),
+                _ => None,
+            };
+            let mut other = None;
+            let tn = if let Some(t) = entry.filter(|t| !tn.is_empty() && !Self::names_the_same_template(&tn, t)) {
+                other = Some(Self::template_for(document, &indices, &tn).ok_or_else(|| {
+                    OverseerError::ValidationError(format!("Template not found: {}", tn))
+                })?);
+                crate::bases::short(t)
+            } else if !tn.is_empty() {
                 tn
-            } else if let Some(OverseerValue::Template(t)) = list_node.parameters.get("entry") {
+            } else if let Some(t) = entry {
                 crate::bases::short(t)
             } else {
                 return Err(OverseerError::ValidationError(
@@ -4190,7 +4284,16 @@ impl ActionExecutor {
             let template_def = &template_def;
             let style_guide = Self::derive_list_entry_style(list_node, goes == WhereItGoes::First);
             let mut new_item = Self::clone_from_template(template_def);
+            if let Some(other) = &other {
+                let (copied, lists) = Self::copied_into(other, template_def, &[]);
+                lists_to_copy = lists;
+                Self::apply_overrides_evaluated(&mut new_item, &copied, owner_path, document)?;
+            }
             Self::set_field_value_on_item(&mut new_item, &effective_key_field, key_value, Written::Made);
+            // As an entry appended is refused: one with no key would have no address.
+            if crate::addressing::key_field(list_node) == Some(effective_key_field.as_str()) {
+                Self::refuse_a_key_already_held(list_node, &new_item, list_path, "add")?;
+            }
             // Apply layout opposite to parent list's effective layout (to match default alternation rule)
             if let Some(OverseerValue::String(parent_eff)) =
                 list_node.parameters.get(marks::EFFECTIVE_LAYOUT)
@@ -4213,20 +4316,21 @@ impl ActionExecutor {
         let list_node = Self::get_node_mut_by_indices(nodes, &indices).ok_or_else(|| {
             Self::not_found("List", list_path)
         })?;
-        match goes {
+        let at = match goes {
             // First after what the template gave, which stands first.
-            WhereItGoes::First => {
-                let at = crate::resolver::given_entries(list_node);
-                list_node.children.insert(at, new_item)
-            }
-            WhereItGoes::Last => list_node.children.push(new_item),
-        }
+            WhereItGoes::First => crate::resolver::given_entries(list_node),
+            WhereItGoes::Last => list_node.children.len(),
+        };
+        list_node.children.insert(at, new_item);
         // The list's text no longer matches what was parsed from it, so it has to be written out
         // again rather than replayed - the same reason removing an entry clears this.
         list_node.set_source_fingerprint(None);
         // Shape, not value - and only when an entry was made: finding the one already there
         // changes nothing.
         note_shape(Shape::Added { list: list_address, entry: made.clone() });
+        let mut entry = indices;
+        entry.push(at);
+        Self::fill_the_lists_of(nodes, owner_path, &entry, list_path, &lists_to_copy)?;
         Ok(made)
     }
 
@@ -4436,6 +4540,7 @@ impl ActionExecutor {
         list_address: String,
         named: &str,
     ) -> Result<(), OverseerError> {
+        refuse_writing_into_a_given_entry(nodes, indices)?;
         let list_node = Self::get_node_mut_by_indices(nodes, indices).ok_or_else(|| Self::not_found("List", named))?;
         refuse_a_given_entry(&list_node.children[pos], "be removed")?;
         let entry: Vec<usize> = indices.iter().copied().chain([pos]).collect();
@@ -4539,6 +4644,7 @@ impl ActionExecutor {
             .ok_or_else(|| OverseerError::ValidationError("Nothing to remove".to_string()))?;
         // As the graph names the list - see `Shape`.
         let list_address = Self::build_disambiguated_path(nodes, parent_indices).join("/");
+        refuse_writing_into_a_given_entry(nodes, parent_indices)?;
 
         let parent = Self::get_node_mut_by_indices(nodes, parent_indices).ok_or_else(|| {
             OverseerError::ValidationError(format!("No list holds {}", entry_path))
@@ -4671,6 +4777,9 @@ impl ActionExecutor {
             }
             item
         };
+        for list in [&from, &to] {
+            refuse_writing_into_a_given_entry(nodes, list)?;
+        }
         // Dropped where it already was: nothing ran, so nothing is written and there is no step
         // to take back.
         if from == to && (before_pos == Some(from_pos) || before_pos == Some(from_pos + 1)) {
@@ -4693,8 +4802,10 @@ impl ActionExecutor {
             .ok_or_else(|| OverseerError::ValidationError(format!("{} is not in a list", entry_path)))?;
         source.children.remove(from_pos);
         // Neither list matches its text any more, and a list that still does is replayed from it
-        // with the entry in its old place - see `remove_from_list`.
+        // with the entry in its old place - see `remove_from_list`. Marked before the entry is put
+        // in, which can move the list it left: out of an entry's own list, to before that entry.
         source.set_source_fingerprint(None);
+        Self::mark_field_explicit_override(nodes, &from);
         let target = Self::get_node_mut_by_indices(nodes, &to)
             .ok_or_else(|| OverseerError::ValidationError(format!("{} is not a list", to_list_path)))?;
         // Never above what the template gave, which stands first.
@@ -4704,7 +4815,6 @@ impl ActionExecutor {
             .max(crate::resolver::given_entries(target));
         target.children.insert(at, item);
         target.set_source_fingerprint(None);
-        Self::mark_field_explicit_override(nodes, &from);
         Self::mark_field_explicit_override(nodes, &to);
         let mut landed = to;
         landed.push(at);
@@ -4794,6 +4904,7 @@ impl ActionExecutor {
             Self::refuse_a_key_already_held(target, &item, to_list_path, "copy")?;
             (item, template)
         };
+        refuse_writing_into_a_given_entry(nodes, &to)?;
         // A name no sibling has, as an appended entry gets; its place settles it afterwards - see
         // `resolver::name_entries_as_parsed`.
         let target = Self::get_node_mut_by_indices(nodes, &to)
@@ -5142,7 +5253,11 @@ impl ActionExecutor {
                 .get(marks::COMPUTED_VALUE)
                 .or_else(|| field.parameters.get("value"));
             if let Some(v) = value.and_then(|v| converted(v, &into.node_type)) {
-                values.insert(path, v);
+                // What the template gives anyway is left to it, as an entry written by hand would.
+                let given = into.parameters.get("value").and_then(|given| converted(given, &into.node_type));
+                if given.as_ref() != Some(&v) {
+                    values.insert(path, v);
+                }
             }
         }
         let lists = offered_lists
@@ -5153,6 +5268,13 @@ impl ActionExecutor {
             .map(|(path, list)| (path, list.clone()))
             .collect();
         (crate::app_api::entry_overrides(&values), lists)
+    }
+
+    /// Whether an action's `template=` names the template its list makes entries from anyway: the
+    /// same node, whichever of the two says the file it is in.
+    fn names_the_same_template(given: &str, entry: &str) -> bool {
+        let (given, entry) = (crate::bases::reference(given), crate::bases::reference(entry));
+        given.name == entry.name && given.entry == entry.entry
     }
 
     /// Whether a line of an action's block gives a field exactly the value its template does.
@@ -5302,6 +5424,7 @@ impl ActionExecutor {
             WhereItGoes::Last => "append",
         };
         let mut lists_to_copy = Vec::new();
+        refuse_writing_into_a_given_entry(nodes, &indices)?;
         // As the graph names the list - see `Shape`.
         let list_address = Self::build_disambiguated_path(nodes, &indices).join("/");
 
@@ -5329,12 +5452,28 @@ impl ActionExecutor {
                         Some(name) => crate::bases::first_and_stacked(name),
                         None => (String::new(), Vec::new()),
                     };
-                    let chosen_template_name = if first.is_empty() || first == "-" {
+                    // An entry is read back as one of the list's own template, whatever made it: the
+                    // file writes `- { ... }`. So one made from another node - a form's draft - is
+                    // made from the list's and filled from that node by name, as `from=` fills one.
+                    // Made as a copy of it, the entry kept the other's name and type until the
+                    // document was opened again, and in a list a base gives, where only what differs
+                    // from a template is written, none of its values reached the file.
+                    let other = Some(&first)
+                        .filter(|first| !first.is_empty() && *first != "-")
+                        .map(|first| crate::bases::short(first))
+                        .filter(|name| !Self::names_the_same_template(name, t));
+                    let chosen_template_name = if first.is_empty() || first == "-" || other.is_some() {
                         crate::bases::short(t)
                     } else if stack.is_empty() {
                         first
                     } else {
                         crate::bases::short(&first)
+                    };
+                    let other = match other {
+                        Some(name) => Some(Self::template_for(document, &indices, &name).ok_or_else(|| {
+                            OverseerError::ValidationError(format!("Template not found: {}", name))
+                        })?),
+                        None => None,
                     };
                     let template_def = Self::template_for(document, &indices, &chosen_template_name)
                         .ok_or_else(|| {
@@ -5376,14 +5515,12 @@ impl ActionExecutor {
                     }
                     new_item.name = format!("{}__{}", template_def.name, ordinal);
                     // Apply evaluated overrides from action block, after whatever a copy supplies
-                    let mut all = match source {
-                        Some(source) => {
-                            let (copied, lists) = Self::copied_into(source, template_def, overrides);
-                            lists_to_copy = lists;
-                            copied
-                        }
-                        None => Vec::new(),
-                    };
+                    let mut all = Vec::new();
+                    for source in other.as_ref().into_iter().chain(source) {
+                        let (copied, lists) = Self::copied_into(source, template_def, overrides);
+                        lists_to_copy.extend(lists);
+                        all.extend(copied);
+                    }
                     for line in overrides {
                         // Beside a copy, a line of the block that gives the template's own value
                         // is there to keep the source's out - a reopened item comes back unrated -
@@ -5458,10 +5595,22 @@ impl ActionExecutor {
 
         let mut entry = indices;
         entry.push(at);
-        for (path, list) in lists_to_copy {
-            let Some(into) = Self::list_in_entry(nodes, &entry, &path) else { continue };
+        Self::fill_the_lists_of(nodes, owner_path, &entry, list_path, &lists_to_copy)
+    }
+
+    /// Put the entries of the lists a copy brings - see `copied_into` - into the lists of the same
+    /// name of the entry at `entry`, once it is in place.
+    fn fill_the_lists_of(
+        nodes: &mut Vec<OverseerNode>,
+        owner_path: &[String],
+        entry: &[usize],
+        list_path: &str,
+        lists: &[(String, OverseerNode)],
+    ) -> Result<(), OverseerError> {
+        for (path, list) in lists {
+            let Some(into) = Self::list_in_entry(nodes, entry, path) else { continue };
             let into_path = format!("{}/{}", list_path, path);
-            Self::put_entries_of(nodes, owner_path, &into, &into_path, None, &list, &Vec::new(), WhereItGoes::Last)?;
+            Self::put_entries_of(nodes, owner_path, &into, &into_path, None, list, &Vec::new(), WhereItGoes::Last)?;
         }
         Ok(())
     }
@@ -5921,7 +6070,10 @@ impl ActionExecutor {
         // An entry moved is a change of shape - see `note_structural`.
         note_structural();
         let (from_indices, effective_key_field) = Self::keyed_list_at(nodes, owner_path, from_path, key_field, "move")?;
-        let to_indices = Self::list_at(nodes, owner_path, to_path, "move")?;
+        let mut to_indices = Self::list_at(nodes, owner_path, to_path, "move")?;
+        for list in [&from_indices, &to_indices] {
+            refuse_writing_into_a_given_entry(nodes, list)?;
+        }
         let same_list = from_indices == to_indices;
 
         // Borrow lists mutably via indices carefully
@@ -5959,10 +6111,30 @@ impl ActionExecutor {
                 })?;
                 refuse_a_given_entry(&from_node.children[pos], "be moved")?;
                 let entry: Vec<usize> = from_indices.iter().copied().chain([pos]).collect();
+                if to_indices.starts_with(&entry) {
+                    return Err(OverseerError::ValidationError(format!(
+                        "{} is inside the entry to move, so it cannot go there",
+                        to_path
+                    )));
+                }
                 Self::keep_if_pressed(nodes, owner_path, &entry);
                 let from_node =
                     Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
-                Some(from_node.children.remove(pos))
+                let item = from_node.children.remove(pos);
+                // Neither list matches its text any more - see the reorder above. The one the
+                // entry left would otherwise be written back with it still inside. Marked before
+                // the entry is put in, which can move this list: out of an entry's own list, to
+                // before that entry, wrote the entry in both.
+                from_node.set_source_fingerprint(None);
+                Self::mark_field_explicit_override(nodes, &from_indices);
+                // Where the entry goes was found with it still in its place, and taking it out
+                // moved every entry after it up by one: into a later entry's own list, it went to
+                // the entry after that.
+                let depth = from_indices.len();
+                if to_indices.len() > depth && to_indices.starts_with(&from_indices) && to_indices[depth] > pos {
+                    to_indices[depth] -= 1;
+                }
+                Some(item)
             };
             if let Some(item) = item_opt {
                 let to_node =
@@ -5973,13 +6145,7 @@ impl ActionExecutor {
                 let idx = Self::place_of(at_index, to_node.children.len());
                 let idx = idx.max(crate::resolver::given_entries(to_node));
                 to_node.children.insert(idx, item);
-                // Neither list matches its text any more - see the reorder above. The one
-                // the entry left would otherwise be written back with it still inside.
                 to_node.set_source_fingerprint(None);
-                if let Some(from_node) = Self::get_node_mut_by_indices(nodes, &from_indices) {
-                    from_node.set_source_fingerprint(None);
-                }
-                Self::mark_field_explicit_override(nodes, &from_indices);
                 Self::mark_field_explicit_override(nodes, &to_indices);
             }
         }
@@ -6000,6 +6166,7 @@ impl ActionExecutor {
         let indices = Self::list_at(nodes, owner_path, list_path, "sort")?;
         // The keys are worked out against the document as it stands, borrowed, before the list is
         // taken to be reordered - not against a copy of the whole document.
+        refuse_writing_into_a_given_entry(nodes, &indices)?;
         let snapshot: &Vec<OverseerNode> = nodes;
         let cur: &OverseerNode = Self::node_by_indices(snapshot, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
 
@@ -6013,6 +6180,13 @@ impl ActionExecutor {
         let by = FormulaEvaluator::parse_lambda(by_expr).map_err(|e| {
             OverseerError::ValidationError(format!("sort.by could not be read: {}", e))
         })?;
+        //
+        // Every entry is read, those out of a window's view among them, and one of those holds only
+        // what the file writes of it until it is worked out: a field left at the template's value
+        // was missing, and the press refused.
+        for entry in &cur.children {
+            crate::resolver::note_reached(entry);
+        }
         let keys: Vec<OverseerValue> = FormulaEvaluator::reading(snapshot, || {
             let mut keys = Vec::with_capacity(cur.children.len());
             for (i, child) in cur.children.iter().enumerate() {
@@ -6073,44 +6247,14 @@ impl ActionExecutor {
         Ok(())
     }
 
+    /// The order `sort` puts two keys in: as a list's `sort-by` does, but for an entry with no value,
+    /// which goes last.
     fn compare_overseer_values(a: &OverseerValue, b: &OverseerValue) -> std::cmp::Ordering {
-        use std::cmp::Ordering;
         match (a, b) {
-            (OverseerValue::Null, OverseerValue::Null) => Ordering::Equal,
-            (OverseerValue::Null, other) => Self::value_to_string(other).cmp(&"".to_string()),
-            (other, OverseerValue::Null) => "".to_string().cmp(&Self::value_to_string(other)),
-            (OverseerValue::Integer(x), OverseerValue::Integer(y)) => x.cmp(y),
-            (OverseerValue::Float(x), OverseerValue::Float(y)) => {
-                x.partial_cmp(y).unwrap_or(Ordering::Equal)
-            }
-            (OverseerValue::Integer(x), OverseerValue::Float(y)) => {
-                (*x as f64).partial_cmp(y).unwrap_or(Ordering::Equal)
-            }
-            (OverseerValue::Float(x), OverseerValue::Integer(y)) => {
-                x.partial_cmp(&(*y as f64)).unwrap_or(Ordering::Equal)
-            }
-            (OverseerValue::String(x), OverseerValue::String(y)) => x.cmp(y),
-            (OverseerValue::Boolean(x), OverseerValue::Boolean(y)) => x.cmp(y),
-            (OverseerValue::Date(x), OverseerValue::Date(y)) => x.cmp(y), // ISO-8601 strings are lex comparable
-            // Mixed types: compare their string representations
-            _ => Self::value_to_string(a).cmp(&Self::value_to_string(b)),
-        }
-    }
-
-    fn value_to_string(v: &OverseerValue) -> String {
-        match v {
-            OverseerValue::Null => "".to_string(),
-            OverseerValue::Integer(i) => i.to_string(),
-            OverseerValue::Float(f) => f.to_string(),
-            OverseerValue::String(s) => s.clone(),
-            OverseerValue::Boolean(b) => b.to_string(),
-            OverseerValue::Date(d) => d.clone(),
-            OverseerValue::Timestamp(ts) => ts.clone(),
-            OverseerValue::Color(c) => c.to_string(),
-            OverseerValue::CssSize(s) => s.to_string(),
-            OverseerValue::BorderStyle(s) => s.to_string(),
-            OverseerValue::Formula(s) => s.to_string(),
-            OverseerValue::Template(s) => s.clone(),
+            (OverseerValue::Null, OverseerValue::Null) => std::cmp::Ordering::Equal,
+            (OverseerValue::Null, _) => std::cmp::Ordering::Greater,
+            (_, OverseerValue::Null) => std::cmp::Ordering::Less,
+            _ => FormulaEvaluator::compare_for_sort(a, b),
         }
     }
 }

@@ -533,6 +533,10 @@ pub fn paths_within(node: &OverseerNode, path: &str) -> std::collections::HashSe
 /// made from another file's template is not asked about: no change to this document reaches it.
 pub fn lands_in_what_copies_are_made_from(nodes: &[OverseerNode], changed: &crate::actions::Changed) -> bool {
     use std::collections::{HashMap, HashSet};
+    // A field given back to its template takes a copy of it, and the text is what makes one.
+    if changed.read_again {
+        return true;
+    }
     let mut reached = changed.moved();
     for shape in changed.every_shape() {
         match shape {
@@ -887,6 +891,71 @@ pub fn window_again(nodes: &mut Vec<OverseerNode>, list: &str) -> Option<Vec<Str
     }
     restore(nodes, node);
     Some(came_into_view)
+}
+
+/// Make what an entry just added holds and its template left unmade: an instance inside it, `<Grade>
+/// quality { ... }`, or a list with entries of its own. False when something could not be made.
+///
+/// A template of the document's own is copied as the document already worked it out, and leaves
+/// nothing. One in another file is copied as that file was read: a meal logged on the food tracker
+/// showed no grade until the document was opened again.
+pub fn make_what_an_entry_holds(nodes: &mut [OverseerNode], at: &[usize], path: &str) -> bool {
+    // An entry of a list inside is a bare dash until it is made. Any other dash is not looked for:
+    // what an action writes, `append { - text = "" }`, is one for good.
+    fn unmade(node: &OverseerNode) -> bool {
+        if node.node_type == "on" {
+            return false;
+        }
+        node.template().is_some()
+            || (node.node_type == "list" && node.children.iter().any(|entry| entry.node_type == "-"))
+            || node.children.iter().any(unmade)
+    }
+    let Some((_, above)) = at.split_last() else { return true };
+    let Some(slot) = crate::addressing::node_at_indices_mut(nodes, at) else { return false };
+    if slot.node_type == "-" {
+        return false;
+    }
+    if !unmade(slot) {
+        hold_numbers_as_declared(std::slice::from_mut(slot));
+        return true;
+    }
+    let mut entry = std::mem::take(slot);
+    // What the walk down to the entry would have met: the templates the document wrote onto, and
+    // the entry's own, which it cannot hold an instance of.
+    let mut brought_in = Vec::new();
+    let mut made_from = None;
+    let mut level: &[OverseerNode] = nodes;
+    for &step in above {
+        let Some(node) = level.get(step) else { break };
+        brought_in.extend(brought_in_by(node));
+        made_from = node.parameters.get("entry");
+        level = &node.children;
+    }
+    let made_from = match made_from {
+        Some(OverseerValue::Template(template)) => vec![crate::bases::short(template)],
+        _ => Vec::new(),
+    };
+    let walked = {
+        let segments: Vec<String> = path.split('/').map(str::to_string).collect();
+        WALKED.with(|w| std::mem::replace(&mut *w.borrow_mut(), (segments, vec![crate::addressing::Level::default()])))
+    };
+    let brought_in = BROUGHT_IN.with(|stack| std::mem::replace(&mut *stack.borrow_mut(), brought_in));
+    let inside = INSTANTIATING.with(|above| std::mem::replace(&mut *above.borrow_mut(), made_from));
+    // As many passes as a template made of others needs, as the whole document is given.
+    for _ in 0..10 {
+        if !resolve_node_templates(&mut entry, nodes, &mut Vec::new()) {
+            break;
+        }
+    }
+    INSTANTIATING.with(|above| *above.borrow_mut() = inside);
+    BROUGHT_IN.with(|stack| *stack.borrow_mut() = brought_in);
+    WALKED.with(|w| *w.borrow_mut() = walked);
+    hold_numbers_as_declared(std::slice::from_mut(&mut entry));
+    let made = entry.node_type != "-" && !unmade(&entry);
+    if let Some(slot) = crate::addressing::node_at_indices_mut(nodes, at) {
+        *slot = entry;
+    }
+    made
 }
 
 /// Make these entries of a list from its template, as written, as a working out would have - see
@@ -3269,6 +3338,25 @@ pub(crate) fn overridden_in(instance: &OverseerNode, path: &str) -> Option<Overs
     marked(&instance.children, &found.name).map(|node| plain_template(node.clone()))
 }
 
+/// All of them at once, as the walk into `instance` kept them - see `BroughtIn`.
+fn brought_in_by(instance: &OverseerNode) -> Option<BroughtIn> {
+    let Some(OverseerValue::String(file)) = instance.parameters.get(crate::bases::FROM) else {
+        return None;
+    };
+    fn marked(nodes: &[OverseerNode], found: &mut Vec<OverseerNode>) {
+        for node in nodes {
+            if node.parameters.contains_key(marks::OVERRIDDEN_TEMPLATE) {
+                found.push(plain_template(node.clone()));
+            } else {
+                marked(&node.children, found);
+            }
+        }
+    }
+    let mut templates = Vec::new();
+    marked(&instance.children, &mut templates);
+    (!templates.is_empty()).then(|| BroughtIn { file: file.clone(), templates })
+}
+
 /// A node of a made instance as a template to make others from: without the marks that say it was
 /// made, as `as_a_template` leaves one.
 fn plain_template(mut node: OverseerNode) -> OverseerNode {
@@ -4889,8 +4977,18 @@ pub fn view_template(
 fn make_calendar_view(node: &mut OverseerNode, address: &str, path: &[String], all_nodes: &[OverseerNode]) -> bool {
     let range = calendar_range(node, path, all_nodes);
     let said = said_range(&range);
+    let target_address = view_target_address(node, address, all_nodes);
+    let target = target_address
+        .as_deref()
+        .and_then(|at| crate::addressing::find(all_nodes, at))
+        .filter(|t| t.node_type == "calendar");
+    // One that found none last time looks again once there is one: a view and its calendar inherited
+    // together are met before the calendar is made, and a range that never moves, `today()`'s,
+    // left the view saying that it names none.
+    let shows_days = target.is_some_and(|target| !target.parameters.contains_key("of"));
     if node.parameters.contains_key(GRID_MADE)
         && matches!(node.parameters.get(CALENDAR_RANGE), Some(OverseerValue::String(s)) if *s == said)
+        && (node.parameters.contains_key(VIEW_OF) || !shows_days)
     {
         return false;
     }
@@ -4898,11 +4996,6 @@ fn make_calendar_view(node: &mut OverseerNode, address: &str, path: &[String], a
     if let Err(why) = &range {
         problems.push(why.clone());
     }
-    let target_address = view_target_address(node, address, all_nodes);
-    let target = target_address
-        .as_deref()
-        .and_then(|at| crate::addressing::find(all_nodes, at))
-        .filter(|t| t.node_type == "calendar");
     match target {
         None => problems.push(format!("calendar '{}': of= names no calendar", node.name)),
         Some(target) if target.parameters.contains_key("of") => problems.push(format!(

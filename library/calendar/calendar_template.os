@@ -367,6 +367,7 @@ tab schedule (label="Calendar", mutable=true) {
     tab (label="Upcoming", icon="sunrise") {
         text soon (label="", mutable=false, markdown=true, font-size=13px, font-color=$(theme/muted), margin=0, padding=0) =
             $("The next two weeks, with **" + /schedule/Ahead.filter(|a| a/count > 0).count() + "** days that have something on.")
+        calendar Next (of="../Days", from=$(today()), to=$(date_add_days(today(), 13)), hidden=true)
         list Ahead (entry=<Coming>, key="n", layout="vertical", spacing=8, padding=0, border-style=none) {
             - { - n = 0 }
             - { - n = 1 }

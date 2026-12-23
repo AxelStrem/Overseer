@@ -38,7 +38,101 @@ tab trips (label="Trips", mutable=true) {
         }
     }
 
-    calendar Days (entry=<Day>, period="month", at=$(../showing), view="month", events="../Trips") {    }
+    calendar Days (entry=<Day>, period="month", at=$(../showing), view="month", events="../Trips") {
+        - 2026-12-01 {
+            - note = " (golden)"
+        }
+        - 2026-12-02 {
+            - note = " (golden)"
+        }
+        - 2026-12-03 {
+            - note = " (golden)"
+        }
+        - 2026-12-04 {
+            - note = " (golden)"
+        }
+        - 2026-12-05 {
+            - note = " (golden)"
+        }
+        - 2026-12-06 {
+            - note = " (golden)"
+        }
+        - 2026-12-07 {
+            - note = " (golden)"
+        }
+        - 2026-12-08 {
+            - note = " (golden)"
+        }
+        - 2026-12-09 {
+            - note = " (golden)"
+        }
+        - 2026-12-10 {
+            - note = " (golden)"
+        }
+        - 2026-12-11 {
+            - note = " (golden)"
+        }
+        - 2026-12-12 {
+            - note = " (golden)"
+        }
+        - 2026-12-13 {
+            - note = " (golden)"
+        }
+        - 2026-12-14 {
+            - note = " (golden)"
+        }
+        - 2026-12-15 {
+            - note = " (golden)"
+        }
+        - 2026-12-16 {
+            - note = " (golden)"
+        }
+        - 2026-12-17 {
+            - note = " (golden)"
+        }
+        - 2026-12-18 {
+            - note = " (golden)"
+        }
+        - 2026-12-19 {
+            - note = " (golden)"
+        }
+        - 2026-12-20 {
+            - note = " (golden)"
+        }
+        - 2026-12-21 {
+            - note = " (golden)"
+        }
+        - 2026-12-22 {
+            - note = " (golden)"
+        }
+        - 2026-12-23 {
+            - note = " (golden)"
+        }
+        - 2026-12-24 {
+            - note = " (golden)"
+        }
+        - 2026-12-25 {
+            - note = " (golden)"
+        }
+        - 2026-12-26 {
+            - note = " (golden)"
+        }
+        - 2026-12-27 {
+            - note = " (golden)"
+        }
+        - 2026-12-28 {
+            - note = " (golden)"
+        }
+        - 2026-12-29 {
+            - note = " (golden)"
+        }
+        - 2026-12-30 {
+            - note = " (golden)"
+        }
+        - 2026-12-31 {
+            - note = " (golden)"
+        }
+    }
 
     list Trips (entry=<Trip>, key="title", start="starts", end="ends") {
         - {

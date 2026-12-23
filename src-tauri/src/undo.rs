@@ -66,29 +66,56 @@ fn snapshots(root: &Path, document: &str) -> Vec<PathBuf> {
     found
 }
 
-/// Keep what the document says now, before something writes over it.
+/// What is known of a step beside the text it puts back, kept in a `.left` file next to it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Left {
+    /// The version of the text the write left in the file - see `app_api::version_of`.
+    version: String,
+    /// The write made the file, so taking it back takes the file away.
+    made: bool,
+}
+
+/// Keep what the document says now, before something writes `leaves` over it. `text` is nothing
+/// when there is no file yet, and the write makes it.
 ///
-/// Failures are silent on purpose. Not being able to save an undo point is a reason to lose the
-/// ability to undo, not a reason to refuse the write the person asked for.
-pub fn remember(root: &Path, document: &str, text: &str) {
+/// Answers with the step's name, which `Along` holds it by. Failures are silent on purpose: not
+/// being able to save an undo point is a reason to lose the ability to undo, not a reason to
+/// refuse the write the person asked for.
+pub fn remember(root: &Path, document: &str, text: Option<&str>, leaves: &str) -> Option<String> {
     let directory = store(root, document);
-    if std::fs::create_dir_all(&directory).is_err() {
-        return;
-    }
+    std::fs::create_dir_all(&directory).ok()?;
     hide_from_git(root);
     // Nanoseconds, because two writes in one millisecond are ordinary - a button that appends
-    // and then sets is two writes, and they must not land on one name.
-    let at = std::time::SystemTime::now()
+    // and then sets is two writes, and they must not land on one name. And never before the step
+    // already newest, which a clock set back would make this one: the newest is what undo takes.
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    if std::fs::write(directory.join(format!("{:039}.undo", at)), text).is_err() {
-        return;
+    let last = snapshots(root, document)
+        .pop()
+        .and_then(|newest| newest.file_stem()?.to_str()?.parse::<u128>().ok());
+    let at = last.map_or(now, |last| now.max(last + 1));
+    let step = directory.join(format!("{:039}.undo", at));
+    std::fs::write(&step, text.unwrap_or_default()).ok()?;
+    let left = Left { version: crate::app_api::version_of(leaves), made: text.is_none() };
+    if let Ok(said) = serde_json::to_string(&left) {
+        let _ = std::fs::write(step.with_extension("left"), said);
     }
     let held = snapshots(root, document);
     for stale in held.iter().take(held.len().saturating_sub(KEPT)) {
-        let _ = std::fs::remove_file(stale);
-        let _ = std::fs::remove_file(stale.with_extension("along"));
+        forget_file(stale);
+    }
+    Some(name_of(&step))
+}
+
+fn name_of(step: &Path) -> String {
+    step.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn forget_file(step: &Path) {
+    for kept in [step.to_path_buf(), step.with_extension("along"), step.with_extension("left")] {
+        let _ = std::fs::remove_file(kept);
     }
 }
 
@@ -98,6 +125,10 @@ pub fn remember(root: &Path, document: &str, text: &str) {
 pub struct Along {
     pub file: String,
     pub wrote: String,
+    /// The step the write left with that file, by name: that one is taken back, and no other.
+    /// Empty when it could not be kept, and nothing in a step written before steps were named.
+    #[serde(default)]
+    pub step: Option<String>,
 }
 
 /// Say that the document's newest step changed these files too, so taking it back takes them back.
@@ -115,27 +146,69 @@ pub fn along_with_newest(root: &Path, document: &str, along: &[Along]) {
     }
 }
 
-/// As `take`, with the files that step changed along with it.
-pub fn take_along(root: &Path, document: &str) -> Option<(String, Vec<Along>)> {
-    let newest = snapshots(root, document).pop()?;
-    let text = std::fs::read_to_string(&newest).ok()?;
-    let besides = newest.with_extension("along");
-    let along = std::fs::read_to_string(&besides)
-        .ok()
-        .and_then(|said| serde_json::from_str(&said).ok())
-        .unwrap_or_default();
-    let _ = std::fs::remove_file(&newest);
-    let _ = std::fs::remove_file(&besides);
-    Some((text, along))
+/// One write that can be taken back: what the document said before it.
+///
+/// Only read from the history. Whoever puts `text` back calls `forget` once it is there: taken
+/// off first, a step whose text could not be written - a full disk - was gone for good.
+pub struct Step {
+    file: PathBuf,
+    pub text: String,
+    /// The files that write changed along with the document.
+    pub along: Vec<Along>,
+    left: Option<Left>,
 }
 
-/// The text before the most recent write, taken off the history.
-///
-/// Taken rather than copied: undoing twice should walk back two writes, not swap between the
-/// same two states forever. The caller writes it, and does not record an undo point for that
-/// write - otherwise the step it just took back would immediately be the newest one.
+impl Step {
+    pub fn name(&self) -> String {
+        name_of(&self.file)
+    }
+
+    /// Whether the write made the file. A step kept before this was noted says so by being empty.
+    pub fn made_the_file(&self) -> bool {
+        self.left.as_ref().map_or(self.text.is_empty(), |left| left.made)
+    }
+
+    /// Whether the file, saying `now`, stands as this write left it, so that putting back what it
+    /// said before loses nothing else. A file saying what the step puts back is one the write
+    /// never reached, and loses nothing either; a step kept before this was noted is trusted.
+    pub fn stands(&self, now: &str) -> bool {
+        self.text == now
+            || self.left.as_ref().is_none_or(|left| left.version == crate::app_api::version_of(now))
+    }
+
+    /// Take this step off the history, now that it is taken back.
+    ///
+    /// Taken off rather than kept: undoing twice should walk back two writes, not swap between
+    /// the same two states forever.
+    pub fn forget(self) {
+        forget_file(&self.file);
+    }
+}
+
+/// The step the most recent write left.
+pub fn newest(root: &Path, document: &str) -> Option<Step> {
+    let file = snapshots(root, document).pop()?;
+    let text = std::fs::read_to_string(&file).ok()?;
+    let beside = |extension: &str| std::fs::read_to_string(file.with_extension(extension)).ok();
+    let along = beside("along").and_then(|said| serde_json::from_str(&said).ok()).unwrap_or_default();
+    let left = beside("left").and_then(|said| serde_json::from_str(&said).ok());
+    Some(Step { file, text, along, left })
+}
+
+/// Take a step off the history without anything having been put back: the write it was kept for
+/// did not happen.
+pub fn forget_named(root: &Path, document: &str, step: &str) {
+    forget_file(&store(root, document).join(format!("{}.undo", step)));
+}
+
+/// The text before the most recent write, taken off the history. The caller writes it, and does
+/// not record an undo point for that write - otherwise the step it just took back would
+/// immediately be the newest one.
 pub fn take(root: &Path, document: &str) -> Option<String> {
-    take_along(root, document).map(|(text, _)| text)
+    let step = newest(root, document)?;
+    let text = step.text.clone();
+    step.forget();
+    Some(text)
 }
 
 /// How many writes can still be taken back.

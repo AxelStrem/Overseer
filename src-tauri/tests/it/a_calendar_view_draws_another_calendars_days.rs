@@ -230,3 +230,17 @@ fn what_is_wrong_with_a_view_is_said_on_it() {
     )
     .contains("holds none of its own"));
 }
+
+/// An instance's view and the calendar it shows are made together, and a range that never moves
+/// gave the view no second look: it went on saying that it named no calendar.
+#[test]
+fn an_inherited_view_finds_the_calendar_inherited_with_it() {
+    let _serial = serial();
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/calendar/calendar.os");
+    let nodes = overseer::docmgr::manager::DocumentManager::with_document_file(Some(file.clone()), || {
+        app_api::forget_baseline();
+        app_api::load_document(std::fs::read_to_string(&file).unwrap()).unwrap()
+    });
+    assert_eq!(problem(&nodes, "schedule/Next"), None);
+    assert_eq!(marked(&nodes, "schedule/Days", "_in_view@schedule/Next").len(), 14);
+}
