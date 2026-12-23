@@ -30,6 +30,7 @@ pub mod parser;
 pub mod parts;
 pub mod partsums;
 pub mod people;
+pub mod pressed;
 pub mod resolver;
 pub mod scoped;
 pub mod search;

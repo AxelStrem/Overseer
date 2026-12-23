@@ -473,6 +473,8 @@ impl ActionExecutor {
             new_item.name = format!("{}__{}", template_def.name, ordinal).into();
             Self::apply_list_entry_style(&mut new_item, &style_guide);
             Self::mark_the_entry_as_new(&mut new_item);
+            // Made from the entry the press's button is in, it copied what says which was pressed.
+            crate::pressed::let_go(&mut new_item);
             new_item
         };
 
@@ -1292,6 +1294,8 @@ impl ActionExecutor {
             };
             Self::apply_list_entry_style(&mut new_item, &style_guide);
             Self::mark_the_entry_as_new(&mut new_item);
+            // Made from the entry the press's button is in, it copied what says which was pressed.
+            crate::pressed::let_go(&mut new_item);
             Self::refuse_a_key_already_held(list_node, &new_item, None, list_path, verb)?;
             (new_item, style_guide)
         };

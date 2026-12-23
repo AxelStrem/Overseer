@@ -84,6 +84,10 @@ pub const WRITTEN_UP: &str = "_written_up";
 /// is the entry's own.
 pub const EDITED_HERE: &str = "_edited_here";
 
+/// On the node a press was made on, true, and on what surrounds it, false, while the press's
+/// actions run - see `pressed`.
+pub const PRESSED: &str = "_pressed";
+
 pub const FREEZE_PENDING: &str = "_freeze_pending";
 
 // A parameter's worked-out value, kept beside the formula it came from.

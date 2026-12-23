@@ -596,6 +596,7 @@ impl DocumentRoot {
 /// What running an event did.
 #[derive(serde::Serialize)]
 pub struct EventOutcome {
+    /// Where `node` is afterwards - or where it was, when there is none.
     pub address: String,
     /// What the event was run on *belongs to*, afterwards.
     ///
@@ -624,6 +625,7 @@ impl DocumentRoot {
     ) -> std::result::Result<EventOutcome, RequestError> {
         // What surrounds the button, or the node itself when it has nothing above it.
         let reported = crate::addressing::parent_address(address).unwrap_or(address);
+        let left = std::cell::RefCell::new(crate::pressed::Left::default());
         let (_, (gone, found)) = self.edit(name, address, |nodes| {
             let path = crate::addressing::name_path(nodes, address).ok_or_else(|| {
                 RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name))
@@ -639,7 +641,10 @@ impl DocumentRoot {
                     return Err(RequestError::Rejected(describe_no_handler(node, address, event)));
                 }
             }
-            ActionExecutor::execute_event(nodes, &path, event).map_err(|e| {
+            crate::pressed::mark(nodes, address, reported);
+            let ran = ActionExecutor::execute_event(nodes, &path, event);
+            *left.borrow_mut() = crate::pressed::take_off(nodes, address, reported);
+            ran.map_err(|e| {
                 RequestError::from_event(&format!("could not run '{}' on '{}'", event, address), e)
             })
         }, |nodes| {
@@ -647,9 +652,16 @@ impl DocumentRoot {
             // read off whether what surrounds it was, which is the same question for a button
             // that removes the entry it sits on - but a pressed entry that removes itself is
             // surrounded by its list, which stays, and it answered that nothing had gone.
-            let gone = crate::addressing::find(nodes, address).is_none();
-            let found = crate::addressing::find(nodes, reported)
-                .map(|node| (child_addresses(reported, node), answered(node)));
+            //
+            // And asked of the node itself, not of its address: a press can change the key in
+            // that, or leave another entry standing there - see `pressed`.
+            let left = left.borrow();
+            let gone = left.pressed.as_ref().and_then(|way| way.follow(nodes)).is_none();
+            let found = left
+                .around
+                .as_ref()
+                .and_then(|way| way.follow(nodes))
+                .map(|(now, node)| (child_addresses(&now, node), answered(node), now));
             (gone, found)
         })?;
 
@@ -662,10 +674,10 @@ impl DocumentRoot {
         }));
 
         match found {
-            Some((child_addresses, node)) => Ok(EventOutcome {
+            Some((child_addresses, node, now)) => Ok(EventOutcome {
                 child_addresses,
                 node: Some(node),
-                address: reported.to_string(),
+                address: now,
                 gone,
             }),
             // Some buttons exist to remove the thing they sit on, and then there is nothing

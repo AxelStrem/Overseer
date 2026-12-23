@@ -69,7 +69,9 @@ impl ActionExecutor {
                 Self::keep_if_pressed(nodes, owner_path, &entry);
                 let from_node =
                     Self::get_node_mut_by_indices(nodes, &from_indices).ok_or_else(|| Self::not_found("List", from_path))?;
-                let item = from_node.children.remove(pos);
+                let mut item = from_node.children.remove(pos);
+                // Gone from the list it was pressed in, which is what a press answers.
+                crate::pressed::let_go(&mut item);
                 // Neither list matches its text any more - see the reorder above. The one the
                 // entry left would otherwise be written back with it still inside. Marked before
                 // the entry is put in, which can move this list: out of an entry's own list, to

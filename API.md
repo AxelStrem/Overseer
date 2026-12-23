@@ -532,8 +532,10 @@ curl -H "$A" -H "$J" $B/v1/event --url-query document=$D \
 # {"address":"shopping/List","child_addresses":[...],"gone":true,"node":{...}}
 ```
 
-The answer describes what the pressed node sits in, afterwards; `gone` says whether the press
-removed the node itself (`node` is null when nothing is left to describe). A node with no handler
+The answer describes what the pressed node sits in, afterwards. `address` is where that is by then,
+which differs from what was asked for when the press changed an entry's key or its place. `gone`
+says whether the press removed the node itself, or moved its entry to another list; `node` is null
+when nothing is left to describe, and `address` is then the old one. A node with no handler
 for the event is a 400 saying so. A press the document turns down with `refuse` is a 422 carrying
 the document's own sentence, meant for whoever pressed, in `refused` as well as `error`:
 
