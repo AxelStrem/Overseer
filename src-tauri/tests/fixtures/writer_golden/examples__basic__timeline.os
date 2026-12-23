@@ -2,11 +2,15 @@ tab timeline (label="Timeline", mutable=true) {
     textbox find (placeholder="find", narrows="/timeline/Jams", by="title") = ""
 
     div (hidden=true) {
+        div Kind (layout="horizontal") {
+            string tag = ""
+            string color = "#6b7280"
+        }
         div Jam (layout="horizontal", spacing=6, background-color=$(kind == "game" ? "#dbeafe" : "#fde68a")) {
             string title (label="", font-weight="bold", mutable=false) = ""
             date starts (hidden=true) = ""
             date ends (hidden=true) = ""
-            enum kind (hidden=true, vocabulary="game, art") = "game"
+            enum kind (hidden=true, vocabulary="/timeline/Kinds") = "game"
             int entrants (hidden=true) = 0
 
             button more (label="<icon=info>") {
@@ -23,6 +27,16 @@ tab timeline (label="Timeline", mutable=true) {
             on click {
                 inc (path="./entrants")
             }
+        }
+    }
+
+    list Kinds (entry=<Kind>, key="tag", hidden=true) {
+        - {
+            - tag = "art (golden)"
+            - color = "#d97706 (golden)"
+        }
+        - {
+            - tag = "golden"
         }
     }
 

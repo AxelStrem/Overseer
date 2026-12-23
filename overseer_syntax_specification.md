@@ -855,11 +855,26 @@ tall as its tallest bar. A timestamp counts as the day it falls on. An entry wit
 end before its start, is one day, and one with no start is not drawn.
 
 ```overseer
+div Kind (layout="horizontal") {
+    string tag = ""
+    string color = "#6b7280"
+}
+list Kinds (entry=<Kind>, key="tag", hidden=true) {
+    - {
+        - tag = "game"
+        - color = "#2563eb"
+    }
+    - {
+        - tag = "art"
+        - color = "#d97706"
+    }
+}
+
 div Jam (layout="horizontal", background-color=$(kind == "game" ? "#dbeafe" : "#fde68a")) {
     string title (label="", mutable=false) = ""
     date starts (hidden=true) = ""
     date ends (hidden=true) = ""
-    enum kind (hidden=true, vocabulary="game, art") = "game"
+    enum kind (hidden=true, vocabulary="/Kinds") = "game"
 }
 
 list Jams (entry=<Jam>, key="title", view="timeline", start="starts", end="ends", from=$(../showing), to=$(date_add_days(../showing, 41))) { }
@@ -1215,14 +1230,28 @@ calendar Steps (entry=int, period="month") {
 
   ```overseer
   div (hidden=true) {
+      div Kind (layout="horizontal") {
+          string tag = ""
+          string color = "#6b7280"
+      }
       div Trip (background-color=$(kind == "work" ? "#d0e4ff" : "#ffe2c4")) {
           string title = ""
-          enum kind (options="work, rest") = "rest"
+          enum kind (vocabulary="/Kinds") = "rest"
           date starts = ""
           date ends = ""
       }
   }
 
+  list Kinds (entry=<Kind>, key="tag", hidden=true) {
+      - {
+          - tag = "work"
+          - color = "#2563eb"
+      }
+      - {
+          - tag = "rest"
+          - color = "#d97706"
+      }
+  }
   list Trips (entry=<Trip>, key="title", start="starts", end="ends") { }
   calendar Days (entry=int, period="month", at=$(../showing), view="month", events="../Trips")
   ```

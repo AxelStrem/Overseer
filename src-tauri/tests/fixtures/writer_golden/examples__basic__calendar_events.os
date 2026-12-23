@@ -5,11 +5,15 @@ tab trips (label="Trips", mutable=true) {
         div Day {
             string note = ""
         }
+        div Kind (layout="horizontal") {
+            string tag = ""
+            string color = "#6b7280"
+        }
         div Trip (layout="horizontal", spacing=6, background-color=$(kind == "work" ? "#dbeafe" : "#fde68a")) {
             string title (label="", font-weight="bold", mutable=false) = ""
             date starts (hidden=true) = ""
             date ends (hidden=true) = ""
-            enum kind (hidden=true, vocabulary="work, rest") = "rest"
+            enum kind (hidden=true, vocabulary="/trips/Kinds") = "rest"
 
             button more (label="<icon=info>") {
                 on click {
@@ -20,6 +24,16 @@ tab trips (label="Trips", mutable=true) {
                 string from (label="From", mutable=false) = $(../../starts)
                 string to (label="To", mutable=false) = $(../../ends)
             }
+        }
+    }
+
+    list Kinds (entry=<Kind>, key="tag", hidden=true) {
+        - {
+            - tag = "rest (golden)"
+            - color = "#d97706 (golden)"
+        }
+        - {
+            - tag = "golden"
         }
     }
 
