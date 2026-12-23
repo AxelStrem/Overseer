@@ -1,25 +1,6 @@
 import { Marked } from 'marked'
 import { markedHighlight } from 'marked-highlight'
-import hljs from 'highlight.js/lib/core'
-import bashLanguage from 'highlight.js/lib/languages/bash'
-import cLanguage from 'highlight.js/lib/languages/c'
-import cppLanguage from 'highlight.js/lib/languages/cpp'
-import csharpLanguage from 'highlight.js/lib/languages/csharp'
-import cssLanguage from 'highlight.js/lib/languages/css'
-import diffLanguage from 'highlight.js/lib/languages/diff'
-import glslLanguage from 'highlight.js/lib/languages/glsl'
-import iniLanguage from 'highlight.js/lib/languages/ini'
-import javascriptLanguage from 'highlight.js/lib/languages/javascript'
-import jsonLanguage from 'highlight.js/lib/languages/json'
-import markdownLanguage from 'highlight.js/lib/languages/markdown'
-import plaintextLanguage from 'highlight.js/lib/languages/plaintext'
-import powershellLanguage from 'highlight.js/lib/languages/powershell'
-import pythonLanguage from 'highlight.js/lib/languages/python'
-import rustLanguage from 'highlight.js/lib/languages/rust'
-import sqlLanguage from 'highlight.js/lib/languages/sql'
-import typescriptLanguage from 'highlight.js/lib/languages/typescript'
-import xmlLanguage from 'highlight.js/lib/languages/xml'
-import yamlLanguage from 'highlight.js/lib/languages/yaml'
+import { partOnDemand } from './parts.js'
 import { invoke } from '@tauri-apps/api/core'
 
 // Debug UI is disabled unless explicitly enabled via ?debug=1 (localStorage flag ignored)
@@ -1323,30 +1304,49 @@ const markdown = new Marked({
 })
 
 // A fenced block is coloured as the language named after its fence, or as the one it looks most
-// like when none is named; ```text keeps it plain. Only the languages below are bundled, to keep
-// the page small, and a name none of them answers to draws the block plain.
-for (const [name, language] of Object.entries({
-    bash: bashLanguage, c: cLanguage, cpp: cppLanguage, csharp: csharpLanguage, css: cssLanguage,
-    diff: diffLanguage, glsl: glslLanguage, ini: iniLanguage, javascript: javascriptLanguage,
-    json: jsonLanguage, markdown: markdownLanguage, plaintext: plaintextLanguage,
-    powershell: powershellLanguage, python: pythonLanguage, rust: rustLanguage, sql: sqlLanguage,
-    typescript: typescriptLanguage, xml: xmlLanguage, yaml: yamlLanguage,
-})) hljs.registerLanguage(name, language)
+// like when none is named; ```text keeps it plain. Only these languages can be, to keep what is
+// fetched for it small, and a name none of them answers to draws the block plain.
+const CODE_LANGUAGES = new Set(('bash sh zsh c h cpp cc c++ h++ hpp hh hxx cxx csharp cs c# css diff ' +
+    'patch glsl ini toml javascript js jsx mjs cjs json jsonc json5 markdown md mkdown mkd ' +
+    'powershell pwsh ps ps1 python py gyp ipython rust rs sql typescript ts tsx mts cts xml html ' +
+    'xhtml rss atom xjb xsd xsl plist wsf svg yaml yml').split(' '))
 // Guessing reads the block once per language, so a long one is left plain rather than slow the page.
 const GUESSED_CODE_LIMIT = 20000
+const takesColours = (text, lang) =>
+    lang ? CODE_LANGUAGES.has(lang.toLowerCase()) : text.length <= GUESSED_CODE_LIMIT
+
+const codeColours = partOnDemand(() => import('./code_colours.js'))
+/// Fetches what colours code, for whoever has to have it before drawing some.
+const loadCodeColours = () => codeColours.load()
+
 markdown.use(markedHighlight({
     langPrefix: 'hljs language-',
     emptyLangClass: 'hljs',
+    // Plain while there is nothing to colour it with: see `colourWaitingCode`.
     highlight(code, lang) {
         const text = writtenColours(writtenIcons(code))
-        if (lang) {
-            return hljs.getLanguage(lang)
-                ? hljs.highlight(text, { language: lang, ignoreIllegals: true }).value
-                : escapeHtml(text)
-        }
-        return text.length > GUESSED_CODE_LIMIT ? escapeHtml(text) : hljs.highlightAuto(text).value
+        return codeColours.now && takesColours(text, lang)
+            ? codeColours.now.colouredCode(text, lang)
+            : escapeHtml(text)
     },
 }))
+
+/// Colours the blocks of code of a drawn text that were drawn before the page had what colours
+/// them, once it has. Colours, weight and slant are all that change, so nothing moves; a page that
+/// cannot fetch it leaves them plain.
+const colourWaitingCode = (element) => {
+    if (codeColours.now || !element || !element.querySelectorAll) return
+    const waiting = []
+    for (const code of element.querySelectorAll('pre code.hljs')) {
+        const named = /(?:^|\s)language-(\S+)/.exec(code.className)
+        const lang = named ? named[1] : ''
+        if (takesColours(code.textContent, lang)) waiting.push([code, lang])
+    }
+    if (!waiting.length) return
+    loadCodeColours().then(({ colouredCode }) => {
+        for (const [code, lang] of waiting) code.innerHTML = colouredCode(code.textContent, lang)
+    }).catch((e) => console.warn('Code is left without its colours:', e))
+}
 
 /// A vocabulary entry's name, as the HTML its chip holds: inline markdown - bold, italic,
 /// strikethrough, code, colours and icons - under the same rule for raw HTML as a text field's. A
@@ -1419,6 +1419,7 @@ export {
     backdropIconText, sparkleSources, sparkleSignature, paintable, themeFonts, documentImageAddress,
     showDocumentImage, documentAudioAddress, audioPlayerHtml, SOUND_REQUESTED, SOUND_STOPS_AT,
     SOUND_BITS_PER_SECOND, megabytes, restartMarkdownCounts, iconAttributes, markIcons,
-    drawIconMarks, markColourTags, drawColourMarks, markdown, nameHtml, NAME_MARKUP, keyFieldOf, keyTextOf,
+    drawIconMarks, markColourTags, drawColourMarks, markdown,
+    CODE_LANGUAGES, loadCodeColours, colourWaitingCode, nameHtml, NAME_MARKUP, keyFieldOf, keyTextOf,
     escapeKey
 }

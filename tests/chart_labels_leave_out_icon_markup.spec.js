@@ -37,6 +37,9 @@ vi.mock('chart.js', () => {
   }
 })
 import { OverseerApp } from '../src/main.js'
+import { loadCharts } from '../src/renderer/charts.js'
+
+beforeAll(() => loadCharts())
 
 // A chart is drawn on a canvas, which holds only text. A label with an icon in it - a tag's
 // `<icon=bug> wrong` - gives its words to the axis and the legend, never the markup.

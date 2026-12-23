@@ -1,61 +1,9 @@
-import {
-    Chart, CategoryScale, LinearScale, PointElement, LineElement, LineController, ArcElement,
-    PieController, DoughnutController, BarElement, BarController, Title, Tooltip, Legend, Interaction
-} from 'chart.js'
 import { DEBUG_MODE, textWithoutIcons } from './shared.js'
+import { partOnDemand } from './parts.js'
 
-// Register Chart.js components
-Chart.register(
-    CategoryScale,
-    LinearScale,
-    PointElement,
-    LineElement,
-    LineController,
-    // A chart that says `kind="pie"` draws slices instead of a line. Chart.js only knows the
-    // controllers that are registered, and an unregistered one fails at draw time rather than
-    // at configuration - so these belong here even though most charts are lines.
-    ArcElement,
-    PieController,
-    DoughnutController,
-    // A chart that says `kind="bar"` draws its figures against a limit each - see
-    // `barChartConfig`. Same reason these are listed: unregistered fails at draw time.
-    BarElement,
-    BarController,
-    Title,
-    Tooltip,
-    Legend
-);
-
-// How far past a plot's first or last point, in pixels, the cursor still finds that point.
-const SLICE_REACH = 8
-
-// What hovering a line chart finds by default: each shown plot's point nearest the cursor's x.
-// Chart.js's own `index` mode takes the point at the same place in every plot's data, which is
-// the same x only when every plot has a point at every x; ours each have their own. A plot whose
-// points do not reach the cursor is left out, and so is a line fitted to a trend, which has no
-// points of its own to say anything about.
-Interaction.modes.slice = function (chart, e, _options, useFinalPosition) {
-    const items = []
-    for (const meta of chart.getSortedVisibleDatasetMetas()) {
-        if (chart.data.datasets[meta.index].trendOf !== undefined) continue
-        let nearest = -1, distance = Infinity, first = Infinity, last = -Infinity
-        meta.data.forEach((element, index) => {
-            if (element.skip) return
-            const x = element.getProps ? element.getProps(['x'], useFinalPosition).x : element.x
-            if (!Number.isFinite(x)) return
-            first = Math.min(first, x)
-            last = Math.max(last, x)
-            if (Math.abs(x - e.x) < distance) {
-                distance = Math.abs(x - e.x)
-                nearest = index
-            }
-        })
-        if (nearest >= 0 && e.x >= first - SLICE_REACH && e.x <= last + SLICE_REACH) {
-            items.push({ element: meta.data[nearest], datasetIndex: meta.index, index: nearest })
-        }
-    }
-    return items
-}
+const chartLibrary = partOnDemand(() => import('./chart_library.js'))
+/// Fetches what draws a chart, for whoever has to have it before drawing one.
+export const loadCharts = () => chartLibrary.load()
 
 const DEFAULT_COLOR = '#4A90E2'
 const OVER_COLOR = '#e63e11'
@@ -143,6 +91,15 @@ const between = (from, to, value) => {
     return to[i - 1] + (value - from[i - 1]) / span * (to[i] - to[i - 1])
 }
 
+// Words in place of a chart that cannot be drawn, a line each.
+const sayOnCanvas = (canvas, color, lines) => {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.fillStyle = color
+    ctx.font = '14px system-ui, Arial'
+    lines.forEach((line, i) => ctx.fillText(line, 10, 30 + 20 * i))
+}
+
 // Charts, drawn with Chart.js.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
 export class ChartMethods {
@@ -208,11 +165,8 @@ export class ChartMethods {
         const config = this.lineChartConfig(node, plots)
         if (!config) {
             // Show placeholder when no data is available
-            const ctx = canvas.getContext('2d')
-            ctx.fillStyle = '#666'
-            ctx.font = '14px system-ui, Arial'
-            ctx.fillText('Chart: ' + (node.name || 'Unnamed'), 10, 30)
-            ctx.fillText('(no series yet — add plot nodes with source/x/y)', 10, 50)
+            sayOnCanvas(canvas, '#666', ['Chart: ' + (node.name || 'Unnamed'),
+                '(no series yet — add plot nodes with source/x/y)'])
             this.applyNodeStyles(container, node)
             return container
         }
@@ -305,10 +259,42 @@ export class ChartMethods {
     // gate, theme colours, background, node styles or resize watcher. No config, nothing drawn.
     placeChart(container, canvas, config) {
         if (!config) return container
-        const chart = new Chart(canvas, config)
-        canvas._chartInstance = chart
-        container._chartInstance = chart
+        this.whenChartsCanBeDrawn(container, canvas, (Chart) => {
+            const chart = new Chart(canvas, config)
+            canvas._chartInstance = chart
+            container._chartInstance = chart
+        })
         return container
+    }
+
+    // Calls `draw` with Chart.js: at once when it is here, or when it has come. The empty canvas
+    // keeps the chart's place meanwhile, taking the size the chart will. Until then the box holds
+    // a stand-in for its chart, so that cleaning the box up, which destroys the chart in it, gives
+    // up a drawing still to come.
+    whenChartsCanBeDrawn(container, canvas, draw) {
+        if (chartLibrary.now) {
+            draw(chartLibrary.now.Chart)
+            return
+        }
+        let wanted = true
+        container._chartInstance = { destroy() { wanted = false } }
+        chartLibrary.load().then(({ Chart }) => {
+            if (!wanted) return
+            container._chartInstance = null
+            // Chart.js takes its size from the page if the canvas stands in it, and otherwise from
+            // the canvas until it does. A chart drawn at once is made before its box is in the
+            // page, so this one is made off it too, to come out the same.
+            document.createElement('div').appendChild(canvas)
+            try { draw(Chart) } finally { container.appendChild(canvas) }
+        }, (error) => {
+            console.error('Failed to load Chart.js:', error)
+            if (!wanted) return
+            // As many pixels as it is shown at, or the words would be stretched with it.
+            // Both read before either is set, since the one follows the other.
+            const { clientWidth, clientHeight } = canvas
+            if (clientWidth && clientHeight) Object.assign(canvas, { width: clientWidth, height: clientHeight })
+            sayOnCanvas(canvas, '#cc6666', ['The chart could not be loaded.', 'Reload the page to see it.'])
+        }).catch((error) => console.error('Failed to draw a chart:', error))
     }
 
     pieChartConfig(kind, plots) {
@@ -727,7 +713,7 @@ export class ChartMethods {
                             filter: (item, data) => data.datasets[item.datasetIndex].trendOf === undefined,
                             // A plot shown by its curve alone is listed with a stroke where its
                             // dot was.
-                            generateLabels: (chart) => Chart.defaults.plugins.legend.labels.generateLabels(chart)
+                            generateLabels: (chart) => chartLibrary.now.Chart.defaults.plugins.legend.labels.generateLabels(chart)
                                 .map(item => chart.data.datasets[item.datasetIndex].legendState === 'curve'
                                     ? { ...item, pointStyle: 'line' }
                                     : item)
@@ -868,18 +854,6 @@ export class ChartMethods {
         }
 
         let chartInstance = null
-        try {
-            chartInstance = new Chart(canvas, config)
-        } catch (error) {
-            console.error('Failed to create Chart.js instance:', error)
-            // Fallback to canvas text
-            const ctx = canvas.getContext('2d')
-            ctx.fillStyle = '#cc6666'
-            ctx.font = '14px system-ui, Arial'
-            ctx.fillText('Chart Error: ' + error.message, 10, 30)
-            this.applyNodeStyles(container, node)
-            return container
-        }
 
         // The axes, grid and legend in the theme's colours rather than ones that only read on a
         // dark page. The theme reaches the chart as CSS variables, which a canvas cannot read and
@@ -904,18 +878,30 @@ export class ChartMethods {
             chartInstance.update('none')
         }
 
-        const resizeObserver = new ResizeObserver(() => {
-            takeTheTheme()
-            computeSize()
-            if (chartInstance) {
-                chartInstance.resize()
-            }
-        })
-        resizeObserver.observe(container)
+        // Kept on the box for its cleanup, as the chart is.
+        const watchSize = () => {
+            const resizeObserver = new ResizeObserver(() => {
+                takeTheTheme()
+                computeSize()
+                if (chartInstance) {
+                    chartInstance.resize()
+                }
+            })
+            resizeObserver.observe(container)
+            container._resizeObserver = resizeObserver
+        }
 
-        // Store chart instance for cleanup
-        container._chartInstance = chartInstance
-        container._resizeObserver = resizeObserver
+        this.whenChartsCanBeDrawn(container, canvas, (Chart) => {
+            try {
+                chartInstance = new Chart(canvas, config)
+            } catch (error) {
+                console.error('Failed to create Chart.js instance:', error)
+                sayOnCanvas(canvas, '#cc6666', ['Chart Error: ' + error.message])
+                return
+            }
+            container._chartInstance = chartInstance
+            watchSize()
+        })
 
         this.applyNodeStyles(container, node)
         return container

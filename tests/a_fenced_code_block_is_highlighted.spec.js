@@ -5,6 +5,9 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }))
 import { OverseerRenderer } from '../src/renderer.js'
+import { loadCodeColours } from '../src/renderer/shared.js'
+
+beforeAll(() => loadCodeColours())
 
 const draw = (text) => {
   const holder = document.createElement('div')

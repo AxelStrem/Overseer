@@ -38,6 +38,9 @@ vi.mock('chart.js', () => {
 })
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }))
 import { OverseerApp } from '../src/main.js'
+import { loadCharts } from '../src/renderer/charts.js'
+
+beforeAll(() => loadCharts())
 
 const base = (name, node_type, parameters = {}, children = []) => ({
   name, node_type, parameters, children, is_hierarchy_transparent: false,

@@ -3,7 +3,7 @@ import {
     DEBUG_MODE, escapeHtml, CHIP_IN_HTML, MAY_HOLD_A_CHIP, raiseToTopLayer, SOUND_REQUESTED,
     withSoundAlt, withTaskTicked, withChoiceMade, withVoteToggled, withTextControlPressed,
     restartMarkdownCounts, iconAttributes, markIcons, drawIconMarks, markColourTags, drawColourMarks,
-    markdown
+    markdown, colourWaitingCode
 } from './shared.js'
 import {
     chipMarkAtCaret, vocabularyMatches, runTextCommand, replaceIn, caretPlaceIn, TEXT_VIEW_MEMORY,
@@ -251,6 +251,7 @@ export class MarkdownMethods {
             } else {
                 // Switch to preview mode
                 preview.innerHTML = this.renderMarkdown(editor.text, node)
+                colourWaitingCode(preview)
                 editor.show(false)
                 formatBar.style.display = 'none'
                 viewToggle.style.display = 'none'
@@ -404,6 +405,7 @@ export class MarkdownMethods {
     wakeControls(element, node) {
         if (!element || !element.querySelector) return
         this.addCopyButtons(element)
+        colourWaitingCode(element)
         const controls = element.querySelectorAll('.ov-task, .ov-choice, .ov-vote')
         if (!controls.length) return
         element.querySelectorAll('.ov-choice').forEach((option, i) => { option.dataset.choiceIndex = String(i) })
@@ -595,6 +597,7 @@ try {
             ? drawn : drawn.querySelector('.field-value, .text-content'))
         if (!value || !value.parentNode) return
         value.innerHTML = this.renderMarkdown(String(was ?? ''), node)
+        colourWaitingCode(value)
         const said = this._lastSaid
         this.makeMarkdownFieldEditable(value, node, text)
         // Said again under the editor: the field it was said beside may have been drawn again
