@@ -6,9 +6,20 @@ use super::GRID_MADE;
 use super::merge::merge_node;
 use super::templates::{as_a_template, find_template_or_why, mark_as_template_copy, style_of};
 
-/// A grid's size, `columns` by `rows`, when both are whole numbers above 0. An array is a grid
-/// of one row, `length` long.
+/// The most cells a grid or an array has. Every cell is made when the document is opened, so a
+/// size with a digit too many would take the memory of the whole server.
+const MOST_CELLS: usize = 10_000;
+
+/// A grid's size, `columns` by `rows`, when both are whole numbers above 0 and it has no more
+/// than `MOST_CELLS`. An array is a grid of one row, `length` long.
 pub fn grid_size(node: &OverseerNode) -> Option<(usize, usize)> {
+    written_size(node).filter(|(columns, rows)| {
+        columns.checked_mul(*rows).is_some_and(|cells| cells <= MOST_CELLS)
+    })
+}
+
+/// A grid's size as it is written, however large.
+fn written_size(node: &OverseerNode) -> Option<(usize, usize)> {
     let size = |key: &str| match node.parameters.get(key) {
         Some(OverseerValue::Integer(n)) if *n > 0 => Some(*n as usize),
         _ => None,
@@ -57,7 +68,10 @@ pub(super) fn make_grid_cells(
     let kind = node.node_type.clone();
     let array = kind == "array";
     let Some((columns, rows)) = grid_size(node) else {
-        let why = if array {
+        let why = if written_size(node).is_some() {
+            let cells = if array { "elements" } else { "cells" };
+            format!("{} '{}' has more than {} {}", kind, node.name, MOST_CELLS, cells)
+        } else if array {
             format!("array '{}' needs length=, a whole number above 0", node.name)
         } else {
             format!("grid '{}' needs columns= and rows=, each a whole number above 0", node.name)

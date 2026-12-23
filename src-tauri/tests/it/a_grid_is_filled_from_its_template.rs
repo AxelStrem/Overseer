@@ -130,6 +130,41 @@ fn a_cell_written_outside_the_grid_is_kept_and_said() {
     assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
 }
 
+/// The sizes are ones whose cells cannot be allocated at all, so that a grid made anyway panics
+/// here at once, and does not fill the memory first.
+#[test]
+fn a_grid_with_too_many_cells_is_refused_and_the_rest_works() {
+    let _guard = serial();
+    for (columns, rows) in [("4000000000", "4000000000"), ("8589934592", "8589934592"), ("101", "100")] {
+        let doc = DOC
+            .replace("columns=2, rows=2", &format!("columns={columns}, rows={rows}"))
+            .replace("$(Scores.column(0).sum())", "$(Scores.at(0, 0))")
+            .replace("$(Board.cells().count())", "$(Scores.cells().count())");
+        let nodes = app_api::load_document(doc.clone()).unwrap();
+        let scores = overseer::addressing::find(&nodes, "t/Scores").expect("the grid");
+        assert_eq!(
+            scores.parameters.get("_inherit_error"),
+            Some(&OverseerValue::String("grid 'Scores' has more than 10000 cells".to_string()))
+        );
+        assert_eq!(value_at(&nodes, "t/corner"), Some(OverseerValue::Integer(7)));
+        assert_eq!(value_at(&nodes, "t/cells"), Some(OverseerValue::Integer(0)));
+        assert!(!matches!(
+            overseer::addressing::find(&nodes, "t/first_column").unwrap().parameters.get("_computed_value"),
+            Some(OverseerValue::Integer(_))
+        ));
+        assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
+    }
+}
+
+#[test]
+fn a_grid_of_the_most_cells_is_made() {
+    let _guard = serial();
+    let nodes = app_api::load_document(DOC.replace("columns=2, rows=2", "columns=100, rows=100")).unwrap();
+    let scores = overseer::addressing::find(&nodes, "t/Scores").expect("the grid");
+    assert_eq!(scores.children.len(), 10_000);
+    assert_eq!(scores.parameters.get("_inherit_error"), None);
+}
+
 fn press(button: &str, tag: &str) -> String {
     let root = std::env::temp_dir().join(format!("overseer_grid_{}_{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

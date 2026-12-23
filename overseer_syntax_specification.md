@@ -1016,7 +1016,8 @@ grid Steps (entry=int, columns=7, rows=2) {
 - **Only what is written is saved.** A cell set since - by an action, the API or a person in the
   page - is written into the block as `- C5 { ... }` (or `- C5 = 3` for a grid of a type), among
   the others in the order of their places.
-- **The size** is a whole number above 0 each, written as it is - not a formula. A cell written for
+- **The size** is a whole number above 0 each, written as it is - not a formula. A grid has at most
+  10,000 cells: a larger one is not made, and is said as a problem on the grid. A cell written for
   a place outside the grid, say after it was made smaller, stays in the file, is not drawn, and is
   said as a problem on the grid.
 - **A cell's address** is a step like any other: `week/Rota/C2/who`. An action may also name a
@@ -1055,8 +1056,8 @@ grid Steps (entry=int, columns=7, rows=2) {
 An array is a grid of one row: `length` elements, every one made from its `entry=`, named by the
 column letters alone - `A`, `B`, ... `Z`, `AA`.. - so `C` is the third. Everything a grid's cells
 do, its elements do: only what is written is saved, an element set since is written into the block
-as `- C { ... }` (or `- C = 3`), `length=` is a whole number above 0 written as it is, and an
-element written past the end stays in the file, is not drawn, and is said as a problem.
+as `- C { ... }` (or `- C = 3`), `length=` is a whole number above 0 written as it is, 10,000 at
+most, and an element written past the end stays in the file, is not drawn, and is said as a problem.
 
 ```overseer
 array Week (entry=int, length=7) {

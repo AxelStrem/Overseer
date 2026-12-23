@@ -88,4 +88,13 @@ describe('a grid', () => {
     render(gridOf(2, 1, { extra: [cell('C3', 1), cell('note', 2)] }))
     expect(drawnCells()).toEqual(['A1', 'B1'])
   })
+
+  // The server makes no cells for a grid of too many, and sends its size as it is written.
+  it('draws no headings for a grid that was refused its cells', () => {
+    const doc = gridOf(2, 1)
+    doc[0].children[0].parameters.columns = { Integer: 10001 }
+    render(doc)
+    expect(grid().querySelectorAll('.overseer-grid-heading').length).toBe(0)
+    expect(grid().style.gridTemplateColumns).toBe('')
+  })
 })

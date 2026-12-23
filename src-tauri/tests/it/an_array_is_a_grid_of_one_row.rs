@@ -184,6 +184,24 @@ fn an_array_without_a_length_is_said() {
     assert!(matches!(why, OverseerValue::String(s) if s.contains("length=")), "{:?}", why);
 }
 
+/// The first length is one whose elements cannot be allocated at all, so that an array made
+/// anyway panics here at once, and does not fill the memory first.
+#[test]
+fn an_array_with_too_many_elements_is_refused_and_the_rest_works() {
+    let _guard = serial();
+    for length in ["4000000000000000000", "10001"] {
+        let doc = DOC.replace("length=3", &format!("length={length}"));
+        let nodes = app_api::load_document(doc.clone()).unwrap();
+        let scores = overseer::addressing::find(&nodes, "t/Scores").expect("the array");
+        assert_eq!(
+            scores.parameters.get("_inherit_error"),
+            Some(&OverseerValue::String("array 'Scores' has more than 10000 elements".to_string()))
+        );
+        assert_eq!(int(value_at(&nodes, "t/third")), 8200);
+        assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
+    }
+}
+
 fn press(button: &str, tag: &str) -> String {
     let root = std::env::temp_dir().join(format!("overseer_array_{}_{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

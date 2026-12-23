@@ -81,4 +81,13 @@ describe('an array', () => {
     render(arrayOf(2, { extra: [cell('D', 1), cell('A1', 2), cell('note', 3)] }))
     expect(order()).toEqual(['#A', '#B', 'A', 'B'])
   })
+
+  // The server makes no elements for an array of too many, and sends its length as it is written.
+  it('draws no headings for an array that was refused its elements', () => {
+    const doc = arrayOf(2)
+    doc[0].children[0].parameters.length = { Integer: 10001 }
+    render(doc)
+    expect(array().querySelectorAll('.overseer-grid-heading').length).toBe(0)
+    expect(array().style.gridTemplateColumns).toBe('')
+  })
 })

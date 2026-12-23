@@ -66,10 +66,12 @@ export class ContainerMethods {
     }
 
     /// The grid's size, and its headings - column letters above, row numbers to the left -
-    /// unless it says `header=false`.
+    /// unless it says `header=false`. A grid with fewer cells than columns is one the server
+    /// refused to make, for having too many: its size is as it was written, and headings for
+    /// all of it would hang the page.
     setUpGrid(element, node) {
         const columns = Number(this.getParameterValue(node, 'columns')) || 0
-        if (columns <= 0) return
+        if (columns <= 0 || (node.children || []).length < columns) return
         const header = this.getParameterValue(node, 'header')
         const headed = !(header === false || String(header).toLowerCase() === 'false')
         element.style.gridTemplateColumns = (headed ? 'auto ' : '') + `repeat(${columns}, minmax(0, 1fr))`
@@ -96,10 +98,11 @@ export class ContainerMethods {
     }
 
     /// An array: one row of a grid, headed by its letters, or with `layout="vertical"` one
-    /// column with the letters to the left. `header=false` leaves them out.
+    /// column with the letters to the left. `header=false` leaves them out. One the server
+    /// refused to make is left alone, as a grid is.
     setUpArray(element, node) {
         const length = Number(this.getParameterValue(node, 'length')) || 0
-        if (length <= 0) return
+        if (length <= 0 || (node.children || []).length < length) return
         const header = this.getParameterValue(node, 'header')
         const headed = !(header === false || String(header).toLowerCase() === 'false')
         const vertical = String(this.getParameterValue(node, 'layout') || '').toLowerCase() === 'vertical'
