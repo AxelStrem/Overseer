@@ -305,6 +305,49 @@ async fn watch_worker() -> Response {
         .expect("static response")
 }
 
+/// For the page's scripts and styles: each is named after its content, so a changed one has
+/// another name, and the one a browser holds is right for good.
+///
+/// `private`, here and for the icons, because it is the browser that is to keep them: a proxy
+/// that did would hand them to those the access check refuses.
+const KEPT_FOR_GOOD: &str = "private, max-age=31536000, immutable";
+
+/// For the icons, whose names stay when their drawing changes: used as they are for a day, and
+/// for a month after it while the browser asks behind the page's back whether they changed.
+const KEPT_FOR_A_DAY: &str = "private, max-age=86400, stale-while-revalidate=2592000";
+
+/// For the index, which names the scripts of the release it belongs to: kept without asking, it
+/// would keep a new release from whoever has the old one.
+const ASKED_FOR_EVERY_TIME: &str = "no-cache";
+
+/// The built page's folders beside its index, with how long a browser may keep what is in each.
+const PAGE_FOLDERS: [(&str, &str); 2] = [("assets", KEPT_FOR_GOOD), ("icons", KEPT_FOR_A_DAY)];
+
+/// The files of a folder of the built page, each answer saying how long it may be kept. A file
+/// the build compressed ahead is sent so to whoever takes it; the rest are compressed on the way
+/// out like any other answer.
+fn page_files(dir: &std::path::Path, kept: &'static str) -> Router {
+    let files = tower_http::services::ServeDir::new(dir)
+        .precompressed_br()
+        .precompressed_gzip();
+    Router::new()
+        .fallback_service(files)
+        .layer(axum::middleware::map_response(move |mut response: Response| async move {
+            let status = response.status();
+            let headers = response.headers_mut();
+            // A missing file may be there after the next release, so its absence is not kept.
+            if status.is_success() || status == StatusCode::NOT_MODIFIED {
+                headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static(kept));
+            }
+            // `ServeDir` does not say that a compressed copy is only for those who take it. The
+            // compression layer says so of what it compresses itself, so this is for the rest.
+            if headers.contains_key(header::CONTENT_ENCODING) {
+                headers.insert(header::VARY, header::HeaderValue::from_static("accept-encoding"));
+            }
+            response
+        }))
+}
+
 /// The frontend's own index, with the bridge inserted ahead of the application.
 ///
 /// Injected here rather than committed into the page so the built frontend stays exactly what
@@ -336,6 +379,7 @@ async fn index(
             };
             Response::builder()
                 .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+                .header(header::CACHE_CONTROL, ASKED_FOR_EVERY_TIME)
                 .body(Body::from(injected))
                 .expect("static response")
         }
@@ -1982,8 +2026,14 @@ async fn serve() {
             .route("/__overseer/watch-worker.js", get(watch_worker));
     }
     if let Some(dir) = frontend.as_ref() {
-        // Everything else is the frontend's own assets.
-        app = app.fallback_service(tower_http::services::ServeDir::new(dir.as_ref()));
+        // With examples these folders are open to anyone, so they are added outside the check below.
+        if examples.is_none() {
+            for (part, kept) in PAGE_FOLDERS {
+                app = app.nest_service(&format!("/{}", part), page_files(&dir.join(part), kept));
+            }
+        }
+        // Everything else is what the build put beside them.
+        app = app.fallback_service(page_files(dir, ASKED_FOR_EVERY_TIME));
     }
     // `layer` rather than `route_layer`: the latter covers routes but not the fallback, which
     // would have left the frontend's own files reachable without a token. A stranger who finds
@@ -2045,11 +2095,8 @@ async fn serve() {
                 .route("/__overseer/bridge.js", get(bridge))
                 .route("/__overseer/watch-worker.js", get(watch_worker));
             if let Some(dir) = frontend.as_ref() {
-                for part in ["assets", "icons"] {
-                    app = app.nest_service(
-                        &format!("/{}", part),
-                        tower_http::services::ServeDir::new(dir.join(part)),
-                    );
+                for (part, kept) in PAGE_FOLDERS {
+                    app = app.nest_service(&format!("/{}", part), page_files(&dir.join(part), kept));
                 }
             }
             app

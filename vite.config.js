@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execSync } from 'node:child_process'
 import { iconIndex, resolveIcon, writeIconLibrary } from './src/icons/library.mjs'
+import { precompressPage } from './src/precompress.mjs'
 
 // The icon library goes out beside the bundle as one file per icon, so the page fetches only
 // the icons it draws. The dev server answers the same addresses straight from the sources.
@@ -28,6 +29,9 @@ function iconLibrary() {
     },
     closeBundle() {
       writeIconLibrary(outDir)
+      // The desktop app carries the whole folder inside it and has no server to pick a compressed
+      // copy, so there they would only be weight.
+      if (!process.env.TAURI_ENV_PLATFORM) precompressPage(outDir)
     },
   }
 }

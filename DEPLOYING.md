@@ -30,6 +30,11 @@ A tagged release on GitHub carries a prebuilt server
 (`overseer-page-<tag>.zip`). Unpack the page into a folder and give it as `--frontend`, and nothing
 has to be built. macOS is not built for now: build the server from source there, as above.
 
+A browser keeps the page's scripts and styles for good, since a changed one has another name, and
+the icons for a day; it asks for the index every time, so a new release is seen on the next load.
+The build puts compressed copies (`.br`, `.gz`) beside the larger files, and the server sends
+those as they are: keep them together.
+
 Every machine on the network can then open `http://<server>:4747/` and read and change the
 documents. `--open` is what allows that: without a token the server refuses to listen anywhere
 but `127.0.0.1` unless it is asked to by name, and it prints a warning when it is. Leave `--open`

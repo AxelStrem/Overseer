@@ -382,6 +382,8 @@ mod the_page_can_add_and_remove_entries;
 #[cfg(feature = "server")]
 mod the_page_edits_a_documents_text_as_its_text_accesses_allow;
 mod the_page_sends_an_instruction;
+#[cfg(feature = "server")]
+mod the_pages_own_files_say_how_long_to_keep_them;
 mod the_viewers_day_stays_out_of_the_file;
 mod the_writer_rebuilds_every_example_the_same_way;
 mod tracker_records;
