@@ -439,7 +439,10 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
     // replayed directly from stored trivia during serialization.
     let mut nodes: Vec<OverseerNode> = Vec::new();
     let mut cur = input;
-    let mut pending_whitespace_bytes: usize = 0;
+    // Where the last node's own text ended. All from there to the next node is what is written in
+    // front of that one, and all after the last node is how the document ends: blank lines,
+    // comments, and lines that could not be read.
+    let mut last_node_end = input.as_ptr() as usize;
     let mut unread = Unread::default();
     // A line passed over is passed over from where the cursor was, which may be lines of
     // comments above it: the same text is then met again, and is said once.
@@ -454,19 +457,19 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
             Ok(t) => t,
             Err(_) => (cur, ()),
         };
-        let consumed_len = cur.len().saturating_sub(after_comments.len());
-        let consumed_trivia = &cur[..consumed_len];
-        let cur_ptr = cur.as_ptr() as usize;
-        let leading_ptr = cur_ptr.saturating_sub(pending_whitespace_bytes);
-        pending_whitespace_bytes = 0;
+        // Nothing but comments left. Going on by a line would read what is inside them.
+        if after_comments.is_empty() {
+            cur = after_comments;
+            break;
+        }
         // Attempt parse at after_comments
         match parse_node_with_meta(after_comments) {
             Ok((rest, parsed)) => {
-                let trailing_whitespace_bytes = parsed.snapshot.trailing_whitespace_bytes;
                 let own_end = parsed.snapshot.trailing_start_ptr;
                 let node_start_ptr = after_comments.as_ptr() as usize;
-                let mut node = finalize_parsed_node(parsed, leading_ptr, node_start_ptr);
+                let mut node = finalize_parsed_node(parsed, last_node_end, node_start_ptr);
                 unread.read(&mut node, own_end);
+                last_node_end = own_end;
                 let mut leading_trivia_blanks = node
                     .source_snapshot
                     .as_ref()
@@ -482,13 +485,9 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
                 }
                 node.leading_blank_lines = leading_trivia_blanks;
                 nodes.push(node);
-                pending_whitespace_bytes = trailing_whitespace_bytes;
                 cur = rest;
             }
             Err(_) => {
-                if !consumed_trivia.is_empty() {
-                    SourceRegistry::append_document_trailing(consumed_trivia);
-                }
                 let at = after_comments.as_ptr() as usize;
                 if !after_comments.trim().is_empty() && last_passed_over != Some(at) {
                     last_passed_over = Some(at);
@@ -503,6 +502,7 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
             }
         }
     }
+    SourceRegistry::set_document_trailing(&input[last_node_end - input.as_ptr() as usize..]);
     // Nothing read after it: said on what came before. A document of which nothing at all could
     // be read has nowhere to say it, and opens empty.
     if let Some(last) = nodes.last_mut() {

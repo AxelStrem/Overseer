@@ -14,8 +14,9 @@ use crate::types::NodeSourceSnapshot;
 struct ScopeData {
     /// The same snapshots the parsed nodes hold, not copies of them.
     snapshots: HashMap<u64, std::sync::Arc<NodeSourceSnapshot>>,
-    /// Trivia after the last top-level node - comments at the end of that file.
-    trailing: String,
+    /// What follows the last top-level node's own text, to the end of that file: blank lines,
+    /// comments, the newline that ends it. None until a parse has come to the end.
+    trailing: Option<String>,
     /// The highest number given to a snapshot registered outside any parse.
     node_counter: u64,
     /// When a parse last began or ended in it, or gave it back from disk - see `let_go_idle`.
@@ -26,7 +27,7 @@ impl Default for ScopeData {
     fn default() -> Self {
         ScopeData {
             snapshots: HashMap::new(),
-            trailing: String::new(),
+            trailing: None,
             node_counter: 0,
             used: std::time::Instant::now(),
         }
@@ -83,11 +84,12 @@ struct Parsing {
     /// Counted by the parse rather than by its scope, so that two threads parsing the same text at
     /// once each number its nodes alike.
     nodes: u64,
-    trailing: String,
+    /// How the document ends, once the parse has come to it - see `ScopeData::trailing`.
+    trailing: Option<String>,
 }
 
 thread_local! {
-    /// The parse that `register` and `append_document_trailing` write into. A stack, so a parse
+    /// The parse that `register` and `set_document_trailing` write into. A stack, so a parse
     /// triggered while another is in progress restores the outer one when it finishes.
     static CURRENT_SCOPE: RefCell<Vec<Parsing>> = const { RefCell::new(Vec::new()) };
 }
@@ -127,8 +129,9 @@ impl Drop for DocumentScope {
             let mut stack = s.borrow_mut();
             let parsing = stack.iter().rposition(|x| x.scope == self.id).map(|pos| stack.remove(pos));
             if let Some(data) = SCOPES.write().get_mut(&self.id) {
-                if let Some(parsing) = parsing {
-                    data.trailing = parsing.trailing;
+                // A parse that never came to the end says nothing about how the text ends.
+                if let Some(trailing) = parsing.and_then(|parsing| parsing.trailing) {
+                    data.trailing = Some(trailing);
                 }
                 data.used = std::time::Instant::now();
             }
@@ -177,7 +180,7 @@ impl SourceRegistry {
         }
         SCOPES.write().entry(id).or_default().used = std::time::Instant::now();
         SCOPE_BY_TEXT.write().insert(hash, id);
-        CURRENT_SCOPE.with(|s| s.borrow_mut().push(Parsing { scope: id, nodes: 0, trailing: String::new() }));
+        CURRENT_SCOPE.with(|s| s.borrow_mut().push(Parsing { scope: id, nodes: 0, trailing: None }));
         Self::evict_old_scopes();
         DocumentScope { id }
     }
@@ -287,7 +290,7 @@ impl SourceRegistry {
         let mut texts = HashSet::new();
         let mut bytes = 0;
         for data in scopes.values() {
-            bytes += data.trailing.capacity();
+            bytes += data.trailing.as_ref().map_or(0, String::capacity);
             for snapshot in data.snapshots.values() {
                 bytes += std::mem::size_of::<NodeSourceSnapshot>();
                 let (text, own) = snapshot.backing();
@@ -367,7 +370,7 @@ impl SourceRegistry {
     /// Returned with it are the snapshots for the nodes to hold: those already held under that
     /// scope, so that every tree given back shares them - see `ScopeData::needed`.
     pub fn restore(
-        trailing: String,
+        trailing: Option<String>,
         snapshots: Vec<(u64, std::sync::Arc<NodeSourceSnapshot>)>,
     ) -> (u64, HashMap<u64, std::sync::Arc<NodeSourceSnapshot>>) {
         let key = {
@@ -406,23 +409,23 @@ impl SourceRegistry {
         (id, shared)
     }
 
-    /// Said of the parse in progress, and kept with its scope once it is done.
-    pub fn append_document_trailing(chunk: &str) {
+    /// Say how the document being parsed ends - see `ScopeData::trailing`. Said of the parse in
+    /// progress, and kept with its scope once it is done.
+    pub fn set_document_trailing(text: &str) {
         CURRENT_SCOPE.with(|s| {
             if let Some(parsing) = s.borrow_mut().last_mut() {
-                parsing.trailing.push_str(chunk);
+                parsing.trailing = Some(text.to_string());
             }
         });
     }
 
-    /// Trailing trivia of the document that owns `id`.
+    /// What follows the last node of the document that owns `id`, if that document is still held.
+    /// An empty text says that nothing does, not even a newline.
     ///
     /// Non-destructive: serializing a document twice must produce the same text both times,
     /// and the trailing belongs to the scope for as long as the scope is retained.
-    pub fn document_trailing_for_id(id: &str) -> String {
-        let Some((scope, _)) = parse_id(id) else {
-            return String::new();
-        };
-        SCOPES.read().get(&scope).map(|d| d.trailing.clone()).unwrap_or_default()
+    pub fn document_trailing_for_id(id: &str) -> Option<String> {
+        let (scope, _) = parse_id(id)?;
+        SCOPES.read().get(&scope)?.trailing.clone()
     }
 }

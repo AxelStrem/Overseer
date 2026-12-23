@@ -170,7 +170,7 @@ struct Stored {
 #[derive(Serialize, Deserialize)]
 struct StoredScope {
     scope: u64,
-    trailing: String,
+    trailing: Option<String>,
     snapshots: Vec<(u64, usize)>,
 }
 

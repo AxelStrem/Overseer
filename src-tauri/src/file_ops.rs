@@ -55,10 +55,10 @@ impl FileOperations {
         }
     }
 
-    /// Trailing trivia of the document that owns these nodes, identified by the first
+    /// How the document that owns these nodes ends after its last node, identified by the first
     /// source id found among the roots (or, failing that, anywhere in the tree - a document
     /// whose roots were all rebuilt still has original descendants).
-    fn document_trailing_for(nodes: &[OverseerNode]) -> String {
+    fn document_trailing_for(nodes: &[OverseerNode]) -> Option<String> {
         fn first_id(nodes: &[OverseerNode]) -> Option<String> {
             for n in nodes {
                 if let Some(id) = n.source_id() {
@@ -72,9 +72,7 @@ impl FileOperations {
             }
             None
         }
-        first_id(nodes)
-            .map(|id| SourceRegistry::document_trailing_for_id(&id))
-            .unwrap_or_default()
+        first_id(nodes).and_then(|id| SourceRegistry::document_trailing_for_id(&id))
     }
 
     pub fn serialize_nodes(nodes: &[OverseerNode]) -> Result<String> {
@@ -99,7 +97,8 @@ impl FileOperations {
         let mut output = String::new();
         #[cfg(test)]
         let _registry_guard = crate::source_registry::REGISTRY_TEST_MUTEX.lock();
-        let prefs = Self::detect_formatting(nodes);
+        let trailing = Self::document_trailing_for(nodes);
+        let prefs = Self::detect_formatting(nodes, trailing.as_deref());
         let indent_fallback = prefs.indent_unit.clone();
 
         for node in nodes {
@@ -110,9 +109,14 @@ impl FileOperations {
         // process-wide slot appended whichever document was parsed most recently - for a
         // host with a mount, that is the mounted file, whose closing comments then landed
         // at the end of the host.
-        let trailing = Self::document_trailing_for(nodes);
-        if !trailing.is_empty() {
-            Self::push_trivia(&mut output, &trailing);
+        //
+        // The layout after the last node is part of it: that node's own text holds the same
+        // layout when it is given back as read, and none of it when the node was rebuilt, so what
+        // the output ends with is taken off first. Nodes that came from no file keep the newline
+        // they were written with.
+        if let Some(trailing) = &trailing {
+            output.truncate(output.trim_end().len());
+            output.push_str(&trailing.replace("\r\n", "\n"));
         }
 
         if prefs.newline == "\r\n" {
@@ -810,7 +814,7 @@ impl FileOperations {
         found
     }
 
-    fn detect_formatting(nodes: &[OverseerNode]) -> FormattingPreferences {
+    fn detect_formatting(nodes: &[OverseerNode], trailing: Option<&str>) -> FormattingPreferences {
         fn visit(
             nodes: &[OverseerNode],
             indent: &mut Option<String>,
@@ -848,6 +852,10 @@ impl FileOperations {
         let mut indent = None;
         let mut newline = None;
         visit(nodes, &mut indent, &mut newline);
+        // A document whose first newline comes after a comment beside its last node.
+        if newline.is_none() && trailing.is_some_and(|text| text.contains("\r\n")) {
+            newline = Some("\r\n".to_string());
+        }
 
         FormattingPreferences {
             indent_unit: indent.unwrap_or_else(|| "    ".to_string()),
