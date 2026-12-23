@@ -24,11 +24,14 @@ struct Counting;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// How many blocks were ever asked for, to tell how many a copy of the tree makes.
+static BLOCKS: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = System.alloc(layout);
         if !p.is_null() {
+            BLOCKS.fetch_add(1, Ordering::Relaxed);
             let now = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
             PEAK.fetch_max(now, Ordering::Relaxed);
         }
@@ -181,16 +184,16 @@ fn formula_bytes(text: &std::sync::Arc<str>) -> usize {
     }
 }
 
-/// The bytes a node owns itself, leaving its children and its shared snapshot out.
+/// The bytes a node owns itself, leaving out its children and what it shares with the other copies
+/// of the same template node: its snapshot, its order, and the parameters it took unchanged.
 fn own_bytes(node: &OverseerNode) -> usize {
     let entry = std::mem::size_of::<(Name, OverseerValue)>();
     let mut total = std::mem::size_of::<OverseerNode>()
         + node.name.capacity()
         + node.extras_bytes()
-        + node.parameters.slots().len() * entry
-        + node.param_order.len() * std::mem::size_of::<Name>();
+        + node.parameters.own_slots().len() * entry;
     // A parameter's name and the node's type are held once for the whole process, not by the node.
-    for (_, v) in node.parameters.slots() {
+    for (_, v) in node.parameters.own_slots() {
         total += value_bytes(v);
     }
     total
@@ -223,9 +226,9 @@ fn walk(nodes: &[OverseerNode], capacity: usize, b: &mut Breakdown) {
     b.children_slack += (capacity - nodes.len()) * std::mem::size_of::<OverseerNode>();
     for node in nodes {
         b.nodes += 1;
-        b.params_slack += (node.parameters.capacity() - node.parameters.slots().len()) * entry;
+        b.params_slack += (node.parameters.capacity() - node.parameters.own_slots().len()) * entry;
         b.string_slack += node.name.capacity() - node.name.len();
-        for (_, v) in node.parameters.slots() {
+        for (_, v) in node.parameters.own_slots() {
             b.string_slack += value_bytes(v) - value_len(v);
         }
         b.held.count += node.parameters.len() - node.parameters.slots().len();
@@ -509,6 +512,148 @@ fn report_places(nodes: &[OverseerNode], total: usize) {
     open(nodes, "", total, 0);
 }
 
+/// Changes every node of a tree.
+fn each_node(nodes: &mut [OverseerNode], change: &mut impl FnMut(&mut OverseerNode)) {
+    for node in nodes {
+        change(node);
+        each_node(&mut node.children, change);
+    }
+}
+
+/// Every node of a tree in one list, in the order they are read, none holding its children: what
+/// one arena of nodes would hold, but for the ids in place of each `children` field.
+fn flattened(nodes: Vec<OverseerNode>, into: &mut Vec<OverseerNode>) {
+    for mut node in nodes {
+        let children = std::mem::take(&mut node.children);
+        into.push(node);
+        flattened(children, into);
+    }
+}
+
+/// How many copies `report_copy` takes the medians of.
+const COPIES: usize = 15;
+
+/// Copies a list of nodes over and over, and says what a copy costs: its bytes, its blocks, and
+/// the median times to make it and to let it go. Every press on a document makes one such copy.
+fn report_copy(what: &str, nodes: &Vec<OverseerNode>) {
+    let (mut made, mut dropped) = (Vec::new(), Vec::new());
+    let (mut bytes, mut blocks) = (0, 0);
+    for _ in 0..COPIES {
+        let (held, asked) = (live(), BLOCKS.load(Ordering::Relaxed));
+        let clock = std::time::Instant::now();
+        let copy = std::hint::black_box(nodes.clone());
+        made.push(clock.elapsed());
+        bytes = live() - held;
+        blocks = BLOCKS.load(Ordering::Relaxed) - asked;
+        let clock = std::time::Instant::now();
+        drop(copy);
+        dropped.push(clock.elapsed());
+    }
+    made.sort();
+    dropped.sort();
+    println!(
+        "    {:<52} {:>9} {:>9} blocks {:>7.1} ms made {:>7.1} ms dropped",
+        what,
+        mb(bytes),
+        blocks,
+        made[COPIES / 2].as_secs_f64() * 1000.0,
+        dropped[COPIES / 2].as_secs_f64() * 1000.0
+    );
+}
+
+/// What the shape of the model costs: one type for what was written and what was worked out, and
+/// each node owning its children. Each other shape is tried by taking from a copy of the tree what
+/// that shape would keep elsewhere. The node's struct stays its size in all of them, so what a
+/// smaller struct would save comes on top, and is given apart, by field.
+fn report_shape(nodes: &Vec<OverseerNode>) {
+    #[derive(Default)]
+    struct Shape {
+        nodes: usize,
+        with_children: usize,
+        named: usize,
+        names: HashSet<String>,
+        sources: HashSet<(u64, u64)>,
+        first_of_source: usize,
+        no_source: usize,
+    }
+    fn look(nodes: &[OverseerNode], s: &mut Shape) {
+        for node in nodes {
+            s.nodes += 1;
+            s.with_children += usize::from(!node.children.is_empty());
+            if !node.name.is_empty() {
+                s.named += 1;
+                s.names.insert(node.name.clone());
+            }
+            match node.source_id_parts() {
+                Some(id) if s.sources.insert(id) => s.first_of_source += 1,
+                Some(_) => {}
+                None => s.no_source += 1,
+            }
+            look(&node.children, s);
+        }
+    }
+    let mut s = Shape::default();
+    look(nodes, &mut s);
+    let copies = s.nodes - s.first_of_source - s.no_source;
+    let share = |n: usize| 100.0 * n as f64 / s.nodes.max(1) as f64;
+    println!("shape:");
+    println!(
+        "  {} nodes read from a place of their own ({:.0}%), {} copies of a node counted already ({:.0}%), {} read from nowhere ({:.0}%)",
+        s.first_of_source,
+        share(s.first_of_source),
+        copies,
+        share(copies),
+        s.no_source,
+        share(s.no_source)
+    );
+    println!(
+        "  {} nodes hold children ({:.0}%), a block each; {} have a name ({:.0}%), a block each, {} distinct",
+        s.with_children,
+        share(s.with_children),
+        s.named,
+        share(s.named),
+        s.names.len()
+    );
+    let n = OverseerNode::new(String::new());
+    let writers = std::mem::size_of_val(&n.param_order)
+        + std::mem::size_of_val(&n.source_snapshot)
+        + std::mem::size_of::<Option<std::num::NonZeroU64>>()
+        + std::mem::size_of::<Option<(std::num::NonZeroU64, u64)>>()
+        + std::mem::size_of::<Option<std::num::NonZeroU32>>()
+        + std::mem::size_of_val(&n.authored_dash)
+        + std::mem::size_of_val(&n.authored_plus)
+        + std::mem::size_of_val(&n.leading_blank_lines);
+    println!(
+        "  how it was written (order, snapshot, fingerprint, source id, index, dash, plus, blank lines): {} B of a node's {}, {} in all",
+        writers,
+        std::mem::size_of::<OverseerNode>(),
+        mb(writers * s.nodes)
+    );
+    println!("  a copy of the tree, and of it in other shapes (the struct's size unchanged):");
+    // Each is measured on a copy, as the document cache keeps one: the tree a resolve leaves lies
+    // scattered in memory, and is slower to read whatever its shape.
+    let other = nodes.clone();
+    report_copy("as it is", &other);
+    let mut other = nodes.clone();
+    each_node(&mut other, &mut |node| {
+        node.source_snapshot = None;
+        node.param_order.clear();
+    });
+    report_copy("snapshots and parameter orders held elsewhere", &other);
+    let mut other = nodes.clone();
+    each_node(&mut other, &mut |node| node.name = String::new());
+    report_copy("names held once for the process", &other);
+    let mut flat = Vec::with_capacity(s.nodes);
+    flattened(nodes.clone(), &mut flat);
+    report_copy("every node in one arena", &flat);
+    for node in &mut flat {
+        node.name = String::new();
+        node.source_snapshot = None;
+        node.param_order.clear();
+    }
+    report_copy("all three", &flat);
+}
+
 fn report_graph(graph: &Graph, measured: usize) {
     let reads = graph.clone().into_reads();
     let mut paths = Repeats::default();
@@ -633,6 +778,7 @@ fn measure(path: &str) {
         );
         report_graph(&graph, graph_bytes);
         report_tree(&nodes, tree_without_snapshots);
+        report_shape(&nodes);
 
         // Everything the open left allocated, let go of piece by piece and measured as it goes,
         // while the tree is still held - so the registry's share is only what no tree holds, which
@@ -725,8 +871,8 @@ fn open_as_the_server_does(file: &std::path::Path, text: &str) {
         let nodes = overseer::app_api::load_document(text.to_string()).expect("opens");
         let opened = live() - start;
         let peak_open = phase_peak(start);
-        // `GET /doc` answers `Json(json!({"nodes": ForThePage(..)}))`: a `serde_json::Value` of the
-        // whole tree first, and the bytes written from that.
+        // What a `serde_json::Value` of the whole tree would hold: an answer writes its bytes
+        // straight from the nodes, and this is what building the value first would cost it.
         let before = live();
         let value = serde_json::json!({ "nodes": overseer::types::ForThePage(&nodes) });
         let value_held = live() - before;
@@ -744,7 +890,7 @@ fn open_as_the_server_does(file: &std::path::Path, text: &str) {
             mb(json_held),
             mb(peak_json)
         );
-        println!("  the JSON value `GET /doc` builds before writing it: {}", mb(value_held));
+        println!("  as a JSON value, which no answer builds: {}", mb(value_held));
         let mut pieces: Vec<(&str, usize)> = Vec::new();
         let before = live();
         drop(json);
