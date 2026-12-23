@@ -408,8 +408,8 @@ fn assign_snapshot(
         },
     );
     // One copy, held by the node and the registry alike - see `OverseerNode::source_snapshot`.
-    let snapshot = std::sync::Arc::new(snapshot);
-    node.set_source_id(Some(SourceRegistry::register(&snapshot)));
+    let (id, snapshot) = SourceRegistry::register(std::sync::Arc::new(snapshot));
+    node.set_source_id(Some(id));
     node.source_snapshot = Some(snapshot);
     node.set_source_fingerprint(Some(fingerprint));
 }

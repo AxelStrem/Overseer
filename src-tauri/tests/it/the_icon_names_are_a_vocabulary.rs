@@ -226,3 +226,22 @@ fn a_viewer_opening_it_again_is_not_sent_them_either() {
     assert_eq!(value(&again, "topic"), OverseerValue::String("host/icons".into()));
     overseer::viewstate::forget_all();
 }
+
+#[test]
+fn the_list_of_icons_is_held_only_while_documents_read_it() {
+    let _serial = serial();
+    let (documents, _) = served("idle");
+    assert_eq!(overseer::environment::icons_held().0, 0, "nothing has read it yet");
+    documents.open("picks.os").unwrap();
+    assert_eq!(overseer::environment::icons_held().0, 0, "a vocabulary reads the names alone");
+    for _ in 0..2 {
+        overseer::app_api::forget_baseline();
+        let nodes = documents.open("profile.os").unwrap();
+        assert_eq!(value(&nodes, "offered"), OverseerValue::Integer(3));
+        assert_eq!(value(&nodes, "found"), OverseerValue::String("carrot".into()));
+        assert_eq!(overseer::environment::icons_held().0, 3);
+        assert_eq!(overseer::environment::let_go_of_idle_icons(std::time::Duration::ZERO), 1);
+        assert_eq!(overseer::environment::icons_held().0, 0);
+        assert_eq!(overseer::environment::icons(), names());
+    }
+}

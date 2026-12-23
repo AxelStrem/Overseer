@@ -242,7 +242,12 @@ knowing about because each has a cost:
   files it is writing, within the grace it gives the requests under way.
   What nobody has asked for within `OVERSEER_IDLE_MINUTES` (30 by default, `0` never) goes the
   same way, swept once a minute by the server, with the parts, mounted files and bases nothing
-  read meanwhile and the trees kept for pages to catch up from. A page showing a text whose tree
+  read meanwhile, the summaries of parts nothing asked for, the list of icons, and the trees kept
+  for pages to catch up from. The source snapshots of a parse (`source_registry`) go last, and
+  only once no tree of it is held: the comments after a document's last node are kept nowhere
+  else, so neither the sweep nor the bound on how many parses are kept may take them from a
+  document a write could still start from. Every parse of one text shares its snapshots, which is
+  how the registry can tell. A page showing a text whose tree
   is gone, while it listens, has that tree worked out again from the text it was handed, and is
   sent what changed rather than the whole document.
   The summaries a total over a list with parts reads of the parts it has not read go in its

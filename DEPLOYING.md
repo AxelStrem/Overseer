@@ -206,8 +206,8 @@ these are the settings to turn:
 - `OVERSEER_IDLE_MINUTES` - how long a document may go unused before it leaves memory, 30 by
   default; `0` keeps it for as long as there is room. Used means read, pressed, written, or
   caught up by a page somebody uses: a tab that is hidden, or that nobody has touched for 15
-  minutes, asks nothing until somebody returns to it, and does not keep the document. Checked once a minute; what goes - the document, and the parts, mounted files and
-  bases nothing has read meanwhile - is written to the disk folder as above, and the memory is
+  minutes, asks nothing until somebody returns to it, and does not keep the document. Checked once a minute; what goes - the document, and the parts, mounted files,
+  bases and summaries nothing has read meanwhile - is written to the disk folder as above, and the memory is
   handed back to the system. The first request after a quiet stretch reads the document back
   from there, and an open page goes on catching up by its changes.
 - `MALLOC_ARENA_MAX` - how many heaps the C allocator keeps. The image sets `2`: by default it
@@ -235,12 +235,15 @@ To see where the memory goes, read the server's log. Every 15 minutes, it prints
   says only `anon` and `file`;
 - what the other processes in the container hold, by name;
 - what each of the server's caches is keeping. Beside the documents, parts, mounted files and
-  bases there are two more:
+  bases there are:
   - `frames`: the copies of mounted files that a host works its mounted nodes' formulas out in.
     A frame is held once for the whole server, and goes when the mounted file it was made from
     goes.
-  - `snapshots`: the source text of the last parses (up to 32 documents), which a save uses to
-    give back the bytes it was given. It is counted in the documents' figure as well, while a
+  - `summaries`: what totals over a long history read of its older parts. They go when unused, and
+    are read back from the disk folder.
+  - `icons`: the names of the page's icons, and the list of them while a document reads it whole.
+  - `snapshots`: the source text of the last parses (up to 32 documents, and every one still
+    held), which a save uses to give back the bytes it was given. They go when unused. It is counted in the documents' figure as well, while a
     document is held.
 
   Each figure is an estimate that errs high, by a quarter or more.

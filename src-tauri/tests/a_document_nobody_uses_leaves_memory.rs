@@ -195,3 +195,54 @@ fn a_page_whose_tree_left_memory_catches_up_from_the_text_it_was_handed() {
         );
     }
 }
+
+/// What stands after a document's last node is held only with the snapshots of its parse, which
+/// were let go of after 32 newer parses while the document itself was still held.
+#[test]
+fn a_closing_comment_survives_a_write_after_many_other_documents_and_a_quiet_stretch() {
+    let text = format!("{}// the last words\n", DOCUMENT);
+    for on_disk in [true, false] {
+        for swept in [false, true] {
+            let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+            let sandbox = sandbox("closing", on_disk);
+            std::fs::write(&sandbox.path, &text).unwrap();
+            app_api::load_document(text.clone()).expect("open");
+            // Opened again from memory, and the text parsed again beside the tree held.
+            app_api::load_document(text.clone()).expect("open again");
+            drop(overseer::parser::parse_document(&text).expect("parses"));
+            for n in 0..40 {
+                app_api::load_document(format!("tab other (label=\"T\") {{\n    int n = {}\n}}\n", n)).expect("another");
+            }
+            if swept {
+                document_cache::let_go_idle_everywhere(Duration::ZERO);
+                document_disk::settled();
+                document_cache::let_go_idle_everywhere(Duration::ZERO);
+            }
+            sets(&sandbox.path, "bot", "c", 7);
+            assert_eq!(
+                std::fs::read_to_string(&sandbox.path).unwrap(),
+                text.replace("qty = 3", "qty = 7"),
+                "disk {}, swept {}",
+                on_disk,
+                swept
+            );
+        }
+    }
+}
+
+#[test]
+fn the_snapshots_of_a_parse_stay_while_its_tree_is_held_and_go_after_it() {
+    use overseer::source_registry::SourceRegistry;
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _sandbox = sandbox("snapshots", false);
+    let text = "tab kept (label=\"T\") {\n    int n = 1\n}\n";
+    let (_, first) = overseer::parser::parse_document(text).expect("parses");
+    let (_, second) = overseer::parser::parse_document(text).expect("parses again");
+    drop(second);
+    SourceRegistry::let_go_idle(Duration::ZERO);
+    assert!(SourceRegistry::holds_text(text), "the first parse's tree is held");
+    drop(first);
+    assert!(SourceRegistry::let_go_idle(Duration::from_secs(3600)) == 0 && SourceRegistry::holds_text(text));
+    SourceRegistry::let_go_idle(Duration::ZERO);
+    assert!(!SourceRegistry::holds_text(text), "nothing needs them");
+}

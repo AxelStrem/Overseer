@@ -316,12 +316,28 @@ fn unpacked(stored: Stored) -> Option<Held> {
         )));
     }
     let mut renumbered: HashMap<u64, u64> = HashMap::new();
+    // A snapshot registered twice is given to the registry as a copy the second time: held twice
+    // there, it would pass for one a tree holds, and never be let go of.
+    let mut given = std::collections::HashSet::new();
     for scope in stored.scopes {
         let mut held = Vec::with_capacity(scope.snapshots.len());
+        let mut places = Vec::with_capacity(scope.snapshots.len());
         for (number, at) in scope.snapshots {
-            held.push((number, snapshots.get(at)?.clone()));
+            let snapshot = snapshots.get(at)?;
+            if given.insert(at) {
+                held.push((number, snapshot.clone()));
+                places.push((number, at));
+            } else {
+                held.push((number, Arc::new(NodeSourceSnapshot::clone(snapshot))));
+            }
         }
-        renumbered.insert(scope.scope, SourceRegistry::restore(scope.trailing, held));
+        let (now, shared) = SourceRegistry::restore(scope.trailing, held);
+        for (number, at) in places {
+            if let Some(snapshot) = shared.get(&number) {
+                snapshots[at] = snapshot.clone();
+            }
+        }
+        renumbered.insert(scope.scope, now);
     }
     fn walk(
         nodes: &mut [OverseerNode],

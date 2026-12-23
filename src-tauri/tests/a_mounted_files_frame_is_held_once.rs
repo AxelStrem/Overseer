@@ -99,9 +99,6 @@ fn threads_that_worked_out_a_host_share_one_frame_of_its_mount_which_borrows_the
 
     overseer::document_cache::let_go_idle_everywhere(Duration::ZERO);
     assert_eq!(FormulaEvaluator::frames_held(), (0, 0), "the frame goes with the mount it was made from");
-    // The snapshots of the mounted file's parse are kept on purpose, for a save to give back the
-    // bytes it was given, and the memory line names them; what is left besides is the question.
-    overseer::source_registry::SourceRegistry::forget_all_unused();
     let left = held().saturating_sub(start);
     assert!(
         left < mounted / 4,

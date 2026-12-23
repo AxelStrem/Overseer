@@ -89,8 +89,11 @@ static FILE_HERE:Mutex<Option<PathBuf>> = Mutex::new(None);
 static SCHEME_HERE: Mutex<Option<String>> = Mutex::new(None);
 static WEEK_HERE: Mutex<Option<String>> = Mutex::new(None);
 static KIND_HERE: Mutex<Option<String>> = Mutex::new(None);
-/// `host/icons`, parsed once: it is cloned into every document that reads it.
-static ICONS_HERE: Mutex<Option<Arc<OverseerNode>>> = Mutex::new(None);
+/// The names `host/icons` lists.
+static ICONS_HERE: Mutex<Option<Arc<Vec<String>>>> = Mutex::new(None);
+/// `host/icons` as a node, cloned into every document that reads it whole, and when one last did.
+/// Made when one does: some 7,700 entries are 11 MB, which few documents ever read.
+static ICON_LIST_HERE: Mutex<Option<(std::time::Instant, Arc<OverseerNode>)>> = Mutex::new(None);
 /// The same names as a vocabulary's records - see `with_icons`.
 static ICON_RECORDS_HERE: Mutex<Option<Arc<String>>> = Mutex::new(None);
 
@@ -147,10 +150,12 @@ pub fn set_kind(kind: &str) {
 /// (`icons/index.json`, beside the icons), so whoever serves the page says what they are when it
 /// starts - see `icon_names_in`. Until then the list is empty.
 pub fn set_icons(names: Vec<String>) {
-    let list = icon_list(&names);
     let records = icon_records(&names);
     if let Ok(mut held) = ICONS_HERE.lock() {
-        *held = Some(Arc::new(list));
+        *held = Some(Arc::new(names));
+    }
+    if let Ok(mut held) = ICON_LIST_HERE.lock() {
+        *held = None;
     }
     if let Ok(mut held) = ICON_RECORDS_HERE.lock() {
         *held = Some(Arc::new(records));
@@ -186,26 +191,57 @@ fn icon_list(names: &[String]) -> OverseerNode {
     }
     text.push_str("}
 ");
-    crate::parser::parse_document(&text)
+    let mut list = crate::parser::parse_document(&text)
         .ok()
         .and_then(|(_, mut nodes)| nodes.pop())
-        .expect("the list of icons is a document")
+        .expect("the list of icons is a document");
+    // No file holds this text, so no save gives it back.
+    crate::partsums::without_parse_ids(&mut list);
+    crate::source_registry::SourceRegistry::forget_text(&text);
+    list
+}
+
+/// `host/icons` with every name, made the first time and held while documents go on reading it.
+fn whole_icon_list() -> Arc<OverseerNode> {
+    let now = std::time::Instant::now();
+    if let Ok(mut held) = ICON_LIST_HERE.lock() {
+        if let Some((used, list)) = held.as_mut() {
+            *used = now;
+            return list.clone();
+        }
+    }
+    let list = Arc::new(icon_list(&icons()));
+    if let Ok(mut held) = ICON_LIST_HERE.lock() {
+        *held = Some((now, list.clone()));
+    }
+    list
+}
+
+/// Let go of the list of icons if no document has read it within `limit` - see
+/// `document_cache::let_go_idle_everywhere`. The names stay, and make it again.
+pub fn let_go_of_idle_icons(limit: std::time::Duration) -> usize {
+    let Ok(mut held) = ICON_LIST_HERE.lock() else { return 0 };
+    let idle = held.as_ref().is_some_and(|(used, _)| used.elapsed() >= limit);
+    if idle {
+        *held = None;
+    }
+    usize::from(idle)
+}
+
+/// How many icons the list held has, none when it is not held, and about how many bytes it and the
+/// names are - for the server's memory report.
+pub fn icons_held() -> (usize, usize) {
+    let names: usize = icons().iter().map(|name| std::mem::size_of::<String>() + name.capacity()).sum();
+    let records = ICON_RECORDS_HERE.lock().ok().and_then(|held| held.as_ref().map(|r| r.capacity())).unwrap_or(0);
+    let list = ICON_LIST_HERE.lock().ok().and_then(|held| held.as_ref().map(|(_, list)| list.clone()));
+    let entries = list.as_ref().map_or(0, |list| list.children.len());
+    let tree = list.map_or(0, |list| crate::document_cache::footprint(std::slice::from_ref(&*list)));
+    (entries, names + records + tree)
 }
 
 /// The names `host/icons` lists, in its order.
 pub fn icons() -> Vec<String> {
-    let list = ICONS_HERE.lock().ok().and_then(|held| held.clone());
-    let Some(list) = list else {
-        return Vec::new();
-    };
-    list.children
-        .iter()
-        .filter_map(|entry| entry.children.iter().find(|field| field.name == "tag"))
-        .filter_map(|tag| match tag.parameters.get("value") {
-            Some(OverseerValue::String(name)) => Some(name.clone()),
-            _ => None,
-        })
-        .collect()
+    ICONS_HERE.lock().ok().and_then(|held| held.as_deref().cloned()).unwrap_or_default()
 }
 
 /// The icon names a built page keeps in `icons/index.json` under `folder`, or none where it has
@@ -304,11 +340,7 @@ pub fn with_icons(declarations: &mut [OverseerNode], read: IconsRead) {
         );
         list
     } else {
-        let list = ICONS_HERE.lock().ok().and_then(|held| held.clone());
-        match list {
-            Some(list) => (*list).clone(),
-            None => icon_list(&[]),
-        }
+        (*whole_icon_list()).clone()
     };
     if let Some(host) = declarations.iter_mut().find(|node| node.name == HOST) {
         if !host.children.iter().any(|child| child.name == ICONS) {

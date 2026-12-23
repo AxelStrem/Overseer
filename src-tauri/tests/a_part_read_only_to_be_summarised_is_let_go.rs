@@ -164,3 +164,34 @@ fn an_open_parses_each_part_once_however_many_chains_go_over_them() {
     assert_eq!(totals(&nodes), TOTALS.map(int));
     assert_eq!(parsed, 5, "each of the five parts is parsed once");
 }
+
+#[test]
+fn summaries_nobody_asks_for_leave_memory_and_are_read_back_from_disk() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let zero = std::time::Duration::ZERO;
+    for cache in [true, false] {
+        let sandbox = sandbox("idle", cache);
+        drop(open_fresh(&sandbox));
+        overseer::document_disk::settled();
+        let (count, bytes) = overseer::partsums::summaries_held();
+        assert!(count > 0 && bytes > 0, "the summaries are named");
+        assert_eq!(overseer::partsums::let_go_of_idle_summaries(std::time::Duration::from_secs(3600)), 0);
+
+        overseer::document_cache::let_go_idle_everywhere(zero);
+        assert_eq!(overseer::partsums::summaries_held(), (0, 0));
+        overseer::document_disk::settled();
+        overseer::document_cache::let_go_idle_everywhere(zero);
+        assert_eq!(overseer::source_registry::SourceRegistry::held(), (0, 0), "no tree is left to need them");
+
+        // Worked out again rather than read back whole, so that the totals ask for the summaries.
+        let made = overseer::partsums::summaries_made();
+        let folder = sandbox.0.join("cache");
+        for file in std::fs::read_dir(&folder).into_iter().flatten().flatten().filter(|f| f.path().is_file()) {
+            std::fs::remove_file(file.path()).unwrap();
+        }
+        let documents = DocumentRoot::new(sandbox.0.join("documents")).unwrap();
+        let nodes = documents.open("log.os").expect("open again");
+        assert_eq!(totals(&nodes), TOTALS.map(int), "disk cache {cache}");
+        assert_eq!(overseer::partsums::summaries_made() == made, cache, "made again only without a disk cache");
+    }
+}

@@ -45,6 +45,8 @@ fn named() -> Vec<(&'static str, usize)> {
         ("bases", overseer::bases::parsed_held().1),
         ("frames", overseer::formula_evaluator::FormulaEvaluator::frames_held().1),
         ("handed out", overseer::app_api::handed_out_held().1),
+        ("summaries", overseer::partsums::summaries_held().1),
+        ("icons", overseer::environment::icons_held().1),
         ("snapshots", overseer::source_registry::SourceRegistry::held().1),
     ]
 }
@@ -113,7 +115,9 @@ fn what_an_open_leaves_held() {
     });
     freed += step("part summaries", overseer::partsums::forget_in_memory);
     freed += step("view state", overseer::viewstate::forget_all);
-    freed += step("snapshots", overseer::source_registry::SourceRegistry::forget_all_unused);
+    freed += step("snapshots", || {
+        overseer::source_registry::SourceRegistry::let_go_idle(zero);
+    });
     println!("  {:<46} {}", "freed in all", mb(freed));
     println!("  {:<46} {}", "still held", mb(held() - start));
 }
