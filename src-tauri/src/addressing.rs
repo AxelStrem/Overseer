@@ -239,8 +239,17 @@ pub(crate) fn split_step(segment: &str) -> (&str, usize) {
 /// The node one step of a path names among these nodes, looking through wrappers as the path
 /// was built - see `Level`. A wrapper is no step, so a step naming one, `div`, finds nothing.
 pub fn step_among<'a>(nodes: &'a [OverseerNode], segment: &str) -> Option<&'a OverseerNode> {
+    step_among_by(nodes, segment, None)
+}
+
+/// The same, asking first the index of the level, if `indexes` are kept - see `StepIndexes`.
+pub(crate) fn step_among_by<'a>(
+    nodes: &'a [OverseerNode],
+    segment: &str,
+    indexes: Option<&StepIndexes>,
+) -> Option<&'a OverseerNode> {
     let (name, which) = split_step(segment);
-    if let Some(found) = step_indexed(nodes, name, which) {
+    if let Some(found) = indexes.and_then(|indexes| indexes.step(nodes, name, which)) {
         return Some(found);
     }
     fn walk<'a>(nodes: &'a [OverseerNode], name: &str, which: usize, met: &mut usize) -> Option<&'a OverseerNode> {
@@ -270,10 +279,6 @@ const STEP_INDEX_FROM: usize = 64;
 type StepIndex = Option<std::collections::HashMap<String, Vec<u32>>>;
 
 thread_local! {
-    /// The levels stepped into while the document holds still, by where their nodes are and how
-    /// many - see `hold_step_indexes`. `None` when nothing holds it still.
-    static STEP_INDEXES: std::cell::RefCell<Option<std::collections::HashMap<(usize, usize), StepIndex>>> =
-        const { std::cell::RefCell::new(None) };
     /// See `step_index_answers`.
     static STEP_INDEX_ANSWERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -284,31 +289,37 @@ pub fn step_index_answers() -> u64 {
     STEP_INDEX_ANSWERS.with(|n| n.get())
 }
 
-/// Index the levels steps are taken into, from now until `let_go_of_step_indexes`.
+/// The levels steps are taken into, indexed while the document holds still: by where each level's
+/// nodes are and how many. `None` when nothing holds it still.
 ///
 /// Every formula of an entry that reads beyond itself finds its ancestors by stepping down from
 /// the top, and the step to the entry, `Food#5000`, counted the namesakes from the first: a read
 /// cost the size of its list, and a catalogue of ten thousand foods spent thirteen seconds of its
 /// open counting. Held for exactly as long as the evaluator's own indexes, for the same reason:
 /// only then does nothing add, remove or move a node, so where one stood is where it stands.
-pub(crate) fn hold_step_indexes() {
-    STEP_INDEXES.with(|cell| *cell.borrow_mut() = Some(std::collections::HashMap::new()));
-}
+#[derive(Default)]
+pub(crate) struct StepIndexes(std::cell::RefCell<Option<std::collections::HashMap<(usize, usize), StepIndex>>>);
 
-pub(crate) fn let_go_of_step_indexes() {
-    STEP_INDEXES.with(|cell| *cell.borrow_mut() = None);
-}
-
-/// The node `step_among` would find, from the index of this level: `None` when there is none to
-/// ask - nothing holds the document still, the level is small or holds a wrapper, or the name is
-/// not in it - and the walk answers instead. What the index points at is checked before it is
-/// believed, so a level let go of and another made where it stood is walked rather than misread.
-fn step_indexed<'a>(nodes: &'a [OverseerNode], name: &str, which: usize) -> Option<&'a OverseerNode> {
-    if nodes.len() < STEP_INDEX_FROM {
-        return None;
+impl StepIndexes {
+    /// Index from here on, until `let_go`.
+    pub(crate) fn hold(&self) {
+        *self.0.borrow_mut() = Some(std::collections::HashMap::new());
     }
-    STEP_INDEXES.with(|cell| {
-        let mut held = cell.borrow_mut();
+
+    pub(crate) fn let_go(&self) {
+        *self.0.borrow_mut() = None;
+    }
+
+    /// The node `step_among` would find, from the index of this level: `None` when there is none
+    /// to ask - nothing holds the document still, the level is small or holds a wrapper, or the
+    /// name is not in it - and the walk answers instead. What the index points at is checked
+    /// before it is believed, so a level let go of and another made where it stood is walked
+    /// rather than misread.
+    fn step<'a>(&self, nodes: &'a [OverseerNode], name: &str, which: usize) -> Option<&'a OverseerNode> {
+        if nodes.len() < STEP_INDEX_FROM {
+            return None;
+        }
+        let mut held = self.0.borrow_mut();
         let indexes = held.as_mut()?;
         let index = indexes
             .entry((nodes.as_ptr() as usize, nodes.len()))
@@ -331,7 +342,7 @@ fn step_indexed<'a>(nodes: &'a [OverseerNode], name: &str, which: usize) -> Opti
             STEP_INDEX_ANSWERS.with(|n| n.set(n.get() + 1));
         }
         believed.then_some(node)
-    })
+    }
 }
 
 /// The node a whole path names, built the way the resolver and the dependency graph build them -

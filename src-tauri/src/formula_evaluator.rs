@@ -1,7 +1,5 @@
 use crate::marks;
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
-use std::cell::RefCell;
-use std::collections::HashSet;
 use self::pass::CIRCLES_CUT;
 
 /// What the clock is called in the dependency graph. Not a name any node can carry.
@@ -53,7 +51,7 @@ mod vocabulary;
 mod unit_tests;
 
 pub use self::frames::KeptMount;
-pub use self::pass::{ClockPin, IndexesHeld, PassHeld, PressScope};
+pub use self::pass::{ClockPin, IndexesHeld, Pass, PressScope, Reads};
 pub(crate) use self::parse::formula_end;
 
 /// A value bound in lambda evaluation: either a node reference or a value
@@ -78,6 +76,7 @@ pub struct EvaluationContext<'a> {
     pub document_root: &'a [OverseerNode],
     pub node_path: Vec<String>, // Path from root to current node for debugging
     pub var_bindings: std::collections::HashMap<String, BoundValue<'a>>, // lambda variables
+    pub reads: Reads<'a>, // the pass it is worked out in, if one
 }
 
 /// The name an entry of a part not read is bound to while a field's formula is worked out for it
@@ -179,19 +178,25 @@ impl<'a> EvaluationContext<'a> {
     /// Note: current_node defaults to the first root node; parent_node is None.
     /// Resolver sets the correct current/parent when recursing.
     pub fn new(node_path: Vec<String>, document_root: &'a [OverseerNode]) -> Self {
-        let (document_root, node_path) = Self::in_its_own_document(document_root, node_path);
+        Self::at_path(node_path, document_root, Reads::alone())
+    }
+
+    /// The same, worked out by `reads`.
+    pub fn at_path(node_path: Vec<String>, document_root: &'a [OverseerNode], reads: Reads<'a>) -> Self {
+        let (document_root, node_path) = Self::in_its_own_document(document_root, node_path, &reads);
         let current = document_root
             .first()
             .expect("document_root must not be empty when building EvaluationContext");
         // Resolve current node by following node_path from root when possible
-        let resolved_current =
-            FormulaEvaluator::resolve_path_to_node(&node_path, document_root).unwrap_or(current);
+        let current_node =
+            FormulaEvaluator::resolve_path_to_node(&node_path, document_root, &reads).unwrap_or(current);
         Self {
-            current_node: resolved_current,
+            current_node,
             parent_node: None,
             document_root,
             node_path,
             var_bindings: std::collections::HashMap::new(),
+            reads,
         }
     }
 
@@ -202,14 +207,7 @@ impl<'a> EvaluationContext<'a> {
         node_path: Vec<String>,
         document_root: &'a [OverseerNode],
     ) -> Self {
-        let (document_root, node_path) = Self::in_its_own_document(document_root, node_path);
-        Self {
-            current_node,
-            parent_node: None,
-            document_root,
-            node_path,
-            var_bindings: std::collections::HashMap::new(),
-        }
+        Self::of_node(current_node, None, node_path, document_root, Reads::alone())
     }
 
     /// Construct a context with explicit parent reference.
@@ -219,13 +217,25 @@ impl<'a> EvaluationContext<'a> {
         node_path: Vec<String>,
         document_root: &'a [OverseerNode],
     ) -> Self {
-        let (document_root, node_path) = Self::in_its_own_document(document_root, node_path);
+        Self::of_node(current_node, parent_node, node_path, document_root, Reads::alone())
+    }
+
+    /// The same, worked out by `reads`.
+    pub fn of_node(
+        current_node: &'a OverseerNode,
+        parent_node: Option<&'a OverseerNode>,
+        node_path: Vec<String>,
+        document_root: &'a [OverseerNode],
+        reads: Reads<'a>,
+    ) -> Self {
+        let (document_root, node_path) = Self::in_its_own_document(document_root, node_path, &reads);
         Self {
             current_node,
             parent_node,
             document_root,
             node_path,
             var_bindings: std::collections::HashMap::new(),
+            reads,
         }
     }
 
@@ -234,11 +244,20 @@ impl<'a> EvaluationContext<'a> {
     fn in_its_own_document(
         document_root: &'a [OverseerNode],
         node_path: Vec<String>,
+        reads: &Reads<'a>,
     ) -> (&'a [OverseerNode], Vec<String>) {
-        match FormulaEvaluator::in_its_own_document(&node_path, document_root) {
+        match FormulaEvaluator::in_its_own_document(&node_path, document_root, reads) {
             Some((frame, own)) => (frame, own),
             None => (document_root, node_path),
         }
+    }
+
+    /// This context where it stands, worked out in `pass`, which is over its document.
+    pub fn within<'b>(&self, pass: &'b Pass) -> EvaluationContext<'b>
+    where
+        'a: 'b,
+    {
+        EvaluationContext { reads: Reads::of(pass, self.document_root), ..self.clone() }
     }
 
     /// Clone with added variable binding
@@ -251,6 +270,7 @@ impl<'a> EvaluationContext<'a> {
             document_root: self.document_root,
             node_path: self.node_path.clone(),
             var_bindings: vars,
+            reads: self.reads.clone(),
         }
     }
 }
@@ -262,11 +282,7 @@ pub(crate) enum ListItem<'a> {
 }
 
 impl FormulaEvaluator {
-    // Thread-local evaluation guard to detect cycles; stores keys like "path1/path2|formula"
-    thread_local! {
-    static EVAL_GUARD: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-    }
-
+    /// What a formula is known by while it is under way - see `UnderWay::formulas`.
     fn guard_key(path: &[String], formula: &str) -> String {
         let mut s = String::new();
         for (i, seg) in path.iter().enumerate() {
@@ -392,6 +408,16 @@ impl FormulaEvaluator {
         path: &[String],
         document_root: &[OverseerNode],
     ) -> Result<OverseerValue, OverseerError> {
+        Self::effective_value(node, path, document_root, &Reads::alone())
+    }
+
+    /// The same, worked out by `reads`.
+    fn effective_value(
+        node: &OverseerNode,
+        path: &[String],
+        document_root: &[OverseerNode],
+        reads: &Reads,
+    ) -> Result<OverseerValue, OverseerError> {
         // Every read of another node's value arrives here with the path it was found at, whether
         // it was named absolutely, relatively, or as a bare name found on an ancestor. One hook
         // for all of them - see `dependencies`.
@@ -404,8 +430,7 @@ impl FormulaEvaluator {
         if let Some(raw) = node.parameters.get("value") {
             match raw {
                 OverseerValue::Formula(f) => {
-                    let ctx =
-                        EvaluationContext::new_with_current(node, path.to_vec(), document_root);
+                    let ctx = EvaluationContext::of_node(node, None, path.to_vec(), document_root, reads.clone());
                     // A formula that fails reads as the failure the resolver stores for it, not
                     // as an error that fails the reader too. Read on demand it used to be the
                     // second and read back from what a pass stored the first, and the two answer
@@ -416,7 +441,7 @@ impl FormulaEvaluator {
                     // tracker's NutriScore block, whose template has no food to look up, was five.
                     // Come back round to itself, it reads as nothing - what a formula caught in a
                     // circle has always read as - and the pass knows to look again.
-                    return Ok(Self::work_out_once(path, "value", || {
+                    return Ok(Self::work_out_once(path, "value", reads, || {
                         FormulaEvaluator::evaluate_formula(f, &ctx)
                     })
                     .unwrap_or(OverseerValue::Null));
@@ -438,11 +463,13 @@ impl FormulaEvaluator {
                             Some(stored) => Some(stored.clone()),
                             None => match node.parameters.get(declared) {
                                 Some(OverseerValue::Formula(f)) => {
-                                    Self::work_out_once(path, declared, || {
-                                        let ctx = EvaluationContext::new_with_current(
+                                    Self::work_out_once(path, declared, reads, || {
+                                        let ctx = EvaluationContext::of_node(
                                             node,
+                                            None,
                                             path.to_vec(),
                                             document_root,
+                                            reads.clone(),
                                         );
                                         FormulaEvaluator::evaluate_formula(f, &ctx)
                                     })
@@ -497,11 +524,11 @@ impl FormulaEvaluator {
         // Lambda bindings are deliberately excluded: inside `filter(|x| ...)` the same text
         // means something different for each item, and the key would have to capture that.
         // The expensive formulas are the top-level aggregates, which have no bindings.
-        let memo_key = if context.var_bindings.is_empty() {
+        let memo_key = if context.var_bindings.is_empty() && Self::keeps_answers(&context.reads) {
             let mut at = context.node_path.join("/");
             // A mounted node's formula is worked out at its path in its own document, which may
             // be the path of something else in the host.
-            if !Self::is_the_pass_root(context.document_root) {
+            if !Self::is_the_pass_root(context.document_root, &context.reads) {
                 at.insert_str(0, &format!("{:p}|", context.document_root.as_ptr()));
             }
             Some((at, formula.to_string()))
@@ -509,7 +536,7 @@ impl FormulaEvaluator {
             None
         };
         if let Some(key) = memo_key.as_ref() {
-            if let Some((hit, reads)) = Self::memo_lookup(key) {
+            if let Some((hit, reads)) = Self::memo_lookup(&context.reads, key) {
                 // The answer came from the cache, so none of the reads that produced it happen
                 // again - and whatever asked for it would look as though it depends on nothing.
                 // Saying them again is what the second evaluation would have done.
@@ -534,7 +561,7 @@ impl FormulaEvaluator {
         // and the value moved a pass later for no reason in the document.
         if let (Some(key), Ok(value)) = (memo_key, outcome.as_ref()) {
             if Self::circles_cut() == cuts_before {
-                Self::memo_store(&key, value.clone(), reads);
+                Self::memo_store(&context.reads, key, value.clone(), reads);
             }
         }
         outcome
@@ -567,7 +594,7 @@ impl FormulaEvaluator {
 
         // Cycle guard: if this (path,formula) is already in progress, short-circuit to Null
         let key = Self::guard_key(&context.node_path, formula);
-        let Some(_in_progress) = crate::scoped::enter(&Self::EVAL_GUARD, &key) else {
+        let Some(_in_progress) = self::pass::enter(&context.reads.under_way().formulas, &key) else {
             debug_evaluator!("[EVAL] Cycle detected for key {}, returning Null", key);
             // A circle cut, like any other - see `circles_cut`. Uncounted, the Null it stands in
             // with was kept in the memo by whatever was working it out.
@@ -791,14 +818,10 @@ impl FormulaEvaluator {
                     // the reader's cell instead of its own, and the read was recorded against a
                     // path that does not exist. Outside a pass there is no map of real paths,
                     // and the path stays as it was.
-                    if let Some((_, real)) = Self::path_in_pass(cur) {
+                    if let Some((_, real)) = Self::path_in_pass(cur, &context.reads) {
                         p = real;
                     }
-                    return FormulaEvaluator::get_effective_value_for_node(
-                        cur,
-                        &p,
-                        context.document_root,
-                    );
+                    return Self::effective_value(cur, &p, context.document_root, &context.reads);
                 }
                 Err(OverseerError::FormulaError(
                     "Base of path does not resolve to a node".to_string(),

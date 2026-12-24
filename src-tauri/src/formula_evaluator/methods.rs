@@ -5,7 +5,7 @@ use super::functions::Takes;
 use super::indexes::EqualityIndex;
 use super::{
     BinaryOperator, BoundValue, EvaluationContext, FormulaEvaluator, FormulaExpression, ListItem,
-    MethodCall,
+    MethodCall, Reads,
 };
 
 /// The read of the list a method chain runs over, recorded once the chain is done, however it
@@ -156,12 +156,12 @@ impl FormulaEvaluator {
     /// has no children: it holds `"lidl,edeka,ikea"`, and what it means is those three values.
     /// Handing them over here is what lets every method that already exists work on a set of
     /// tags, rather than each of them needing to learn what a tag is.
-    pub(super) fn items_of(node: &OverseerNode) -> Vec<ListItem<'_>> {
+    pub(super) fn items_of<'n>(node: &'n OverseerNode, reads: &Reads) -> Vec<ListItem<'n>> {
         if node.kind() == "tags" {
             // Worked out if the pass has not got to it: a meal's tags come from its food's entry
             // in the catalogue, and read before that, every meal had none - so a day's calories
             // split by diet came out all "other" for a pass, and whatever read the split later.
-            let text = match Self::value_of_node(node) {
+            let text = match Self::value_of_node(node, reads) {
                 Some(OverseerValue::String(s)) => s,
                 _ => String::new(),
             };
@@ -208,7 +208,7 @@ impl FormulaEvaluator {
             }
             other => {
                 let node = Self::eval_expr_to_node(other, context).ok_or_else(not_a_list)?;
-                Ok(Self::items_of(node))
+                Ok(Self::items_of(node, &context.reads))
             }
         }
     }
@@ -251,7 +251,8 @@ impl FormulaEvaluator {
             // What is read through a view is read of the calendar it shows, whose days a change
             // reaches - see `calendar_pick`.
             if let Some(OverseerValue::String(of)) = node.parameters.get(crate::resolver::VIEW_OF) {
-                if let Some((_, shown)) = crate::addressing::find(context.document_root, of).and_then(Self::path_in_pass) {
+                if let Some((_, shown)) = crate::addressing::find(context.document_root, of)
+                    .and_then(|shown| Self::path_in_pass(shown, &context.reads)) {
                     walked = shown;
                 }
             }
@@ -266,7 +267,7 @@ impl FormulaEvaluator {
         };
         let mut chain = Chain {
             context,
-            list: Self::items_of(base_node),
+            list: Self::items_of(base_node, &context.reads),
             came_from: Some(base_node as *const OverseerNode as usize),
             base_node,
             entries: read.entries_alone.then(|| read.path.clone()),
@@ -350,21 +351,21 @@ impl FormulaEvaluator {
                         // Read as which cells the grid holds and that one cell - see
                         // `one_cell_of_a_grid`.
                         let cell_path = chain.list.first().and_then(|item| match item {
-                            ListItem::Node(cell) => Self::path_in_pass(cell),
+                            ListItem::Node(cell) => Self::path_in_pass(cell, &context.reads),
                             ListItem::Value(_) => None,
                         });
-                        let paths = Self::path_in_pass(grid).zip(cell_path);
+                        let paths = Self::path_in_pass(grid, &context.reads).zip(cell_path);
                         if let Some(((_, grid_path), (_, cell_path))) = paths {
                             crate::dependencies::note_read_of_entries(&grid_path);
                             chain.read.path = cell_path.into();
                             chain.read.entries_alone = false;
                         }
                         if chain.list.is_empty() {
-                            if let Some(empty) = Self::calendar_day_left_empty(Some(grid), call, context.document_root) {
+                            if let Some(empty) = Self::calendar_day_left_empty(Some(grid), call, context) {
                                 return Ok(empty);
                             }
                         }
-                        return Ok(chain.list.first().and_then(Self::item_to_value).unwrap_or(OverseerValue::Null));
+                        return Ok(chain.list.first().and_then(|item| Self::item_to_value(item, &context.reads)).unwrap_or(OverseerValue::Null));
                     }
                     chain.came_from = None;
                     continue;
@@ -437,16 +438,17 @@ impl FormulaEvaluator {
         key_field: &str,
         wanted: &OverseerValue,
         len: usize,
+        reads: &Reads,
         node_at: impl Fn(usize) -> Option<&'n OverseerNode>,
         build: impl FnOnce() -> Option<EqualityIndex>,
     ) -> Option<usize> {
-        if let Some(at) = base.and_then(|base| Self::positions_holding(base, key_field, wanted, build)) {
+        if let Some(at) = base.and_then(|base| Self::positions_holding(base, key_field, wanted, reads, build)) {
             return at.first().copied();
         }
         (0..len).find(|at| {
             node_at(*at)
                 .and_then(|n| Self::key_of(n, key_field))
-                .and_then(Self::value_of_node)
+                .and_then(|key| Self::value_of_node(key, reads))
                 // Relaxed equality, so that an int is found by the string of it.
                 .is_some_and(|held| matches!(Self::compare_values(&held, wanted), Ok(std::cmp::Ordering::Equal)))
         })
@@ -467,11 +469,12 @@ impl FormulaEvaluator {
             key_field,
             &target_key_value,
             list.len(),
+            &chain.context.reads,
             |at| match &list[at] {
                 ListItem::Node(n) => Some(*n),
                 ListItem::Value(_) => None,
             },
-            || Self::index_of_items(&list, key_field),
+            || Self::index_of_items(&list, key_field, &chain.context.reads),
         );
         chain.list = found.and_then(|at| list.get(at).cloned()).into_iter().collect();
         if let Some(ListItem::Node(n)) = chain.list.first() {
@@ -529,8 +532,8 @@ impl FormulaEvaluator {
             if let (Some(base), Some((field, BinaryOperator::Equal, wanted, _))) =
                 (chain.came_from, &direct)
             {
-                if let Some(at) = Self::positions_holding(base, field, wanted, || {
-                    Self::index_of_items(&chain.list, field)
+                if let Some(at) = Self::positions_holding(base, field, wanted, &chain.context.reads, || {
+                    Self::index_of_items(&chain.list, field, &chain.context.reads)
                 }) {
                     let found: Vec<ListItem> =
                         at.into_iter().filter_map(|i| chain.list.get(i).cloned()).collect();
@@ -544,7 +547,7 @@ impl FormulaEvaluator {
             if let (Some(base), None, Some((by, wanted))) =
                 (chain.came_from, &direct, Self::entry_function_comparison(lambda))
             {
-                if let Some(at) = Self::positions_holding(base, &by.name(), &wanted, || {
+                if let Some(at) = Self::positions_holding(base, &by.name(), &wanted, &chain.context.reads, || {
                     Self::index_of_items_by(&chain.list, &by, &chain.entries, chain.context)
                 }) {
                     // The index read those fields of every entry, and which is not
@@ -573,7 +576,7 @@ impl FormulaEvaluator {
             if let (Some((field, operator, wanted, field_on_left)), ListItem::Node(n)) =
                 (&direct, &item)
             {
-                if let Some(held) = Self::field_already_known(n, field) {
+                if let Some(held) = Self::field_already_known(n, field, &chain.context.reads) {
                     let verdict = if *field_on_left {
                         Self::apply_binary_operator(&held, operator, wanted)
                     } else {
@@ -637,7 +640,7 @@ impl FormulaEvaluator {
         path.push(chain.base_node.name.to_string());
         path.push(n.name.to_string());
         let inside =
-            EvaluationContext::new_with_current_and_parent(n, Some(chain.base_node), path, context.document_root);
+            EvaluationContext::of_node(n, Some(chain.base_node), path, context.document_root, context.reads.clone());
         if Self::accessible_child(n, "x").is_some() {
             return Self::evaluate_expression(projection, &inside);
         }
@@ -651,7 +654,7 @@ impl FormulaEvaluator {
     fn each_number(chain: &Chain<'_>, projection: Option<&FormulaExpression>, mut each: impl FnMut(f64)) {
         for item in &chain.list {
             let number = match projection {
-                None => Self::item_to_number(item),
+                None => Self::item_to_number(item, &chain.context.reads),
                 Some(projection) => {
                     Self::projected(chain, projection, item).and_then(|v| Self::value_to_number(&v)).ok()
                 }
@@ -713,7 +716,7 @@ impl FormulaEvaluator {
             .list
             .iter()
             .filter_map(|item| match projection {
-                None => Self::item_to_value(item),
+                None => Self::item_to_value(item, &chain.context.reads),
                 Some(projection) => {
                     Some(Self::projected(chain, projection, item).unwrap_or(OverseerValue::Null))
                 }
@@ -748,7 +751,7 @@ impl FormulaEvaluator {
             None => OverseerValue::Null,
         };
         let out = match chain.list.first() {
-            Some(item) => Self::item_to_value(item).unwrap_or(OverseerValue::Null),
+            Some(item) => Self::item_to_value(item, &chain.context.reads).unwrap_or(OverseerValue::Null),
             None => default,
         };
         debug_evaluator!("[EVAL] first => {:?}", out);

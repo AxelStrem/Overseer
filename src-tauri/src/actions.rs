@@ -1,6 +1,6 @@
 use crate::addressing::{node_at_indices, node_at_indices_mut};
 use crate::marks;
-use crate::formula_evaluator::{BoundValue, EvaluationContext, FormulaEvaluator};
+use crate::formula_evaluator::{BoundValue, EvaluationContext, FormulaEvaluator, Pass};
 use crate::resolver;
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use chrono::{Local, TimeDelta, Utc};
@@ -383,9 +383,10 @@ impl ActionExecutor {
     }
 
     /// An action's formula, worked out with the document it reads known to it - see
-    /// `FormulaEvaluator::reading`.
+    /// `Pass::reading`.
     fn evaluate(formula: &str, ctx: &EvaluationContext) -> Result<OverseerValue, OverseerError> {
-        FormulaEvaluator::reading(ctx.document_root, || FormulaEvaluator::evaluate_formula(formula, ctx))
+        let pass = Pass::reading(ctx.document_root);
+        FormulaEvaluator::evaluate_formula(formula, &ctx.within(&pass))
     }
 
     fn add_bindings<'a>(ctx: &mut EvaluationContext<'a>, nodes: &'a [OverseerNode]) {
@@ -442,8 +443,9 @@ impl ActionExecutor {
     ) -> Result<Vec<BoundItem>, OverseerError> {
         use crate::formula_evaluator::ListItem;
         use std::collections::{HashMap, HashSet};
-        let ctx = Self::action_context(owner_path, nodes);
-        let listed = FormulaEvaluator::reading(nodes, || FormulaEvaluator::evaluate_items(formula, &ctx))?;
+        let pass = Pass::reading(nodes);
+        let ctx = Self::action_context(owner_path, nodes).within(&pass);
+        let listed = FormulaEvaluator::evaluate_items(formula, &ctx)?;
         // Found by identity: the formula hands back the document's own nodes, and a name can be
         // shared by entries of a list without a key.
         let wanted: HashSet<usize> = listed

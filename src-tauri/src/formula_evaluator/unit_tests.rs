@@ -906,31 +906,78 @@ mod documented {
 }
 
 #[cfg(test)]
-mod after_a_panic {
+mod passes {
     use super::*;
+    use super::super::pass::enter;
+    use super::super::{EvaluationContext, Pass, Reads};
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
-    #[test]
-    fn a_pass_leaves_no_pointer_to_the_document_it_read() {
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            let nodes = [OverseerNode::new("a".to_string())];
-            let _pass = FormulaEvaluator::begin_pass_over(&nodes[..]);
-            assert!(FormulaEvaluator::with_pass_root(|slot| slot.is_some()));
-            panic!("on purpose");
-        }));
-        assert!(outcome.is_err());
-        assert!(FormulaEvaluator::with_pass_root(|slot| slot.is_none()), "the pass's document is still read");
-        assert!(FormulaEvaluator::with_memo(|slot| slot.is_none()), "the pass's answers are still given");
+    /// `int n = $(<formula>)` beside `int x = 7`, in `div a`.
+    fn document(formula: &str) -> Vec<OverseerNode> {
+        let text = format!("div a {{\n    int x = 7\n    int n = $({formula})\n}}\n");
+        crate::parser::parse_document(&text).unwrap().1
+    }
+
+    fn path(name: &str) -> [String; 2] {
+        ["a".to_string(), name.to_string()]
     }
 
     #[test]
-    fn a_value_that_was_being_worked_out_is_no_circle_to_the_next_request() {
-        let path = ["a".to_string(), "b".to_string()];
+    fn a_pass_begun_in_the_middle_of_another_leaves_it_its_answers_and_its_document() {
+        let (outer, inner) = (document("../x + 1"), document("../x + 2"));
+        let pass = Pass::over(&outer);
+        let reads = Reads::of(&pass, &outer);
+        let field = &outer[0].children[1];
+        let key = ("a/n".to_string(), "../x + 1".to_string());
+        assert!(matches!(FormulaEvaluator::value_of_node(field, &reads), Some(OverseerValue::Integer(8))));
+        assert!(FormulaEvaluator::memo_lookup(&reads, &key).is_some(), "nothing was kept to begin with");
+        {
+            let other = Pass::over(&inner);
+            let theirs = Reads::of(&other, &inner);
+            let value = FormulaEvaluator::value_of_node(&inner[0].children[1], &theirs);
+            assert!(matches!(value, Some(OverseerValue::Integer(9))), "{value:?}");
+            assert!(FormulaEvaluator::memo_lookup(&theirs, &key).is_none(), "the inner pass sees the outer's answer");
+        }
+        assert!(FormulaEvaluator::memo_lookup(&reads, &key).is_some(), "the inner pass took the outer's answers");
+        let found = FormulaEvaluator::path_in_pass(field, &reads).map(|(_, path)| path);
+        assert_eq!(found, Some(path("n").to_vec()), "the inner pass took the outer's document");
+    }
+
+    #[test]
+    fn the_same_path_and_formula_in_a_document_worked_out_meanwhile_is_no_circle() {
+        let (outer, inner) = (document("../x + 1"), document("../x + 1"));
+        let pass = Pass::over(&outer);
+        let reads = Reads::of(&pass, &outer);
+        let context = EvaluationContext::at_path(path("n").to_vec(), &outer, reads.clone());
+        let key = FormulaEvaluator::guard_key(&context.node_path, "../x + 1");
+        let _under_way = enter(&reads.under_way().formulas, &key).unwrap();
+        let read = FormulaEvaluator::work_out_once(&path("n"), "value", &reads, || {
+            // A circle in its own pass, and an answer in the other's.
+            assert!(matches!(FormulaEvaluator::evaluate_formula("../x + 1", &context), Ok(OverseerValue::Null)));
+            assert!(FormulaEvaluator::work_out_once(&path("n"), "value", &reads, || Ok(OverseerValue::Null)).is_none());
+            let other = Pass::over(&inner);
+            let theirs = Reads::of(&other, &inner);
+            Ok(FormulaEvaluator::value_of_node(&inner[0].children[1], &theirs).unwrap_or(OverseerValue::Null))
+        });
+        assert!(matches!(read, Some(OverseerValue::Integer(8))), "{read:?}");
+    }
+
+    #[test]
+    fn a_circle_ends_with_no_pass_to_say_so() {
+        let nodes = crate::parser::parse_document("div a {\n    int x = $(../n + 1)\n    int n = $(../x + 1)\n}\n").unwrap().1;
+        let value = FormulaEvaluator::get_effective_value_for_node(&nodes[0].children[1], &path("n"), &nodes);
+        assert!(value.is_ok(), "{value:?}");
+    }
+
+    #[test]
+    fn a_value_whose_working_out_panicked_is_no_circle_afterwards() {
+        let reads = Reads::alone();
+        let path = path("b");
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            FormulaEvaluator::work_out_once(&path, "value", || panic!("on purpose"))
+            FormulaEvaluator::work_out_once(&path, "value", &reads, || panic!("on purpose"))
         }));
         assert!(outcome.is_err());
-        let again = FormulaEvaluator::work_out_once(&path, "value", || Ok(OverseerValue::Integer(7)));
+        let again = FormulaEvaluator::work_out_once(&path, "value", &reads, || Ok(OverseerValue::Integer(7)));
         assert!(matches!(again, Some(OverseerValue::Integer(7))), "{again:?}");
     }
 }

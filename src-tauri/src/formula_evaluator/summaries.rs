@@ -393,7 +393,7 @@ impl FormulaEvaluator {
                         return summary;
                     }
                     let mut tags: Vec<String> = Vec::new();
-                    for item in Self::items_of(held) {
+                    for item in Self::items_of(held, &context.reads) {
                         if let ListItem::Value(OverseerValue::String(tag)) = item {
                             if !tags.contains(&tag) {
                                 tags.push(tag);

@@ -2,7 +2,7 @@
 
 use crate::types::{OverseerError, OverseerValue};
 use chrono::{DateTime, Local, TimeDelta, Utc};
-use super::{BinaryOperator, FormulaEvaluator, ListItem};
+use super::{BinaryOperator, FormulaEvaluator, ListItem, Reads};
 
 impl FormulaEvaluator {
     /// For parameter extraction, convert complex visual types to String for text fields
@@ -329,11 +329,11 @@ impl FormulaEvaluator {
         }
     }
 
-    pub(super) fn item_to_number(item: &ListItem) -> Option<f64> {
+    pub(super) fn item_to_number(item: &ListItem, reads: &Reads) -> Option<f64> {
         match item {
             ListItem::Value(v) => Self::value_to_number(v).ok(),
             ListItem::Node(n) => {
-                if let Some(v) = Self::value_of_node(n) {
+                if let Some(v) = Self::value_of_node(n, reads) {
                     Self::value_to_number(&v).ok()
                 } else {
                     None
@@ -345,10 +345,10 @@ impl FormulaEvaluator {
     /// Extract a value suitable for generic comparison from a list item.
     /// - For Value items, use as-is.
     /// - For Node items, use the effective "value" parameter if present; otherwise None.
-    pub(super) fn item_to_value(item: &ListItem) -> Option<OverseerValue> {
+    pub(super) fn item_to_value(item: &ListItem, reads: &Reads) -> Option<OverseerValue> {
         match item {
             ListItem::Value(v) => Some(v.clone()),
-            ListItem::Node(n) => Self::value_of_node(n),
+            ListItem::Node(n) => Self::value_of_node(n, reads),
         }
     }
 

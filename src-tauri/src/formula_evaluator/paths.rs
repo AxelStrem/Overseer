@@ -4,7 +4,7 @@ use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use super::indexes::IndexedBy;
 use super::{
     BinaryOperator, BoundValue, EvaluationContext, FormulaEvaluator, FormulaExpression,
-    PRESSED_ENTRY, step_name,
+    PRESSED_ENTRY, Reads, step_name,
 };
 
 /// Where a formula's path led - see `FormulaEvaluator::walk`.
@@ -68,10 +68,10 @@ impl FormulaEvaluator {
         };
         let Some(name) = walk.last else {
             if !walk.bound {
-                return Self::get_effective_value_for_node(walk.node, &walk.path, context.document_root);
+                return Self::effective_value(walk.node, &walk.path, context.document_root, &context.reads);
             }
             crate::dependencies::note_read(&walk.path);
-            if let Some(v) = Self::value_of_node(walk.node) {
+            if let Some(v) = Self::value_of_node(walk.node, &context.reads) {
                 return Ok(v);
             }
             // Not worked out, and outside a pass, where there is no knowing where the entry is:
@@ -79,7 +79,7 @@ impl FormulaEvaluator {
             if let Some(OverseerValue::Formula(f)) = walk.node.parameters.get("value") {
                 let mut at = context.node_path.clone();
                 at.push(walk.node.name.to_string());
-                let ctx = EvaluationContext::new_with_current(walk.node, at, context.document_root);
+                let ctx = EvaluationContext::of_node(walk.node, None, at, context.document_root, context.reads.clone());
                 return FormulaEvaluator::evaluate_formula(f, &ctx);
             }
             return Err(OverseerError::FormulaError(format!(
@@ -94,14 +94,14 @@ impl FormulaEvaluator {
         let (root, at) = Self::where_formulas_run(&walk, context);
         match Self::get_effective_param(&walk.node.parameters, name) {
             Some(OverseerValue::Formula(f)) => {
-                let ctx = EvaluationContext::new_with_current(walk.node, at, root);
+                let ctx = EvaluationContext::of_node(walk.node, None, at, root, context.reads.clone());
                 FormulaEvaluator::evaluate_formula(f, &ctx)
             }
             Some(v) => Ok(v.clone()),
             // A `value` written as a formula nobody has worked out yet: the node's value, worked
             // out where the node is.
             None if name == "value" && walk.node.parameters.get("value").is_some() => {
-                Self::get_effective_value_for_node(walk.node, &at, root)
+                Self::effective_value(walk.node, &at, root, &context.reads)
             }
             None => Err(unknown(name)),
         }
@@ -124,7 +124,7 @@ impl FormulaEvaluator {
         let (root, at) = Self::where_formulas_run(&walk, context);
         match Self::get_effective_param(&walk.node.parameters, param) {
             Some(OverseerValue::Formula(f)) => {
-                let ctx = EvaluationContext::new_with_current(walk.node, at, root);
+                let ctx = EvaluationContext::of_node(walk.node, None, at, root, context.reads.clone());
                 FormulaEvaluator::evaluate_formula(f, &ctx)
             }
             Some(v) => Ok(Self::value_for_param_extraction(v)),
@@ -145,7 +145,7 @@ impl FormulaEvaluator {
         if !walk.bound {
             return (context.document_root, walk.path.clone());
         }
-        match Self::path_in_pass(walk.node) {
+        match Self::path_in_pass(walk.node, &context.reads) {
             Some((root, real)) => (root, real),
             None => (context.document_root, context.node_path.clone()),
         }
@@ -179,7 +179,7 @@ impl FormulaEvaluator {
             let steps = &path[1..];
             let first = steps.first()?;
             let end = (1..=reader.len()).rev().find(|end| {
-                Self::resolve_path_to_node(&reader[..*end], root)
+                Self::resolve_path_to_node(&reader[..*end], root, &context.reads)
                     .is_some_and(|node| Self::accessible_child(node, first).is_some())
             })?;
             (reader[..end].to_vec(), steps)
@@ -187,7 +187,7 @@ impl FormulaEvaluator {
             let (hops, idx) = Self::steps_up(path)?;
             (reader[..reader.len().checked_sub(hops)?].to_vec(), &path[idx..])
         };
-        let mut node = Self::resolve_path_to_node(&at, root)?;
+        let mut node = Self::resolve_path_to_node(&at, root, &context.reads)?;
         for (i, step) in steps.iter().enumerate() {
             let next = Self::accessible_child(node, step)?;
             if crate::contexts::is_copy(next) {
@@ -203,6 +203,7 @@ impl FormulaEvaluator {
     pub(super) fn resolve_path_to_node<'a>(
         segments: &[String],
         root: &'a [OverseerNode],
+        reads: &Reads<'a>,
     ) -> Option<&'a OverseerNode> {
         if segments.is_empty() {
             return None;
@@ -213,11 +214,11 @@ impl FormulaEvaluator {
         let mut current = if segments[0] == PRESSED_ENTRY {
             Self::the_pressed_entry()?
         } else {
-            crate::addressing::step_among(root, &segments[0])
-                .or_else(|| crate::addressing::step_among(Self::copies_beside(root), &segments[0]))?
+            crate::addressing::step_among_by(root, &segments[0], reads.steps())
+                .or_else(|| crate::addressing::step_among_by(Self::copies_beside(root, reads), &segments[0], reads.steps()))?
         };
         for seg in &segments[1..] {
-            current = crate::addressing::step_among(&current.children, seg)?;
+            current = crate::addressing::step_among_by(&current.children, seg, reads.steps())?;
         }
         Some(current)
     }
@@ -284,7 +285,7 @@ impl FormulaEvaluator {
                 for seg in segments {
                     cur = Self::accessible_step(cur, seg)?;
                 }
-                let walked = Self::path_in_pass(cur).map(|(_, real)| real).unwrap_or_default();
+                let walked = Self::path_in_pass(cur, &context.reads).map(|(_, real)| real).unwrap_or_default();
                 Some((walked, cur))
             }
             _ => None,
@@ -375,8 +376,9 @@ impl FormulaEvaluator {
                                 key_field,
                                 &target,
                                 nodes.len(),
+                                &context.reads,
                                 |at| nodes.get(at).copied(),
-                                || Self::index_of_nodes(&nodes, key_field),
+                                || Self::index_of_nodes(&nodes, key_field, &context.reads),
                             )
                             .and_then(|at| nodes.get(at).copied());
                             if let Some(f) = found {
@@ -397,7 +399,7 @@ impl FormulaEvaluator {
                             let rest;
                             let lambda = match may_index.then_some(came_from).and_then(|base| {
                                 Self::narrowed_by_an_indexed_condition(base, lambda, context, false, |by| match by {
-                                    IndexedBy::Field(field) => Self::index_of_nodes(&nodes, field),
+                                    IndexedBy::Field(field) => Self::index_of_nodes(&nodes, field, &context.reads),
                                     IndexedBy::Function(_) => None,
                                 })
                             }) {
@@ -427,8 +429,8 @@ impl FormulaEvaluator {
                             if may_index {
                                 if let Some((field, BinaryOperator::Equal, wanted, _)) = &direct {
                                     if let Some(at) =
-                                        Self::positions_holding(came_from, field, wanted, || {
-                                            Self::index_of_nodes(&nodes, field)
+                                        Self::positions_holding(came_from, field, wanted, &context.reads, || {
+                                            Self::index_of_nodes(&nodes, field, &context.reads)
                                         })
                                     {
                                         nodes = at
@@ -445,7 +447,7 @@ impl FormulaEvaluator {
                                 // The same comparison without building a context for the entry
                                 // or evaluating the predicate, when the field is already known.
                                 if let Some((field, operator, wanted, field_on_left)) = &direct {
-                                    if let Some(held) = Self::field_already_known(n, field) {
+                                    if let Some(held) = Self::field_already_known(n, field, &context.reads) {
                                         let verdict = if *field_on_left {
                                             Self::apply_binary_operator(&held, operator, wanted)
                                         } else {
@@ -461,11 +463,12 @@ impl FormulaEvaluator {
                                         continue;
                                     }
                                 }
-                                let item_ctx = EvaluationContext::new_with_current_and_parent(
+                                let item_ctx = EvaluationContext::of_node(
                                     n,
                                     Some(current_container),
                                     context.node_path.clone(),
                                     context.document_root,
+                                    context.reads.clone(),
                                 );
                                 if let Ok(keep_v) =
                                     Self::eval_lambda(lambda, None, Some(n), None, &item_ctx)
@@ -536,7 +539,7 @@ impl FormulaEvaluator {
         }
         let past = Self::past_a_copy(path, context).and_then(|(at, rest)| {
             let rest = &path[path.len() - rest.len()..];
-            Self::from_scope(&at, None, rest, context.document_root, params)
+            Self::from_scope(&at, None, rest, context.document_root, &context.reads, params)
         });
         past.or(here)
     }
@@ -551,7 +554,7 @@ impl FormulaEvaluator {
         let anywhere = |_: &OverseerNode, _: &str| true;
         if first == "/" {
             let (name, _) = rest.split_first()?;
-            let anchored = Self::in_scope(&context.node_path, Some(context.current_node), root, |node, at| {
+            let anchored = Self::in_scope(&context.node_path, Some(context.current_node), root, &context.reads, |node, at| {
                 Self::accessible_step(node, name)
                     .is_some()
                     .then(|| Self::steps_from(node, at, rest, anywhere))
@@ -559,12 +562,12 @@ impl FormulaEvaluator {
             if let Some(walk) = anchored {
                 return walk;
             }
-            let top = Self::at_the_top(root, name)?;
+            let top = Self::at_the_top(root, name, &context.reads)?;
             return Self::steps_from(top, &[step_name(name)], &rest[1..], anywhere);
         }
         if let Some((hops, idx)) = Self::steps_up(path) {
             let at = &context.node_path[..context.node_path.len().checked_sub(hops)?];
-            let node = Self::resolve_path_to_node(at, root)?;
+            let node = Self::resolve_path_to_node(at, root, &context.reads)?;
             return Self::steps_from(node, at, &path[idx..], anywhere);
         }
         if let Some(BoundValue::Node(node, list)) = context.var_bindings.get(first) {
@@ -581,7 +584,7 @@ impl FormulaEvaluator {
             };
             return Some(walk);
         }
-        Self::from_scope(&context.node_path, Some(context.current_node), path, root, params)
+        Self::from_scope(&context.node_path, Some(context.current_node), path, root, &context.reads, params)
     }
 
     /// A bare name or `a/b`, followed from the nearest node in scope it can be - see `in_scope` -
@@ -591,12 +594,13 @@ impl FormulaEvaluator {
         here: Option<&'a OverseerNode>,
         steps: &'s [String],
         root: &'a [OverseerNode],
+        reads: &Reads<'a>,
         params: bool,
     ) -> Option<Walk<'a, 's>> {
         let first = steps.first()?;
         let param = |node: &OverseerNode, name: &str| params && Self::has_param(node, name);
-        Self::in_scope(from, here, root, |node, at| Self::steps_from(node, at, steps, param)).or_else(|| {
-            let top = Self::at_the_top(root, first)?;
+        Self::in_scope(from, here, root, reads, |node, at| Self::steps_from(node, at, steps, param)).or_else(|| {
+            let top = Self::at_the_top(root, first, reads)?;
             Self::steps_from(top, &[step_name(first)], &steps[1..], param)
         })
     }
@@ -609,6 +613,7 @@ impl FormulaEvaluator {
         from: &[String],
         here: Option<&'a OverseerNode>,
         root: &'a [OverseerNode],
+        reads: &Reads<'a>,
         mut look: impl FnMut(&'a OverseerNode, &[String]) -> Option<T>,
     ) -> Option<T> {
         let nearest = match here {
@@ -633,13 +638,13 @@ impl FormulaEvaluator {
             let first = if from[0] == PRESSED_ENTRY {
                 Self::the_pressed_entry()
             } else {
-                crate::addressing::step_among(root, &from[0])
-                    .or_else(|| crate::addressing::step_among(Self::copies_beside(root), &from[0]))
+                crate::addressing::step_among_by(root, &from[0], reads.steps())
+                    .or_else(|| crate::addressing::step_among_by(Self::copies_beside(root, reads), &from[0], reads.steps()))
             };
             if let Some(mut current) = first {
                 ancestors.push(current);
                 for seg in &from[1..nearest] {
-                    match crate::addressing::step_among(&current.children, seg) {
+                    match crate::addressing::step_among_by(&current.children, seg, reads.steps()) {
                         Some(next) => current = next,
                         None => break,
                     }
@@ -684,14 +689,14 @@ impl FormulaEvaluator {
     /// contexts it sees there - its own and the environment's, `host/themes`. A copy before
     /// anything else so named, as a bare name finds it at the top, and never a declaration, which
     /// is worked out only in its copies.
-    fn at_the_top<'a>(root: &'a [OverseerNode], step: &str) -> Option<&'a OverseerNode> {
+    fn at_the_top<'a>(root: &'a [OverseerNode], step: &str, reads: &Reads<'a>) -> Option<&'a OverseerNode> {
         let (name, which) = crate::addressing::split_step(step);
         // Where a host's contexts are, for a mounted file: so what looks here may read otherwise
         // in a host - see `dependencies::AT_THE_TOP`.
         crate::dependencies::note_read_at_the_top(name);
         if which == 0 {
             if let Some(copy) =
-                Self::top_level(root).find(|n| crate::contexts::is_copy(n) && n.name == name)
+                Self::top_level(root, reads).find(|n| crate::contexts::is_copy(n) && n.name == name)
             {
                 return Some(copy);
             }

@@ -161,7 +161,7 @@ theme it is based on changes, as for the files its mounts and bases read.
 | `page_commands.rs` | the page's commands, their arguments read the same way for both front ends |
 | `server.rs`, `bin/server.rs` | the same, over HTTP |
 
-Much of what a request needs - who is asking, which document, what a pass has under way - is kept in
+Much of what a request needs - who is asking, which document, what a press has changed - is kept in
 thread-locals. The server runs requests side by side on threads it uses again, and one that panics is
 caught and answered with an error, so none of these is cleared by a line after the work: it is held
 by a guard, from `scoped.rs` or one of its own, which puts back what was there however the work ends.
@@ -172,6 +172,16 @@ file, and the document worked on. The server makes it in one place for every rou
 (`request_of` in `bin/server.rs`), so a document reads the same `me` whichever way it is asked for;
 work on another document inside it is done under a copy with those fields changed. The process keeps
 one more, for the desktop app's window, which a field no request said is read from.
+
+What a pass over the formulas keeps is no thread-local but a value, `Pass` in
+`formula_evaluator/pass.rs`: its answers, its indexes, where each node is, the frames of what is
+mounted, and what is being worked out at the moment, which is how a circle is met. Every
+`EvaluationContext` carries it, as `Reads`, with the document lent to it for as long as one node is
+worked out: the pass writes the document between nodes, so it keeps no reference into it. An action
+and the charts make one each, which keeps less; a context made with none is worked out on its own.
+The walk that makes instances from templates has the same, `Walk` in `resolver/templates.rs`, handed
+down as an argument. So a document worked out in the middle of another's pass or walk, as a
+`sharing.os` can be, has its own.
 
 What is kept for the whole process is keyed by the file or the person it is for, or is the desktop
 app's alone, which has one document open and one person at it.

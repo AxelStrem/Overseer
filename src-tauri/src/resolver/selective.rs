@@ -1,7 +1,7 @@
 //! Working out again only what a change reached, in place of the whole document.
 
 use crate::marks;
-use crate::formula_evaluator::{EvaluationContext, FormulaEvaluator};
+use crate::formula_evaluator::{EvaluationContext, FormulaEvaluator, Pass, Reads};
 use crate::types::{OverseerNode, OverseerValue};
 use super::resolve_document;
 use super::calendar::{
@@ -412,7 +412,8 @@ pub(super) fn one_pass_over(nodes: &mut Vec<OverseerNode>, targets: &std::collec
     let targets = Targets::new(targets);
     let root: *mut [OverseerNode] = nodes.as_mut_slice();
     let mut moved = false;
-    let pass = FormulaEvaluator::begin_pass_over(root);
+    // SAFETY: the caller's document, which nothing has begun to write yet.
+    let pass = Pass::over(unsafe { &*root });
     unsafe {
         let first = root as *mut OverseerNode;
         let mut top = crate::addressing::Level::default();
@@ -425,6 +426,7 @@ pub(super) fn one_pass_over(nodes: &mut Vec<OverseerNode>, targets: &std::collec
                 std::ptr::null(),
                 &mut current_path,
                 root as *const [OverseerNode],
+                &pass,
                 &targets,
                 level,
             ) {
@@ -432,7 +434,6 @@ pub(super) fn one_pass_over(nodes: &mut Vec<OverseerNode>, targets: &std::collec
             }
         }
     }
-    drop(pass);
     moved
 }
 
@@ -451,6 +452,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
     _parent_ptr: *const OverseerNode,
     current_path: &mut Vec<String>,
     document_root: *const [OverseerNode],
+    pass: &Pass,
     field_paths: &Targets,
     // Numbers this node's children in the path - its parent's, when this is a wrapper.
     level: &mut crate::addressing::Level,
@@ -569,11 +571,12 @@ unsafe fn recursively_evaluate_node_formulas_selective(
             let (computed_params, asks) = {
                 let node: &OverseerNode = &*node_ptr;
                 let document: &[OverseerNode] = &*document_root;
-                let context = EvaluationContext::new_with_current_and_parent(
+                let context = EvaluationContext::of_node(
                     node,
                     _parent_ptr.as_ref(),
                     current_path.to_vec(),
                     document,
+                    Reads::of(pass, document),
                 );
                 let mut computed_params: Vec<(String, OverseerValue)> = Vec::new();
                 // Compute fallback first (parity with full evaluator) so dependents can read
@@ -597,7 +600,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                     // falls back to `grams` - works the same fallback out again one level deeper,
                     // and cuts the circle somewhere different from where the next pass will cut it.
                     let worked_out = match source {
-                        OverseerValue::Formula(f) => FormulaEvaluator::work_out_once(current_path, declared, || {
+                        OverseerValue::Formula(f) => FormulaEvaluator::work_out_once(current_path, declared, &context.reads, || {
                             FormulaEvaluator::evaluate_formula(&f, &context)
                         })
                         .unwrap_or_else(|| OverseerValue::String("invalid formula error".to_string())),
@@ -626,7 +629,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                     let formula_started = profile_enabled().then(std::time::Instant::now);
                     // A value is in progress while it is worked out, as a fallback is above.
                     let evaluated = if key == "value" {
-                        FormulaEvaluator::work_out_once(current_path, "value", || {
+                        FormulaEvaluator::work_out_once(current_path, "value", &context.reads, || {
                             FormulaEvaluator::evaluate_formula(formula_src, &context)
                         })
                         .ok_or_else(|| crate::types::OverseerError::FormulaError("already being worked out".to_string()))
@@ -713,6 +716,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                 node_ptr as *const OverseerNode,
                 current_path,
                 document_root,
+                pass,
                 field_paths,
                 level,
             )
@@ -723,6 +727,7 @@ unsafe fn recursively_evaluate_node_formulas_selective(
                 node_ptr as *const OverseerNode,
                 current_path,
                 document_root,
+                pass,
                 field_paths,
                 &mut crate::addressing::Level::default(),
             );

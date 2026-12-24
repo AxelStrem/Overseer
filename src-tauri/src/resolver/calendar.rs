@@ -13,7 +13,7 @@ use super::merge::{mark_written, merge_into_field, merge_node, written_here};
 use super::profile::profile_enabled;
 use super::reach::{is_held, note_reads_of};
 use super::room;
-use super::templates::{holds_mount, resolve_node_templates, WALKED, WORKING_OUT};
+use super::templates::{holds_mount, resolve_node_templates, Walk};
 use super::windows::{days_wanted_of, not_worked_out, paths_within};
 
 /// Whether this is a day drawn by its style alone - see `DRAWN_BY_STYLE`.
@@ -526,12 +526,12 @@ fn make_calendar_view(node: &mut OverseerNode, address: &str, path: &[String], a
 pub(super) fn make_calendar_cells(
     node: &mut OverseerNode,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> bool {
-    if !WORKING_OUT.with(|on| on.borrow().is_empty()) {
+    if walk.in_a_template() {
         return false;
     }
-    let address = WALKED.with(|w| w.borrow().0.join("/"));
+    let address = walk.address();
     let path = crate::addressing::name_path(all_nodes, &address)
         .unwrap_or_else(|| address.split('/').map(str::to_string).collect());
     if node.parameters.contains_key("of") {
@@ -546,7 +546,7 @@ pub(super) fn make_calendar_cells(
     {
         return false;
     }
-    let cell = match cell_of_entry(node, all_nodes, missed) {
+    let cell = match cell_of_entry(node, all_nodes, walk) {
         Err(why) => {
             node.parameters
                 .insert(crate::bases::ERROR.to_string(), OverseerValue::String(why));
@@ -849,7 +849,7 @@ pub fn calendar_day_cell(calendar: &OverseerNode, day: &str, root: &[OverseerNod
     if calendar.children.iter().any(|c| c.name == day) {
         return None;
     }
-    let Ok(Some(cell)) = cell_of_entry(calendar, root, &mut Vec::new()) else { return None };
+    let Ok(Some(cell)) = cell_of_entry(calendar, root, &mut Walk::default()) else { return None };
     let mut one = one_cell(calendar, &cell, day.to_string());
     one.parameters.insert(IN_VIEW.to_string(), OverseerValue::Boolean(false));
     Some(one)
@@ -1054,10 +1054,9 @@ pub(super) fn calendars_again(
             .iter()
             .map(|day| (day.name.to_string(), (in_full(day), view_marks(day))))
             .collect();
-        let walked = crate::scoped::put(&WALKED, (segments.clone(), vec![crate::addressing::Level::default()]));
+        let mut walk = Walk::at(segments.clone());
         let _counting = room::counting(std::slice::from_ref(&calendar));
-        let mut missed = Vec::new();
-        make_calendar_cells(&mut calendar, nodes, &mut missed);
+        make_calendar_cells(&mut calendar, nodes, &mut walk);
         // The days that came into view, made from the template as the working out's walk makes
         // them once their calendar has made them its cells.
         let mut made = Vec::new();
@@ -1072,9 +1071,9 @@ pub(super) fn calendars_again(
             }
             let mut trail = segments.clone();
             trail.push(day.name.to_string());
-            WALKED.with(|w| *w.borrow_mut() = (trail, vec![crate::addressing::Level::default()]));
+            walk.move_to(trail);
             for _ in 0..10 {
-                if !resolve_node_templates(day, nodes, &mut missed) {
+                if !resolve_node_templates(day, nodes, &mut walk) {
                     break;
                 }
             }
@@ -1084,12 +1083,11 @@ pub(super) fn calendars_again(
             crate::entry_picker::report(one);
             made.push(day.name.clone());
         }
-        drop(walked);
         let holds_a_mount = calendar.children.iter().any(|day| made.contains(&day.name) && holds_mount(day));
         if let Some(slot) = crate::addressing::node_at_indices_mut(nodes, &at) {
             *slot = calendar;
         }
-        if !missed.is_empty() || holds_a_mount {
+        if !walk.missed.is_empty() || holds_a_mount {
             return None;
         }
         changed.push(address.clone());

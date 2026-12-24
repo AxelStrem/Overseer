@@ -5,7 +5,7 @@ use crate::marks;
 use crate::types::{NodeSourceSnapshot, OverseerNode, OverseerValue};
 use super::GIVEN_ENTRY;
 use super::calendar::unmake_calendar;
-use super::templates::resolve_node_templates;
+use super::templates::{resolve_node_templates, Walk};
 use super::windows::is_a_given_entry;
 
 /// Merges override fields into a template clone.
@@ -121,7 +121,7 @@ fn after(path: &[usize]) -> Vec<usize> {
 pub(super) fn expand_unnamed_instances(
     node: &mut OverseerNode,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> bool {
     let mut progress = false;
     for child in node.children.iter_mut() {
@@ -129,10 +129,10 @@ pub(super) fn expand_unnamed_instances(
             continue;
         }
         if child.template().is_some() {
-            if resolve_node_templates(child, all_nodes, missed) {
+            if resolve_node_templates(child, all_nodes, walk) {
                 progress = true;
             }
-        } else if expand_unnamed_instances(child, all_nodes, missed) {
+        } else if expand_unnamed_instances(child, all_nodes, walk) {
             progress = true;
         }
     }

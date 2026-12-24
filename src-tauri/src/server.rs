@@ -2492,7 +2492,7 @@ impl DocumentRoot {
                     if stack.is_empty() {
                         reject_unknown_fields(&template, fields)?;
                     } else {
-                        let made = crate::resolver::with_stacked(&template, &stack, nodes, &mut Vec::new());
+                        let made = crate::resolver::with_stacked(&template, &stack, nodes, &mut crate::resolver::Walk::default());
                         if let Some(why) = made.errors.first() {
                             return Err(RequestError::Rejected(format!(
                                 "nothing to make the entry with: {}",

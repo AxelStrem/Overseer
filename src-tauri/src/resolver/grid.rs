@@ -5,7 +5,7 @@ use crate::types::{OverseerNode, OverseerValue};
 use super::GRID_MADE;
 use super::merge::merge_node;
 use super::room;
-use super::templates::{as_a_template, find_template_or_why, mark_as_template_copy, style_of};
+use super::templates::{as_a_template, find_template_or_why, mark_as_template_copy, style_of, Walk};
 
 /// The most cells a grid or an array has. Every cell is made when the document is opened, so a
 /// size with a digit too many would take the memory of the whole server.
@@ -54,7 +54,7 @@ fn empty_value_of(type_name: &str) -> OverseerValue {
 pub(super) fn make_grid_cells(
     node: &mut OverseerNode,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> bool {
     if node.parameters.contains_key(GRID_MADE) {
         return false;
@@ -79,7 +79,7 @@ pub(super) fn make_grid_cells(
         };
         return refuse(node, why);
     };
-    let cell = match cell_of_entry(node, all_nodes, missed) {
+    let cell = match cell_of_entry(node, all_nodes, walk) {
         Err(why) => return refuse(node, why),
         Ok(None) => return false,
         Ok(Some(cell)) => cell_made_ready(node, &cell),
@@ -150,18 +150,18 @@ pub(super) fn make_grid_cells(
 pub(super) fn cell_of_entry(
     node: &OverseerNode,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> Result<Option<OverseerNode>, String> {
     match node.parameters.get("entry").cloned() {
-        Some(OverseerValue::Template(path)) => match find_template_or_why(all_nodes, &path)? {
+        Some(OverseerValue::Template(path)) => match find_template_or_why(all_nodes, &path, walk)? {
             None => {
                 if crate::bases::reference(&path).file.is_none() {
-                    missed.push(crate::bases::reference(&path).name.clone());
+                    walk.missed.push(crate::bases::reference(&path).name.clone());
                 }
                 Ok(None)
             }
             Some(found) => {
-                let template = as_a_template(found, &path, all_nodes, missed);
+                let template = as_a_template(found, &path, all_nodes, walk);
                 let mut cell = template.clone();
                 cell.adopt_template_snapshot(&template);
                 cell.node_type = crate::types::Name::new(&template.name);

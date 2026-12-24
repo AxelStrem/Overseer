@@ -2,7 +2,7 @@
 
 use crate::types::{OverseerNode, OverseerValue};
 use super::pass::INDEX_ANSWERS;
-use super::{BinaryOperator, EvaluationContext, FormulaEvaluator, FormulaExpression, ListItem};
+use super::{BinaryOperator, EvaluationContext, FormulaEvaluator, FormulaExpression, ListItem, Reads};
 
 /// What an entry is grouped under in an `EqualityIndex`: a value in the form in which two values
 /// `compare_values` calls equal are the same key.
@@ -100,38 +100,30 @@ impl FormulaEvaluator {
         base: usize,
         field: &str,
         wanted: &OverseerValue,
+        reads: &Reads,
         build: impl FnOnce() -> Option<EqualityIndex>,
     ) -> Option<Vec<usize>> {
         // A value no index could hold is never worth building one for.
         IndexKey::of(wanted)?;
+        // No pass running: nothing is holding the document still, so nothing is indexed.
+        let pass = reads.pass()?;
         let key = (base, field.to_string());
         // Built outside the cache: building reads the entries' fields, working out on demand any
         // that are not yet, and what those read may ask for an index too. Until it is built this
         // one stands as one that cannot be, so a read that comes back round to it walks the list
         // rather than building it again.
-        let wanted_built = Self::with_index_cache(|slot| {
-            // No pass running: nothing is holding the document still, so nothing is indexed.
-            let cache = slot.as_mut()?;
+        let wanted_built = pass.with_indexes(|cache| {
             if cache.contains_key(&key) {
-                return Some(false);
+                return false;
             }
             cache.insert(key.clone(), None);
-            Some(true)
+            true
         })?;
         if wanted_built {
             let built = build();
-            Self::with_index_cache(|slot| {
-                if let Some(cache) = slot.as_mut() {
-                    cache.insert(key.clone(), built);
-                }
-            });
+            pass.with_indexes(|cache| cache.insert(key.clone(), built));
         }
-        let answer = Self::with_index_cache(|slot| {
-            slot.as_ref()?
-                .get(&key)?
-                .as_ref()
-                .and_then(|index| index.positions(wanted))
-        });
+        let answer = pass.with_indexes(|cache| cache.get(&key)?.as_ref().and_then(|index| index.positions(wanted)))?;
         if answer.is_some() {
             INDEX_ANSWERS.with(|n| n.set(n.get() + 1));
         }
@@ -144,23 +136,23 @@ impl FormulaEvaluator {
     /// another kind than the rest - see `EqualityIndex`. Equality across kinds is not transitive,
     /// so an index built over a mixture would answer differently from the walk it stands in for,
     /// and a filter that quietly returns the wrong rows is worse than a slow one.
-    pub(super) fn index_of_nodes(nodes: &[&OverseerNode], field: &str) -> Option<EqualityIndex> {
+    pub(super) fn index_of_nodes(nodes: &[&OverseerNode], field: &str, reads: &Reads) -> Option<EqualityIndex> {
         let mut index = EqualityIndex::default();
         for (at, node) in nodes.iter().enumerate() {
-            index.add(&Self::field_already_known(node, field)?, at)?;
+            index.add(&Self::field_already_known(node, field, reads)?, at)?;
         }
         Some(index)
     }
 
     /// The same, for a chain that carries plain values alongside nodes. A value has no fields, so
     /// one anywhere in the list means it cannot be indexed.
-    pub(super) fn index_of_items(list: &[ListItem], field: &str) -> Option<EqualityIndex> {
+    pub(super) fn index_of_items(list: &[ListItem], field: &str, reads: &Reads) -> Option<EqualityIndex> {
         let mut index = EqualityIndex::default();
         for (at, item) in list.iter().enumerate() {
             let ListItem::Node(node) = item else {
                 return None;
             };
-            index.add(&Self::field_already_known(node, field)?, at)?;
+            index.add(&Self::field_already_known(node, field, reads)?, at)?;
         }
         Some(index)
     }
@@ -176,7 +168,7 @@ impl FormulaEvaluator {
         context: &EvaluationContext,
     ) -> Option<EqualityIndex> {
         let function = match by {
-            IndexedBy::Field(field) => return Self::index_of_items(list, field),
+            IndexedBy::Field(field) => return Self::index_of_items(list, field, &context.reads),
             IndexedBy::Function(function) => function,
         };
         let mut index = EqualityIndex::default();
@@ -281,7 +273,7 @@ impl FormulaEvaluator {
                 None if functions => Self::entry_function_comparison(hoisted),
                 None => None,
             };
-            let found = indexed.and_then(|(by, wanted)| Self::positions_holding(base, &by.name(), &wanted, || build(&by)));
+            let found = indexed.and_then(|(by, wanted)| Self::positions_holding(base, &by.name(), &wanted, &context.reads, || build(&by)));
             match (found, &mut at) {
                 (Some(found), None) => at = Some(found),
                 // Both in the order of the list, so the entries in both are found in one walk.
@@ -350,9 +342,9 @@ impl FormulaEvaluator {
         }
     }
 
-    pub(super) fn field_already_known(node: &OverseerNode, field: &str) -> Option<OverseerValue> {
+    pub(super) fn field_already_known(node: &OverseerNode, field: &str, reads: &Reads) -> Option<OverseerValue> {
         let child = Self::accessible_child(node, field)?;
-        Self::value_of_node(child)
+        Self::value_of_node(child, reads)
     }
 
     /// A predicate of the shape `x/field <op> literal`, in the pieces needed to run it directly.

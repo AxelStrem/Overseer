@@ -1,7 +1,7 @@
 //! The series a chart draws, worked out from the entries it plots.
 
 use crate::marks;
-use crate::formula_evaluator::{EvaluationContext, FormulaEvaluator};
+use crate::formula_evaluator::{EvaluationContext, Pass, Reads};
 use crate::types::OverseerNode;
 use super::calendar::drawn_by_style;
 use super::passes::resolve_path_vec_to_node;
@@ -23,24 +23,25 @@ use super::windows::note_missed_under;
 pub fn compute_chart_series(nodes: &mut Vec<OverseerNode>) {
     let root: *mut [OverseerNode] = nodes.as_mut_slice();
     // SAFETY: `root` is the caller's document, borrowed for as long as this runs, and only this
-    // thread has it. What the closure writes is each plot's series, which no boundary is made of.
+    // thread has it. What is written is each plot's series, between one chart and the next, which
+    // no boundary is made of and which moves no node.
     unsafe {
-        FormulaEvaluator::reading_mounts_over(root as *const [OverseerNode], || {
-            let first = root as *mut OverseerNode;
-            let mut top = crate::addressing::Level::default();
-            for i in 0..root.len() {
-                let node_ptr = first.add(i);
-                let (mut current_path, mut fresh) = crate::addressing::top_step(&*node_ptr, &mut top);
-                let level = if crate::addressing::is_wrapper(&*node_ptr) { &mut top } else { &mut fresh };
-                recursively_compute_chart_series(
-                    node_ptr,
-                    std::ptr::null(),
-                    &mut current_path,
-                    root as *const [OverseerNode],
-                    level,
-                );
-            }
-        })
+        let pass = Pass::of_the_charts(&*root);
+        let first = root as *mut OverseerNode;
+        let mut top = crate::addressing::Level::default();
+        for i in 0..root.len() {
+            let node_ptr = first.add(i);
+            let (mut current_path, mut fresh) = crate::addressing::top_step(&*node_ptr, &mut top);
+            let level = if crate::addressing::is_wrapper(&*node_ptr) { &mut top } else { &mut fresh };
+            recursively_compute_chart_series(
+                node_ptr,
+                std::ptr::null(),
+                &mut current_path,
+                root as *const [OverseerNode],
+                &pass,
+                level,
+            );
+        }
     }
 }
 
@@ -56,6 +57,7 @@ fn plotted_entry<'a>(
     list: Option<&'a OverseerNode>,
     item_path: Vec<String>,
     document_root: &'a [OverseerNode],
+    reads: Reads<'a>,
 ) -> EvaluationContext<'a> {
     EvaluationContext {
         current_node: item,
@@ -63,6 +65,7 @@ fn plotted_entry<'a>(
         document_root,
         node_path: item_path,
         var_bindings: std::collections::HashMap::new(),
+        reads,
     }
 }
 
@@ -73,6 +76,7 @@ unsafe fn recursively_compute_chart_series(
     // The document being written: read from while a chart's series are worked out, and written
     // to once they are.
     document_root: *const [OverseerNode],
+    pass: &Pass,
     // Numbers this node's children in the path - see `addressing::Level`.
     level: &mut crate::addressing::Level,
 ) {
@@ -92,8 +96,9 @@ unsafe fn recursively_compute_chart_series(
             let node: &OverseerNode = &*node_ptr;
             let document_root: &[OverseerNode] = &*document_root;
             // Nothing is written until the series are, below, so a filter over a list can be
-            // answered from an index of it - see `indexes_while_unchanged`.
-            let _indexes = FormulaEvaluator::indexes_while_unchanged();
+            // answered from an index of it - see `Pass::indexes_while_unchanged`.
+            let _indexes = pass.indexes_while_unchanged();
+            let reads = Reads::of(pass, document_root);
             // A chart's series is worked out here rather than with the formulas, so it has to say what
             // it is working out or the lists it reads are recorded against nobody - and an edit to a
             // reading would leave the graph it is drawn on showing the old one.
@@ -109,7 +114,7 @@ unsafe fn recursively_compute_chart_series(
                 let kind = match params.get(marks::COMPUTED_KIND).or_else(|| params.get("kind")) {
                     Some(OverseerValue::String(k)) => Some(k.clone()),
                     Some(OverseerValue::Formula(f)) => {
-                        let ctx = EvaluationContext::new(current_path.clone(), document_root);
+                        let ctx = EvaluationContext::at_path(current_path.clone(), document_root, reads.clone());
                         match FormulaEvaluator::evaluate_formula(f, &ctx) {
                             Ok(OverseerValue::String(k)) => Some(k),
                             _ => None,
@@ -121,10 +126,10 @@ unsafe fn recursively_compute_chart_series(
             };
 
             // The document the chart's plots read, and the chart's place in it: for a chart a
-            // mount brought in, its own file's frame - see `FormulaEvaluator::reading_mounts_over`
-            // - so `source=$(/items/Rarities)` starts from that file's top, as a formula does, and
+            // mount brought in, its own file's frame - see `Pass::of_the_charts` - so
+            // `source=$(/items/Rarities)` starts from that file's top, as a formula does, and
             // its lambdas are worked out there for each entry - see `plotted_entry`.
-            let own = EvaluationContext::new(current_path.clone(), document_root);
+            let own = EvaluationContext::at_path(current_path.clone(), document_root, reads.clone());
             let (document_root, chart_path): (&[OverseerNode], &[String]) = (own.document_root, &own.node_path);
 
             // Iterate plot children
@@ -140,7 +145,7 @@ unsafe fn recursively_compute_chart_series(
                     ))
                 });
                 // Build an evaluation context for source resolution
-                let ctx = EvaluationContext::new(chart_path.to_vec(), document_root);
+                let ctx = EvaluationContext::at_path(chart_path.to_vec(), document_root, reads.clone());
                 let picked = |key: &str| plot.parameters.get(key).and_then(crate::entry_picker::lambda_of);
 
                 // Over a list with parts it has not read, the points of the entries it does not
@@ -215,7 +220,7 @@ unsafe fn recursively_compute_chart_series(
                     // one bar or slice per entry instead, each with the figures its lambdas give
                     // for that entry - see `per_entry_figures`.
                     if per_entry_chart {
-                        let figures = per_entry_figures(plot, &items, &source_path_vec, source_ref_opt, document_root);
+                        let figures = per_entry_figures(plot, &items, &source_path_vec, source_ref_opt, document_root, &reads);
                         series_of.push((plot_at, marks::COMPUTED_BARS, figures));
                         continue;
                     }
@@ -239,7 +244,7 @@ unsafe fn recursively_compute_chart_series(
                         // Build item path for context
                         let mut item_path = source_path_vec.clone();
                         item_path.push(item.name.to_string());
-                        let ctx = plotted_entry(item, source_ref_opt, item_path, document_root);
+                        let ctx = plotted_entry(item, source_ref_opt, item_path, document_root, reads.clone());
 
                         let x_val = FormulaEvaluator::evaluate_lambda_on_item(&x_src, &ctx, item).ok();
                         let y_val = FormulaEvaluator::evaluate_lambda_on_item(&y_src, &ctx, item).ok();
@@ -291,7 +296,7 @@ unsafe fn recursively_compute_chart_series(
     for idx in 0..(*node_ptr).children.len() {
         let child_ptr: *mut OverseerNode = (*node_ptr).children.as_mut_ptr().add(idx);
         if crate::addressing::is_wrapper(&*child_ptr) {
-            recursively_compute_chart_series(child_ptr, node_ptr as *const OverseerNode, current_path, document_root, level);
+            recursively_compute_chart_series(child_ptr, node_ptr as *const OverseerNode, current_path, document_root, pass, level);
             continue;
         }
         current_path.push(level.segment(&(*child_ptr).name));
@@ -300,6 +305,7 @@ unsafe fn recursively_compute_chart_series(
             node_ptr as *const OverseerNode,
             current_path,
             document_root,
+            pass,
             &mut crate::addressing::Level::default(),
         );
         current_path.pop();
@@ -321,6 +327,7 @@ unsafe fn recursively_compute_chart_series(
         source_path: &[String],
         source_ref: Option<&OverseerNode>,
         document_root: &[OverseerNode],
+        reads: &Reads,
     ) -> String {
         use crate::formula_evaluator::FormulaEvaluator;
         enum Figure {
@@ -350,7 +357,7 @@ unsafe fn recursively_compute_chart_series(
         for item in items {
             let mut item_path = source_path.to_vec();
             item_path.push(item.name.to_string());
-            let ctx = plotted_entry(item, source_ref, item_path, document_root);
+            let ctx = plotted_entry(item, source_ref, item_path, document_root, reads.clone());
             let on_entry = |f: &Figure| -> Option<OverseerValue> {
                 match f {
                     Figure::Lambda(expr) => FormulaEvaluator::evaluate_parsed_lambda_on_item(expr, &ctx, item).ok(),

@@ -134,6 +134,7 @@ fn name_unread_entries_of(nodes: &mut [OverseerNode], touched: Option<&[Vec<Stri
             document_root: root,
             node_path: Vec::new(),
             var_bindings: std::collections::HashMap::new(),
+            reads: crate::formula_evaluator::Reads::alone(),
         };
         match crate::formula_evaluator::FormulaEvaluator::unread_vocabulary(list, key, &context) {
             Ok(mut records) => {

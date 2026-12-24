@@ -164,7 +164,7 @@ impl FormulaEvaluator {
             for entry in list.get_accessible_children() {
                 // Read as a keyed lookup reads it, without reaching the entry: an entry a
                 // window left unworked writes its key itself.
-                let key = Self::key_of(entry, key_field).and_then(Self::value_of_node);
+                let key = Self::key_of(entry, key_field).and_then(|key| Self::value_of_node(key, &context.reads));
                 if let Some(key) = key {
                     used.push(Self::value_to_string(&key));
                 }
@@ -469,7 +469,7 @@ impl FormulaEvaluator {
         let path = &context.node_path;
         (1..path.len()).rev().find_map(|i| {
             let place = place_of(&path[i])?;
-            Self::resolve_path_to_node(&path[..i], context.document_root)
+            Self::resolve_path_to_node(&path[..i], context.document_root, &context.reads)
                 .is_some_and(|parent| parent.node_type == container)
                 .then_some(place)
         })
@@ -670,7 +670,7 @@ impl FormulaEvaluator {
         let path = &context.node_path;
         let mut found = None;
         for i in (1..path.len()).rev() {
-            let Some(list) = Self::resolve_path_to_node(&path[..i], context.document_root) else {
+            let Some(list) = Self::resolve_path_to_node(&path[..i], context.document_root, &context.reads) else {
                 continue;
             };
             if list.node_type != "list" {
@@ -687,7 +687,7 @@ impl FormulaEvaluator {
                     .to_string(),
             ));
         };
-        let entry = crate::addressing::step_among(&list.children, &path[at]).ok_or_else(|| {
+        let entry = crate::addressing::step_among_by(&list.children, &path[at], context.reads.steps()).ok_or_else(|| {
             OverseerError::FormulaError("depth(): the entry is not in its list".to_string())
         })?;
 

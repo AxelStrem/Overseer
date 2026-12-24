@@ -12,7 +12,7 @@ use super::passes::collect_paths_below;
 use super::profile::profile_enabled;
 use super::reach::{is_held, not_reaching, note_reads_of, COLLECTING, REACHED, REACHING};
 use super::room;
-use super::templates::{brought_in_by, resolve_node_templates, BROUGHT_IN, INSTANTIATING, WALKED};
+use super::templates::{brought_in_by, resolve_node_templates, Walk};
 
 /// Whether an entry is one its list's template gave - see `GIVEN_ENTRY`.
 pub fn is_a_given_entry(entry: &OverseerNode) -> bool {
@@ -700,17 +700,14 @@ pub fn make_what_an_entry_holds(nodes: &mut [OverseerNode], at: &[usize], path: 
         _ => Vec::new(),
     };
     let segments: Vec<String> = path.split('/').map(str::to_string).collect();
-    let walked = crate::scoped::put(&WALKED, (segments, vec![crate::addressing::Level::default()]));
+    let mut walk = Walk::inside(segments, brought_in, made_from);
     let _counting = room::counting(std::slice::from_ref(&entry));
-    let brought_in = crate::scoped::put(&BROUGHT_IN, brought_in);
-    let inside = crate::scoped::put(&INSTANTIATING, made_from);
     // As many passes as a template made of others needs, as the whole document is given.
     for _ in 0..10 {
-        if !resolve_node_templates(&mut entry, nodes, &mut Vec::new()) {
+        if !resolve_node_templates(&mut entry, nodes, &mut walk) {
             break;
         }
     }
-    drop((inside, brought_in, walked));
     hold_numbers_as_declared(std::slice::from_mut(&mut entry));
     let made = entry.node_type != "-" && !unmade(&entry);
     if let Some(slot) = crate::addressing::node_at_indices_mut(nodes, at) {
@@ -731,16 +728,14 @@ fn make_entries(node: &mut OverseerNode, names: &[String], root: &[OverseerNode]
     alone.parameters.remove("window");
     alone.parameters.remove("parts");
     let segments: Vec<String> = list.split('/').map(str::to_string).collect();
-    let walked = crate::scoped::put(&WALKED, (segments, vec![crate::addressing::Level::default()]));
+    let mut walk = Walk::at(segments);
     let _counting = room::counting(std::slice::from_ref(&alone));
     // As many passes as a template made of others needs, as the whole document is given.
     for _ in 0..10 {
-        let mut missed = Vec::new();
-        if !resolve_node_templates(&mut alone, root, &mut missed) {
+        if !resolve_node_templates(&mut alone, root, &mut walk) {
             break;
         }
     }
-    drop(walked);
     hold_numbers_as_declared(&mut alone.children);
     for made in alone.children {
         let Some(slot) = node.children.iter_mut().find(|e| e.name == made.name) else {

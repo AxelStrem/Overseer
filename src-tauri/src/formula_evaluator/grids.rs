@@ -40,7 +40,7 @@ impl FormulaEvaluator {
                 return Some(None);
             }
         };
-        match (Self::path_in_pass(grid), Self::path_in_pass(cell)) {
+        match (Self::path_in_pass(grid, &context.reads), Self::path_in_pass(cell, &context.reads)) {
             (Some((_, grid_path)), Some((_, cell_path))) => {
                 crate::dependencies::note_read_of_entries(&grid_path);
                 if !followed {
@@ -73,7 +73,7 @@ impl FormulaEvaluator {
         context: &EvaluationContext<'a>,
         root: &'a [OverseerNode],
     ) -> Option<Result<Vec<&'a OverseerNode>, OverseerError>> {
-        let root = Self::document_of(calendar, root);
+        let root = Self::document_of(calendar, root, &context.reads);
         // A view reads the days of the calendar it shows: `cells()` those in its own range,
         // `at()` any of them - see `resolver::make_calendar_view`.
         if let Some(OverseerValue::String(of)) = calendar.parameters.get(crate::resolver::VIEW_OF) {
@@ -159,12 +159,14 @@ impl FormulaEvaluator {
     pub(super) fn calendar_day_left_empty(
         calendar: Option<&OverseerNode>,
         call: &MethodCall,
-        root: &[OverseerNode],
+        context: &EvaluationContext,
     ) -> Option<OverseerValue> {
         let calendar = calendar.filter(|c| c.node_type == "calendar" && call.name == "at")?;
         // A view's days are the calendar's it shows.
         let calendar = match calendar.parameters.get(crate::resolver::VIEW_OF) {
-            Some(OverseerValue::String(of)) => crate::addressing::find(Self::document_of(calendar, root), of)?,
+            Some(OverseerValue::String(of)) => {
+                crate::addressing::find(Self::document_of(calendar, context.document_root, &context.reads), of)?
+            },
             _ => calendar,
         };
         match calendar.parameters.get("entry") {

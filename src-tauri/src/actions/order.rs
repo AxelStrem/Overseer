@@ -1,7 +1,7 @@
 //! Moving an entry within its list, and sorting a list.
 
 use crate::addressing::{node_at_indices, node_at_indices_mut};
-use crate::formula_evaluator::{BoundValue, EvaluationContext, FormulaEvaluator};
+use crate::formula_evaluator::{BoundValue, EvaluationContext, FormulaEvaluator, Pass, Reads};
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use super::ActionExecutor;
 use super::entries::{refuse_a_given_entry, refuse_writing_into_a_given_entry};
@@ -139,28 +139,27 @@ impl ActionExecutor {
         for entry in &cur.children {
             crate::resolver::note_reached(entry);
         }
-        let keys: Vec<OverseerValue> = FormulaEvaluator::reading(snapshot, || {
-            let mut keys = Vec::with_capacity(cur.children.len());
-            for (i, child) in cur.children.iter().enumerate() {
-                let mut base_ctx = EvaluationContext {
-                    current_node: cur,
-                    parent_node: None,
-                    document_root: snapshot,
-                    node_path: owner_path.to_vec(),
-                    var_bindings: std::collections::HashMap::new(),
-                };
-                Self::add_bindings(&mut base_ctx, snapshot);
-                let ctx = base_ctx.with_var("x", BoundValue::Node(child, None));
-                let key = FormulaEvaluator::evaluate_parsed_lambda_on_item(&by, &ctx, child).map_err(|e| {
-                    OverseerError::ValidationError(format!(
-                        "sort.by could not be worked out for entry {}: {}",
-                        i, e
-                    ))
-                })?;
-                keys.push(key);
-            }
-            Ok::<_, OverseerError>(keys)
-        })?;
+        let pass = Pass::reading(snapshot);
+        let mut keys: Vec<OverseerValue> = Vec::with_capacity(cur.children.len());
+        for (i, child) in cur.children.iter().enumerate() {
+            let mut base_ctx = EvaluationContext {
+                current_node: cur,
+                parent_node: None,
+                document_root: snapshot,
+                node_path: owner_path.to_vec(),
+                var_bindings: std::collections::HashMap::new(),
+                reads: Reads::of(&pass, snapshot),
+            };
+            Self::add_bindings(&mut base_ctx, snapshot);
+            let ctx = base_ctx.with_var("x", BoundValue::Node(child, None));
+            let key = FormulaEvaluator::evaluate_parsed_lambda_on_item(&by, &ctx, child).map_err(|e| {
+                OverseerError::ValidationError(format!(
+                    "sort.by could not be worked out for entry {}: {}",
+                    i, e
+                ))
+            })?;
+            keys.push(key);
+        }
 
         let list_node = node_at_indices_mut(nodes, &indices).ok_or_else(|| Self::not_found("List", list_path))?;
         // What the template gave stays first, in its own order: only the instance's are sorted.

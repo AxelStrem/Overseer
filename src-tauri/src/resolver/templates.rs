@@ -9,14 +9,101 @@ use super::merge::{expand_unnamed_instances, is_unnamed, mark_template_child_rec
 use super::room;
 use super::windows::{is_a_given_entry, not_worked_out, window_of, window_the_list, WINDOWED};
 
-thread_local! {
-    /// The templates whose instances `resolve_node_templates` is inside of, innermost last.
-    pub(super) static INSTANTIATING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+/// Where a walk of `resolve_node_templates` is and what it is in the middle of, handed down
+/// through it. Each walk has its own, so one begun in the middle of another's - a document worked
+/// out to answer something about this one - neither sees this one's nor leaves anything in it.
+#[derive(Default)]
+pub(crate) struct Walk {
+    /// The steps so far, named as an address names them. What windows a list a template gave
+    /// needs its address - see `window_the_list`.
+    trail: Vec<String>,
+    /// The names met at each level of them, for `addressing::Level`.
+    levels: Vec<crate::addressing::Level>,
+    /// The templates whose instances the walk is inside of, innermost last.
+    instantiating: Vec<String>,
     /// The templates `as_a_template` is working out, innermost last.
-    pub(super) static WORKING_OUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The templates the blocks of the instances `resolve_node_templates` is inside of wrote
-    /// onto, innermost last - see `BroughtIn`.
-    pub(super) static BROUGHT_IN: std::cell::RefCell<Vec<BroughtIn>> = const { std::cell::RefCell::new(Vec::new()) };
+    working_out: Vec<String>,
+    /// The templates the blocks of the instances the walk is inside of wrote onto, innermost
+    /// last - see `BroughtIn`.
+    brought_in: Vec<BroughtIn>,
+    /// The name of each template that was asked for and could not be found.
+    pub(super) missed: Vec<String>,
+}
+
+impl Walk {
+    /// A walk that begins at `trail`, rather than at the top of the document.
+    pub(super) fn at(trail: Vec<String>) -> Walk {
+        Walk { trail, levels: vec![crate::addressing::Level::default()], ..Walk::default() }
+    }
+
+    /// The same, inside instances: what their blocks wrote onto, and the templates they are of.
+    pub(super) fn inside(trail: Vec<String>, brought_in: Vec<BroughtIn>, instantiating: Vec<String>) -> Walk {
+        Walk { brought_in, instantiating, ..Walk::at(trail) }
+    }
+
+    /// Go on from `trail`, with no name met there yet.
+    pub(super) fn move_to(&mut self, trail: Vec<String>) {
+        self.trail = trail;
+        self.levels = vec![crate::addressing::Level::default()];
+    }
+
+    /// The address of the node the walk is at.
+    pub(super) fn address(&self) -> String {
+        self.trail.join("/")
+    }
+
+    /// Whether it is inside a template being made ready to copy, which is at no address of the
+    /// document.
+    pub(super) fn in_a_template(&self) -> bool {
+        !self.working_out.is_empty()
+    }
+
+    /// Do `work` one step into `node`, a node about to be resolved - or where the walk is, when it
+    /// is a wrapper, which is no step.
+    pub(super) fn stepping_into<R>(&mut self, node: &mut OverseerNode, work: impl FnOnce(&mut Walk, &mut OverseerNode) -> R) -> R {
+        if crate::addressing::is_wrapper(node) {
+            return work(self, node);
+        }
+        if self.levels.is_empty() {
+            self.levels.push(crate::addressing::Level::default());
+        }
+        let segment = self.levels.last_mut().expect("a level").segment(&node.name);
+        self.trail.push(segment);
+        self.levels.push(crate::addressing::Level::default());
+        let outcome = work(self, node);
+        self.trail.pop();
+        self.levels.pop();
+        outcome
+    }
+
+    /// Do `work` and have the walk where it was: the names it met at this level are met again by
+    /// the walk into the same children that follows.
+    fn without_moving<R>(&mut self, work: impl FnOnce(&mut Walk) -> R) -> R {
+        let before = (self.trail.clone(), self.levels.clone());
+        let outcome = work(self);
+        (self.trail, self.levels) = before;
+        outcome
+    }
+
+    /// The template the block of an instance the walk is inside of wrote onto, which a reference
+    /// names - by the base's file and its name, as the base's own references are settled, or by
+    /// its name alone, as the document names it.
+    fn brought_in(&self, path: &str) -> Option<OverseerNode> {
+        let found = crate::bases::reference(path);
+        if found.entry.is_some() {
+            return None;
+        }
+        self.brought_in.iter().rev().find_map(|instance| {
+            let template = instance.templates.iter().find(|t| t.name == found.name)?;
+            match &found.file {
+                None => Some(template.clone()),
+                Some(file) if *file == instance.file || crate::bases::path_of(file) == instance.file => {
+                    Some(template.clone())
+                }
+                Some(_) => None,
+            }
+        })
+    }
 }
 
 /// The templates an instance of another file's node holds that its block wrote onto, as merged,
@@ -36,33 +123,14 @@ pub(super) struct BroughtIn {
     templates: Vec<OverseerNode>,
 }
 
-/// The template the block of an instance the walk is inside of wrote onto, which a reference
-/// names - by the base's file and its name, as the base's own references are settled, or by its
-/// name alone, as the document names it.
-fn brought_in(path: &str) -> Option<OverseerNode> {
-    let found = crate::bases::reference(path);
-    if found.entry.is_some() {
-        return None;
-    }
-    BROUGHT_IN.with(|stack| {
-        let stack = stack.borrow();
-        stack.iter().rev().find_map(|instance| {
-            let template = instance.templates.iter().find(|t| t.name == found.name)?;
-            match &found.file {
-                None => Some(template.clone()),
-                Some(file) if *file == instance.file || crate::bases::path_of(file) == instance.file => {
-                    Some(template.clone())
-                }
-                Some(_) => None,
-            }
-        })
-    })
-}
-
 /// As `bases::find_or_why`, finding first a template an instance the walk is inside of wrote
 /// onto - see `BroughtIn` - and refusing a node nothing can be made from, such as a list.
-pub(super) fn find_template_or_why(all_nodes: &[OverseerNode], path: &str) -> Result<Option<OverseerNode>, String> {
-    let found = match brought_in(path) {
+pub(super) fn find_template_or_why(
+    all_nodes: &[OverseerNode],
+    path: &str,
+    walk: &Walk,
+) -> Result<Option<OverseerNode>, String> {
+    let found = match walk.brought_in(path) {
         Some(found) => Some(found),
         None => crate::bases::find_or_why(all_nodes, path)?,
     };
@@ -213,17 +281,17 @@ pub(crate) fn as_a_template(
     template: OverseerNode,
     path: &str,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> OverseerNode {
     let key = crate::bases::short(path);
-    if template.template().is_none() || WORKING_OUT.with(|on| on.borrow().contains(&key)) {
+    if template.template().is_none() || walk.working_out.contains(&key) {
         return template;
     }
-    let working_out = crate::scoped::push(&WORKING_OUT, key);
+    walk.working_out.push(key);
     let _for_a_moment = room::for_a_moment();
     let mut worked = template.clone();
-    resolve_node_templates(&mut worked, all_nodes, missed);
-    drop(working_out);
+    resolve_node_templates(&mut worked, all_nodes, walk);
+    walk.working_out.pop();
     if worked.template().is_some() {
         return template;
     }
@@ -242,51 +310,6 @@ pub(crate) fn as_a_template(
             )
     });
     worked
-}
-
-// Where the walk of `resolve_node_templates` is, named as an address names it: the steps so far,
-// and the names met at each level, for `addressing::Level`. What windows a list a template gave
-// needs its address - see `window_the_list`.
-thread_local! {
-    pub(super) static WALKED: std::cell::RefCell<(Vec<String>, Vec<crate::addressing::Level>)> =
-        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
-}
-
-/// Step the walk into a node about to be resolved, unless it is a wrapper, which is no step.
-pub(super) fn step_into(node: &OverseerNode) -> Stepped {
-    if crate::addressing::is_wrapper(node) {
-        return Stepped(false);
-    }
-    WALKED.with(|w| {
-        let (trail, levels) = &mut *w.borrow_mut();
-        if levels.is_empty() {
-            levels.push(crate::addressing::Level::default());
-        }
-        let segment = levels.last_mut().expect("a level").segment(&node.name);
-        trail.push(segment);
-        levels.push(crate::addressing::Level::default());
-    });
-    Stepped(true)
-}
-
-/// One step of the walk, and whether it was one; stepped out of when dropped, a panic included.
-#[must_use]
-pub(super) struct Stepped(bool);
-
-impl Drop for Stepped {
-    fn drop(&mut self) {
-        if self.0 {
-            WALKED.with(|w| {
-                let (trail, levels) = &mut *w.borrow_mut();
-                trail.pop();
-                levels.pop();
-            });
-        }
-    }
-}
-
-pub(super) fn step_out(stepped: Stepped) {
-    drop(stepped);
 }
 
 /// What one reference stacked on a template gives: the parameters and the elements the node it
@@ -429,7 +452,7 @@ fn what_an_entry_writes(entry: &OverseerNode) -> Vec<OverseerNode> {
 fn what_is_stacked(
     reference: &str,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> Result<Option<Stacked>, String> {
     let reference = through_a_mount(all_nodes, reference)?;
     let parsed = crate::bases::reference(&reference);
@@ -451,7 +474,7 @@ fn what_is_stacked(
         // it, which matters for one the template it is stacked on has no field for.
         if let Some(path) = entry_template {
             if let Some(template) = crate::bases::find(all_nodes, &path) {
-                let template = as_a_template(template, &path, all_nodes, missed);
+                let template = as_a_template(template, &path, all_nodes, walk);
                 infer_dash_types_from_template(&mut holder, &template);
             }
         }
@@ -461,10 +484,10 @@ fn what_is_stacked(
             file,
         }));
     }
-    let Some(template) = find_template_or_why(all_nodes, &reference)? else {
+    let Some(template) = find_template_or_why(all_nodes, &reference, walk)? else {
         return Ok(None);
     };
-    let template = as_a_template(template, &reference, all_nodes, missed);
+    let template = as_a_template(template, &reference, all_nodes, walk);
     Ok(Some(Stacked {
         parameters: own(&template.parameters, true),
         children: template.children,
@@ -483,7 +506,7 @@ pub(crate) fn with_stacked(
     template: &OverseerNode,
     stack: &[String],
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> StackedTemplate {
     fn as_read_nowhere(node: &mut OverseerNode) {
         node.source_snapshot = None;
@@ -516,7 +539,7 @@ pub(crate) fn with_stacked(
         files: Vec::new(),
     };
     for reference in stack {
-        let stacked = match what_is_stacked(reference, all_nodes, missed) {
+        let stacked = match what_is_stacked(reference, all_nodes, walk) {
             Ok(Some(stacked)) => stacked,
             Ok(None) => {
                 made.errors.push(format!("no '{}' to stack", reference));
@@ -593,12 +616,12 @@ pub(crate) fn note_the_stack(node: &mut OverseerNode, errors: &[String], files: 
 /// Resolves templates for a single node and its children: a list's entries, a grid's or a
 /// calendar's cells, the node itself when it is an instance of a template, and then everything
 /// under it.
-/// Returns true if any progress was made in this pass, and adds to `missed` the name of each
+/// Returns true if any progress was made in this pass, and adds to `Walk::missed` the name of each
 /// template it was asked for and could not find.
 pub(super) fn resolve_node_templates(
     node: &mut OverseerNode,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> bool {
     let mut local_progress = false;
 
@@ -614,32 +637,32 @@ pub(super) fn resolve_node_templates(
         node.node_type
     );
 
-    if node.node_type == "list" && make_list_entries(node, all_nodes, missed) {
+    if node.node_type == "list" && make_list_entries(node, all_nodes, walk) {
         local_progress = true;
     }
-    if matches!(node.node_type.as_str(), "grid" | "array") && make_grid_cells(node, all_nodes, missed) {
+    if matches!(node.node_type.as_str(), "grid" | "array") && make_grid_cells(node, all_nodes, walk) {
         local_progress = true;
     }
-    if node.node_type == "calendar" && make_calendar_cells(node, all_nodes, missed) {
+    if node.node_type == "calendar" && make_calendar_cells(node, all_nodes, walk) {
         local_progress = true;
     }
     let mut brought_in = None;
-    let instantiating = make_instance(node, all_nodes, missed, &mut brought_in);
+    let instantiating = make_instance(node, all_nodes, walk, &mut brought_in);
     if instantiating.is_some() {
         local_progress = true;
     }
 
     // Recursively process children
-    let instantiating = instantiating.map(|key| crate::scoped::push(&INSTANTIATING, key));
-    let brought_in = brought_in.map(|brought_in| crate::scoped::push(&BROUGHT_IN, brought_in));
+    let above = (walk.instantiating.len(), walk.brought_in.len());
+    walk.instantiating.extend(instantiating);
+    walk.brought_in.extend(brought_in);
     for child in node.children.iter_mut() {
-        let stepped = step_into(child);
-        if resolve_node_templates(child, all_nodes, missed) {
+        if walk.stepping_into(child, |walk, child| resolve_node_templates(child, all_nodes, walk)) {
             local_progress = true;
         }
-        step_out(stepped);
     }
-    drop((instantiating, brought_in));
+    walk.instantiating.truncate(above.0);
+    walk.brought_in.truncate(above.1);
 
     debug_resolver!(
         "[RESOLVER] Finished resolving node: {} (final type: {}) - progress: {}",
@@ -655,15 +678,15 @@ pub(super) fn resolve_node_templates(
 fn make_list_entries(
     node: &mut OverseerNode,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> bool {
     // Before anything is made from the template, so an entry kept in a part is made as one
     // written in the document is - see `parts`. A list with a window reads only as much as
     // that needs, and one a template gave is windowed here - see `window_the_list`. Not in a
     // template being made ready to copy, which is at no address of the document.
-    let address = WALKED.with(|w| w.borrow().0.join("/"));
+    let address = walk.address();
     let windowed = window_of(node).is_some();
-    if windowed && WORKING_OUT.with(|on| on.borrow().is_empty()) {
+    if windowed && !walk.in_a_template() {
         if !WINDOWED.with(|w| w.borrow().contains(&address)) {
             let trail: Vec<String> = address.split('/').map(str::to_string).collect();
             window_the_list(node, all_nodes, &trail);
@@ -684,8 +707,8 @@ fn make_list_entries(
             _ => None,
         };
         if let Some(path) = template_path {
-            if let Some(template_node) = find_template_or_why(all_nodes, &path).ok().flatten() {
-                let template_node = as_a_template(template_node, &path, all_nodes, missed);
+            if let Some(template_node) = find_template_or_why(all_nodes, &path, walk).ok().flatten() {
+                let template_node = as_a_template(template_node, &path, all_nodes, walk);
                 let columns = table_columns(&template_node);
                 node.parameters
                     .insert(marks::COLUMNS.to_string(), OverseerValue::String(columns));
@@ -695,7 +718,7 @@ fn make_list_entries(
 
     match node.parameters.get("entry").cloned() {
         Some(OverseerValue::Template(template_path)) => {
-            make_entries_from_template(node, &template_path, all_nodes, missed)
+            make_entries_from_template(node, &template_path, all_nodes, walk)
         }
         Some(OverseerValue::String(type_name)) => make_entries_of_type(node, &type_name),
         _ => false,
@@ -704,15 +727,15 @@ fn make_list_entries(
 
 /// Makes each entry of a list from the list's template, `<../Task>`, `<Task>` or `<base.os/Task>`
 /// for one of another file, and says whether any of them changed. A template that is not there
-/// yet is named in `missed`, to be tried again on the next pass.
+/// yet is named in `Walk::missed`, to be tried again on the next pass.
 fn make_entries_from_template(
     node: &mut OverseerNode,
     template_path: &str,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> bool {
     let reference = crate::bases::reference(template_path);
-    let found = find_template_or_why(all_nodes, template_path);
+    let found = find_template_or_why(all_nodes, template_path, walk);
     if let Err(why) = &found {
         node.parameters.insert(
             crate::bases::ERROR.to_string(),
@@ -722,11 +745,11 @@ fn make_entries_from_template(
     let found = found
         .ok()
         .flatten()
-        .map(|template_node| as_a_template(template_node, template_path, all_nodes, missed));
+        .map(|template_node| as_a_template(template_node, template_path, all_nodes, walk));
     let Some(template_node) = found else {
         // One in another file is there or not whatever this document comes to hold.
         if reference.file.is_none() {
-            missed.push(reference.name.clone());
+            walk.missed.push(reference.name.clone());
         }
         return false;
     };
@@ -771,7 +794,7 @@ fn make_entries_from_template(
         // An entry with more stacked on the list's template is made from the two together - see
         // `with_stacked`.
         let stacked = stack_of_entry(list_item)
-            .map(|stack| with_stacked(&template_node, &stack, all_nodes, missed));
+            .map(|stack| with_stacked(&template_node, &stack, all_nodes, walk));
         let template = stacked.as_ref().map_or(&template_node, |stacked| &stacked.template);
         if stacked.is_some() {
             if let Err(why) = room::take(1, template, &list) {
@@ -792,7 +815,7 @@ fn make_entries_from_template(
         if !list_item.children.is_empty() {
             made.parameters = list_item.parameters.clone();
             instantiate(&mut made, template, Made::Entry(&style), copy);
-            if write_entry_block(&mut made, list_item, all_nodes, missed) {
+            if write_entry_block(&mut made, list_item, all_nodes, walk) {
                 progress = true;
             }
         } else if let Some(value) = list_item.parameters.get("value") {
@@ -849,7 +872,7 @@ fn write_entry_block(
     made: &mut OverseerNode,
     list_item: &OverseerNode,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
 ) -> bool {
     // Placed after the children the entry writes, whose places the parser gave them.
     for (place, child) in made.children.iter_mut().enumerate() {
@@ -857,11 +880,9 @@ fn write_entry_block(
     }
     // The walk is at the list here, and steps into the entry only once every entry is made:
     // stepped into for the instances it expands, and put back as it was.
-    let walked = WALKED.with(|w| w.borrow().clone());
-    let stepped = step_into(made);
-    let progress = expand_unnamed_instances(made, all_nodes, missed);
-    step_out(stepped);
-    WALKED.with(|w| *w.borrow_mut() = walked);
+    let progress = walk.without_moving(|walk| {
+        walk.stepping_into(made, |walk, made| expand_unnamed_instances(made, all_nodes, walk))
+    });
     merge_node(made, &list_item.children, all_nodes);
     keep_its_own_text(made, list_item);
     for written in list_item.children.iter() {
@@ -1089,7 +1110,7 @@ pub(crate) fn mark_as_template_copy(node: &mut OverseerNode) {
 fn make_instance(
     node: &mut OverseerNode,
     all_nodes: &[OverseerNode],
-    missed: &mut Vec<String>,
+    walk: &mut Walk,
     brought_in: &mut Option<BroughtIn>,
 ) -> Option<String> {
     let template_path = node.template()?.to_string();
@@ -1102,11 +1123,11 @@ fn make_instance(
     // however deep it goes, so only the first kind is refused.
     let copied_from_template_text = node.parameters.contains_key(marks::TEMPLATE_NODE);
     let found = if copied_from_template_text
-        && INSTANTIATING.with(|above| above.borrow().contains(&key))
+        && walk.instantiating.contains(&key)
     {
         Err(format!("'{}' holds an instance of itself", template_name))
     } else {
-        find_template_or_why(all_nodes, template_path)
+        find_template_or_why(all_nodes, template_path, walk)
     };
     if let Err(why) = &found {
         node.parameters.insert(
@@ -1117,7 +1138,7 @@ fn make_instance(
     let found = found
         .ok()
         .flatten()
-        .map(|template_node| as_a_template(template_node, template_path, all_nodes, missed));
+        .map(|template_node| as_a_template(template_node, template_path, all_nodes, walk));
     // `<Card, Fancy>`: what follows the first is stacked on it - see `with_stacked`.
     let (_, stack) = crate::bases::first_and_stacked(template_path);
     let mut stack_errors = Vec::new();
@@ -1126,7 +1147,7 @@ fn make_instance(
         if stack.is_empty() {
             return template_node;
         }
-        let made = with_stacked(&template_node, &stack, all_nodes, missed);
+        let made = with_stacked(&template_node, &stack, all_nodes, walk);
         stack_errors = made.errors;
         stack_files = made.files;
         made.template
@@ -1162,16 +1183,15 @@ fn make_instance(
                 OverseerValue::String(override_names.join(",")),
             );
             // Under the instance's own key, as the walk into its children will be.
-            let inside = instantiating.clone().map(|key| crate::scoped::push(&INSTANTIATING, key));
+            let above = walk.instantiating.len();
+            walk.instantiating.extend(instantiating.clone());
             // Progress is claimed whatever this expands, as the instance itself is made. The walk
             // is put back as it was afterwards, as `write_entry_block` does: what the expansion
             // stepped into it met at this level, and the walk into the children that follows met
             // each of them a second time, as `Days#1` - a calendar in an unnamed card of a base
             // worked its range out at an address that is not there.
-            let walked = WALKED.with(|w| w.borrow().clone());
-            expand_unnamed_instances(node, all_nodes, missed);
-            WALKED.with(|w| *w.borrow_mut() = walked);
-            drop(inside);
+            walk.without_moving(|walk| expand_unnamed_instances(node, all_nodes, walk));
+            walk.instantiating.truncate(above);
             merge_node(node, &instance_children, all_nodes);
             if let Some(file) = &reference.file {
                 let file = crate::bases::path_of(file);
@@ -1186,7 +1206,7 @@ fn make_instance(
         // overrides.
         node.set_template(None);
     } else if reference.file.is_none() && node.parameters.get(crate::bases::ERROR).is_none() {
-        missed.push(template_name.to_string());
+        walk.missed.push(template_name.to_string());
     }
     // Whether the copy was made or not: a base missing now is to be read again once it is there.
     if let Some(file) = &reference.file {

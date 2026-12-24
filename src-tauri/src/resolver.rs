@@ -75,7 +75,7 @@ pub use windows::{
 pub(crate) use merge::{mark_template_child_recursive, merge_node, written_mark};
 pub(crate) use passes::note_whole_walk;
 pub(crate) use templates::{
-    as_a_template, mark_as_template_copy, note_the_stack, overridden_in, with_stacked,
+    Walk, as_a_template, mark_as_template_copy, note_the_stack, overridden_in, with_stacked,
 };
 pub(crate) use vocabularies::vocabulary_list_names;
 use layout::resolve_layout_parameters;
@@ -85,7 +85,7 @@ use passes::{
 };
 use reach::{Guessing, guess_for, guess_key, keep_guess, reach_links};
 use sort_keys::compute_list_ui_sort_keys;
-use templates::{resolve_node_templates, step_into, step_out, BROUGHT_IN, WALKED};
+use templates::resolve_node_templates;
 use vocabularies::{name_mounted_vocabularies, name_unread_entries};
 use windows::apply_list_windows;
 
@@ -101,10 +101,6 @@ use windows::apply_list_windows;
 /// mounted list, which arrives without the template it was written with, misses on every pass.
 fn resolve_templates_multipass(nodes: &mut [OverseerNode]) {
     const MAX_PASSES: usize = 10; // Prevent infinite loops
-    // The walk's place, put back when it is over: one that panicked leaves none behind, and one
-    // begun in the middle of another's gives that one its place again.
-    let _walked = crate::scoped::put(&WALKED, (Vec::new(), Vec::new()));
-    let _brought_in = crate::scoped::put(&BROUGHT_IN, Vec::new());
     // One count for all the passes: what one of them made, the next does not make again.
     let _counting = room::counting(nodes);
     let mut pass = 0;
@@ -114,7 +110,6 @@ fn resolve_templates_multipass(nodes: &mut [OverseerNode]) {
     while made_progress && found_a_missed_template && pass < MAX_PASSES {
         made_progress = false;
         pass += 1;
-        let mut missed: Vec<String> = Vec::new();
         debug_resolver!("[RESOLVER] Template resolution pass {}", pass);
 
         // Create a snapshot of nodes for template lookup (immutable reference)
@@ -125,18 +120,15 @@ fn resolve_templates_multipass(nodes: &mut [OverseerNode]) {
         let t_pass = std::time::Instant::now();
 
         // Try to resolve templates in this pass
-        WALKED.with(|w| *w.borrow_mut() = (Vec::new(), vec![crate::addressing::Level::default()]));
-        BROUGHT_IN.with(|stack| stack.borrow_mut().clear());
+        let mut walk = Walk::at(Vec::new());
         for node in nodes.iter_mut() {
-            let stepped = step_into(node);
-            if resolve_node_templates(node, &nodes_snapshot, &mut missed) {
+            if walk.stepping_into(node, |walk, node| resolve_node_templates(node, &nodes_snapshot, walk)) {
                 made_progress = true;
             }
-            step_out(stepped);
         }
         TEMPLATE_PASSES.with(|p| p.set(pass));
         found_a_missed_template = made_progress
-            && missed.iter().any(|name| names_a_node(nodes, name));
+            && walk.missed.iter().any(|name| names_a_node(nodes, name));
         if profiling {
             eprintln!(
                 "[PHASE]     tmpl pass {} {:.1} ms (clone {:.1} ms) progress={}",

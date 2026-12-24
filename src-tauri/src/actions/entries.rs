@@ -124,7 +124,7 @@ impl ActionExecutor {
         }
         let worked_out = |found: OverseerNode, within: &[OverseerNode]| {
             let why_not = crate::bases::why_no_template(within, name, &found);
-            (crate::resolver::as_a_template(found, name, within, &mut Vec::new()), why_not)
+            (crate::resolver::as_a_template(found, name, within, &mut crate::resolver::Walk::default()), why_not)
         };
         if let Some(found) = overridden {
             return Some(worked_out(found, document));
@@ -1167,7 +1167,7 @@ impl ActionExecutor {
                     let template_def = if stack.is_empty() {
                         template_def
                     } else {
-                        let made = crate::resolver::with_stacked(&template_def, &stack, document, &mut Vec::new());
+                        let made = crate::resolver::with_stacked(&template_def, &stack, document, &mut crate::resolver::Walk::default());
                         // An entry made from something that is not there would be written, and
                         // read back as a broken one from then on.
                         if let Some(why) = made.errors.first() {

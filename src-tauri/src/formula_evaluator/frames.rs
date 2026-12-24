@@ -2,8 +2,8 @@
 
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
-use std::cell::RefCell;
-use super::FormulaEvaluator;
+use std::cell::OnceCell;
+use super::{FormulaEvaluator, Reads};
 
 /// A node a mount brought in from another file, as the pass's document has it.
 ///
@@ -26,7 +26,7 @@ pub(super) struct Boundary {
     /// The frame, once a formula has asked for it - or `None` within, when there is none. Held
     /// here as well as in `FRAMES`, so it lives as long as the pass that reads it, whatever
     /// `FRAMES` lets go of meanwhile.
-    frame: Option<Option<std::sync::Arc<FrameRoots>>>,
+    frame: OnceCell<Option<std::sync::Arc<FrameRoots>>>,
 }
 
 /// What a host keeps of a node a mount brought in - see `FormulaEvaluator::mounted_values_kept`.
@@ -100,15 +100,6 @@ pub(super) struct FrameRoots {
 /// two of them with other copies share one, and `copies_beside` cannot take one's for the other's.
 static SHARING: parking_lot::Mutex<Vec<std::sync::Weak<FrameRoots>>> = parking_lot::Mutex::new(Vec::new());
 
-thread_local! {
-    /// The frames that share a reading, which this thread's pass has handed out - where
-    /// `copies_beside` finds the copies beside a top. Let go of with the pass root, which holds
-    /// the same frames in its boundaries.
-    pub(super) static SHARED_IN_PASS: RefCell<Vec<std::sync::Arc<FrameRoots>>> = const { RefCell::new(Vec::new()) };
-    /// Whether `SHARED_IN_PASS` holds any, asked first: most passes hand out no frame at all.
-    pub(super) static ANY_SHARED_IN_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 // Several threads' passes read the same frame at once, through references the lock does not
 // cover - which is sound only while a node has no interior mutability.
 pub(super) const _: fn() = || {
@@ -120,52 +111,49 @@ impl FormulaEvaluator {
     /// Where a formula at `path` in `root` is to be worked out: in the frame of the mounted file
     /// it is in, at its place there - see `Boundary`. `None` when it is the pass's document's own,
     /// or the root is not the pass's document.
-    pub(super) fn in_its_own_document(path: &[String], root: &[OverseerNode]) -> Option<(&'static [OverseerNode], Vec<String>)> {
-        Self::with_pass_root_if_free(|slot| {
-            let held = slot.as_mut()?;
-            if held.root != root.as_ptr() || held.len != root.len() {
-                return None;
+    pub(super) fn in_its_own_document<'a>(
+        path: &[String],
+        root: &[OverseerNode],
+        reads: &Reads<'a>,
+    ) -> Option<(&'a [OverseerNode], Vec<String>)> {
+        if !Self::is_the_pass_root(root, reads) {
+            return None;
+        }
+        let (pass, whole) = reads.found_in()?;
+        let boundaries = pass.boundaries.get_or_init(|| Self::boundaries_in(whole));
+        let (place, boundary) = boundaries
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| path.len() >= b.at.len() && path[..b.at.len()] == b.at[..])
+            .max_by_key(|(_, b)| b.at.len())?;
+        let made = boundary.frame.get().is_none();
+        let frame = boundary
+            .frame
+            .get_or_init(|| Self::frame(&boundary.file, &boundary.stamp, boundary.copies.clone()))
+            .as_ref()?;
+        // Once a pass for each boundary: a context is made here for every node worked out, and
+        // most are made in a frame already known.
+        if made && frame.shares {
+            let mut shared = pass.shared.borrow_mut();
+            let there = |other: &usize| {
+                boundaries[*other].frame.get().and_then(Option::as_ref).is_some_and(|f| std::sync::Arc::ptr_eq(f, frame))
+            };
+            if !shared.iter().any(there) {
+                shared.push(place);
             }
-            // SAFETY: as in `path_in_pass` - the pass's document, read while nothing writes it.
-            let whole: &[OverseerNode] = unsafe { std::slice::from_raw_parts(held.root, held.len) };
-            let boundaries = held.boundaries.get_or_insert_with(|| Self::boundaries_in(whole));
-            let boundary = boundaries
-                .iter_mut()
-                .filter(|b| path.len() >= b.at.len() && path[..b.at.len()] == b.at[..])
-                .max_by_key(|b| b.at.len())?;
-            let made = boundary.frame.is_none();
-            let frame = boundary
-                .frame
-                .get_or_insert_with(|| Self::frame(&boundary.file, &boundary.stamp, boundary.copies.clone()))
-                .as_ref()?;
-            // Once a pass for each boundary, the boundaries being the pass root's: a context is
-            // made here for every node worked out, and most are made in a frame already known.
-            if made && frame.shares {
-                SHARED_IN_PASS.with(|held| {
-                    let mut held = held.borrow_mut();
-                    if !held.iter().any(|f| std::sync::Arc::ptr_eq(f, frame)) {
-                        held.push(frame.clone());
-                    }
-                });
-                ANY_SHARED_IN_PASS.set(true);
-            }
-            // SAFETY: the frame is held by the boundary, which the pass root holds, and holds the
-            // reading its top is - which the mounted files' cache may let go of meanwhile, but not
-            // free. The pass root is only let go of as a pass ends or the next begins - when no
-            // context made while it was set is left.
-            let frame: &'static [OverseerNode] = unsafe { std::slice::from_raw_parts(frame.top.as_ptr(), frame.top.len()) };
-            let mut own = boundary.source.clone();
-            own.extend_from_slice(&path[boundary.at.len()..]);
-            Some((frame, own))
-        })?
+            pass.any_shared.set(true);
+        }
+        let mut own = boundary.source.clone();
+        own.extend_from_slice(&path[boundary.at.len()..]);
+        Some((frame.top.as_slice(), own))
     }
 
     /// The document a node of `root` is in: for one a mount brought in, the frame of the file it
     /// came from - see `Boundary` - and otherwise `root` itself, as it is outside a pass too.
-    pub(super) fn document_of<'a>(node: &OverseerNode, root: &'a [OverseerNode]) -> &'a [OverseerNode] {
-        Self::path_in_pass(node)
+    pub(super) fn document_of<'a>(node: &OverseerNode, root: &'a [OverseerNode], reads: &Reads<'a>) -> &'a [OverseerNode] {
+        Self::path_in_pass(node, reads)
             .filter(|(pass_root, _)| pass_root.as_ptr() == root.as_ptr())
-            .and_then(|(pass_root, path)| Self::in_its_own_document(&path, pass_root))
+            .and_then(|(pass_root, path)| Self::in_its_own_document(&path, pass_root, reads))
             .map_or(root, |(frame, _)| frame)
     }
 
@@ -223,7 +211,7 @@ impl FormulaEvaluator {
                             text(n, crate::actions::MOUNT_WITHIN).unwrap_or_default(),
                             reading
                         );
-                        out.push(Boundary { at, source, file, stamp, copies: seen, frame: None });
+                        out.push(Boundary { at, source, file, stamp, copies: seen, frame: OnceCell::new() });
                     }
                     // What it brought in is that file's, whose own mounts are worked out in it.
                 } else {
@@ -505,22 +493,17 @@ impl FormulaEvaluator {
         Some(roots)
     }
 
-    /// The host's copies of the contexts beside the top of a frame this thread's pass has handed
-    /// out - see `FrameRoots` - and none for any other document, whose copies are in it.
-    pub(super) fn copies_beside(root: &[OverseerNode]) -> &[OverseerNode] {
-        if !ANY_SHARED_IN_PASS.get() {
-            return &[];
-        }
-        SHARED_IN_PASS
-            .with(|held| {
-                let held = held.try_borrow().ok()?;
-                let frame = held.iter().find(|f| f.top.as_ptr() == root.as_ptr() && f.top.len() == root.len())?;
-                // SAFETY: the frame is held here until the pass root is let go of, when no context
-                // made from it is left - see `in_its_own_document` - and its copies are never
-                // changed. A top no frame here shares is a copy, or not a frame at all.
-                Some(unsafe { std::slice::from_raw_parts(frame.copies.as_ptr(), frame.copies.len()) })
-            })
-            .unwrap_or(&[])
+    /// The host's copies of the contexts beside the top of a frame the pass has handed out - see
+    /// `FrameRoots` - and none for any other document, whose copies are in it.
+    pub(super) fn copies_beside<'a>(root: &[OverseerNode], reads: &Reads<'a>) -> &'a [OverseerNode] {
+        let Some(pass) = reads.pass().filter(|pass| pass.any_shared.get()) else { return &[] };
+        let Some(boundaries) = pass.boundaries.get() else { return &[] };
+        pass.shared
+            .borrow()
+            .iter()
+            .filter_map(|place| boundaries[*place].frame.get()?.as_ref())
+            .find(|f| f.top.as_ptr() == root.as_ptr() && f.top.len() == root.len())
+            .map_or(&[], |f| f.copies.as_slice())
     }
 
     /// A document's top-level nodes, and for a frame the copies beside them - what was one slice
@@ -528,8 +511,11 @@ impl FormulaEvaluator {
     ///
     /// The copies are only looked for once the top is passed: a bare name is looked for at the
     /// top many times over in every formula of a large frame.
-    pub(super) fn top_level(root: &[OverseerNode]) -> impl Iterator<Item = &OverseerNode> {
-        root.iter().chain(std::iter::once(root).flat_map(|root| Self::copies_beside(root).iter()))
+    pub(super) fn top_level<'r, 'a: 'r>(
+        root: &'a [OverseerNode],
+        reads: &'r Reads<'a>,
+    ) -> impl Iterator<Item = &'a OverseerNode> + 'r {
+        root.iter().chain(std::iter::once(root).flat_map(|root| Self::copies_beside(root, reads).iter()))
     }
 
     /// Lets go of the frames nothing will ask for again: those of files that have changed since

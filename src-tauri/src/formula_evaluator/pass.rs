@@ -3,18 +3,21 @@
 
 use crate::types::{OverseerError, OverseerNode, OverseerValue};
 use chrono::{DateTime, Utc};
-use std::cell::RefCell;
-use super::frames::{ANY_SHARED_IN_PASS, Boundary, SHARED_IN_PASS};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::rc::Rc;
+use super::frames::Boundary;
 use super::indexes::EqualityIndex;
 use super::{CLOCK, FormulaEvaluator, PRESSED_ENTRY};
 
 /// What a pass has worked out already: each formula, by where it stands and what it says, with its
-/// value and what it was worked out from - see `FormulaEvaluator::with_memo`.
-type Memo = std::collections::HashMap<(String, String), (OverseerValue, Vec<String>)>;
+/// value and what it was worked out from - see `Pass::memo`.
+type Memo = HashMap<(String, String), (OverseerValue, Vec<String>)>;
 
 /// The indexes a pass has built, by the list's address in memory and the field it is keyed on;
-/// `None` for a list that cannot be indexed - see `FormulaEvaluator::with_index_cache`.
-type Indexes = std::collections::HashMap<(usize, String), Option<EqualityIndex>>;
+/// `None` for a list that cannot be indexed - see `Pass::indexes`.
+type Indexes = HashMap<(usize, String), Option<EqualityIndex>>;
 
 thread_local! {
     /// See `FormulaEvaluator::circles_cut`.
@@ -57,43 +60,218 @@ impl Drop for ClockPin {
     }
 }
 
-/// The document a pass reads from - see `FormulaEvaluator::with_pass_root`.
-pub(super) struct PassRoot {
-    pub(super) root: *const OverseerNode,
-    pub(super) len: usize,
-    paths: Option<std::collections::HashMap<usize, Vec<String>>>,
+/// What one pass over a document keeps while it works out the document's formulas.
+///
+/// A value of its own rather than the thread's, handed to everything the pass reads through - see
+/// `Reads` - so a document worked out in the middle of another's pass, such as a `sharing.os` read
+/// to answer who may read a file, has one of its own, and neither sees or ends the other's.
+///
+/// It holds no reference into the document, because the document is written between the nodes a
+/// pass works out: nodes are told apart by where they are in memory, which stays the same for as
+/// long as the pass lasts, and the document is lent anew for each reading of it.
+pub struct Pass {
+    /// Whether a node reached without its path is looked for in the document - see
+    /// `FormulaEvaluator::path_in_pass`.
+    finds_nodes: bool,
+    /// The document, by where its top is and how many nodes are there.
+    document: (usize, usize),
+    /// The answers so far, for a pass whose document cannot give one formula two of them.
+    ///
+    /// Only for the passes over the formulas: an action's formulas are read between its writes,
+    /// where a kept answer would be a stale one.
+    memo: Option<RefCell<Memo>>,
+    /// The indexes built during this pass, by the list they describe and the field they key on.
+    ///
+    /// `None` while nothing holds the document still, for the same reason the memo is: an index is
+    /// only sound while no node is added, removed or moved, and the addresses keying it belong to
+    /// the document as it stands.
+    ///
+    /// A stored `None` is a verdict rather than a gap - it records that this list cannot be
+    /// indexed, so a list of numbers is examined once instead of on each of thousands of calls.
+    indexes: RefCell<Option<Indexes>>,
+    /// The same for the levels steps are taken into, held exactly as long.
+    steps: crate::addressing::StepIndexes,
+    /// Where every node is, gathered the first time one is asked for.
+    paths: OnceCell<HashMap<usize, Vec<String>>>,
     /// Where the nodes mounts brought in are - see `Boundary`.
-    pub(super) boundaries: Option<Vec<Boundary>>,
+    pub(super) boundaries: OnceCell<Vec<Boundary>>,
+    /// The boundaries whose frames share a reading, one for each frame handed out - where
+    /// `copies_beside` finds the copies beside a top.
+    pub(super) shared: RefCell<Vec<usize>>,
+    /// Whether `shared` holds any, asked first: most passes hand out no such frame.
+    pub(super) any_shared: Cell<bool>,
+    under_way: UnderWay,
 }
 
-thread_local! {
-    /// See `FormulaEvaluator::with_pass_root`.
-    static PASS_ROOT: RefCell<Option<PassRoot>> = const { RefCell::new(None) };
-}
+impl Pass {
+    fn new(document: &[OverseerNode]) -> Pass {
+        Pass {
+            finds_nodes: true,
+            document: (document.as_ptr() as usize, document.len()),
+            memo: None,
+            indexes: RefCell::default(),
+            steps: Default::default(),
+            paths: OnceCell::new(),
+            boundaries: OnceCell::new(),
+            shared: RefCell::default(),
+            any_shared: Cell::new(false),
+            under_way: UnderWay::default(),
+        }
+    }
 
-/// A pass over a document - see `FormulaEvaluator::begin_pass_over`. What it kept and the document
-/// it read are let go of when this is dropped.
-#[must_use]
-pub struct PassHeld;
+    /// A pass over the formulas of `document`, which keeps every answer and every index until it
+    /// is dropped. What the pass writes meanwhile is only what it worked out.
+    pub fn over(document: &[OverseerNode]) -> Pass {
+        let pass = Pass { memo: Some(RefCell::default()), ..Pass::new(document) };
+        pass.index_from_here();
+        FormulaEvaluator::let_go_of_stale_frames(false);
+        pass
+    }
 
-impl Drop for PassHeld {
-    fn drop(&mut self) {
-        FormulaEvaluator::end_pass_memo();
+    /// For an action's formulas, read between its writes: `document` is known, so that a node
+    /// reached without its path is found in it, and nothing is kept of what is worked out.
+    ///
+    /// Without it a field nobody had worked out yet read as nothing when reached that way - a
+    /// square's own fields are worked out only where they are read, and a press writing
+    /// `$(Days.at("2026-10-27")/twice)` wrote 0 where a formula of the document had 3000.
+    pub fn reading(document: &[OverseerNode]) -> Pass {
+        Pass::new(document)
+    }
+
+    /// For the charts, whose series are worked out after the passes: a plot in a mounted node
+    /// reads its `source=` and its lambdas in its own file, as its formulas do, or
+    /// `/items/Rarities` was looked for at the host's top. A document that mounts nothing has no
+    /// node looked for in it: what a chart reads there is what the passes stored.
+    pub fn of_the_charts(document: &[OverseerNode]) -> Pass {
+        let boundaries = FormulaEvaluator::boundaries_in(document);
+        Pass { finds_nodes: !boundaries.is_empty(), boundaries: OnceCell::from(boundaries), ..Pass::new(document) }
+    }
+
+    /// Indexes for as long as the guard is held: for reading a document that nothing writes until
+    /// it is dropped.
+    ///
+    /// A chart's series is worked out outside the passes, after them, and each point of a plot
+    /// whose `y` filters a list walked the whole list: drums.os's history, two and a half thousand
+    /// records, for each of hundreds of points. Its series is written only once it is worked out,
+    /// so for that long the document holds still, as it does through a pass. Only the indexes, not
+    /// the memo: a plot's `x` and `y` are one formula worked out for many points.
+    pub fn indexes_while_unchanged(&self) -> IndexesHeld<'_> {
+        self.index_from_here();
+        IndexesHeld { pass: self }
+    }
+
+    fn index_from_here(&self) {
+        *self.indexes.borrow_mut() = Some(HashMap::new());
+        self.steps.hold();
+    }
+
+    /// Work on the indexes, if any are kept - never while a formula is worked out, which may ask
+    /// for one itself.
+    pub(super) fn with_indexes<R>(&self, f: impl FnOnce(&mut Indexes) -> R) -> Option<R> {
+        self.indexes.borrow_mut().as_mut().map(f)
+    }
+
+    fn is_over(&self, document: &[OverseerNode]) -> bool {
+        self.document == (document.as_ptr() as usize, document.len())
     }
 }
 
-/// Keeps the indexes `FormulaEvaluator::indexes_while_unchanged` began, and lets them go when
-/// dropped - unless a pass already kept them, which lets them go itself.
-pub struct IndexesHeld {
-    mine: bool,
+/// Lets go of the indexes `Pass::indexes_while_unchanged` began, when dropped.
+#[must_use = "the indexes are let go of as soon as this is dropped"]
+pub struct IndexesHeld<'p> {
+    pass: &'p Pass,
 }
 
-impl Drop for IndexesHeld {
+impl Drop for IndexesHeld<'_> {
     fn drop(&mut self) {
-        if self.mine {
-            FormulaEvaluator::with_index_cache(|slot| *slot = None);
-            crate::addressing::let_go_of_step_indexes();
+        *self.pass.indexes.borrow_mut() = None;
+        self.pass.steps.let_go();
+    }
+}
+
+/// What a formula is worked out by, beside where it stands: the pass it is worked out in, or on
+/// its own. Every context made while a formula is worked out has its reader's.
+#[derive(Clone)]
+pub enum Reads<'a> {
+    /// In a pass, which is over `document`. A context inside a mounted file's frame has the frame
+    /// for its root, and this one all the same.
+    In { pass: &'a Pass, document: &'a [OverseerNode] },
+    /// With no pass: nothing is kept, but for what is under way, or a circle would never end.
+    Alone(Rc<UnderWay>),
+}
+
+impl std::fmt::Debug for Reads<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if matches!(self, Reads::In { .. }) { "In" } else { "Alone" })
+    }
+}
+
+impl<'a> Reads<'a> {
+    /// What `pass` keeps, with the document it is over lent to it: for as long as nothing writes
+    /// the document.
+    pub fn of(pass: &'a Pass, document: &'a [OverseerNode]) -> Reads<'a> {
+        assert!(pass.is_over(document), "a pass is lent the document it was begun over");
+        Reads::In { pass, document }
+    }
+
+    pub fn alone() -> Reads<'a> {
+        Reads::Alone(Rc::default())
+    }
+
+    pub(super) fn pass(&self) -> Option<&'a Pass> {
+        match self {
+            Reads::In { pass, .. } => Some(pass),
+            Reads::Alone(_) => None,
         }
+    }
+
+    /// The pass and its document, when nodes are looked for in it.
+    pub(super) fn found_in(&self) -> Option<(&'a Pass, &'a [OverseerNode])> {
+        match self {
+            Reads::In { pass, document } if pass.finds_nodes => Some((pass, document)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn under_way(&self) -> &UnderWay {
+        match self {
+            Reads::In { pass, .. } => &pass.under_way,
+            Reads::Alone(under_way) => under_way,
+        }
+    }
+
+    /// The indexes of the levels a path steps into, when there are any.
+    pub(super) fn steps(&self) -> Option<&'a crate::addressing::StepIndexes> {
+        self.pass().map(|pass| &pass.steps)
+    }
+}
+
+/// What is being worked out at the moment, so that coming back round to it is a circle.
+#[derive(Default)]
+pub struct UnderWay {
+    /// Formulas, each by where it stands and what it says: `path1/path2|formula`.
+    pub(super) formulas: RefCell<HashSet<String>>,
+    /// Values, each by its node's path and which of its parameters it is.
+    values: RefCell<HashSet<(String, &'static str)>>,
+}
+
+/// Takes a key out of the set of what is under way, when dropped.
+#[must_use = "the key is taken out as soon as this is dropped"]
+pub(super) struct Entered<'k, K: Eq + Hash> {
+    set: &'k RefCell<HashSet<K>>,
+    key: &'k K,
+}
+
+/// Have the set hold `key` for as long as the guard lives, or nothing when it is there already.
+pub(super) fn enter<'k, K: Eq + Hash + Clone>(set: &'k RefCell<HashSet<K>>, key: &'k K) -> Option<Entered<'k, K>> {
+    // Made only when the key is new: a guard made and dropped would take the other's key out.
+    let new = set.borrow_mut().insert(key.clone());
+    new.then(|| Entered { set, key })
+}
+
+impl<K: Eq + Hash> Drop for Entered<'_, K> {
+    fn drop(&mut self) {
+        self.set.borrow_mut().remove(self.key);
     }
 }
 
@@ -207,14 +385,11 @@ impl FormulaEvaluator {
     pub(crate) fn work_out_once(
         path: &[String],
         which: &'static str,
+        reads: &Reads,
         work: impl FnOnce() -> Result<OverseerValue, OverseerError>,
     ) -> Option<OverseerValue> {
-        thread_local! {
-            static IN_FLIGHT: std::cell::RefCell<std::collections::HashSet<(String, &'static str)>> =
-                std::cell::RefCell::new(std::collections::HashSet::new());
-        }
         let key = (path.join("/"), which);
-        let Some(_in_flight) = crate::scoped::enter(&IN_FLIGHT, &key) else {
+        let Some(_in_flight) = enter(&reads.under_way().values, &key) else {
             CIRCLES_CUT.with(|c| c.set(c.get() + 1));
             Self::doubt_about(|| format!("circle at {}#{}", key.0, key.1));
             return None;
@@ -272,133 +447,9 @@ impl FormulaEvaluator {
         DOUBTS_SAID.with(|d| std::mem::take(&mut *d.borrow_mut()))
     }
 
-    /// The document a pass reads from, while it does. See `value_of_node`.
-    ///
-    /// Held as a pointer because a list's entries are handed to a lambda and to `sum` as bare
-    /// nodes, far from any context that knows the document. Set by the resolver around a pass,
-    /// for exactly as long as the snapshot it points into lives, and nowhere else.
-    pub(super) fn with_pass_root<R>(f: impl FnOnce(&mut Option<PassRoot>) -> R) -> R {
-        PASS_ROOT.with(|cell| f(&mut cell.borrow_mut()))
-    }
-
-    /// Say which document the pass about to run reads from, until the guard is dropped: a pointer
-    /// left behind by a pass that panicked would be read by the next one on this thread, once the
-    /// document it points into is gone.
-    ///
-    /// By pointer, because it is the document being written: a reference held for the pass would
-    /// be one into what the pass writes between the nodes it works out.
-    pub fn begin_pass_over(root: *const [OverseerNode]) -> PassHeld {
-        let held = PassHeld;
-        Self::begin_pass_memo();
-        Self::forget_pass_root();
-        Self::with_pass_root(|slot| {
-            *slot = Some(PassRoot {
-                root: root as *const OverseerNode,
-                len: root.len(),
-                paths: None,
-                boundaries: None,
-            })
-        });
-        Self::let_go_of_stale_frames(false);
-        held
-    }
-
-    /// Work out `read` with `root` as the document a node reached without its path is found in,
-    /// when no pass has one: an action's formulas, read between its writes.
-    ///
-    /// Without it a field nobody had worked out yet read as nothing when reached that way - a
-    /// square's own fields are worked out only where they are read, and a press writing
-    /// `$(Days.at("2026-10-27")/twice)` wrote 0 where a formula of the document had 3000. `root`
-    /// is borrowed for as long as `read` runs, so nothing writes it while the pointer is held,
-    /// and the pointer is let go of before the borrow ends, a panic included. Only the root is
-    /// set, not the memo: what an action reads changes between its steps.
-    pub fn reading<R>(root: &[OverseerNode], read: impl FnOnce() -> R) -> R {
-        struct LetGo;
-        impl Drop for LetGo {
-            fn drop(&mut self) {
-                FormulaEvaluator::forget_pass_root();
-            }
-        }
-        let set = Self::with_pass_root_if_free(|slot| {
-            if slot.is_some() {
-                return false;
-            }
-            *slot = Some(PassRoot {
-                root: root.as_ptr(),
-                len: root.len(),
-                paths: None,
-                boundaries: None,
-            });
-            true
-        })
-        .unwrap_or(false);
-        let _let_go = set.then_some(LetGo);
-        read()
-    }
-
-    /// Work out `read` with `root` as the pass's document when it holds anything a mount brought
-    /// in, so a context made for a node of a mounted file is made in that file's frame - see
-    /// `Boundary`. For the charts, whose series are worked out after the passes: a plot in a
-    /// mounted node reads its `source=` and its lambdas in its own file, as its formulas do, or
-    /// `/items/Rarities` was looked for at the host's top. `root` is written only where `read`
-    /// writes its results, never the nodes a boundary is made of; a document that mounts nothing
-    /// is read as before, without a pass root.
-    ///
-    /// A pointer rather than a reference, because `read` may write into the same document through
-    /// a pointer of its own, which a reference held across it would forbid.
-    ///
-    /// # Safety
-    ///
-    /// `root` must point to a live document that stays where it is until this returns, and nothing
-    /// else may write to it meanwhile. `read` itself may write only what the paragraph above allows:
-    /// its results, never a node a boundary is made of, nor the list `root` points to.
-    pub unsafe fn reading_mounts_over<R>(root: *const [OverseerNode], read: impl FnOnce() -> R) -> R {
-        struct LetGo;
-        impl Drop for LetGo {
-            fn drop(&mut self) {
-                FormulaEvaluator::forget_pass_root();
-            }
-        }
-        // SAFETY: the caller's document, which nothing writes while it is looked through here.
-        let whole: &[OverseerNode] = unsafe { &*root };
-        if Self::boundaries_in(whole).is_empty() {
-            return read();
-        }
-        let set = Self::with_pass_root_if_free(|slot| {
-            if slot.is_some() {
-                return false;
-            }
-            *slot = Some(PassRoot {
-                root: whole.as_ptr(),
-                len: whole.len(),
-                paths: None,
-                boundaries: None,
-            });
-            true
-        })
-        .unwrap_or(false);
-        let _let_go = set.then_some(LetGo);
-        read()
-    }
-
-    /// Whether `root` is the document the pass reads - false outside a pass.
-    pub(super) fn is_the_pass_root(root: &[OverseerNode]) -> bool {
-        Self::with_pass_root_if_free(|slot| {
-            slot.as_ref().is_some_and(|held| held.root == root.as_ptr() && held.len == root.len())
-        })
-        .unwrap_or(false)
-    }
-
-    /// The same as `with_pass_root`, or `None` while something further up the stack holds it.
-    pub(super) fn with_pass_root_if_free<R>(f: impl FnOnce(&mut Option<PassRoot>) -> R) -> Option<R> {
-        PASS_ROOT.with(|cell| cell.try_borrow_mut().ok().map(|mut slot| f(&mut slot)))
-    }
-
-    /// Let go of the pass root, and of the frames it handed out.
-    fn forget_pass_root() {
-        Self::with_pass_root(|slot| *slot = None);
-        SHARED_IN_PASS.with(|held| held.borrow_mut().clear());
-        ANY_SHARED_IN_PASS.set(false);
+    /// Whether `root` is the document the pass reads, rather than a mounted file's frame.
+    pub(super) fn is_the_pass_root(root: &[OverseerNode], reads: &Reads) -> bool {
+        reads.found_in().is_some_and(|(pass, _)| pass.is_over(root))
     }
 
     /// Where a node of the pass's document is, named as the resolver names it.
@@ -406,47 +457,43 @@ impl FormulaEvaluator {
     /// Every node's path, gathered the first time one is asked for and kept for the pass - the
     /// same walk the resolver makes, wrappers looked through and repeated names numbered, so a
     /// formula worked out here is keyed in the memo exactly as the resolver will key it.
-    pub(super) fn path_in_pass(node: &OverseerNode) -> Option<(&'static [OverseerNode], Vec<String>)> {
-        Self::with_pass_root(|slot| {
-            let held = slot.as_mut()?;
-            // SAFETY: set by `begin_pass_over` from the document the pass reads, and cleared by
-            // its guard before the pass lets go of it. Asked only while a node's formulas are
-            // worked out, when nothing is written; the pass writes between, when nothing asks.
-            let root: &'static [OverseerNode] =
-                unsafe { std::slice::from_raw_parts(held.root, held.len) };
-            let paths = held.paths.get_or_insert_with(|| {
-                fn gather(
-                    nodes: &[OverseerNode],
-                    trail: &mut Vec<String>,
-                    level: &mut crate::addressing::Level,
-                    out: &mut std::collections::HashMap<usize, Vec<String>>,
-                ) {
-                    for n in nodes {
-                        // Left out of view, nor anything under it: the resolver works out none of
-                        // it, and a read works out none of it either - it reads such an entry as
-                        // it always has. Nor is that in doubt, since no pass will store more.
-                        if crate::resolver::not_worked_out(n) {
-                            continue;
-                        }
-                        if crate::addressing::is_wrapper(n) {
-                            out.insert(n as *const OverseerNode as usize, trail.clone());
-                            gather(&n.children, trail, level, out);
-                        } else {
-                            trail.push(level.segment(&n.name));
-                            out.insert(n as *const OverseerNode as usize, trail.clone());
-                            gather(&n.children, trail, &mut crate::addressing::Level::default(), out);
-                            trail.pop();
-                        }
+    pub(super) fn path_in_pass<'a>(
+        node: &OverseerNode,
+        reads: &Reads<'a>,
+    ) -> Option<(&'a [OverseerNode], Vec<String>)> {
+        let (pass, root) = reads.found_in()?;
+        let paths = pass.paths.get_or_init(|| {
+            fn gather(
+                nodes: &[OverseerNode],
+                trail: &mut Vec<String>,
+                level: &mut crate::addressing::Level,
+                out: &mut std::collections::HashMap<usize, Vec<String>>,
+            ) {
+                for n in nodes {
+                    // Left out of view, nor anything under it: the resolver works out none of
+                    // it, and a read works out none of it either - it reads such an entry as
+                    // it always has. Nor is that in doubt, since no pass will store more.
+                    if crate::resolver::not_worked_out(n) {
+                        continue;
+                    }
+                    if crate::addressing::is_wrapper(n) {
+                        out.insert(n as *const OverseerNode as usize, trail.clone());
+                        gather(&n.children, trail, level, out);
+                    } else {
+                        trail.push(level.segment(&n.name));
+                        out.insert(n as *const OverseerNode as usize, trail.clone());
+                        gather(&n.children, trail, &mut crate::addressing::Level::default(), out);
+                        trail.pop();
                     }
                 }
-                let mut out = std::collections::HashMap::new();
-                // The top is a level like any other, as the resolver's walk names it.
-                gather(root, &mut Vec::new(), &mut crate::addressing::Level::default(), &mut out);
-                out
-            });
-            let path = paths.get(&(node as *const OverseerNode as usize))?.clone();
-            Some((root, path))
-        })
+            }
+            let mut out = std::collections::HashMap::new();
+            // The top is a level like any other, as the resolver's walk names it.
+            gather(root, &mut Vec::new(), &mut crate::addressing::Level::default(), &mut out);
+            out
+        });
+        let path = paths.get(&(node as *const OverseerNode as usize))?.clone();
+        Some((root, path))
     }
 
     /// What a node reached without its path reads as - an entry of a list handed to a lambda, to
@@ -458,99 +505,32 @@ impl FormulaEvaluator {
     /// and right on the second, and everything read from the total a pass after that. Worked out
     /// where the entry really is, it is the answer the pass will store, and the chain is done in
     /// one pass.
-    pub(super) fn value_of_node(node: &OverseerNode) -> Option<OverseerValue> {
+    pub(super) fn value_of_node(node: &OverseerNode, reads: &Reads) -> Option<OverseerValue> {
         if Self::unworked(&node.parameters) {
-            if let Some((root, path)) = Self::path_in_pass(node) {
+            if let Some((root, path)) = Self::path_in_pass(node, reads) {
                 // Not read on behalf of whatever asked: it read the list this sits in - see
                 // `dependencies::apart`.
                 return crate::dependencies::apart(|| {
-                    Self::get_effective_value_for_node(node, &path, root).ok()
+                    Self::effective_value(node, &path, root, reads).ok()
                 });
             }
         }
         Self::get_effective_param(&node.parameters, "value").cloned()
     }
 
-    /// Evaluate a formula expression string within the given context
-    /// Results cached for the duration of one evaluation pass.
-    ///
-    /// Off by default. The resolver switches it on around a pass, during which every read
-    /// goes through an immutable snapshot of the document; outside that window the document
-    /// is being mutated and a cache would serve stale values. Thread-local because passes
-    /// run on whichever thread the command arrived on.
-    pub(super) fn with_memo<R>(
-        f: impl FnOnce(&mut Option<Memo>) -> R,
-    ) -> R {
-        thread_local! {
-            static MEMO: std::cell::RefCell<Option<Memo>> = const { std::cell::RefCell::new(None) };
+    /// The answer a pass has kept, and what it was worked out from.
+    pub(super) fn memo_lookup(reads: &Reads, key: &(String, String)) -> Option<(OverseerValue, Vec<String>)> {
+        reads.pass()?.memo.as_ref()?.borrow().get(key).cloned()
+    }
+
+    pub(super) fn memo_store(reads: &Reads, key: (String, String), value: OverseerValue, read: Vec<String>) {
+        if let Some(memo) = reads.pass().and_then(|pass| pass.memo.as_ref()) {
+            memo.borrow_mut().insert(key, (value, read));
         }
-        MEMO.with(|cell| f(&mut cell.borrow_mut()))
     }
 
-    /// Start caching. Call once per pass; the previous contents are discarded.
-    fn begin_pass_memo() {
-        Self::with_memo(|slot| *slot = Some(std::collections::HashMap::new()));
-        Self::with_index_cache(|slot| *slot = Some(std::collections::HashMap::new()));
-        crate::addressing::hold_step_indexes();
-    }
-
-    /// Stop caching. Anything evaluated after this is computed fresh.
-    fn end_pass_memo() {
-        Self::with_memo(|slot| *slot = None);
-        Self::with_index_cache(|slot| *slot = None);
-        crate::addressing::let_go_of_step_indexes();
-        Self::forget_pass_root();
-    }
-
-    /// Indexes for as long as the guard is held, when no pass already keeps them: for reading a
-    /// document that nothing writes until the guard is dropped.
-    ///
-    /// A chart's series is worked out outside the passes, after them, and each point of a plot
-    /// whose `y` filters a list walked the whole list: drums.os's history, two and a half thousand
-    /// records, for each of hundreds of points. Its series is written only once it is worked out,
-    /// so for that long the document holds still, as it does through a pass. Only the indexes, not
-    /// the formula memo: a plot's `x` and `y` are one formula worked out for many points.
-    pub fn indexes_while_unchanged() -> IndexesHeld {
-        let mine = Self::with_index_cache(|slot| {
-            if slot.is_some() {
-                return false;
-            }
-            *slot = Some(std::collections::HashMap::new());
-            true
-        });
-        if mine {
-            crate::addressing::hold_step_indexes();
-        }
-        IndexesHeld { mine }
-    }
-
-    /// The indexes built during this pass, by the list they describe and the field they key on.
-    ///
-    /// `None` outside a pass, for the same reason the formula memo is: an index is only sound
-    /// while the document is read from an unchanging snapshot, and the addresses keying it belong
-    /// to that snapshot. Discarded and rebuilt each pass, because each pass takes a fresh one.
-    ///
-    /// A stored `None` is a verdict rather than a gap - it records that this list cannot be
-    /// indexed, so a list of numbers is examined once instead of on each of thousands of calls.
-    pub(super) fn with_index_cache<R>(
-        f: impl FnOnce(&mut Option<Indexes>) -> R,
-    ) -> R {
-        thread_local! {
-            static INDEXES: std::cell::RefCell<Option<Indexes>> = const { std::cell::RefCell::new(None) };
-        }
-        INDEXES.with(|cell| f(&mut cell.borrow_mut()))
-    }
-
-    /// The answer, and what it was worked out from.
-    pub(super) fn memo_lookup(key: &(String, String)) -> Option<(OverseerValue, Vec<String>)> {
-        Self::with_memo(|slot| slot.as_ref().and_then(|m| m.get(key).cloned()))
-    }
-
-    pub(super) fn memo_store(key: &(String, String), value: OverseerValue, reads: Vec<String>) {
-        Self::with_memo(|slot| {
-            if let Some(m) = slot.as_mut() {
-                m.insert(key.clone(), (value, reads));
-            }
-        });
+    /// Whether what is worked out is kept at all.
+    pub(super) fn keeps_answers(reads: &Reads) -> bool {
+        reads.pass().is_some_and(|pass| pass.memo.is_some())
     }
 }
