@@ -64,14 +64,6 @@ impl<'a> Writing<'a> {
     }
 }
 
-/// What the line of a block's `{` took with it when it was given back as it was read.
-struct OpeningLine {
-    /// How many of the node's children, from the first, stand on it.
-    children: usize,
-    /// Whether the block's own `}` does.
-    closed: bool,
-}
-
 /// A block's text being rewritten where it changed.
 struct Splice<'a> {
     snap: &'a NodeSourceSnapshot,
@@ -405,9 +397,7 @@ impl FileOperations {
         trivia: &str,
         node: &OverseerNode,
         allow: bool,
-        indent_level: usize,
-        in_list_body: bool,
-        unit: &str,
+        at: At,
     ) -> bool {
         if let Some(text) = Self::before_as_written(node, trivia).filter(|text| allow && !text.is_empty()) {
             output.truncate(output.trim_end().len());
@@ -444,7 +434,7 @@ impl FileOperations {
         } else {
             node.leading_blank_lines as usize
         };
-        if in_list_body {
+        if at.in_list_body {
             // An entry carries no count of the blank lines before it, so an entry read from the
             // file is given the ones its own trivia opens with, the newline that ends the entry
             // before not among them. One the writer made up gets none.
@@ -474,7 +464,7 @@ impl FileOperations {
             // whenever the node before was rebuilt rather than given back, since a rebuilt
             // container ends at its brace. Counted here too, the newlines already written are
             // taken off below, so a node given back as read gets nothing added.
-            if indent_level == 0 && !trivia_is_whitespace && !after_comments {
+            if at.level == 0 && !trivia_is_whitespace && !after_comments {
                 allowed_blank_lines = 0;
             } else if trivia_is_whitespace {
                 allowed_blank_lines = allowed_blank_lines.saturating_sub(1);
@@ -527,10 +517,16 @@ impl FileOperations {
             output.push('\n');
         }
         // The space before a node read in the middle of a line - after `{ ` or a sibling's `} ` -
-        // is no indent. Put on a line of its own, the node stands as deep as it is; given that
-        // space instead, it and everything in it were written one space in.
-        if trivia_is_whitespace && !trivia.contains('\n') && output.ends_with('\n') {
-            rest = unit.repeat(indent_level);
+        // is no indent, nor is the space before a comment that stands there with it. Put on a
+        // line of its own, the node stands as deep as it is; given that space instead, it and
+        // everything in it were written one space in.
+        let on_the_nodes_line = trivia.rsplit("*/").next().unwrap_or("");
+        if opening_newlines == 0 && !on_the_nodes_line.contains('\n') && output.ends_with('\n') {
+            let indent = match at.list_indent_hint.filter(|_| at.in_list_body) {
+                Some(hint) => hint.to_string(),
+                None => at.unit.repeat(at.level),
+            };
+            rest = format!("{}{}", indent, rest.trim_start_matches([' ', '\t']));
         }
 
         Self::push_trivia(output, &rest);
@@ -901,9 +897,7 @@ impl FileOperations {
             leading,
             node,
             allow,
-            at.level,
-            at.in_list_body,
-            at.unit,
+            at,
         );
         if !emitted && !at.in_list_body && output.ends_with('\n') {
             output.push_str(&at.unit.repeat(at.level));
@@ -1236,7 +1230,7 @@ impl FileOperations {
 
     fn write_leading(writing: Writing, output: &mut String, leading: &str) -> bool {
         let Writing { node, at, keep_trivia, .. } = writing;
-        Self::emit_leading_trivia(output, leading, node, keep_trivia, at.level, at.in_list_body, at.unit)
+        Self::emit_leading_trivia(output, leading, node, keep_trivia, at)
     }
 
     /// Write what stands before a node made afresh - the trivia it was read with, or its blank
@@ -1491,7 +1485,7 @@ impl FileOperations {
         let before_block = output.len();
         output.push_str(&before_brace);
         let block_start = output.len();
-        let opened = Self::write_opening_line(writing, output);
+        let opened_up = Self::write_opening_line(writing, output);
 
         let is_list = node.node_type == "list";
         let mut entry_indents = if is_list {
@@ -1501,7 +1495,7 @@ impl FileOperations {
         };
         let mut entry_indent: Option<String> = None;
         let only_overrides = Self::writes_only_overrides(node);
-        for child in node.children.iter().skip(opened.children) {
+        for child in &node.children {
             let is_template_list_entry = is_list
                 && matches!(
                     node.parameters.get("entry"),
@@ -1537,9 +1531,7 @@ impl FileOperations {
             Self::trim_trailing_blank_lines(output);
             Self::write_comments_beside(child, output, before);
         }
-        if !opened.closed {
-            Self::write_closing_comments(node, snapshot, output, &format!("{}{}", indent, at.unit));
-        }
+        Self::write_closing_comments(node, snapshot, output, &format!("{}{}", indent, at.unit));
 
         // Read without a block, `<Kind> kind`, and with nothing to write in one: what it holds
         // is its template's, and only its own line changed.
@@ -1547,7 +1539,12 @@ impl FileOperations {
             && snapshot.is_some_and(|snap| snap.open().is_none() && matches!(snap.origin, SnapshotOrigin::Parsed));
         if nothing_written {
             output.truncate(before_block);
-        } else if !opened.closed {
+        } else {
+            // A child given back as it was read ends without a line break where the brace was
+            // beside it, and the brace of a block opened up stands on a line of its own.
+            if opened_up && !output.ends_with('\n') {
+                output.push('\n');
+            }
             let close = snapshot
                 .and_then(|snap| snap.close())
                 .map(|slice| slice.text.replace("\r\n", "\n"))
@@ -1601,83 +1598,26 @@ impl FileOperations {
         }
     }
 
-    /// Write a block's `{` and, where children were read on its line, that line as it was, with
-    /// what changed in them. A line that cannot be given back so is opened up: the brace ends
-    /// it, and every child is still to be written.
-    fn write_opening_line(writing: Writing, output: &mut String) -> OpeningLine {
-        let node = writing.node;
-        let only_the_brace = OpeningLine { children: 0, closed: false };
+    /// Write a block's `{`, with what follows it on its line where that is only layout. Where
+    /// children or the block's `}` stand on that line it is opened up: the brace and the comments
+    /// beside it end the line, and everything the block holds is written on lines of its own.
+    /// Says whether it was.
+    fn write_opening_line(writing: Writing, output: &mut String) -> bool {
         let Some((snap, open)) = writing.snapshot.and_then(|snap| Some((snap, snap.open()?))) else {
             output.push('{');
-            return only_the_brace;
+            return false;
         };
         let brace = open.text.replace("\r\n", "\n");
-        let full = snap.full_text();
-        let base = snap.span().0;
-        let line_start = open.span.1.max(base);
-        let line = full
-            .get(line_start - base..)
-            .and_then(|rest| Some(&rest[..rest.find('\n')?]))
-            .filter(|line| !line.trim().is_empty());
-        let Some(line) = line else {
+        let after = snap.full_text().get(open.span.1.saturating_sub(snap.span().0)..).unwrap_or("");
+        if after.lines().next().unwrap_or("").trim().is_empty() {
             output.push_str(&brace);
-            return only_the_brace;
-        };
-        let line_end = line_start + line.len() + 1;
-
-        let on_line = Self::children_on_line(node, line_start, line_end);
-        // A child counts as changed when anything under it did: a list given an entry keeps its
-        // own fingerprint, and copying the line as it was read lost the entry.
-        let changed = on_line.iter().any(|(idx, child_snap)| {
-            let child = &node.children[*idx];
-            child.source_fingerprint() != Some(child_snap.fingerprint) || !Self::children_match_snapshots(child)
-        });
-        let given_back = if on_line.is_empty() {
-            None
-        } else if changed {
-            Self::reconstruct_inline_segment(node, snap, line_start, line_end, &on_line)
-        } else {
-            Some(line.replace("\r\n", "\n"))
-        };
-        if let Some(line) = given_back {
-            output.push_str(&brace);
-            output.push_str(&line);
-            if !output.ends_with('\n') {
-                output.push('\n');
-            }
-            return OpeningLine {
-                children: on_line.len(),
-                closed: snap
-                    .close()
-                    .is_some_and(|close| close.span.0 >= line_start && close.span.0 < line_end),
-            };
+            return false;
         }
-
         output.push_str(brace.rfind('{').map_or("{", |at| &brace[..at + 1]));
         output.push_str(&Self::comments_beside(snap.backing().0, open.span.1).replace("\r\n", "\n"));
         output.push('\n');
         Self::trim_trailing_blank_lines(output);
-        only_the_brace
-    }
-
-    /// The first children of a node, as far as they were read whole between two places of the
-    /// document, each with its place among them. None when one of them was not read at all.
-    fn children_on_line(
-        node: &OverseerNode,
-        start: usize,
-        end: usize,
-    ) -> Vec<(usize, std::sync::Arc<NodeSourceSnapshot>)> {
-        let mut found = Vec::new();
-        for (idx, child) in node.children.iter().enumerate() {
-            let Some(snap) = Self::snapshot_for(child) else {
-                return Vec::new();
-            };
-            if snap.span().0 < start || snap.span().0 >= end || snap.span().1 > end {
-                break;
-            }
-            found.push((idx, snap));
-        }
-        found
+        true
     }
 
     /// The indents of a list's entries as they were read, for those written now to stand at.
@@ -3153,54 +3093,6 @@ impl FileOperations {
         updated_text.replace_range(rel_start..rel_end, &new_value);
 
         Some(updated_text)
-    }
-
-    fn reconstruct_inline_segment(
-        node: &OverseerNode,
-        snapshot: &NodeSourceSnapshot,
-        inline_start_abs: usize,
-        inline_end_abs: usize,
-        inline_child_records: &[(usize, std::sync::Arc<NodeSourceSnapshot>)],
-    ) -> Option<String> {
-        if inline_child_records.is_empty() {
-            return None;
-        }
-
-        let doc_start = snapshot.span().0;
-        if inline_start_abs < doc_start || inline_end_abs > doc_start + snapshot.full_text().len() {
-            return None;
-        }
-        let mut cursor = inline_start_abs - doc_start;
-        let inline_end_rel = inline_end_abs - doc_start;
-        let mut result = String::new();
-
-        for (idx, child_snapshot) in inline_child_records {
-            let child_rel_start = child_snapshot.span().0.checked_sub(doc_start)?;
-            let child_rel_end = child_snapshot.span().1.checked_sub(doc_start)?;
-            if child_rel_end > inline_end_rel || child_rel_start < cursor {
-                return None;
-            }
-
-            if child_rel_start > snapshot.full_text().len() || child_rel_end > snapshot.full_text().len()
-            {
-                return None;
-            }
-
-            let prefix = &snapshot.full_text()[cursor..child_rel_start];
-            result.push_str(&prefix.replace("\r\n", "\n"));
-
-            let child_render = Self::serialize_inline_simple_field(&node.children[*idx])?;
-            result.push_str(&child_render);
-
-            cursor = child_rel_end;
-        }
-
-        if cursor <= inline_end_rel && inline_end_rel <= snapshot.full_text().len() {
-            let suffix = &snapshot.full_text()[cursor..inline_end_rel];
-            result.push_str(&suffix.replace("\r\n", "\n"));
-        }
-
-        Some(result)
     }
 
     /// A string as a document may hold it: on one line, and readable back as itself.
