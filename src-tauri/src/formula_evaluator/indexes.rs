@@ -444,7 +444,7 @@ impl FormulaEvaluator {
                 else_branch,
             } => {
                 Self::mentions_binding(condition, name)
-                    || Self::mentions_binding(then_branch, name)
+                    || then_branch.as_ref().is_some_and(|then| Self::mentions_binding(then, name))
                     || Self::mentions_binding(else_branch, name)
             }
             FormulaExpression::PathFollow { base, .. } => Self::mentions_binding(base, name),

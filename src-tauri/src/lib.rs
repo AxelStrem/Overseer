@@ -13,6 +13,7 @@ pub mod entry_picker;
 pub mod document_cache;
 pub mod document_disk;
 pub mod environment;
+pub mod deep;
 pub mod delta;
 pub mod docmgr;
 pub mod file_ops;

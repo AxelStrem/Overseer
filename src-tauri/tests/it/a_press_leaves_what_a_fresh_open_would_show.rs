@@ -16,10 +16,10 @@ use std::path::{Path, PathBuf};
 const STEPS: usize = 6;
 
 /// The same numbers on every run and every machine.
-struct Dice(u64);
+pub struct Dice(pub u64);
 
 impl Dice {
-    fn roll(&mut self, sides: usize) -> usize {
+    pub fn roll(&mut self, sides: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -151,14 +151,15 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-struct Tried {
-    done: usize,
-    dragged: usize,
-    undone: usize,
-    wrong: Vec<String>,
+#[derive(Default)]
+pub struct Tried {
+    pub done: usize,
+    pub dragged: usize,
+    pub undone: usize,
+    pub wrong: Vec<String>,
 }
 
-fn try_out(file: &Path, folder: &Path, named: &str, dice: &mut Dice, tried: &mut Tried) {
+pub fn try_out(file: &Path, folder: &Path, named: &str, dice: &mut Dice, tried: &mut Tried) {
     let path = file.to_string_lossy().into_owned();
     let read = || std::fs::read_to_string(file).unwrap();
     let afresh = |text: &str| {
@@ -259,7 +260,7 @@ fn presses_writes_and_drags_at_random_leave_what_a_fresh_open_shows_and_can_be_u
         copy(&repo.join(folder), &root.join(folder));
     }
     FormulaEvaluator::set_time_override(Some("2026-08-12T12:00:00Z".parse().unwrap()));
-    let mut tried = Tried { done: 0, dragged: 0, undone: 0, wrong: Vec::new() };
+    let mut tried = Tried::default();
     let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
     for document in shipped_documents() {
         let within = document.canonicalize().unwrap().strip_prefix(&repo).unwrap().to_path_buf();

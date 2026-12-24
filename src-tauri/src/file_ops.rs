@@ -20,6 +20,8 @@ struct At<'a> {
     list_indent_hint: Option<&'a str>,
     /// An entry of a list the template gave: written in full, its template's children and all.
     force_emit_template_children: bool,
+    /// What the file has before the node is written already, its indent and all.
+    gap_written: bool,
 }
 
 impl<'a> At<'a> {
@@ -30,6 +32,7 @@ impl<'a> At<'a> {
             unit,
             list_indent_hint: None,
             force_emit_template_children: false,
+            gap_written: false,
         }
     }
 
@@ -111,6 +114,33 @@ impl FileOperations {
         first_id(nodes).and_then(|id| SourceRegistry::document_trailing_for_id(&id))
     }
 
+    /// What the file has between `before` - the start of the file, when that is None - and `node`, if
+    /// nothing was read between them.
+    fn gap_between(before: Option<&OverseerNode>, node: &OverseerNode) -> Option<String> {
+        let parsed = |node| Self::snapshot_for(node).filter(|snap| matches!(snap.origin, SnapshotOrigin::Parsed));
+        let snap = parsed(node)?;
+        let source = snap.backing().0;
+        let from = match before {
+            Some(before) => {
+                let before = parsed(before).filter(|b| std::sync::Arc::ptr_eq(b.backing().0, source))?;
+                before.span().0 + before.full_text().trim_end().len()
+            }
+            None => 0,
+        };
+        let start = snap.span().0;
+        let leading = snap.leading_span().map_or(start, |(from, _)| from);
+        source.get(from..leading)?.trim().is_empty().then(|| source[from..start].to_string())
+    }
+
+    /// The space from the end of a node's own text to `trailing`, how its document ends, if the node
+    /// is the last that was read before it.
+    fn up_to_the_end(node: &OverseerNode, trailing: &str) -> Option<String> {
+        let snap = Self::snapshot_for(node).filter(|snap| matches!(snap.origin, SnapshotOrigin::Parsed))?;
+        let at = snap.span().0 + snap.full_text().trim_end().len();
+        let between = snap.backing().0.strip_suffix(trailing)?.get(at..)?;
+        between.trim().is_empty().then(|| between.to_string())
+    }
+
     pub fn serialize_nodes(nodes: &[OverseerNode]) -> Result<String> {
         // A list entry the template gave is the template's text, not this document's: taken out
         // before anything is written, so that no way of writing a list can put it in the file.
@@ -137,16 +167,26 @@ impl FileOperations {
         let prefs = Self::detect_formatting(nodes, trailing.as_deref());
         let indent_fallback = prefs.indent_unit.clone();
 
+        let mut last: Option<&OverseerNode> = None;
         for node in nodes {
-            Self::serialize_node(node, &mut output, 0, indent_fallback.as_str())?;
-            // Beside the document's last node they are part of how the document ends, below.
-            let ends_the_document = || {
-                Self::snapshot_for(node).is_some_and(|snap| {
-                    let at = snap.span().0 + snap.full_text().trim_end().len();
-                    snap.backing().0.get(at..).is_none_or(Self::holds_only_trivia)
-                })
-            };
-            if let Some(comments) = Self::comments_beside_node(node).filter(|_| !ends_the_document()) {
+            let mut at = At::level(0, &indent_fallback);
+            // Between two nodes that stand as they were read, all there is goes back as it was,
+            // whatever became of the nodes.
+            if let Some(gap) = Self::gap_between(last, node) {
+                output.truncate(output.trim_end().len());
+                output.push_str(&gap.replace("\r\n", "\n"));
+                at.gap_written = true;
+            } else if let Some(comments) = last.and_then(Self::comments_beside_node) {
+                Self::write_beside(&mut output, &comments);
+            }
+            Self::serialize_node_context(node, &mut output, at)?;
+            last = Some(node);
+        }
+        // The space between the last node read and how the document ends, which that node took into
+        // its own text. The comments beside that node are part of how it ends.
+        let before_the_end = last.zip(trailing.as_deref()).and_then(|(last, end)| Self::up_to_the_end(last, end));
+        if before_the_end.is_none() {
+            if let Some(comments) = last.and_then(Self::comments_beside_node) {
                 Self::write_beside(&mut output, &comments);
             }
         }
@@ -162,6 +202,7 @@ impl FileOperations {
         // they were written with.
         if let Some(trailing) = &trailing {
             output.truncate(output.trim_end().len());
+            output.push_str(&before_the_end.unwrap_or_default().replace("\r\n", "\n"));
             output.push_str(&trailing.replace("\r\n", "\n"));
         }
 
@@ -327,7 +368,11 @@ impl FileOperations {
         if between.trim().is_empty() {
             return None;
         }
-        let after = Self::after_the_nodes(between)?;
+        let after = if node.parameters.contains_key(marks::TOO_DEEP) {
+            between
+        } else {
+            Self::after_the_nodes(between)?
+        };
         let tail = after.trim_end();
         // On one line with the brace, text that could not be read keeps the space before it: it
         // may be the brace of its own `{ }` that closed the block.
@@ -399,6 +444,9 @@ impl FileOperations {
         allow: bool,
         at: At,
     ) -> bool {
+        if at.gap_written {
+            return true;
+        }
         if let Some(text) = Self::before_as_written(node, trivia).filter(|text| allow && !text.is_empty()) {
             output.truncate(output.trim_end().len());
             output.push_str(&text);
@@ -902,6 +950,14 @@ impl FileOperations {
         if !emitted && !at.in_list_body && output.ends_with('\n') {
             output.push_str(&at.unit.repeat(at.level));
         }
+        // The space before a node read in the middle of a line was the one before's, and may have been
+        // trimmed with it: without it the two would be read as one word.
+        if !emitted && !output.is_empty() && !output.ends_with([' ', '\t', '\n']) {
+            if let Some(snap) = Self::snapshot_for(node).filter(|snap| matches!(snap.origin, SnapshotOrigin::Parsed)) {
+                let before = snap.backing().0.get(..snap.span().0).unwrap_or("");
+                output.push_str(&before[before.trim_end().len()..].replace("\r\n", "\n"));
+            }
+        }
         output.push_str(&text.replace("\r\n", "\n"));
     }
 
@@ -947,20 +1003,22 @@ impl FileOperations {
         let inner = block.trim();
         let inner = inner.strip_prefix('{').unwrap_or(inner);
         let inner = inner.strip_suffix('}').unwrap_or(inner);
-        let mut rest = inner.to_string();
-        while let Some(open) = rest.find("/*") {
-            match rest[open..].find("*/") {
-                Some(close) => rest.replace_range(open..open + close + 2, " "),
-                None => rest.truncate(open),
-            }
-        }
-        rest.lines().all(|line| {
-            let line = match line.find("//") {
-                Some(at) => &line[..at],
-                None => line,
+        // Whichever comment opens first holds the other's marks as text.
+        let mut rest = inner.trim_start();
+        while !rest.is_empty() {
+            let end = if rest.starts_with("//") {
+                rest.find('\n').unwrap_or(rest.len())
+            } else if let Some(comment) = rest.strip_prefix("/*") {
+                match comment.find("*/") {
+                    Some(close) => close + 4,
+                    None => return false,
+                }
+            } else {
+                return false;
             };
-            line.trim().is_empty()
-        })
+            rest = rest[end..].trim_start();
+        }
+        true
     }
 
     fn snapshot_block_inner(snapshot: &NodeSourceSnapshot) -> Option<String> {
@@ -1063,7 +1121,17 @@ impl FileOperations {
         }
 
         let mut indent = None;
-        let mut newline = None;
+        // The document's own first newline. The nodes below hold text of the files their templates
+        // are in too, which may end their lines otherwise.
+        let mut newline = nodes
+            .iter()
+            .filter_map(Self::snapshot_for)
+            .find(|snap| matches!(snap.origin, SnapshotOrigin::Parsed))
+            .and_then(|snap| {
+                let text = snap.backing().0;
+                let at = text.find('\n')?;
+                Some(if text[..at].ends_with('\r') { "\r\n" } else { "\n" }.to_string())
+            });
         visit(nodes, &mut indent, &mut newline);
         // A document whose first newline comes after a comment beside its last node.
         if newline.is_none() && trailing.is_some_and(|text| text.contains("\r\n")) {
@@ -1074,15 +1142,6 @@ impl FileOperations {
             indent_unit: indent.unwrap_or_else(|| "    ".to_string()),
             newline: newline.unwrap_or_else(|| "\n".to_string()),
         }
-    }
-
-    fn serialize_node(
-        node: &OverseerNode,
-        output: &mut String,
-        indent_level: usize,
-        indent_unit: &str,
-    ) -> Result<()> {
-        Self::serialize_node_context(node, output, At::level(indent_level, indent_unit))
     }
 
     /// Write one node, in the first of these ways that fits it: its text as it was read, with
@@ -1166,7 +1225,7 @@ impl FileOperations {
             Some((was, now)) => Self::shift_lines(own_leading, was, now),
             None => own_leading.to_string(),
         };
-        if leading.is_empty() || !Self::write_leading(writing, output, &leading) {
+        if !at.gap_written && (leading.is_empty() || !Self::write_leading(writing, output, &leading)) {
             // Its own line, at the indent it was read at, as the trivia would
             // have put it.
             let line_start = output.rfind('\n').map(|at| at + 1).unwrap_or(0);
@@ -1715,7 +1774,9 @@ impl FileOperations {
     }
 
     fn holds_a_value(node: &OverseerNode) -> bool {
-        Self::is_a_field_type(node.kind())
+        // A value says so of a node of any type: `q0 = 1`, with the `int` before it lost to a broken
+        // line above, is a node of type `q0`, and what was set in it is to be written.
+        Self::is_a_field_type(node.kind()) || node.parameters.contains_key("value")
     }
 
     /// Whether a node of this type is a field, holding a value of its own.
@@ -2887,7 +2948,15 @@ impl FileOperations {
     }
 
     fn children_match_snapshots(node: &OverseerNode) -> bool {
-        node.children.iter().all(|child| {
+        // The cells a grid, an array or a calendar made were read from nowhere, and until something
+        // is set in one there is nothing of it to write.
+        let makes_cells = matches!(node.kind(), "grid" | "array" | "calendar");
+        let made = |cell: &OverseerNode| {
+            Self::is_template_derived(cell)
+                && crate::resolver::written_mark(cell).is_none()
+                && !Self::was_set_since(cell, true)
+        };
+        node.children.iter().filter(|child| !(makes_cells && made(child))).all(|child| {
             if let Some(child_snap) = Self::snapshot_for(child) {
                 match child.source_fingerprint() {
                     Some(fp) if fp == child_snap.fingerprint => Self::children_match_snapshots(child),

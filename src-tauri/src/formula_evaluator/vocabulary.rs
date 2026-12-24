@@ -109,7 +109,10 @@ impl FormulaEvaluator {
             }
             FormulaExpression::Conditional { condition, then_branch, else_branch } => FormulaExpression::Conditional {
                 condition: Box::new(each(condition, beside)?),
-                then_branch: Box::new(each(then_branch, beside)?),
+                then_branch: match then_branch {
+                    Some(then) => Some(Box::new(each(then, beside)?)),
+                    None => None,
+                },
                 else_branch: Box::new(each(else_branch, beside)?),
             },
             FormulaExpression::PathFollow { base, segments } if !segments.iter().any(|s| s == "..") => {

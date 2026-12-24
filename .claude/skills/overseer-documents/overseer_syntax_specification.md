@@ -89,6 +89,8 @@ list Items (entry=string) {
 
 A line that cannot be read - a string without its closing quote, a `{` never closed, a stray word - does not stop the rest of the document from being read. It is passed over and left in the file as it stands, and the page says so in red on the nearest node, with its line: `The text on line 2 has no closing quote: string name = "A page`.
 
+Blocks can stand 200 deep inside one another. One deeper than that is passed over whole and left in the file in the same way.
+
 ### 2. Data Types
 
 #### Primitive Types:
@@ -278,6 +280,9 @@ Text in a formula is quoted, and a bracket inside it is part of the text: `$("a)
 formula, `"a)b"`. It takes the escapes a document's strings do (see "Data Types"): `\"`, `\\`,
 `\n`, `\t` and `\r`, so `$(acc + "\n")` adds a line break and `$("say \"hi\"")` holds quotes. An
 escape nobody defined keeps both of its characters, so `"C:\Users"` says what it shows.
+
+A formula can hold brackets 100 deep inside one another, and 1,000 operators in all; one past either
+is an invalid formula.
 
 #### Operators:
 - Arithmetic: `+`, `-`, `*`, `/`, `%`; a `-` before a value negates it (`-day_of_month(showing)`, `-(a + b)`, `-Items.count()`), and an empty value stays empty
@@ -1360,6 +1365,7 @@ everything in every instance, entry, cell, day and mount - a few lines can ask f
 a grid in each cell of a grid, or templates that each hold several of another. What would go past
 that is not made: a list, a grid or an instance is kept as written, a calendar keeps the days its
 block wrote, a mount holds nothing, and each says so as a problem. The rest of the document works.
+The same goes for what would stand inside more than 400 others.
 
 #### How an instance is matched onto its template
 
@@ -1578,7 +1584,10 @@ what it means there - a bare `<Task>` that names a node of the base names that o
 names is looked for next to the base. A bare reference the base does not define is left for the
 deriving document to supply. A template that holds an instance of itself, in one file or across
 several, is refused, as is a reference to a file that is not there or a node it does not have;
-the instance is then kept as written. A document is worked out again once a base it was made from
+the instance is then kept as written. So is a list in a template that gives entries made from that
+same template, or a grid, an array or a calendar there with such cells: each would hold another
+without end. A list of its own template that gives no entry is fine, as a tree of tasks is, and
+holds what the document writes. A document is worked out again once a base it was made from
 changes, or a file that base was made from, or a missing base appears.
 
 An instance brings the base's node into the document, with all it holds. A template inside that

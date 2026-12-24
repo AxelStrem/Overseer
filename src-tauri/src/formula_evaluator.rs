@@ -54,7 +54,7 @@ mod unit_tests;
 
 pub use self::frames::KeptMount;
 pub use self::pass::{ClockPin, IndexesHeld, PassHeld, PressScope};
-pub(crate) use self::parse::formula_end;
+pub(crate) use self::parse::{formula_end, never_closed};
 
 /// A value bound in lambda evaluation: either a node reference or a value
 #[derive(Debug, Clone)]
@@ -130,7 +130,8 @@ pub enum FormulaExpression {
     },
     Conditional {
         condition: Box<FormulaExpression>,
-        then_branch: Box<FormulaExpression>,
+        /// None in `a ?: b`, whose answer is the condition's own.
+        then_branch: Option<Box<FormulaExpression>>,
         else_branch: Box<FormulaExpression>,
     },
     // Follow a child path from an expression that resolves to a node, e.g., expr/child/grand
@@ -576,7 +577,8 @@ impl FormulaEvaluator {
             return Ok(OverseerValue::Null);
         };
 
-        // Evaluate the parsed expression
+        // Evaluate the parsed expression. A field may read one that reads another, down a list of
+        // thousands: `evaluate_expression` sees to the stack that takes.
         // Named for the line below, which only a debugging build has.
         #[allow(clippy::let_and_return)]
         let result = Self::evaluate_expression(&expression, context);
@@ -589,8 +591,15 @@ impl FormulaEvaluator {
     }
 
     /// Evaluate a parsed FormulaExpression within the given context
-    #[allow(clippy::let_and_return, reason = "the debug-evaluator feature prints each result before it is returned")]
     fn evaluate_expression(
+        expr: &FormulaExpression,
+        context: &EvaluationContext,
+    ) -> Result<OverseerValue, OverseerError> {
+        crate::deep::with_room(|| Self::evaluate_expression_here(expr, context))
+    }
+
+    #[allow(clippy::let_and_return, reason = "the debug-evaluator feature prints each result before it is returned")]
+    fn evaluate_expression_here(
         expr: &FormulaExpression,
         context: &EvaluationContext,
     ) -> Result<OverseerValue, OverseerError> {
@@ -726,7 +735,10 @@ impl FormulaEvaluator {
                 let cond_bool = Self::value_to_bool(&cond_val)?;
                 debug_evaluator!("[EVAL] Ternary condition {:?} => {}", cond_val, cond_bool);
                 if cond_bool {
-                    Self::evaluate_expression(then_branch, context)
+                    match then_branch {
+                        Some(then_branch) => Self::evaluate_expression(then_branch, context),
+                        None => Ok(cond_val),
+                    }
                 } else {
                     Self::evaluate_expression(else_branch, context)
                 }

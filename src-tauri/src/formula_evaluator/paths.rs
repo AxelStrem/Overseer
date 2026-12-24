@@ -308,6 +308,14 @@ impl FormulaEvaluator {
         context: &'a EvaluationContext,
         followed: bool,
     ) -> Option<Vec<&'a OverseerNode>> {
+        crate::deep::with_room(|| Self::eval_expr_to_nodes_here(expr, context, followed))
+    }
+
+    fn eval_expr_to_nodes_here<'a>(
+        expr: &FormulaExpression,
+        context: &'a EvaluationContext,
+        followed: bool,
+    ) -> Option<Vec<&'a OverseerNode>> {
         match expr {
             FormulaExpression::PathReference(_)
             | FormulaExpression::FieldReference(_)

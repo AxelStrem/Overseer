@@ -866,7 +866,7 @@ impl ActionExecutor {
         let _counting = RESOLVE_AFTER_MOUNT.with(|flag| flag.get()).then(|| resolver::counting(nodes));
         let named = format!("{}/{}", read_from.as_ref().map_or("", |(file, _)| file), internal_path.join("/"));
         let room = node_at_indices(nodes, &target_indices)
-            .map_or(Ok(()), |mount| resolver::take_for_mount(mount, &named, found));
+            .map_or(Ok(()), |mount| resolver::take_for_mount(mount, &named, found, target_indices.len()));
         let target_node_opt = match room {
             Ok(()) => found.cloned(),
             Err(why) => {

@@ -12,6 +12,9 @@ use super::windows::{is_a_given_entry, not_worked_out, window_of, window_the_lis
 thread_local! {
     /// The templates whose instances `resolve_node_templates` is inside of, innermost last.
     pub(super) static INSTANTIATING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The templates of the entries and cells `resolve_node_templates` is inside of, innermost
+    /// last, since the last one the document wrote - see `endless`.
+    pub(super) static MAKING_ENTRIES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The templates `as_a_template` is working out, innermost last.
     pub(super) static WORKING_OUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The templates the blocks of the instances `resolve_node_templates` is inside of wrote
@@ -614,6 +617,16 @@ pub(super) fn resolve_node_templates(
         node.node_type
     );
 
+    let entries_of = match node.parameters.get("entry") {
+        Some(OverseerValue::Template(path)) => Some(crate::bases::short(path)),
+        _ => None,
+    };
+    if let Some(why) = entries_of.as_deref().and_then(|key| endless(node, key)) {
+        node.parameters
+            .insert(crate::bases::ERROR.to_string(), OverseerValue::String(why));
+        return false;
+    }
+
     if node.node_type == "list" && make_list_entries(node, all_nodes, missed) {
         local_progress = true;
     }
@@ -629,14 +642,32 @@ pub(super) fn resolve_node_templates(
         local_progress = true;
     }
 
-    // Recursively process children
+    // Recursively process children. One made in an earlier pass is an instance still, or what was
+    // refused inside it then, for holding another of the same, would be made in this one, out of the
+    // template as it has grown since - and more of them in each pass after.
+    let instantiating = instantiating.or_else(|| match node.parameters.get(marks::TEMPLATE_ORIGIN) {
+        Some(OverseerValue::Template(path)) if node.template().is_none() => Some(crate::bases::short(path)),
+        _ => None,
+    });
     let instantiating = instantiating.map(|key| crate::scoped::push(&INSTANTIATING, key));
     let brought_in = brought_in.map(|brought_in| crate::scoped::push(&BROUGHT_IN, brought_in));
+    let _further_in = room::further_in();
+    let cells = node.node_type != "list" && node.parameters.contains_key(marks::TEMPLATE_NODE);
     for child in node.children.iter_mut() {
         let stepped = step_into(child);
-        if resolve_node_templates(child, all_nodes, missed) {
+        // Inside an entry the document wrote, what its template holds begins afresh.
+        let making = entries_of.as_ref().map(|key| {
+            let mut making = Vec::new();
+            if cells || is_a_given_entry(child) {
+                making = MAKING_ENTRIES.with(|making| making.borrow().clone());
+            }
+            making.push(key.clone());
+            crate::scoped::put(&MAKING_ENTRIES, making)
+        });
+        if crate::deep::with_room(|| resolve_node_templates(child, all_nodes, missed)) {
             local_progress = true;
         }
+        drop(making);
         step_out(stepped);
     }
     drop((instantiating, brought_in));
@@ -648,6 +679,27 @@ pub(super) fn resolve_node_templates(
         local_progress
     );
     local_progress
+}
+
+/// Why a list, a grid or a calendar a template gave can make no entries of `template`: it stands in
+/// one, with nothing the document wrote between the two, so each would hold another without end. A
+/// list that gives no entries of its own has none until the document writes one.
+fn endless(node: &OverseerNode, template: &str) -> Option<String> {
+    let makes_its_own = match node.node_type.as_str() {
+        "list" => node.children.iter().any(|entry| entry.node_type == "-" && is_a_given_entry(entry)),
+        "grid" | "array" | "calendar" => node.parameters.contains_key(marks::TEMPLATE_NODE),
+        _ => false,
+    };
+    let inside_one = || MAKING_ENTRIES.with(|making| making.borrow().iter().any(|key| key == template));
+    (makes_its_own && inside_one()).then(|| {
+        format!(
+            "'{}' holds {} '{}', which makes one '{}' inside another without end",
+            crate::bases::reference(template).name,
+            node.node_type,
+            node.name,
+            crate::bases::reference(template).name
+        )
+    })
 }
 
 /// Makes the entries of a list from its `entry=`, a template or a field type, and says whether
@@ -802,6 +854,10 @@ fn make_entries_from_template(
         } else {
             instantiate(&mut made, template, Made::Entry(&style), copy);
             keep_its_own_text(&mut made, list_item);
+        }
+        // The template's entry still, though it wrote nothing: no document's to write or to change.
+        if is_a_given_entry(list_item) {
+            made.parameters.insert(super::GIVEN_ENTRY.to_string(), OverseerValue::Boolean(true));
         }
         infer_dash_types_from_template(&mut made, template);
         if let Some(stacked) = &stacked {

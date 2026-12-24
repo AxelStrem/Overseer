@@ -230,7 +230,7 @@ impl FormulaEvaluator {
             }
             FormulaExpression::Conditional { condition, then_branch, else_branch } => {
                 Self::reads_only_its_entry(condition, params, fields)
-                    && Self::reads_only_its_entry(then_branch, params, fields)
+                    && then_branch.as_ref().is_none_or(|then| Self::reads_only_its_entry(then, params, fields))
                     && Self::reads_only_its_entry(else_branch, params, fields)
             }
             FormulaExpression::PathFollow { base, segments } => {
@@ -612,7 +612,7 @@ impl FormulaEvaluator {
             FormulaExpression::UnaryOp { expr, .. } => Self::names_beyond_summaries(expr, name),
             FormulaExpression::BinaryOp { left, right, .. } => any(vec![left.as_ref(), right.as_ref()]),
             FormulaExpression::Conditional { condition, then_branch, else_branch } => {
-                any(vec![condition.as_ref(), then_branch.as_ref(), else_branch.as_ref()])
+                any([Some(condition), then_branch.as_ref(), Some(else_branch)].into_iter().flatten().map(Box::as_ref).collect())
             }
             FormulaExpression::PathFollow { base, segments } => {
                 segments.iter().any(|s| says(s)) || Self::names_beyond_summaries(base, name)

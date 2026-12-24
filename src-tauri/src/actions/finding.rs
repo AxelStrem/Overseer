@@ -515,12 +515,6 @@ impl ActionExecutor {
             }
             let (seg, position) = split_position(seg);
             let (base, ord) = parse_seg(seg);
-            // Not past a mount: what it holds is named under it by the node its source names, which
-            // may share its name - the project template's `definition/definition`.
-            if eff_name(cur) == base && ord.is_none() && position.is_none() && cur.node_type != "mount" {
-                // Segment refers to current node by name; continue
-                return walk(cur, &rest[1..]);
-            }
             let candidates = match ord {
                 Some(k) => find_kth_through_wrappers(&cur.children, base, k)
                     .filter(|chain| !crate::contexts::is_copy(descend(cur, chain)))
@@ -533,6 +527,12 @@ impl ActionExecutor {
                 }
             };
             if candidates.is_empty() {
+                // The step may name the node reached already, but only where that holds nothing of
+                // its own name: `a/a` is the inner of two. Not on a mount, which names what it
+                // holds by its source - the project template's `definition/definition`.
+                if eff_name(cur) == base && ord.is_none() && position.is_none() && cur.node_type != "mount" {
+                    return walk(cur, &rest[1..]);
+                }
                 // Perhaps in a part of the list it has not read - see `resolver::note_missed_under`.
                 crate::resolver::note_missed_under(cur);
                 return None;
