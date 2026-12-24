@@ -2402,16 +2402,22 @@ async fn asked_to_stop() {
 
 fn stopping() {
     println!("stopping: closing connections, {} s for the requests under way", STOPPING_GRACE.as_secs());
+    // Begun now rather than once the connections are closed: with a page open they never are, and
+    // the grace below is all the time there is.
+    overseer::document_cache::keep_for_the_next_start();
     std::thread::spawn(|| {
         std::thread::sleep(STOPPING_GRACE);
         println!("stopped with requests still under way");
+        if !overseer::document_disk::settled_within(std::time::Duration::ZERO) {
+            println!("stopped with documents still being written to the disk cache");
+        }
         std::process::exit(0);
     });
 }
 
-/// Wait, within the same grace, for the documents the cache is writing to disk. A document read
-/// back from disk is deleted as it is read, and written again when the cache lets it go: stopped
-/// in the middle, the next start finds nothing and works it out cold.
+/// Wait, within the same grace, for the documents being written to disk: those the cache let go of,
+/// and those it held when the server was asked to stop - see `stopping`. One not written by then
+/// is worked out again after the next start.
 fn finish_writing() {
     if !overseer::document_disk::settled_within(STOPPING_GRACE) {
         println!("stopped with documents still being written to the disk cache");

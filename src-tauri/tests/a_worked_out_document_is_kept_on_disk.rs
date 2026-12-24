@@ -453,3 +453,91 @@ fn a_library_put_elsewhere_is_not_read_past() {
         "handed back as worked out against the library it was looked for in before"
     );
 }
+
+/// As a server asked to stop does: what is still in memory is written down for the next to start,
+/// and stays in memory for the requests under way.
+#[test]
+fn a_document_still_held_when_the_server_stops_is_there_for_the_next() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let sandbox = sandbox("stop");
+    let first = open(&sandbox.documents, "tasks.os");
+    let held = document_cache::held();
+    document_cache::keep_for_the_next_start();
+    assert!(kept(&sandbox.documents, "tasks.os").is_some(), "what was held was not written down");
+    assert_eq!(document_cache::held(), held, "writing it down took it out of memory");
+
+    // The next server: nothing in memory, and nothing the parse registered.
+    app_api::forget_baseline();
+    app_api::forget_dependencies();
+    SourceRegistry::reset();
+    let whole = resolver::times_worked_out_whole();
+    let again = open(&sandbox.documents, "tasks.os");
+    assert_eq!(resolver::times_worked_out_whole(), whole, "worked out again rather than read back");
+    assert_eq!(without_ids(&again), without_ids(&first), "what came back is not what was held");
+}
+
+#[test]
+fn a_document_out_being_changed_when_the_server_stops_is_passed_over() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let sandbox = sandbox("stop_taken");
+    document_cache::set_budget_override(Some(512 * 1024 * 1024));
+    open(&sandbox.documents, "host.os");
+    open(&sandbox.documents, "tasks.os");
+    let folder = sandbox.documents.canonicalize().unwrap();
+    let text = std::fs::read_to_string(folder.join("host.os")).unwrap();
+    let taken = DocumentManager::with_document(Some(folder), || document_cache::take_nodes(&text));
+    assert!(taken.is_some(), "the document was not held to be taken");
+    document_cache::keep_for_the_next_start();
+    assert!(kept(&sandbox.documents, "host.os").is_none(), "half a document was written down");
+    assert!(kept(&sandbox.documents, "tasks.os").is_some(), "the one beside it was not written down");
+}
+
+/// The trim removes the file written longest ago, which at a stop is the document used last: what
+/// does not fit beside it is not written at all.
+#[test]
+fn at_a_stop_the_documents_used_last_are_the_ones_kept() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let sandbox = sandbox("stop_room");
+    document_cache::set_budget_override(Some(512 * 1024 * 1024));
+    open(&sandbox.root.join("other"), "tasks.os");
+    open(&sandbox.documents, "tasks.os");
+    document_cache::keep_for_the_next_start();
+    let one = std::fs::metadata(kept(&sandbox.documents, "tasks.os").unwrap()).unwrap().len() as usize;
+    let _ = std::fs::remove_dir_all(&sandbox.cache);
+
+    document_disk::set_override(Some(Some((sandbox.cache.clone(), one * 3 / 2))));
+    document_cache::keep_for_the_next_start();
+    assert!(kept(&sandbox.documents, "tasks.os").is_some(), "the one used last was not kept");
+    assert!(kept(&sandbox.root.join("other"), "tasks.os").is_none(), "more was kept than there is room for");
+}
+
+#[test]
+fn a_program_built_from_other_sources_reads_none_of_what_was_kept() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let sandbox = sandbox("sources");
+    open(&sandbox.documents, "tasks.os");
+    document_cache::keep_for_the_next_start();
+    document_disk::settled();
+    document_disk::pretend_build(Some("other sources"));
+    let found = kept(&sandbox.documents, "tasks.os");
+    document_disk::pretend_build(None);
+    assert!(found.is_none(), "a changed program would be handed what the old one worked out");
+    assert!(kept(&sandbox.documents, "tasks.os").is_some());
+}
+
+/// The library's icons are written into a document that offers them, and come with the page, which
+/// a release may change without changing the program.
+#[test]
+fn a_page_with_other_icons_reads_none_of_what_was_kept() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let sandbox = sandbox("icons");
+    open(&sandbox.documents, "tasks.os");
+    document_cache::keep_for_the_next_start();
+    document_disk::settled();
+    let before = overseer::environment::icons();
+    overseer::environment::set_icons(vec!["carrot".to_string()]);
+    let found = kept(&sandbox.documents, "tasks.os");
+    overseer::environment::set_icons(before);
+    assert!(found.is_none());
+    assert!(kept(&sandbox.documents, "tasks.os").is_some());
+}

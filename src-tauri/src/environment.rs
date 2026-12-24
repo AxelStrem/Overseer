@@ -159,6 +159,12 @@ fn icon_records(names: &[String]) -> String {
     serde_json::to_string(&records).unwrap_or_else(|_| "[]".to_string())
 }
 
+/// What tells one set of icons from another, for a document kept on disk past the page it was
+/// worked out beside - see `document_disk::made_by`.
+pub(crate) fn icons_key() -> u64 {
+    twox_hash::XxHash64::oneshot(0, ICON_RECORDS_HERE.lock().as_deref().map_or("[]", |records| records).as_bytes())
+}
+
 /// `list icons`, keyed by `tag`, an entry for each name.
 fn icon_list(names: &[String]) -> OverseerNode {
     let mut text = format!("list {} (key=\"tag\") {{

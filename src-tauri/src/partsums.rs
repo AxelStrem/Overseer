@@ -283,11 +283,11 @@ pub fn let_go_of_made_entries() {
 /// field read through its template. A file of another version is never read, and is trimmed away
 /// as the folder fills.
 ///
-/// Summaries are kept by this rather than by the build, as the documents worked out on disk are -
-/// see `document_disk::build`. A document worked out is the whole resolver's work, which changes
-/// with nearly every release; a summary is the one step of a chain over one entry's own fields,
+/// Summaries are kept by this rather than by the sources, as the documents worked out on disk are -
+/// see `document_disk::made_by`. A document worked out is the whole resolver's work, which changes
+/// with most releases; a summary is the one step of a chain over one entry's own fields,
 /// checked as it is read against the part's text, the chain's text, its template and the time
-/// zone. Kept by the build, every release threw all of them away, and the first open of each
+/// zone. Kept by the build, as they once were, every release threw all of them away, and the first open of each
 /// tracker after a deploy parsed every part of its History again - seconds on a small server.
 pub const SUMMARY_VERSION: u32 = 3;
 
@@ -423,6 +423,8 @@ pub fn summaries_held() -> (usize, usize) {
     on_disk::each_held(&mut count);
     (seen.len(), bytes)
 }
+
+pub(crate) use on_disk::zone;
 
 /// Let go of every summary held in memory, as a server that has just started holds none. For
 /// tests, which have no other way to tell a summary read from disk from one held.
@@ -710,7 +712,7 @@ mod on_disk {
 
     /// The machine's time zone, as far as a summary can tell: its offset at the start of 2026 and
     /// in its summer. `day`, `week` and the rest count local days.
-    fn zone() -> String {
+    pub fn zone() -> String {
         use chrono::{Local, TimeZone};
         [1_767_225_600i64, 1_782_864_000]
             .iter()

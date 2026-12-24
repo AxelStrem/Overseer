@@ -573,6 +573,62 @@ fn let_go(entry: Entry) {
     }
 }
 
+/// Write every document held to disk, the ones used last first, and go on holding them: for a
+/// server asked to stop, whose requests under way still want them. The next to start finds them
+/// there, as it does those let go of before - see `document_disk`. Returns once they are handed
+/// over; `document_disk::settled_within` waits for the writing.
+///
+/// A document a change has taken out at this moment is passed over, and is worked out again when
+/// next asked for. The trees are only shared until their turn comes, so that one at a time is
+/// copied.
+pub fn keep_for_the_next_start() {
+    if crate::document_disk::setting().is_none() {
+        return;
+    }
+    struct Kept {
+        used: Used,
+        text: String,
+        base: Option<std::path::PathBuf>,
+        seen: String,
+        nodes: Arc<Vec<OverseerNode>>,
+        graph: crate::dependencies::Graph,
+        mounts: Vec<(String, String)>,
+        libraries: Option<String>,
+        clock_minute: WorkedOutIn,
+    }
+    let mut kept: Vec<Kept> = with(|store| {
+        store
+            .iter()
+            .filter_map(|entry| {
+                Some(Kept {
+                    used: entry.used,
+                    text: entry.text.clone(),
+                    base: entry.base.clone(),
+                    seen: entry.seen.clone(),
+                    nodes: entry.nodes.clone()?,
+                    graph: entry.graph.clone()?,
+                    mounts: entry.mounts.clone(),
+                    libraries: entry.libraries.clone(),
+                    clock_minute: entry.clock_minute,
+                })
+            })
+            .collect()
+    });
+    kept.sort_by_key(|one| std::cmp::Reverse(one.used));
+    crate::document_disk::store_in_order(kept.into_iter().map(|one| crate::document_disk::Document {
+        text: one.text,
+        base: one.base,
+        seen: one.seen,
+        held: crate::document_disk::Held {
+            nodes: owned(one.nodes),
+            graph: one.graph,
+            mounts: one.mounts,
+            libraries: one.libraries,
+            clock_minute: one.clock_minute,
+        },
+    }));
+}
+
 fn with<R>(work: impl FnOnce(&mut Vec<Entry>) -> R) -> R {
     let mut store = STORE.lock();
     work(&mut store)

@@ -14,12 +14,13 @@
 //!
 //! A file is moved rather than copied: read back, it is deleted, and the document lives in memory
 //! again until it is let go of once more. There is then one copy of each, and never an older one
-//! on disk that a newer one in memory has moved past.
+//! on disk that a newer one in memory has moved past. Only a server being stopped writes what it
+//! still holds - see `document_cache::keep_for_the_next_start` - and it is about to hold nothing.
 //!
 //! What it must never do is hand back something worked out differently from what working it out
-//! now would give. So a file is named by the text, the folder it was worked out in and the build
-//! that worked it out, and holds all three to be checked against; a rebuilt server finds none of
-//! the old files, since the rules they were worked out by may have changed. The files the
+//! now would give. So a file is named by the text, the folder it was worked out in and what worked
+//! it out - see `made_by` - and holds all three to be checked against; a server built from other
+//! sources finds none of the old files, since the rules they were worked out by may have changed. The files the
 //! document's mounts and bases were read from, and the library folders its bases were looked for
 //! in, are checked as they are for a document held in memory.
 
@@ -84,40 +85,29 @@ pub(crate) fn setting() -> Option<(PathBuf, usize)> {
         .clone()
 }
 
-/// Which build this is: the running program's size and when it was written.
+/// What a document is worked out by, besides what `file_for` is told of it: the program's sources
+/// and how they were compiled, the time zone its local days are counted in, and the library's
+/// icons, whose names a worked-out document holds.
 ///
-/// Rather than a version number someone is meant to raise when the way documents are worked out
-/// changes - the one way a stored document could go on being handed out wrong without anybody
-/// noticing is a change nobody thought to raise it for. Every build is a new program, and a new
-/// program finds no files to read.
+/// The sources by their contents, `sources::key`, which `build.rs` works out - rather than by a
+/// version number someone is meant to raise when the way documents are worked out changes. The one
+/// way a stored document could go on being handed out wrong without anybody noticing is a change
+/// nobody thought to raise it for. Nor by the program's own file, which every release makes anew:
+/// a release that changes only the page or the guides finds the documents the last one kept. The
+/// package's version is left out of the key, so nothing a document shows may come from it.
 ///
 /// The summaries of the parts of a list are kept otherwise, by `partsums::SUMMARY_VERSION`: they
-/// are a far smaller piece of work, checked as they are read, and keeping them by the build made
-/// every release read every tracker's History whole on its first open.
-pub(crate) fn build() -> Option<&'static str> {
-    if let Some(pretended) = *PRETENDED_BUILD.lock() {
-        return Some(pretended);
-    }
-    static BUILD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    BUILD
-        .get_or_init(|| {
-            let program = std::env::current_exe().ok()?;
-            let about = std::fs::metadata(program).ok()?;
-            let written = about
-                .modified()
-                .ok()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()?
-                .as_nanos();
-            Some(format!("{}:{}:{}", env!("CARGO_PKG_VERSION"), about.len(), written))
-        })
-        .as_deref()
+/// are a far smaller piece of work, checked as they are read, and keeping them by the sources
+/// would make most releases read every tracker's History whole on its first open.
+pub(crate) fn made_by() -> String {
+    let sources = PRETENDED_BUILD.lock().unwrap_or(env!("OVERSEER_SOURCES"));
+    format!("{} {} {:016x}", sources, crate::partsums::zone(), crate::environment::icons_key())
 }
 
 static PRETENDED_BUILD: parking_lot::Mutex<Option<&'static str>> = parking_lot::Mutex::new(None);
 
-/// Run as this build would, or as the program itself with `None`. For tests of what a release
-/// keeps: a new program finds no document worked out by the old one.
+/// Run as a program built from these sources would, or as itself with `None`. For tests of what a
+/// release keeps: a changed program finds no document worked out by the old one.
 #[doc(hidden)]
 pub fn pretend_build(build: Option<&'static str>) {
     *PRETENDED_BUILD.lock() = build;
@@ -382,10 +372,35 @@ static WRITTEN: parking_lot::Condvar = parking_lot::Condvar::new();
 /// Write a document the cache is letting go of, without making whoever let it go wait.
 pub fn store(text: String, base: Option<PathBuf>, seen: String, held: Held) {
     let Some((folder, budget)) = setting() else { return };
-    let Some(build) = build() else { return };
+    let made_by = made_by();
     in_background(move || {
         // A file that cannot be written is a document worked out again later, and nothing more.
-        let _ = write(&folder, budget, build, text, base, seen, held);
+        let _ = write(&folder, budget, budget, &made_by, Document { text, base, seen, held });
+    });
+}
+
+/// A document to write down, with what its file is named by - see `file_for`.
+pub struct Document {
+    pub text: String,
+    pub base: Option<PathBuf>,
+    pub seen: String,
+    pub held: Held,
+}
+
+/// Write these documents, the first first, one at a time on one thread: each is packed whole in
+/// memory to be written, and a server doing this for several at once would need several times
+/// that. Those that no longer fit the budget beside the ones before them are left out, since the
+/// trim would take the first, which was written longest ago.
+pub fn store_in_order(documents: impl Iterator<Item = Document> + Send + 'static) {
+    let Some((folder, budget)) = setting() else { return };
+    let made_by = made_by();
+    in_background(move || {
+        let mut room = budget;
+        for document in documents {
+            if let Ok(written) = write(&folder, budget, room, &made_by, document) {
+                room -= written;
+            }
+        }
     });
 }
 
@@ -408,24 +423,25 @@ pub fn in_background(work: impl FnOnce() + Send + 'static) {
     });
 }
 
+/// Write a document into the folder unless it is larger than `room`, and say how many bytes were
+/// written.
 fn write(
     folder: &Path,
     budget: usize,
+    room: usize,
     build: &str,
-    text: String,
-    base: Option<PathBuf>,
-    seen: String,
-    held: Held,
-) -> std::io::Result<()> {
+    document: Document,
+) -> std::io::Result<usize> {
+    let Document { text, base, seen, held } = document;
     let file = file_for(folder, build, &base, &seen, &text);
     let bytes =
         serde_json::to_vec(&stored(text, base, seen, build, held)).map_err(std::io::Error::other)?;
-    if bytes.len() > budget {
-        return Ok(());
+    if bytes.len() > room {
+        return Ok(0);
     }
     put(folder, &file, &bytes)?;
     trim(folder, budget);
-    Ok(())
+    Ok(bytes.len())
 }
 
 /// Write a file into the folder, making the folder if it is not there yet.
@@ -615,8 +631,8 @@ fn let_go_of_oldest(
 /// build, damaged, or for another text that happened to share its name.
 pub fn take(text: &str, base: &Option<PathBuf>, seen: &str) -> Option<Held> {
     let (folder, _) = setting()?;
-    let build = build()?;
-    let file = file_for(&folder, build, base, seen, text);
+    let build = made_by();
+    let file = file_for(&folder, &build, base, seen, text);
     let bytes = std::fs::read(&file).ok()?;
     // Deleted once read, which lets go of its pages in the kernel's cache too.
     let _ = std::fs::remove_file(&file);
@@ -631,7 +647,7 @@ pub fn take(text: &str, base: &Option<PathBuf>, seen: &str) -> Option<Held> {
 /// tests, which have no other way to tell which file is which.
 pub fn where_kept(text: &str, base: &Option<PathBuf>) -> Option<PathBuf> {
     let (folder, _) = setting()?;
-    let file = file_for(&folder, build()?, base, &crate::environment::key(), text);
+    let file = file_for(&folder, &made_by(), base, &crate::environment::key(), text);
     file.exists().then_some(file)
 }
 
