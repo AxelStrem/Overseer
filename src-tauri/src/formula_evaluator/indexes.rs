@@ -7,7 +7,7 @@ use super::{BinaryOperator, EvaluationContext, FormulaEvaluator, FormulaExpressi
 /// What an entry is grouped under in an `EqualityIndex`: a value in the form in which two values
 /// `compare_values` calls equal are the same key.
 ///
-/// - Strings are equal exactly when they match byte for byte.
+/// - Strings are equal exactly when the texts they are compared by match - see `text_compared`.
 /// - Numbers, integer or not, are compared as `f64`, so they are keyed by the bits of that
 ///   `f64`, with `-0.0` folded into `0.0`. NaN compares equal to every number, and an integer past
 ///   2^53 is not exactly an `f64`, so neither has a key.
@@ -24,7 +24,7 @@ impl IndexKey {
         const EXACT: i64 = 1 << 53;
         let number = |n: f64| (!n.is_nan()).then(|| IndexKey::Number((n + 0.0).to_bits()));
         match value {
-            OverseerValue::String(s) => Some(IndexKey::Text(s.clone())),
+            OverseerValue::String(_) => Some(IndexKey::Text(FormulaEvaluator::text_compared(value).into_owned())),
             OverseerValue::Integer(i) if (-EXACT..=EXACT).contains(i) => number(*i as f64),
             OverseerValue::Float(f) => number(*f),
             OverseerValue::Boolean(b) => Some(IndexKey::Truth(*b)),

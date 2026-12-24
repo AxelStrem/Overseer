@@ -270,8 +270,8 @@ impl FormulaEvaluator {
         for summary in summaries {
             match (&chain.keyed, &reader) {
                 (Some((_, _, on_left, _)), Some(wanted)) => {
-                    if let OverseerValue::String(wanted) = wanted {
-                        out.extend(summary.by_key.get(wanted).into_iter().flatten().cloned());
+                    if matches!(wanted, OverseerValue::String(_)) {
+                        out.extend(summary.by_key.get(Self::text_compared(wanted).as_ref()).into_iter().flatten().cloned());
                     } else {
                         for (held, values) in &summary.by_key {
                             if equal(&OverseerValue::String(held.clone()), wanted, *on_left) {
@@ -379,7 +379,9 @@ impl FormulaEvaluator {
                 // A key that cannot be worked out leaves the entry out, as the walk's filter
                 // would when its comparison fails.
                 Some((side, _, _, false)) => match Self::eval_lambda(side, None, Some(entry), None, context) {
-                    Ok(OverseerValue::String(held)) => summary.by_key.entry(held).or_default().push(value),
+                    Ok(held @ OverseerValue::String(_)) => {
+                        summary.by_key.entry(Self::text_compared(&held).into_owned()).or_default().push(value)
+                    }
                     Ok(held) => summary.odd.push((held, value)),
                     Err(_) => {}
                 },
@@ -394,7 +396,8 @@ impl FormulaEvaluator {
                     }
                     let mut tags: Vec<String> = Vec::new();
                     for item in Self::items_of(held) {
-                        if let ListItem::Value(OverseerValue::String(tag)) = item {
+                        if let ListItem::Value(tag @ OverseerValue::String(_)) = item {
+                            let tag = Self::text_compared(&tag).into_owned();
                             if !tags.contains(&tag) {
                                 tags.push(tag);
                             }

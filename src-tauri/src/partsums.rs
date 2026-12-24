@@ -108,7 +108,7 @@ pub struct Summary {
     /// What each entry gave, for a chain that compares no field with its reader.
     pub values: Vec<OverseerValue>,
     /// For a chain whose filter compares a field with its reader, `x/parent == ../handle`: what
-    /// each entry gave, by the string that field holds.
+    /// each entry gave, by the string that field holds, as `FormulaEvaluator::text_compared` has it.
     pub by_key: HashMap<String, Vec<OverseerValue>>,
     /// The same, for entries holding something other than a string there, which are compared
     /// one by one - equality across types is not something a map can stand in for.
@@ -289,7 +289,7 @@ pub fn let_go_of_made_entries() {
 /// checked as it is read against the part's text, the chain's text, its template and the time
 /// zone. Kept by the build, every release threw all of them away, and the first open of each
 /// tracker after a deploy parsed every part of its History again - seconds on a small server.
-pub const SUMMARY_VERSION: u32 = 2;
+pub const SUMMARY_VERSION: u32 = 3;
 
 static PRETENDED_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 

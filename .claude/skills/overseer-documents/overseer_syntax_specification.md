@@ -291,7 +291,8 @@ is an invalid formula.
 
 #### Operators:
 - Arithmetic: `+`, `-`, `*`, `/`, `%`; a `-` before a value negates it (`-day_of_month(showing)`, `-(a + b)`, `-Items.count()`), and an empty value stays empty
-- Comparison: `>`, `<`, `>=`, `<=`, `==`, `!=`
+- Comparison: `>`, `<`, `>=`, `<=`, `==`, `!=`. Moments are compared by when they are, whatever
+  offset each is written with: `"2026-01-01T12:00:00+02:00" == "2026-01-01T10:00:00Z"`
 - Logic: `&&`, `||`, `!`
 - Conditional: `condition ? value_if_true : value_if_false`, and `a ?: b` for `a` when it holds,
   else `b`
@@ -516,7 +517,9 @@ A `tags` field read by a formula is a list of its labels (see "Tags").
 A parameter that takes a value from each entry of a list takes either the name of a field or a
 lambda, and the two say the same: `sort-by="title"` is `sort-by=$(|x| x/title)`. These are a
 list's `sort-by` and `parts`, a plot's `x` and `y`, the `sort` action's `by`, a board's `by`, a
-canvas's `x` and `y`, a tree's `tree`, and the `by` of a box that narrows a list.
+canvas's `x` and `y`, a tree's `tree`, and the `by` of a box that narrows a list. A list sorted by
+a moment, by `sort-by` or by `sort`, is in the order they happened, whatever offsets they are
+written with.
 
 ```overseer
 list Tasks (entry=<Task>, view="board", by="stage", sort-by=$(|x| x/points > 3 ? 0 : 1)) { }
