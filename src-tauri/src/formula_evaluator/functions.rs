@@ -719,28 +719,58 @@ impl FormulaEvaluator {
         crate::dependencies::note_read_of_every_entry(list_path, std::slice::from_ref(&tree));
         crate::dependencies::note_read_of_every_entry(list_path, std::slice::from_ref(&key));
 
+        let depth = Self::depth_by_parent(list, &tree, &key, entry, || {
+            Self::depths_by_parent(&list.children, &tree, &key)
+        });
+        Ok(OverseerValue::Integer(depth.unwrap_or(0)))
+    }
+
+    /// The depth of every entry of a tree by a parent field, by place - see `depth` for what a
+    /// missing parent and a cycle give.
+    ///
+    /// Each chain is followed only as far as an entry whose depth is known, so the whole list
+    /// takes one step per entry however long its chains are.
+    fn depths_by_parent(entries: &[crate::types::OverseerNode], tree: &str, key: &str) -> Vec<i64> {
         let mut by_key: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for (place, child) in list.children.iter().enumerate() {
-            if let Some(k) = crate::addressing::key_of(child, &key) {
+        for (place, entry) in entries.iter().enumerate() {
+            if let Some(k) = crate::addressing::key_of(entry, key) {
                 by_key.entry(k).or_insert(place);
             }
         }
         let parent_of = |place: usize| -> Option<usize> {
-            let said = crate::addressing::key_of(&list.children[place], &tree)?;
+            let said = crate::addressing::key_of(&entries[place], tree)?;
             by_key.get(&said).copied().filter(|p| *p != place)
         };
-        let Some(start) = list.children.iter().position(|c| std::ptr::eq(c, entry)) else {
-            return Ok(OverseerValue::Integer(0));
-        };
-        let mut seen = vec![start];
-        let mut here = start;
-        while let Some(up) = parent_of(here) {
-            if let Some(cycle_from) = seen.iter().position(|s| *s == up) {
-                return Ok(OverseerValue::Integer(cycle_from as i64));
+        let mut depths: Vec<Option<i64>> = vec![None; entries.len()];
+        // Where each entry stands on the chain being followed. Every entry of a chain has its
+        // depth once the chain is done, so one that has a step and no depth is on this chain.
+        let mut step_of: Vec<Option<usize>> = vec![None; entries.len()];
+        for start in 0..entries.len() {
+            let mut chain: Vec<usize> = Vec::new();
+            let mut here = Some(start);
+            // What the last entry of the chain stands below: nothing, until one is met.
+            let mut above = -1;
+            while let Some(place) = here {
+                if let Some(known) = depths[place] {
+                    above = known;
+                    break;
+                }
+                if let Some(cycle_from) = step_of[place] {
+                    for on_cycle in chain.drain(cycle_from..) {
+                        depths[on_cycle] = Some(0);
+                    }
+                    above = 0;
+                    break;
+                }
+                step_of[place] = Some(chain.len());
+                chain.push(place);
+                here = parent_of(place);
             }
-            seen.push(up);
-            here = up;
+            for place in chain.into_iter().rev() {
+                above += 1;
+                depths[place] = Some(above);
+            }
         }
-        Ok(OverseerValue::Integer(seen.len() as i64 - 1))
+        depths.into_iter().map(|depth| depth.unwrap_or(0)).collect()
     }
 }

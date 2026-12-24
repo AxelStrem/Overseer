@@ -7,6 +7,7 @@ use crate::common::serial;
 use overseer::app_api;
 use overseer::dependencies;
 use overseer::file_ops::FileOperations;
+use overseer::formula_evaluator::FormulaEvaluator;
 use overseer::parser;
 use overseer::resolver;
 use overseer::types::*;
@@ -162,4 +163,79 @@ fn a_tree_with_depths_saves_as_it_was_written() {
     let _guard = serial();
     let nodes = app_api::load_document(DOC.to_string()).unwrap();
     assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
+}
+
+/// A list of tasks, each with its handle and its parent; an empty parent is left out.
+fn tasks(entries: &[(String, String)]) -> String {
+    let start = DOC.find("    list Tasks").expect("the list");
+    let mut doc = DOC[..start].to_string();
+    doc.push_str("    list Tasks (entry=<Task>, key=\"handle\", tree=\"parent\") {\n");
+    for (handle, parent) in entries {
+        doc.push_str(&format!("        - {{\n            - handle = \"{}\"\n", handle));
+        if !parent.is_empty() {
+            doc.push_str(&format!("            - parent = \"{}\"\n", parent));
+        }
+        doc.push_str("        }\n");
+    }
+    doc.push_str("    }\n}\n");
+    doc
+}
+
+fn named(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+    entries.iter().map(|(h, p)| (h.to_string(), p.to_string())).collect()
+}
+
+#[test]
+fn a_long_chain_counts_every_step_whichever_end_is_written_first() {
+    let _guard = serial();
+    let mut chain: Vec<(String, String)> = (0..300)
+        .map(|i| (format!("k{}", i), if i == 0 { String::new() } else { format!("k{}", i - 1) }))
+        .collect();
+    for _ in 0..2 {
+        let nodes = app_api::load_document(tasks(&chain)).unwrap();
+        for i in 0..300 {
+            assert_eq!(int_at(&nodes, &format!("t/Tasks/[k{}]/d", i)), Some(i));
+        }
+        chain.reverse();
+    }
+}
+
+#[test]
+fn a_chain_into_a_cycle_counts_its_steps_to_it() {
+    let _guard = serial();
+    let mut entries = named(&[
+        ("far", "near"), ("near", "a"), ("a", "b"), ("b", "c"), ("c", "a"), ("beside", "c"), ("self", "self"),
+    ]);
+    for _ in 0..2 {
+        let nodes = app_api::load_document(tasks(&entries)).unwrap();
+        for (handle, depth) in [("far", 2), ("near", 1), ("a", 0), ("b", 0), ("c", 0), ("beside", 1), ("self", 0)] {
+            assert_eq!(int_at(&nodes, &format!("t/Tasks/[{}]/d", handle)), Some(depth), "{}", handle);
+        }
+        entries.reverse();
+    }
+}
+
+#[test]
+fn a_repeated_key_is_the_first_entry_that_has_it() {
+    let _guard = serial();
+    let entries = named(&[("top", ""), ("twice", "top"), ("twice", "below"), ("below", "twice")]);
+    let nodes = app_api::load_document(tasks(&entries)).unwrap();
+    // Read by place: an address by key could not tell the two apart.
+    let list = overseer::addressing::find(&nodes, "t/Tasks").expect("the list");
+    let depths: Vec<_> = list.children.iter().map(|entry| int_at(&entry.children, "d")).collect();
+    assert_eq!(depths, [Some(0), Some(1), Some(3), Some(2)]);
+}
+
+#[test]
+fn the_depths_of_a_list_are_worked_out_once_a_pass() {
+    let _guard = serial();
+    let measured = |count: usize| {
+        let entries: Vec<_> = (0..count).map(|i| (format!("k{}", i), String::new())).collect();
+        let before = FormulaEvaluator::trees_measured();
+        app_api::load_document(tasks(&entries)).unwrap();
+        FormulaEvaluator::trees_measured() - before
+    };
+    let few = measured(3);
+    assert!(few > 0);
+    assert_eq!(measured(200), few, "as often for a long list as for a short one");
 }

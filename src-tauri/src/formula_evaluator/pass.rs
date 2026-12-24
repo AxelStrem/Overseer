@@ -16,7 +16,17 @@ type Memo = std::collections::HashMap<(String, String), (OverseerValue, Vec<Stri
 /// `None` for a list that cannot be indexed - see `FormulaEvaluator::with_index_cache`.
 type Indexes = std::collections::HashMap<(usize, String), Option<EqualityIndex>>;
 
+/// The depths a pass has worked out for trees by a parent field: for a list, by its address in
+/// memory, its `tree=` field and its key field, the depth of each entry by the entry's own
+/// address - see `FormulaEvaluator::depth_by_parent`.
+type TreeDepths = std::collections::HashMap<(usize, String, String), std::collections::HashMap<usize, i64>>;
+
 thread_local! {
+    /// The depths of this pass, held for exactly as long as its indexes and for the same reason -
+    /// see `FormulaEvaluator::with_index_cache`. `None` when nothing holds the document still.
+    static TREE_DEPTHS: RefCell<Option<TreeDepths>> = const { RefCell::new(None) };
+    /// See `FormulaEvaluator::trees_measured`.
+    static TREES_MEASURED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// See `FormulaEvaluator::circles_cut`.
     pub(super) static CIRCLES_CUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// See `FormulaEvaluator::doubts`.
@@ -92,6 +102,7 @@ impl Drop for IndexesHeld {
     fn drop(&mut self) {
         if self.mine {
             FormulaEvaluator::with_index_cache(|slot| *slot = None);
+            TREE_DEPTHS.with(|cell| *cell.borrow_mut() = None);
             crate::addressing::let_go_of_step_indexes();
         }
     }
@@ -491,6 +502,7 @@ impl FormulaEvaluator {
     fn begin_pass_memo() {
         Self::with_memo(|slot| *slot = Some(std::collections::HashMap::new()));
         Self::with_index_cache(|slot| *slot = Some(std::collections::HashMap::new()));
+        TREE_DEPTHS.with(|cell| *cell.borrow_mut() = Some(std::collections::HashMap::new()));
         crate::addressing::hold_step_indexes();
     }
 
@@ -498,6 +510,7 @@ impl FormulaEvaluator {
     fn end_pass_memo() {
         Self::with_memo(|slot| *slot = None);
         Self::with_index_cache(|slot| *slot = None);
+        TREE_DEPTHS.with(|cell| *cell.borrow_mut() = None);
         crate::addressing::let_go_of_step_indexes();
         Self::forget_pass_root();
     }
@@ -519,6 +532,7 @@ impl FormulaEvaluator {
             true
         });
         if mine {
+            TREE_DEPTHS.with(|cell| *cell.borrow_mut() = Some(std::collections::HashMap::new()));
             crate::addressing::hold_step_indexes();
         }
         IndexesHeld { mine }
@@ -539,6 +553,38 @@ impl FormulaEvaluator {
             static INDEXES: std::cell::RefCell<Option<Indexes>> = const { std::cell::RefCell::new(None) };
         }
         INDEXES.with(|cell| f(&mut cell.borrow_mut()))
+    }
+
+    /// How deep an entry stands in the tree its list draws by a parent field, from the depths of
+    /// the whole list: worked out by `measure` the first time a pass asks, and every time when
+    /// nothing holds the document still. `None` for a node that is not one of the list's own.
+    pub(super) fn depth_by_parent(
+        list: &OverseerNode,
+        tree: &str,
+        key: &str,
+        entry: &OverseerNode,
+        measure: impl FnOnce() -> Vec<i64>,
+    ) -> Option<i64> {
+        let entry = entry as *const OverseerNode as usize;
+        let measured = || {
+            TREES_MEASURED.with(|n| n.set(n.get() + 1));
+            let addresses = list.children.iter().map(|child| child as *const OverseerNode as usize);
+            addresses.zip(measure()).collect::<std::collections::HashMap<usize, i64>>()
+        };
+        TREE_DEPTHS.with(|cell| match cell.borrow_mut().as_mut() {
+            Some(kept) => kept
+                .entry((list as *const OverseerNode as usize, tree.to_string(), key.to_string()))
+                .or_insert_with(measured)
+                .get(&entry)
+                .copied(),
+            None => measured().get(&entry).copied(),
+        })
+    }
+
+    /// How many times on this thread the depths of a whole list were worked out: the answers are
+    /// the same either way, so only a count can tell that they were kept.
+    pub fn trees_measured() -> u64 {
+        TREES_MEASURED.with(|n| n.get())
     }
 
     /// The answer, and what it was worked out from.
