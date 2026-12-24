@@ -1866,14 +1866,17 @@ impl DocumentRoot {
     /// before the document is resolved keeps what the write is about in view, and costs nothing:
     /// it is one more entry instantiated, not another resolve.
     ///
+    /// `work` may be run more than once, each time on the document as it then stands - see
+    /// `app_api::until_nothing_moved`.
+    ///
     /// `answer` is shown the document once it has settled, for the caller to take what it will
     /// answer with; then the document is held for the next write, handed over rather than copied.
     fn edit<T, A>(
         &self,
         name: &str,
         touching: &str,
-        work: impl FnOnce(&mut Vec<OverseerNode>) -> std::result::Result<T, RequestError>,
-        answer: impl FnOnce(&[OverseerNode]) -> A,
+        work: impl FnMut(&mut Vec<OverseerNode>) -> std::result::Result<T, RequestError>,
+        answer: impl Fn(&[OverseerNode]) -> A,
     ) -> std::result::Result<(T, A), RequestError> {
         self.edit_for("", name, touching, work, answer)
     }
@@ -1889,6 +1892,18 @@ impl DocumentRoot {
         session: &str,
         name: &str,
         touching: &str,
+        mut work: impl FnMut(&mut Vec<OverseerNode>) -> std::result::Result<T, RequestError>,
+        answer: impl Fn(&[OverseerNode]) -> A,
+    ) -> std::result::Result<(T, A), RequestError> {
+        app_api::until_nothing_moved(|reaching| self.edit_once(session, name, touching, reaching, &mut work, &answer))
+    }
+
+    fn edit_once<T, A>(
+        &self,
+        session: &str,
+        name: &str,
+        touching: &str,
+        reaching: &app_api::Reaching,
         work: impl FnOnce(&mut Vec<OverseerNode>) -> std::result::Result<T, RequestError>,
         answer: impl FnOnce(&[OverseerNode]) -> A,
     ) -> std::result::Result<(T, A), RequestError> {
@@ -1897,7 +1912,7 @@ impl DocumentRoot {
         let viewer = self.full_name(name);
         let dir = Some(path.clone());
         let app_api::Opened { as_it_stood: text, looking_at, held_for_the_viewer, viewers_text, holding: _holding } =
-            app_api::Opened::open(&path, &viewer, session, true).map_err(|e| match e {
+            app_api::Opened::open(&path, &viewer, session, true, reaching).map_err(|e| match e {
                 OverseerError::IoError(why) => RequestError::Failed(format!("'{}': {}", name, why)),
                 other => RequestError::Failed(other.to_string()),
             })?;
@@ -2037,6 +2052,7 @@ impl DocumentRoot {
                 as_it_stood: &text,
                 held_for_the_viewer: &held_for_the_viewer,
                 writing: true,
+                reaching,
             },
             &serialized,
             report.as_ref(),

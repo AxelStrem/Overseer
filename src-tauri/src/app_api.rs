@@ -1164,13 +1164,16 @@ impl Drop for ShowingReads {
 /// that, and writes it: the way `/v1` has always worked, and the reason the bot cannot lose a
 /// change it did not make.
 ///
+/// `work` may be run more than once, each time on the document as it then stands - see
+/// `until_nothing_moved`.
+///
 /// It also means the document never travels upward. Sending one back measured about 5.5 seconds
 /// on a large one, against 250 KB of text coming the other way, and that was on every change.
 fn change_document(
     path: &str,
     document: &str,
     session: &str,
-    work: impl FnOnce(&mut Vec<OverseerNode>) -> Result<()>,
+    work: impl FnMut(&mut Vec<OverseerNode>) -> Result<()>,
 ) -> Result<ResolvedUpdate> {
     change_or_look(path, document, session, true, work)
 }
@@ -1370,17 +1373,105 @@ pub(crate) struct Opened {
     pub holding: Holding,
 }
 
-/// What an `Opened` holds while the change runs. Dropped in this order: the lock first.
+/// The other files a change was found to write - see `until_nothing_moved`.
+#[derive(Default)]
+pub(crate) struct Reaching {
+    files: std::cell::RefCell<Vec<std::path::PathBuf>>,
+    /// Whether nothing was written because one of them was busy, or had moved on.
+    again: std::cell::Cell<bool>,
+}
+
+/// Make a change, and make it again from the start while a file it writes along with its document
+/// moves on before it can be written: a mounted file, or a part, that something else writes too.
+///
+/// Which files those are is only known once the change has been worked out, and by then the
+/// document is held; waiting for another file then, two documents that mount each other would
+/// wait for each other for ever. So it is not waited for: everything is let go of, and the next
+/// round takes the files the last one reached together with the document, before it reads any of
+/// them. That round can only be put off by a file not reached before, or by something outside the
+/// server, so few are needed, and the last one's refusal is the answer.
+pub(crate) fn until_nothing_moved<T, E>(
+    mut change: impl FnMut(&Reaching) -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    const ROUNDS: usize = 6;
+    let reaching = Reaching::default();
+    for _ in 1..ROUNDS {
+        let done = change(&reaching);
+        if !reaching.again.take() {
+            return done;
+        }
+    }
+    change(&reaching)
+}
+
+/// Hold every other file a change writes until it is written, and make sure each still stands as
+/// it did when what is to be written there was made. Nothing is written anywhere before this.
+fn hold_what_is_reached(
+    to: &WriteFor,
+    writes: &[crate::actions::MountWrite],
+    wrote_itself: bool,
+) -> std::result::Result<Vec<crate::writelock::Held>, NotWritten> {
+    use crate::actions::Cannot;
+    let named = |write: &crate::actions::MountWrite| {
+        std::path::Path::new(&write.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    };
+    let document = crate::writelock::known_by(to.path);
+    let ahead = to.reaching.files.borrow().clone();
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    let mut held = Vec::new();
+    let mut moved = None;
+    for write in writes {
+        let file = crate::writelock::known_by(std::path::Path::new(&write.file));
+        // One text for each file, or the last written is all that is left of them.
+        if write.cannot == Some(Cannot::Clash) || files.contains(&file) || (wrote_itself && file == document) {
+            return Err(NotWritten::Refused(format!(
+                "this changes '{}' in two places that say different things of it, so nothing was written",
+                named(write)
+            )));
+        }
+        if file != document && !ahead.contains(&file) {
+            match crate::writelock::try_lock(&file) {
+                Some(lock) => held.push(lock),
+                None => moved = Some(named(write)),
+            }
+        }
+        let stands = || crate::actions::mount_stamp(&write.file);
+        if write.cannot == Some(Cannot::Moved) || write.read_at.iter().any(|was| *was != stands()) {
+            moved = Some(named(write));
+        }
+        files.push(file);
+    }
+    let Some(moved) = moved else { return Ok(held) };
+    let mut reached = to.reaching.files.borrow_mut();
+    for file in files {
+        if !reached.contains(&file) {
+            reached.push(file);
+        }
+    }
+    to.reaching.again.set(true);
+    Err(NotWritten::Refused(format!(
+        "'{}' kept being changed while this change to it was being worked out, and writing it would lose that, so nothing was written. Try it again.",
+        moved
+    )))
+}
+
+/// What an `Opened` holds while the change runs. Dropped in this order: the locks first.
 pub(crate) struct Holding {
-    _held: Option<crate::writelock::Held>,
+    _held: Vec<crate::writelock::Held>,
     _more: crate::resolver::ReadingMore,
     _clock: crate::formula_evaluator::ClockPin,
 }
 
 impl Opened {
     /// `document` is the name the viewer's state is kept under; `writing` takes the lock, which a
-    /// look does not, waiting on nobody.
-    pub(crate) fn open(path: &std::path::Path, document: &str, session: &str, writing: bool) -> Result<Opened> {
+    /// look does not, waiting on nobody - and those of the files `reaching` says the change writes.
+    pub(crate) fn open(
+        path: &std::path::Path,
+        document: &str,
+        session: &str,
+        writing: bool,
+        reaching: &Reaching,
+    ) -> Result<Opened> {
         // One reading of the clock for all of it - see `FormulaEvaluator::pin_the_clock`.
         let clock = crate::formula_evaluator::FormulaEvaluator::pin_the_clock();
         // As far down its lists as this viewer asked to read, or the change would answer with
@@ -1388,7 +1479,12 @@ impl Opened {
         let more = crate::viewstate::reading_more(session, document);
         // A change holds the document from this reading to its write: another write starting from
         // this same text would be written over by this one, or write over it - see `writelock`.
-        let held = writing.then(|| crate::writelock::lock(path));
+        let held = if writing {
+            let others = reaching.files.borrow();
+            crate::writelock::lock_all(std::iter::once(path).chain(others.iter().map(|file| file.as_path())))
+        } else {
+            Vec::new()
+        };
         // What this change takes out of the cache is what it works on - see `document_cache::Taken`.
         crate::document_cache::taking_afresh();
         let as_it_stood = std::fs::read_to_string(path)
@@ -1459,6 +1555,8 @@ pub(crate) struct WriteFor<'a> {
     pub as_it_stood: &'a str,
     pub held_for_the_viewer: &'a [String],
     pub writing: bool,
+    /// The round of `until_nothing_moved` this is.
+    pub reaching: &'a Reaching,
 }
 
 /// What `write_settled` wrote.
@@ -1514,6 +1612,7 @@ pub(crate) fn write_settled(
             to.named
         )));
     }
+    let _others = hold_what_is_reached(to, &through_mounts, wrote)?;
     let theirs = !to.held_for_the_viewer.is_empty() || !settled.viewers.is_empty();
     for (address, value) in settled.viewers {
         crate::viewstate::set(to.session, to.viewer, &address, value);
@@ -1525,17 +1624,20 @@ pub(crate) fn write_settled(
             format!("could not write what '{}' mounts: {}", to.named, e),
         )),
     })?;
-    crate::parts::restamp(nodes, &along);
+    crate::parts::restamp(nodes, &along.files);
     if wrote {
-        write_keeping_a_step_back(to.path, to.named, &settled.text, allowed).map_err(|not| match not {
-            NotWritten::Failed(e) => NotWritten::Failed(std::io::Error::new(
-                e.kind(),
-                format!("could not replace '{}': {}", to.named, e),
-            )),
-            other => other,
-        })?;
+        if let Err(not) = write_keeping_a_step_back(to.path, to.named, &settled.text, allowed) {
+            along.put_back();
+            return Err(match not {
+                NotWritten::Failed(e) => NotWritten::Failed(std::io::Error::new(
+                    e.kind(),
+                    format!("could not replace '{}': {}", to.named, e),
+                )),
+                other => other,
+            });
+        }
     }
-    one_step_with(to.path, wrote, to.as_it_stood, &along);
+    one_step_with(to.path, wrote, to.as_it_stood, &along.files);
     Ok(Written { wrote, text: settled.text, theirs })
 }
 
@@ -1544,11 +1646,22 @@ fn change_or_look(
     document: &str,
     session: &str,
     writing: bool,
+    mut work: impl FnMut(&mut Vec<OverseerNode>) -> Result<()>,
+) -> Result<ResolvedUpdate> {
+    until_nothing_moved(|reaching| change_or_look_once(path, document, session, writing, reaching, &mut work))
+}
+
+fn change_or_look_once(
+    path: &str,
+    document: &str,
+    session: &str,
+    writing: bool,
+    reaching: &Reaching,
     work: impl FnOnce(&mut Vec<OverseerNode>) -> Result<()>,
 ) -> Result<ResolvedUpdate> {
     let mut phase = Phases::new("change");
     let Opened { as_it_stood, looking_at, held_for_the_viewer, viewers_text, holding: _holding } =
-        Opened::open(std::path::Path::new(path), document, session, writing)?;
+        Opened::open(std::path::Path::new(path), document, session, writing, reaching)?;
     // The text the cache holds the document worked on under, and its graph with it.
     let held_as: &str = viewers_text.as_deref().unwrap_or(&as_it_stood);
     // The document as it was last worked out, for exactly this text - taken, not copied. Parsing
@@ -1750,6 +1863,7 @@ fn change_or_look(
             as_it_stood: &as_it_stood,
             held_for_the_viewer: &held_for_the_viewer,
             writing,
+            reaching,
         },
         &serialized,
         report.as_ref(),
@@ -2811,7 +2925,7 @@ pub fn ensure_entry_at(
 ) -> Result<ResolvedUpdate> {
     let emptied = std::cell::RefCell::new(Vec::new());
     let mut update = change_document(path, document, session, |nodes| {
-        let EntryWanted { list_path, key_field, key_value, template, position, fields, then } = wanted;
+        let EntryWanted { list_path, key_field, key_value, template, position, fields, then } = wanted.clone();
         let list = format!("/{}", list_path.join("/"));
         let goes = crate::actions::WhereItGoes::from_said(position.as_deref());
         let entry = crate::actions::ActionExecutor::ensure_entry(
@@ -2882,7 +2996,7 @@ pub fn move_entry_at(
     session: &str,
 ) -> Result<ResolvedUpdate> {
     change_document(path, document, session, move |nodes| {
-        let before = before.map(|b| format!("/{}", b.join("/")));
+        let before = before.as_ref().map(|b| format!("/{}", b.join("/")));
         let entry_path = format!("/{}", entry_path.join("/"));
         let to_list_path = format!("/{}", to_list_path.join("/"));
         // A drop in a tree by a parent field gives the entry its new parent: refused before
@@ -2902,8 +3016,8 @@ pub fn move_entry_at(
             &to_list_path,
             before.as_deref(),
         )?;
-        if let Some(set) = setting {
-            crate::actions::ActionExecutor::set_in_entry(nodes, &landed, &set.node_path, set.value)?;
+        if let Some(set) = &setting {
+            crate::actions::ActionExecutor::set_in_entry(nodes, &landed, &set.node_path, set.value.clone())?;
         }
         Ok(())
     })
@@ -2923,7 +3037,7 @@ pub fn copy_entry_at(
     session: &str,
 ) -> Result<ResolvedUpdate> {
     change_document(path, document, session, move |nodes| {
-        let before = before.map(|b| format!("/{}", b.join("/")));
+        let before = before.as_ref().map(|b| format!("/{}", b.join("/")));
         let entry_path = format!("/{}", entry_path.join("/"));
         let to_list_path = format!("/{}", to_list_path.join("/"));
         let landed = crate::actions::ActionExecutor::copy_entry(
@@ -2932,8 +3046,8 @@ pub fn copy_entry_at(
             &to_list_path,
             before.as_deref(),
         )?;
-        if let Some(set) = setting {
-            crate::actions::ActionExecutor::set_in_entry(nodes, &landed, &set.node_path, set.value)?;
+        if let Some(set) = &setting {
+            crate::actions::ActionExecutor::set_in_entry(nodes, &landed, &set.node_path, set.value.clone())?;
         }
         Ok(())
     })
@@ -2975,10 +3089,10 @@ pub fn set_in_entries_at(
     session: &str,
 ) -> Result<ResolvedUpdate> {
     change_document(path, document, session, move |nodes| {
-        for EntryWrite { entry_path, settings } in entries {
+        for EntryWrite { entry_path, settings } in &entries {
             let entry = format!("/{}", entry_path.join("/"));
             for set in settings {
-                crate::actions::ActionExecutor::set_in_entry_at(nodes, &entry, &set.node_path, set.value)?;
+                crate::actions::ActionExecutor::set_in_entry_at(nodes, &entry, &set.node_path, set.value.clone())?;
             }
         }
         Ok(())
@@ -3011,11 +3125,11 @@ pub fn write_values_at(
     session: &str,
 ) -> Result<ResolvedUpdate> {
     change_document(path, document, session, move |nodes| {
-        for write in writes {
+        for write in &writes {
             crate::actions::ActionExecutor::assign_value(
                 nodes,
                 &format!("/{}", write.node_path.join("/")),
-                write.value,
+                write.value.clone(),
             )?;
         }
         Ok(())
@@ -3133,14 +3247,14 @@ pub fn choose_settings(
     let path = file.to_string_lossy().into_owned();
     crate::environment::with_file(file.to_path_buf(), || {
         change_document(&path, crate::environment::FILE, "", |nodes| {
-            if let Some(mode) = mode {
+            if let Some(mode) = mode.clone() {
                 crate::actions::ActionExecutor::assign_value(
                     nodes,
                     &format!("/{}", crate::environment::MODE),
                     OverseerValue::String(mode),
                 )?;
             }
-            if let Some(day) = week_start {
+            if let Some(day) = week_start.clone() {
                 if declaration_mut(nodes, crate::environment::WEEK_START).is_none() {
                     let text = format!(
                         "context {} = {}\n",
@@ -3159,7 +3273,7 @@ pub fn choose_settings(
                     )?;
                 }
             }
-            if let Some(theme) = theme {
+            if let Some(theme) = theme.clone() {
                 let declaration = declaration_mut(nodes, "theme").ok_or_else(|| {
                     OverseerError::ValidationError("the settings declare no theme".into())
                 })?;
@@ -3217,9 +3331,9 @@ pub fn run_event_at(
     let emptied = std::cell::RefCell::new(Vec::new());
     let mut update = change_document(path, document, session, |nodes| {
         let writes: Vec<(String, OverseerValue)> =
-            writing.into_iter().map(|w| (format!("/{}", w.node_path.join("/")), w.value)).collect();
+            writing.iter().map(|w| (format!("/{}", w.node_path.join("/")), w.value.clone())).collect();
         let typed: Vec<(Vec<String>, OverseerValue)> =
-            typed.into_iter().map(|t| (t.node_path, t.value)).collect();
+            typed.iter().map(|t| (t.node_path.clone(), t.value.clone())).collect();
         // The way back to here, should the press have to be run again: the tree the change started
         // from, with the same values written and the same text typed - see `actions::restart_from`.
         let way_back = crate::actions::holds_a_start().then(|| (writes.clone(), typed.clone()));
@@ -3625,6 +3739,10 @@ pub fn refuse_outgrowing(
 /// sentence to give whoever asked.
 pub fn refuse_writing_through(writes: &[crate::actions::MountWrite]) -> std::result::Result<(), String> {
     for write in writes {
+        // Made again before anything is written, and only then known to have changed anything.
+        if write.cannot == Some(crate::actions::Cannot::Moved) {
+            continue;
+        }
         if !write.writable {
             return Err(format!(
                 "'{}' is mounted read-only here, so nothing can be written through it",
@@ -3655,42 +3773,90 @@ pub fn refuse_writing_parts(
     Ok(())
 }
 
-/// Write what a write left in mounts to the files they were read from, each keeping its own step.
+/// The other files a change wrote, and what each said before: nothing, for one it made.
+#[derive(Debug, Default)]
+pub struct WroteAlong {
+    pub files: Vec<crate::undo::Along>,
+    before: Vec<Option<String>>,
+}
+
+impl WroteAlong {
+    /// Put every one back, for a change that could not be written whole. Only while their locks
+    /// are still held, so nothing else has been written there since.
+    fn put_back(self) {
+        for (went, before) in self.files.into_iter().zip(self.before).rev() {
+            let at = std::path::Path::new(&went.file);
+            if before.as_ref() == Some(&went.wrote) {
+                continue;
+            }
+            let done = match before {
+                Some(text) => crate::writelock::replace(at, text.as_bytes()),
+                None => std::fs::remove_file(at),
+            };
+            // One that could not be put back keeps its step, which is the way back left.
+            if done.is_ok() {
+                forget_a_step(at, went.step.filter(|step| !step.is_empty()));
+                crate::watch::wrote(at);
+            }
+        }
+    }
+}
+
+/// Write what a write left in mounts to the files they were read from, each keeping its own step:
+/// all of them, or none when one cannot be written.
 ///
 /// `document` is the document the write was made to: a part of it is written by whoever may change
 /// it - see `access::may_write_part`.
 pub fn write_through_mounts(
     document: &std::path::Path,
     writes: Vec<crate::actions::MountWrite>,
-) -> std::io::Result<Vec<crate::undo::Along>> {
-    let mut along = Vec::new();
+) -> std::io::Result<WroteAlong> {
+    let mut along = WroteAlong::default();
     for write in writes {
-        // A file this makes - a list's new part - has nothing to be put back to, and taking the
-        // write back takes the file away, which its step says.
-        let at = std::path::Path::new(&write.file);
-        let allowed = crate::access::may_write_part(at, document);
-        let mut made = None;
-        if allowed && !at.exists() {
-            if let Some(folder) = at.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            made = keep_a_step(at, None, &write.text);
+        if let Err(e) = write_one_along(document, write, &mut along) {
+            along.put_back();
+            return Err(e);
         }
-        let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-        let step = match write_keeping_a_step_back(at, &named, &write.text, allowed) {
-            Ok(step) => step.or(made),
-            Err(not) => {
-                forget_a_step(at, made);
-                return Err(not.into());
-            }
-        };
-        along.push(crate::undo::Along {
-            file: write.file,
-            wrote: write.text,
-            step: Some(step.unwrap_or_default()),
-        });
     }
     Ok(along)
+}
+
+fn write_one_along(
+    document: &std::path::Path,
+    write: crate::actions::MountWrite,
+    along: &mut WroteAlong,
+) -> std::io::Result<()> {
+    // A file this makes - a list's new part - has nothing to be put back to, and taking the
+    // write back takes the file away, which its step says.
+    let at = std::path::Path::new(&write.file);
+    let allowed = crate::access::may_write_part(at, document);
+    let before = match std::fs::read_to_string(at) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let mut made = None;
+    if allowed && before.is_none() {
+        if let Some(folder) = at.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        made = keep_a_step(at, None, &write.text);
+    }
+    let named = at.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let step = match write_keeping_a_step_back(at, &named, &write.text, allowed) {
+        Ok(step) => step.or(made),
+        Err(not) => {
+            forget_a_step(at, made);
+            return Err(not.into());
+        }
+    };
+    along.before.push(before);
+    along.files.push(crate::undo::Along {
+        file: write.file,
+        wrote: write.text,
+        step: Some(step.unwrap_or_default()),
+    });
+    Ok(())
 }
 
 /// Make the document's newest step the one that takes back what went through its mounts.
@@ -3711,7 +3877,7 @@ pub fn one_step_with(path: &std::path::Path, wrote_itself: bool, text_now: &str,
 }
 
 /// Take back what a step wrote through mounts, each file only while it still says what was
-/// written there. Answers with the files left alone.
+/// written there. Answers with the files left alone. The caller holds them all.
 ///
 /// A mounted file is often somebody else's - a shopping list two people share - and putting back
 /// what it said before would throw away whatever they have written since. A part of `document`,
@@ -3769,11 +3935,24 @@ pub fn undo_document(path: &str) -> Result<(usize, Vec<String>)> {
 /// has changed it since, and no step holds what it says now, so putting the older text over it
 /// would lose that for good. The rule a mounted file already goes by - see `take_back_along`.
 pub fn undo_named(at: &std::path::Path, name: &str) -> Result<(usize, Vec<String>)> {
-    let _held = crate::writelock::lock(at);
     let Some((beside, named)) = crate::undo::beside(at) else {
         return Err(OverseerError::ValidationError(format!("'{}' is not a document", name)));
     };
-    let Some(step) = crate::undo::newest(&beside, &named) else {
+    // The files the step went along to are held with the document, and all of them have to be
+    // taken at once - see `writelock`. So the step is read to know them, and again once they are
+    // held: another write may have left a newer one, with files of its own.
+    let went_to = |step: &Option<crate::undo::Step>| -> Vec<std::path::PathBuf> {
+        step.iter().flat_map(|step| &step.along).map(|went| std::path::PathBuf::from(&went.file)).collect()
+    };
+    let (_held, step) = loop {
+        let files = went_to(&crate::undo::newest(&beside, &named));
+        let held = crate::writelock::lock_all(std::iter::once(at).chain(files.iter().map(|file| file.as_path())));
+        let step = crate::undo::newest(&beside, &named);
+        if went_to(&step).iter().all(|file| files.contains(file)) {
+            break (held, step);
+        }
+    };
+    let Some(step) = step else {
         return Err(OverseerError::ValidationError(format!(
             "there is nothing to take back for '{}'",
             name

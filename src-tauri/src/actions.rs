@@ -35,7 +35,7 @@ pub use crate::marks::MOUNT_PATH;
 pub use entries::WhereItGoes;
 pub use mounts::{
     MountWrite, let_go_of_idle_mounts, mount_stamp, mounted_held, mounts_held, mounts_held_in,
-    mounts_written,
+    mounts_written, Cannot, NOT_THERE,
 };
 pub use pressing::{
     HeldStart, copy_of_the_start, holding_the_start, holds_a_start, restart_from, PRESS_DEPTH_LIMIT,

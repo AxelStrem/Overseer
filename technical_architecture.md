@@ -167,6 +167,17 @@ by a guard, from `scoped.rs` or one of its own, which puts back what was there h
 What is kept for the whole process is keyed by the file or the person it is for, or is the desktop
 app's alone, which has one document open and one person at it.
 
+A write holds its document from the reading it starts from to the end (`writelock.rs`). One change
+can write other files too - what the document mounts, the parts of its lists - and which ones is
+known only once it has been worked out. Nobody waits for a file while holding another, or two
+documents that mount each other could wait for ever: when one of the others is busy, or no longer
+stands as it did when it was read, nothing is written, everything is let go of, and the change is
+made again from the start with all of those files taken first, in one order
+(`app_api::until_nothing_moved`). So what a change does may run more than once, and what must happen
+once - the viewer's values kept, a file written, the journal - comes after the files are held and
+checked. If one of them then cannot be written, those before it are put back. Undo takes the files
+of its step the same way.
+
 The page draws a document with one class, `OverseerRenderer` in `src/renderer.js`, written in
 parts: each part of what it does - tabs, lists, canvases, charts, themes, editing and the rest -
 is a class of its own in `src/renderer/`, and `renderer.js` copies their methods onto

@@ -167,10 +167,12 @@ fn a_file_that_was_there_and_empty_is_emptied_again_and_one_made_is_taken_away()
                 file: file.to_string_lossy().into_owned(),
                 text: SIDE.into(),
                 writable: true,
+                read_at: Vec::new(),
+                cannot: None,
             })
             .to_vec();
         let along = app_api::write_through_mounts(&host, writes).expect("the writes");
-        app_api::one_step_with(&host, false, HOST, &along);
+        app_api::one_step_with(&host, false, HOST, &along.files);
         assert_eq!(on_disk(&sandbox.0, "made.os"), SIDE);
 
         let (_, left_alone) = app_api::undo_document(&host.to_string_lossy()).expect("undo");

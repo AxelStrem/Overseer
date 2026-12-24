@@ -830,11 +830,26 @@ pub fn written(nodes: &mut [OverseerNode], report: Option<&crate::actions::Chang
             if text == was || (was.is_empty() && held_nothing(&part)) {
                 continue;
             }
+            // As the list read it, or not there when it read none: one that has appeared since
+            // holds entries this list does not. The last line for a file is the one its entries
+            // were read at - see `bring_in`.
+            let file = file.to_string_lossy().into_owned();
+            let read_at = match list.parameters.get(READ) {
+                Some(OverseerValue::String(lines)) => lines
+                    .lines()
+                    .rev()
+                    .filter_map(|line| line.split_once('\t'))
+                    .find(|(read, _)| *read == file)
+                    .map(|(_, stamp)| stamp.to_string()),
+                _ => None,
+            };
             out.push(crate::actions::MountWrite {
                 mount: name.to_string(),
-                file: file.to_string_lossy().into_owned(),
+                file,
                 text,
                 writable: true,
+                read_at: vec![read_at.unwrap_or_else(|| crate::actions::NOT_THERE.to_string())],
+                cannot: None,
             });
         }
     }
@@ -1007,6 +1022,9 @@ fn plain(value: &OverseerValue) -> String {
 
 /// Say on each list that its parts now stand as they were just written, so the document held
 /// worked out is not let go for files it wrote itself.
+///
+/// Only those: a part something else has written since the list read it stands as it did then, or
+/// the entries read before would be taken for what it says now.
 pub fn restamp(nodes: &mut [OverseerNode], wrote: &[crate::undo::Along]) {
     if wrote.is_empty() {
         return;
@@ -1019,9 +1037,34 @@ pub fn restamp(nodes: &mut [OverseerNode], wrote: &[crate::undo::Along]) {
             if let Some(OverseerValue::String(folder)) = node.parameters.get(FOLDER).cloned() {
                 let folder = PathBuf::from(folder);
                 if wrote.iter().any(|w| Path::new(&w.file).parent() == Some(folder.as_path())) {
-                    let lines: Vec<String> = std::iter::once(stamp_line(&folder))
-                        .chain(parts_in(&folder).into_iter().map(|(_, file)| stamp_line(&file)))
+                    let read = match node.parameters.get(READ) {
+                        Some(OverseerValue::String(lines)) => lines.clone(),
+                        _ => String::new(),
+                    };
+                    let ours = |file: &str| wrote.iter().any(|w| w.file == file);
+                    let of = |line: &str| line.split_once('\t').map_or(String::new(), |(file, _)| file.to_string());
+                    let folder_now = stamp_line(&folder);
+                    let folder_named = of(&folder_now);
+                    // A part nobody here has read, made meanwhile by something else, is noticed by
+                    // the folder having changed, so that is left as it was.
+                    let nothing_new = parts_in(&folder).iter().all(|(_, file)| {
+                        let file = file.to_string_lossy();
+                        ours(&file) || read.lines().any(|line| of(line) == file)
+                    });
+                    let mut lines: Vec<String> = read
+                        .lines()
+                        .filter(|line| !(ours(&of(line)) || nothing_new && of(line) == folder_named))
+                        .map(str::to_string)
                         .collect();
+                    if nothing_new {
+                        lines.insert(0, folder_now);
+                    }
+                    lines.extend(
+                        wrote
+                            .iter()
+                            .filter(|w| Path::new(&w.file).parent() == Some(folder.as_path()))
+                            .map(|w| stamp_line(Path::new(&w.file))),
+                    );
                     node.parameters.insert(READ.to_string(), OverseerValue::String(lines.join("\n")));
                 }
             }

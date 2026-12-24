@@ -163,6 +163,9 @@ fn file_stamp(path: &str) -> Option<(std::time::SystemTime, u64)> {
         .and_then(|m| m.modified().ok().map(|t| (t, m.len())))
 }
 
+/// How a file that is not there stands - see `mount_stamp`.
+pub const NOT_THERE: &str = "absent";
+
 /// The same, as the text a mount keeps it in. A file that is not there has a stamp of its own, so
 /// a mount that failed for want of one is found stale when it appears.
 pub fn mount_stamp(path: &str) -> String {
@@ -174,7 +177,7 @@ pub fn mount_stamp(path: &str) -> String {
                 .unwrap_or_default();
             format!("{}:{}", nanos, length)
         }
-        None => "absent".to_string(),
+        None => NOT_THERE.to_string(),
     }
 }
 
@@ -240,6 +243,20 @@ pub struct MountWrite {
     pub text: String,
     /// Whether the mount says writes may go through it: `mutable=true`, and nothing else.
     pub writable: bool,
+    /// How the file stood when each thing the text was made from was read - see `mount_stamp`. It
+    /// is only written while it still stands so.
+    pub read_at: Vec<String>,
+    /// Why there is no text to write, when there is none.
+    pub cannot: Option<Cannot>,
+}
+
+/// Why what a write left in a mount cannot be written as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cannot {
+    /// The file has moved on since the mount was read, and the change is to be made again.
+    Moved,
+    /// Two mounts show the same place in the file, and were changed to say different things.
+    Clash,
 }
 
 /// The file a mount's `source` names, if any, and the path to the node inside it.
@@ -263,7 +280,31 @@ pub(crate) fn split_mount_source(source: &str) -> (Option<String>, Vec<String>) 
 ///
 /// Compared with the same file written out untouched rather than with the text on disk, so a
 /// file the writer would reformat is not taken for one that was written into.
+///
+/// One for each file, however many mounts of it were changed: each made from the file as it was,
+/// the second written would put back what the first had changed.
 pub fn mounts_written(nodes: &[OverseerNode], report: Option<&Changed>) -> Vec<MountWrite> {
+    /// A file with the changes of its mounts so far put in, and where they went.
+    struct Gathered {
+        nodes: Vec<OverseerNode>,
+        places: Vec<Vec<usize>>,
+        write: MountWrite,
+    }
+    fn moved(out: &mut Vec<Gathered>, mount: &OverseerNode, file: &str) {
+        if let Some(met) = out.iter_mut().find(|met| met.write.file == file) {
+            met.write.cannot = Some(Cannot::Moved);
+            return;
+        }
+        let write = MountWrite {
+            mount: mount.name.to_string(),
+            file: file.to_string(),
+            text: String::new(),
+            writable: true,
+            read_at: Vec::new(),
+            cannot: Some(Cannot::Moved),
+        };
+        out.push(Gathered { nodes: Vec::new(), places: Vec::new(), write });
+    }
     fn walk(nodes: &[OverseerNode], trail: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         for (at, node) in nodes.iter().enumerate() {
             trail.push(at);
@@ -285,7 +326,7 @@ pub fn mounts_written(nodes: &[OverseerNode], report: Option<&Changed>) -> Vec<M
     }
     let document = nodes;
     let every_one = report.is_none_or(|changed| changed.shape_unknown);
-    let mut out = Vec::new();
+    let mut out: Vec<Gathered> = Vec::new();
     for indices in loaded {
         let Some(mount) = node_at_indices(document, &indices) else { continue };
         if !every_one {
@@ -313,10 +354,27 @@ pub fn mounts_written(nodes: &[OverseerNode], report: Option<&Changed>) -> Vec<M
         {
             continue;
         }
-        let Ok(theirs) = ActionExecutor::load_mounted_document(file) else { continue };
+        // The mount holds the file as it was read. Put into a file that says something else by now,
+        // it would take back whatever was written there since, changed here or not.
+        let read_at = match mount.parameters.get(MOUNT_STAMP) {
+            Some(OverseerValue::String(stamp)) => stamp.clone(),
+            _ => continue,
+        };
+        if mount_stamp(file) != read_at {
+            moved(&mut out, mount, file);
+            continue;
+        }
+        let Ok(theirs) = ActionExecutor::load_mounted_document(file) else {
+            moved(&mut out, mount, file);
+            continue;
+        };
         let Ok(untouched) = crate::file_ops::FileOperations::serialize_nodes(&theirs) else { continue };
         let mut changed = std::sync::Arc::unwrap_or_clone(theirs);
-        let Some(place) = node_at_names(&mut changed, &inside) else { continue };
+        let Some(trail) = trail_at_names(&changed, &inside) else {
+            moved(&mut out, mount, file);
+            continue;
+        };
+        let Some(place) = node_at_indices_mut(&mut changed, &trail) else { continue };
         *place = embed.clone();
         let Ok(text) = crate::file_ops::FileOperations::serialize_nodes(&changed) else { continue };
         if text == untouched {
@@ -327,9 +385,43 @@ pub fn mounts_written(nodes: &[OverseerNode], report: Option<&Changed>) -> Vec<M
             Some(OverseerValue::String(said)) => said.trim().eq_ignore_ascii_case("true"),
             _ => false,
         };
-        out.push(MountWrite { mount: mount.name.to_string(), file: file.clone(), text, writable });
+        let Some(met) = out.iter_mut().find(|met| met.write.file == *file) else {
+            let write = MountWrite {
+                mount: mount.name.to_string(),
+                file: file.clone(),
+                text,
+                writable,
+                read_at: vec![read_at],
+                cannot: None,
+            };
+            out.push(Gathered { nodes: changed, places: vec![trail], write });
+            continue;
+        };
+        if met.write.cannot.is_some() {
+            continue;
+        }
+        if met.write.writable && !writable {
+            met.write.writable = false;
+            met.write.mount = mount.name.to_string();
+        }
+        met.write.read_at.push(read_at);
+        if met.places.iter().any(|place| place.starts_with(&trail) || trail.starts_with(place)) {
+            let the_same = met.places.contains(&trail)
+                && node_at_indices(&met.nodes, &trail).is_some_and(|said| same_as_written(said, embed));
+            if !the_same {
+                met.write.cannot = Some(Cannot::Clash);
+            }
+            continue;
+        }
+        let Some(place) = node_at_indices_mut(&mut met.nodes, &trail) else { continue };
+        *place = embed.clone();
+        match crate::file_ops::FileOperations::serialize_nodes(&met.nodes) {
+            Ok(text) => met.write.text = text,
+            Err(_) => met.write.cannot = Some(Cannot::Moved),
+        }
+        met.places.push(trail);
     }
-    out
+    out.into_iter().map(|met| met.write).collect()
 }
 
 /// Whether two nodes say the same in a file: their names, types, values and parameters, and the
@@ -376,13 +468,6 @@ fn node_at_names_ref<'a>(nodes: &'a [OverseerNode], names: &[String]) -> Option<
     let trail = trail_at_names(nodes, names)?;
     let (first, rest) = trail.split_first()?;
     rest.iter().try_fold(nodes.get(*first)?, |here, at| here.children.get(*at))
-}
-
-/// The node a mount's path names inside its file, found as loading the mount finds it.
-fn node_at_names<'a>(nodes: &'a mut [OverseerNode], names: &[String]) -> Option<&'a mut OverseerNode> {
-    let trail = trail_at_names(nodes, names)?;
-    let (first, rest) = trail.split_first()?;
-    rest.iter().try_fold(nodes.get_mut(*first)?, |here, at| here.children.get_mut(*at))
 }
 
 impl ActionExecutor {
@@ -857,7 +942,7 @@ impl ActionExecutor {
             Some(file_nodes) => file_nodes,
             None => nodes,
         };
-        // Found as a write back into the file finds it - see `node_at_names`.
+        // Found as a write back into the file finds it - see `trail_at_names`.
         let found = node_at_names_ref(loaded_roots, &internal_path);
         if found.is_none() && load_error.is_none() && !loaded_roots.is_empty() {
             load_error = Some(format!("mount internal path not found: {}", internal_path.join("/")));

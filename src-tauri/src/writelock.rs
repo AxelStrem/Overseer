@@ -7,6 +7,12 @@
 //! to the end of the write, by everything that writes a document, so each write starts from the
 //! text the one before it left.
 //!
+//! A change can write other files along with its document - what it mounts, the parts of its lists -
+//! and two documents can mount each other. So nobody waits for a file while holding another: the
+//! others are asked for with `try_lock`, and when one is busy everything is let go of and the
+//! change is made again from `lock_all`, which takes them in one order whoever asks - see
+//! `app_api::until_nothing_moved`.
+//!
 //! The lock is the process's, not a `DocumentRoot`'s: two roots over one folder still write one
 //! file.
 
@@ -40,19 +46,50 @@ impl Drop for Held {
     }
 }
 
+/// What a file is locked under. Two names for one file share a lock; a file not yet there is known
+/// by its name in the folder it is to be made in, which is what it is called once it is there.
+pub fn known_by(path: &Path) -> PathBuf {
+    real_path(path).unwrap_or_else(|_| match (path.parent().and_then(|dir| dir.canonicalize().ok()), path.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => path.to_path_buf(),
+    })
+}
+
+fn slot(key: PathBuf) -> Arc<Slot> {
+    let mut all = slots().lock();
+    // A document nobody is writing or waiting on has nothing to keep, so the map stays the
+    // size of what is being written rather than of everything ever written.
+    all.retain(|_, slot| Arc::strong_count(slot) > 1);
+    all.entry(key).or_default().clone()
+}
+
 /// Wait until nothing else is writing the document at `path`, and hold it.
 ///
-/// Not reentrant: whoever holds it must not ask for the same document again.
+/// Not reentrant, and only for whoever holds no other: see `lock_all` for several.
 pub fn lock(path: &Path) -> Held {
-    // Two names for one file share a lock; a file not yet there is known by the name given.
-    let key = real_path(path).unwrap_or_else(|_| path.to_path_buf());
-    let slot = {
-        let mut all = slots().lock();
-        // A document nobody is writing or waiting on has nothing to keep, so the map stays the
-        // size of what is being written rather than of everything ever written.
-        all.retain(|_, slot| Arc::strong_count(slot) > 1);
-        all.entry(key).or_default().clone()
-    };
+    wait_for(slot(known_by(path)))
+}
+
+/// Hold the document at `path` if nobody else does, waiting for nothing.
+pub fn try_lock(path: &Path) -> Option<Held> {
+    let slot = slot(known_by(path));
+    let mut busy = slot.busy.lock();
+    if *busy {
+        return None;
+    }
+    *busy = true;
+    drop(busy);
+    Some(Held(slot))
+}
+
+/// Wait for each of these files, and hold them all. Taken in the order of their names, each once,
+/// so two who want some of the same files never each hold what the other waits for.
+pub fn lock_all<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<Held> {
+    let files: std::collections::BTreeSet<PathBuf> = paths.into_iter().map(known_by).collect();
+    files.into_iter().map(|file| wait_for(slot(file))).collect()
+}
+
+fn wait_for(slot: Arc<Slot>) -> Held {
     let mut busy = slot.busy.lock();
     while *busy {
         slot.free.wait(&mut busy);
@@ -117,6 +154,24 @@ fn is_deleted(real: &Path) -> bool {
         && names.next() == Some(Normal("$Deleted".as_ref()))
 }
 
+/// Give a file about to replace another a later time than it.
+///
+/// What was read from a file is known to be current by its time and length, see
+/// `actions::mount_stamp`, and two writes can fall within one tick of the clock, or the clock be
+/// set back between them. A length the same as well, the second write was taken for the first.
+/// The steps are for file systems that keep time less finely. Nothing here is worth failing a
+/// write for.
+fn date_after(new: &Path, old: &Path) {
+    let when = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified());
+    let Ok(was) = when(old) else { return };
+    for step in [1, 10_000, 2_000_000].map(std::time::Duration::from_micros) {
+        if when(new).is_ok_and(|now| now > was) {
+            return;
+        }
+        let _ = std::fs::File::options().write(true).open(new).and_then(|file| file.set_modified(was + step));
+    }
+}
+
 /// Replace a file with `bytes`, so a reader never sees half of it.
 ///
 /// Written beside it and renamed over it. The name written to is this write's alone: two writers
@@ -133,6 +188,7 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         WRITES.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::write(&temporary, bytes)?;
+    date_after(&temporary, path);
     let _alone = cfg!(windows).then(|| REPLACING.write());
     std::fs::rename(&temporary, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&temporary);
