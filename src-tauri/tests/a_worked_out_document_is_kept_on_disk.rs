@@ -11,6 +11,7 @@
 
 use overseer::docmgr::manager::DocumentManager;
 use overseer::file_ops::FileOperations;
+use overseer::formula_evaluator::FormulaEvaluator;
 use overseer::server::DocumentRoot;
 use overseer::source_registry::SourceRegistry;
 use overseer::types::*;
@@ -71,6 +72,7 @@ impl Drop for Sandbox {
         document_cache::set_budget_override(None);
         app_api::forget_baseline();
         app_api::forget_dependencies();
+        FormulaEvaluator::set_time_override(None);
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
@@ -89,6 +91,9 @@ fn sandbox(tag: &str) -> Sandbox {
     app_api::forget_baseline();
     app_api::forget_dependencies();
     overseer::viewstate::forget_all();
+    // The tasks show the minute of the day, and an open holds the clock still only for itself: two
+    // opens compared whole would differ whenever the minute turned between them.
+    FormulaEvaluator::set_time_override(Some("2026-08-12T12:00:00Z".parse().unwrap()));
     // Measured rather than guessed, so the documents can grow without the tests going wrong.
     document_cache::set_budget_override(Some(512 * 1024 * 1024));
     document_disk::set_override(Some(None));
