@@ -1,5 +1,4 @@
 use crate::types::{OverseerNode, Result};
-use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 
 #[allow(dead_code)]
@@ -7,38 +6,6 @@ use std::path::{Path, PathBuf};
 pub struct DocumentId {
     pub path: PathBuf,
     pub mtime: Option<u64>,
-}
-
-/// Directory of the document currently open in the app.
-///
-/// A `mount` writes its source as a path relative to the document that declares it, which is
-/// the only thing an author can reasonably write - they know where their own files sit, not
-/// where the binary was launched from. Resolution therefore needs the document's own
-/// directory rather than the process working directory.
-///
-/// This one is process-wide, which is only defensible while exactly one document is open.
-/// It remains as the fallback for callers that have not said which document they mean;
-/// [`DocumentManager::with_document`] establishes the answer explicitly and takes precedence.
-static BASE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-/// The document currently open in the app, beside `BASE_DIR`: what a list keeps in part files
-/// needs the file's own name as well as its folder - see `parts`.
-static CURRENT_DOCUMENT: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-thread_local! {
-    /// The document an operation was told it is working on.
-    ///
-    /// Scoped rather than global so two documents can be resolved at the same time without
-    /// one deciding where the other's mounts live - the process-wide answer is a single slot,
-    /// and whichever loaded last would win. Resolving is synchronous work, and the scope is
-    /// handed a closure rather than a guard, so it cannot be left open across an await and
-    /// picked up by unrelated work on the same thread.
-    static SCOPED_BASE_DIR: std::cell::RefCell<Option<Option<PathBuf>>> =
-        const { std::cell::RefCell::new(None) };
-
-    /// The file itself, when the operation was told which - see `with_document_file`.
-    static SCOPED_DOCUMENT: std::cell::RefCell<Option<Option<PathBuf>>> =
-        const { std::cell::RefCell::new(None) };
 }
 
 #[derive(Default)]
@@ -50,7 +17,11 @@ impl DocumentManager {
         Self {}
     }
 
-    /// Record the directory of the document being opened. Passing a file path stores its
+    /// Record the directory of the document open in the app, and the document itself.
+    ///
+    /// This is process-wide, which is only defensible while exactly one document is open. It is
+    /// the fallback for callers that have not said which document they mean;
+    /// [`Self::with_document`] says so, and takes precedence. Passing a file path stores its
     /// parent; passing `None` clears it, after which resolution falls back to the process
     /// working directory.
     pub fn set_current_document(path: Option<&str>) {
@@ -59,17 +30,25 @@ impl DocumentManager {
             let abs = crate::writelock::real_path(&p).unwrap_or(p);
             abs.parent().map(|d| d.to_path_buf())
         });
-        *BASE_DIR.lock() = dir;
-        *CURRENT_DOCUMENT.lock() = path.map(PathBuf::from);
+        crate::request::say_here(|here| {
+            here.folder = dir.map(Some);
+            here.file = path.map(|path| Some(PathBuf::from(path)));
+        });
     }
 
     /// Run `f` with the directory that document-relative paths resolve against.
     ///
+    /// A `mount` writes its source as a path relative to the document that declares it, which is
+    /// the only thing an author can reasonably write - they know where their own files sit, not
+    /// where the binary was launched from. Resolution therefore needs the document's own
+    /// directory rather than the process working directory. It is said for this work alone, so two
+    /// documents can be resolved at the same time without one deciding where the other's mounts
+    /// live.
+    ///
     /// Nested calls stack, so a document that resolves another does not lose its own context
     /// when the inner one finishes.
     pub fn with_document<T>(base: Option<PathBuf>, f: impl FnOnce() -> T) -> T {
-        let _base = crate::scoped::put(&SCOPED_BASE_DIR, Some(base));
-        f()
+        crate::request::changed(|request| request.folder = Some(base), f)
     }
 
     /// Run `f` working on the document at `file`: its directory is what document-relative paths
@@ -77,42 +56,38 @@ impl DocumentManager {
     /// beside.
     pub fn with_document_file<T>(file: Option<PathBuf>, f: impl FnOnce() -> T) -> T {
         let dir = file.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf()));
-        let _file = crate::scoped::put(&SCOPED_DOCUMENT, Some(file));
-        Self::with_document(dir, f)
+        crate::request::changed(
+            |request| {
+                request.folder = Some(dir);
+                request.file = Some(file);
+            },
+            f,
+        )
     }
 
     /// Run `f` on a document that is not the one being worked on - a mounted file, worked out in
     /// its host's folder - so that its lists do not take the host's parts for their own.
     pub fn without_document_file<T>(f: impl FnOnce() -> T) -> T {
-        let _none = crate::scoped::put(&SCOPED_DOCUMENT, Some(None));
-        f()
+        crate::request::changed(|request| request.file = Some(None), f)
     }
 
     /// The file of the document being worked on, if anything said which.
     pub fn document_file() -> Option<PathBuf> {
-        if let Some(scoped) = SCOPED_DOCUMENT.with(|slot| slot.borrow().clone()) {
-            return scoped;
-        }
         // Told only the folder, the operation is not working on the app's open document.
-        if Self::scoped_base_dir().is_some() {
-            return None;
-        }
-        CURRENT_DOCUMENT.lock().clone()
+        crate::request::said(|request| request.file.clone().or_else(|| request.folder.as_ref().map(|_| None)))
+            .flatten()
     }
 
     /// The directory of the document being worked on, if one was named.
     pub fn scoped_base_dir() -> Option<Option<PathBuf>> {
-        SCOPED_BASE_DIR.with(|slot| slot.borrow().clone())
+        crate::request::now(|request| request.folder.clone())
     }
 
     /// Directory to resolve a document-relative path against.
     ///
     /// What the caller said takes precedence over what the process last happened to open.
     pub fn base_dir() -> Option<PathBuf> {
-        if let Some(scoped) = Self::scoped_base_dir() {
-            return scoped;
-        }
-        BASE_DIR.lock().clone()
+        crate::request::said(|request| request.folder.clone()).flatten()
     }
 
     /// The directory a document path implies, for handing to [`Self::with_document`].

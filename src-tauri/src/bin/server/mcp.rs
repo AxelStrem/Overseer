@@ -197,9 +197,7 @@ async fn as_caller<T: Send + 'static>(
     caller: &Caller,
     work: impl FnOnce(&overseer::server::DocumentRoot) -> Result<T, RequestError> + Send + 'static,
 ) -> Result<T, String> {
-    let documents = service.documents.clone();
-    let asker = caller.asker();
-    tokio::task::spawn_blocking(move || documents.as_asker(asker, || work(&documents)))
+    super::worked_as(service, caller, work)
         .await
         .map_err(|e| format!("the tool panicked: {}", e))?
         .map_err(said)

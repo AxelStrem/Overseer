@@ -157,6 +157,12 @@ impl DocumentRoot {
         crate::access::within(asker, &self.root, f)
     }
 
+    /// What a request of `asker` is worked out under, for a server to add what it knows of them -
+    /// see `request` - and work on with `access::answering`.
+    pub fn request_of(&self, asker: crate::access::Asker) -> crate::request::Request {
+        crate::request::Request::of(asker, &self.root)
+    }
+
     /// The name a document has under the root, as whoever is asking means it.
     ///
     /// A name whose first part is someone's username is in that person's folder; anything else a

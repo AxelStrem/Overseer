@@ -139,6 +139,7 @@ theme it is based on changes, as for the files its mounts and bases read.
 | `parser.rs` | text to nodes |
 | `types.rs` | `OverseerNode`, `OverseerValue` — what everything else passes around |
 | `scoped.rs` | what a thread is told for the length of one piece of work, put back when it is over |
+| `request.rs` | what a request is worked out under: who asks, what their account and page say, which document |
 | `interned.rs` | `Name`, a parameter's name held once for the whole process and shared by every node that has it |
 | `resolver.rs` | the order a document is worked out in: structure, templates, then values, in rounds. It hands out every name the rest uses; its parts are in `resolver/` |
 | `resolver/` | `templates.rs` and `merge.rs`, instances and what they write; `windows.rs` and `reach.rs`, which slice of a list is in view and what was read past it; `passes.rs` and `selective.rs`, every formula worked out, or only what a change reached; `layout.rs`, `grid.rs`, `calendar.rs`, `charts.rs`, `sort_keys.rs`, `vocabularies.rs`, `profile.rs`, what each is named for |
@@ -164,6 +165,14 @@ Much of what a request needs - who is asking, which document, what a pass has un
 thread-locals. The server runs requests side by side on threads it uses again, and one that panics is
 caught and answered with an error, so none of these is cleared by a line after the work: it is held
 by a guard, from `scoped.rs` or one of its own, which puts back what was there however the work ends.
+
+What a request says of itself is one value, `Request` in `request.rs`: who asks, whether they run the
+server, their keys, the scheme and first weekday of their page, the document open beside, the settings
+file, and the document worked on. The server makes it in one place for every route and for MCP
+(`request_of` in `bin/server.rs`), so a document reads the same `me` whichever way it is asked for;
+work on another document inside it is done under a copy with those fields changed. The process keeps
+one more, for the desktop app's window, which a field no request said is read from.
+
 What is kept for the whole process is keyed by the file or the person it is for, or is the desktop
 app's alone, which has one document open and one person at it.
 

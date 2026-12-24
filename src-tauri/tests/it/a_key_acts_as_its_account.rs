@@ -30,8 +30,15 @@ list Shares (entry=<Share>) {
         - document = "recipes.os"
         - with = "everyone"
     }
+    - {
+        - document = "seen.os"
+        - with = "everyone"
+    }
 }
 "#;
+
+/// What `me` is to a document that says so in one string.
+const SEEN: &str = "string seen = $((me/admin ? \"runs it\" : \"visits\") + \" with \" + me/keys.count() + \" keys\")\n";
 
 struct Server {
     child: Child,
@@ -62,6 +69,7 @@ fn start(port: u16, name: &str) -> Server {
     write(&root, "ap31/recipes.os", "string soup = \"lentil\"\n");
     write(&root, "ap31/private.os", "string entry = \"a secret\"\n");
     write(&root, "bob/weight.os", "int kg = 80\n");
+    write(&root, "ap31/seen.os", SEEN);
     for person in ["ap31", "bob"] {
         write(&root, &format!("{}/keys.os", person), "string names = \"\"\n");
     }
@@ -311,4 +319,42 @@ fn a_document_reads_the_keys_of_whoever_is_looking() {
     let revoked = ask(port, "DELETE", "/account/keys/agent", &[cookie(&ap31)], None);
     assert_eq!(revoked.status, 200, "{}", revoked.body);
     assert_eq!(keys_read_by_a_document(port, &ap31), "1 desktop bot");
+}
+
+#[test]
+fn a_document_reads_the_same_of_whoever_is_looking_through_every_route() {
+    let _shared = shared();
+    let server = start(4865, "routes");
+    let port = server.port;
+    let (ap31, bob) = ap31_and_bob(&server);
+    let ap31_key = bearer(&make_key(port, &ap31, "desktop bot"));
+    make_key(port, &ap31, "agent");
+    let bob_key = bearer(&make_key(port, &bob, "agent"));
+
+    let page = r#"{"document":"ap31/seen.os","args":{"content":CONTENT}}"#
+        .replace("CONTENT", &format!("{:?}", SEEN));
+    let tool = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_node","arguments":{"document":"ap31/seen.os","address":"seen"}}}"#;
+    let token = format!("Authorization: Bearer {}", TOKEN);
+    let nobody: &[String] = &[];
+    for (who, headers, seen) in [
+        ("ap31", std::slice::from_ref(&ap31_key), "runs it with 2 keys"),
+        ("bob", std::slice::from_ref(&bob_key), "visits with 1 keys"),
+        ("the token", std::slice::from_ref(&token), "visits with 0 keys"),
+        ("a stranger", nobody, "visits with 0 keys"),
+    ] {
+        let mut answers = vec![
+            ("/doc/", get(port, "/doc/ap31/seen.os", headers)),
+            ("/v1/node", get(port, "/v1/node?document=ap31/seen.os&address=seen", headers)),
+        ];
+        if who != "a stranger" {
+            answers.push(("/api/", ask(port, "POST", "/api/parse_overseer_content", headers, json(&page))));
+        }
+        // An agent works with a key of an account.
+        if who == "ap31" || who == "bob" {
+            answers.push(("/mcp", ask(port, "POST", "/mcp", headers, json(tool))));
+        }
+        for (route, answer) in answers {
+            assert!(answer.body.contains(seen), "{} through {}, not '{}': {}", who, route, seen, answer.body);
+        }
+    }
 }

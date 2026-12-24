@@ -31,6 +31,7 @@ pub mod parts;
 pub mod partsums;
 pub mod people;
 pub mod pressed;
+pub mod request;
 pub mod resolver;
 pub mod scoped;
 pub mod search;

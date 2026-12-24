@@ -14,9 +14,10 @@
 //! The question is asked of every file a request reaches - the document named, what it mounts and
 //! the bases its templates come from - so it is asked where those are read, inside the engine,
 //! rather than only where a request arrives. Whoever serves the request says who is asking with
-//! [`within`]; outside that, as in the desktop app, everything may be read and changed.
+//! [`answering`]; outside that, as in the desktop app, everything may be read and changed.
 
 use crate::marks;
+use crate::request::Request;
 use parking_lot::Mutex;
 use std::cell::{Cell, RefCell};
 use std::path::{Component, Path, PathBuf};
@@ -71,16 +72,22 @@ impl Need {
     }
 }
 
-struct Asking {
+/// Who asks, for as long as the request lasts - see `request`.
+pub(crate) struct Asking {
     asker: Asker,
     /// The folder the people's folders are in.
     root: PathBuf,
     /// What was answered of the files asked about over and over - see `may_read_still`.
-    read: RefCell<std::collections::HashMap<String, bool>>,
+    read: Mutex<std::collections::HashMap<String, bool>>,
+}
+
+impl Asking {
+    pub(crate) fn new(asker: Asker, root: &Path) -> Asking {
+        Asking { asker, root: root.to_path_buf(), read: Mutex::default() }
+    }
 }
 
 thread_local! {
-    static ASKING: RefCell<Option<Asking>> = const { RefCell::new(None) };
     /// Whether anything was refused since the request began - see `refused_any`.
     static REFUSED: Cell<bool> = const { Cell::new(false) };
     /// The folder whose `sharing.os` is being worked out, if one is. What it is made from is then
@@ -90,26 +97,34 @@ thread_local! {
     static SHARING_READ: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
-/// Work as `asker`, whose documents are in folders under `root`.
-pub fn within<T>(asker: Asker, root: &Path, f: impl FnOnce() -> T) -> T {
-    let asking = Asking { asker, root: root.to_path_buf(), read: RefCell::default() };
-    let _asking = crate::scoped::put(&ASKING, Some(asking));
+/// Work on `request`, as whoever serves it made it at its door.
+pub fn answering<T>(request: Request, f: impl FnOnce() -> T) -> T {
     let _refused = crate::scoped::put_value(&REFUSED, false);
-    f()
+    crate::request::under(request, f)
+}
+
+/// Work as `asker`, whose documents are in folders under `root`, with the rest of what is said
+/// left as it is.
+pub fn within<T>(asker: Asker, root: &Path, f: impl FnOnce() -> T) -> T {
+    let asking = std::sync::Arc::new(Asking::new(asker, root));
+    let _refused = crate::scoped::put_value(&REFUSED, false);
+    crate::request::changed(|request| request.asking = Some(asking), f)
+}
+
+/// Who is asking, taken out of the request: answering what they may do can work out a
+/// `sharing.os`, which changes the request for as long as it takes.
+fn asking() -> Option<std::sync::Arc<Asking>> {
+    crate::request::now(|request| request.asking.clone())
 }
 
 /// Who is asking, where a server said; `Anyone` otherwise.
 pub fn asker() -> Asker {
-    ASKING.with(|held| {
-        held.borrow()
-            .as_ref()
-            .map_or(Asker::Anyone, |asking| asking.asker.clone())
-    })
+    asking().map_or(Asker::Anyone, |asking| asking.asker.clone())
 }
 
 /// The folder the people's folders are in, where a server said.
 pub fn root() -> Option<PathBuf> {
-    ASKING.with(|held| held.borrow().as_ref().map(|asking| asking.root.clone()))
+    asking().map(|asking| asking.root.clone())
 }
 
 /// Whether something this request reached was kept from it. A document worked out without a
@@ -132,11 +147,10 @@ pub fn may(file: &Path, need: Need) -> bool {
             && (crate::bases::in_a_library(file)
                 || matches!((crate::writelock::real_path(file), folder.canonicalize()), (Ok(file), Ok(folder)) if file.starts_with(&folder)));
     }
-    let allowed = ASKING.with(|held| {
-        let held = held.borrow();
-        let Some(asking) = held.as_ref() else {
-            return true;
-        };
+    let Some(asking) = asking() else {
+        return true;
+    };
+    let allowed = (|| {
         // Asked again when there is no answer: the one remembered may be from before the file was
         // made. A file that is there and whose path cannot be told is refused, since whose it is
         // cannot be told either.
@@ -166,7 +180,7 @@ pub fn may(file: &Path, need: Need) -> bool {
             return !need.writes();
         }
         allows(&asking.root, &asking.asker, within_root, need)
-    });
+    })();
     if !allowed {
         REFUSED.with(|r| r.set(true));
     }
@@ -212,11 +226,10 @@ pub fn may_read_still(file: &str) -> bool {
     if SHARING_READ.with(|held| held.borrow().is_some()) {
         return may_read(file);
     }
-    let known = ASKING.with(|held| match held.borrow().as_ref() {
-        None => Some(true),
-        Some(asking) if asking.asker == Asker::Anyone => Some(true),
-        Some(asking) => asking.read.borrow().get(file).copied(),
-    });
+    let Some(asking) = asking().filter(|asking| asking.asker != Asker::Anyone) else {
+        return true;
+    };
+    let known = asking.read.lock().get(file).copied();
     if let Some(known) = known {
         if !known {
             REFUSED.with(|r| r.set(true));
@@ -224,11 +237,7 @@ pub fn may_read_still(file: &str) -> bool {
         return known;
     }
     let allowed = may_read(file);
-    ASKING.with(|held| {
-        if let Some(asking) = held.borrow().as_ref() {
-            asking.read.borrow_mut().insert(file.to_string(), allowed);
-        }
-    });
+    asking.read.lock().insert(file.to_string(), allowed);
     allowed
 }
 

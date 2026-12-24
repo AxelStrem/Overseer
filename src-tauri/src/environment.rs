@@ -21,7 +21,7 @@
 
 use crate::types::{OverseerNode, OverseerValue};
 use parking_lot::Mutex;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -86,9 +86,6 @@ pub struct Key {
     pub used: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-static FILE_HERE:Mutex<Option<PathBuf>> = Mutex::new(None);
-static SCHEME_HERE: Mutex<Option<String>> = Mutex::new(None);
-static WEEK_HERE: Mutex<Option<String>> = Mutex::new(None);
 static KIND_HERE: Mutex<Option<String>> = Mutex::new(None);
 /// The names `host/icons` lists.
 static ICONS_HERE: Mutex<Option<Arc<Vec<String>>>> = Mutex::new(None);
@@ -99,39 +96,23 @@ static ICON_LIST_HERE: Mutex<Option<(std::time::Instant, Arc<OverseerNode>)>> = 
 static ICON_RECORDS_HERE: Mutex<Option<Arc<String>>> = Mutex::new(None);
 
 thread_local! {
-    /// The settings a request is worked out under, where whoever serves it said - the server, for
-    /// the folder it serves. Scoped as `DocumentManager::with_document` is, so two servers in one
-    /// process, as the tests run them, do not decide for each other.
-    static SCOPED_FILE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-    /// The scheme the page that sent this request is in.
-    static SCOPED_SCHEME: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// The first day of the week in the locale of the page that sent this request.
-    static SCOPED_WEEK: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// Whether whoever this request is answered for runs the server - something the server's
-    /// accounts know, and the documents do not.
-    static SCOPED_ADMIN: RefCell<Option<bool>> = const { RefCell::new(None) };
-    /// The document the page that sent this request has open beside the one asked about.
-    static SCOPED_OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
-    /// The keys of whoever this request is answered for, which the server's accounts hold and
-    /// no document does.
-    static SCOPED_KEYS: RefCell<Option<Vec<Key>>> = const { RefCell::new(None) };
     /// Set while a mounted document is worked out, which sees the environment through its host.
     static LEFT_OUT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The settings file for this process - the desktop app's, in its settings folder.
 pub fn set_file(file: Option<PathBuf>) {
-    *FILE_HERE.lock() = file;
+    crate::request::say_here(|here| here.settings = file);
 }
 
 /// The scheme the desktop app's page last reported.
 pub fn set_scheme(scheme: Option<&str>) {
-    *SCHEME_HERE.lock() = scheme.map(str::to_string);
+    crate::request::say_here(|here| here.scheme = scheme.map(str::to_string));
 }
 
 /// The first day of the week the desktop app's page last reported. Anything but a day is left out.
 pub fn set_week_start(day: Option<&str>) {
-    *WEEK_HERE.lock() = day.and_then(a_day).map(str::to_string);
+    crate::request::say_here(|here| here.week_start = day.and_then(a_day));
 }
 
 /// What this process shows documents in, as `host/kind` says it: `"desktop"` for the app.
@@ -335,24 +316,15 @@ pub fn with_icons(declarations: &mut [OverseerNode], read: IconsRead) {
     }
 }
 
-fn scoped<T, V: Clone>(
-    slot: &'static std::thread::LocalKey<RefCell<Option<V>>>,
-    value: Option<V>,
-    f: impl FnOnce() -> T,
-) -> T {
-    let _held = crate::scoped::put(slot, value);
-    f()
-}
-
 /// Work under this settings file.
 pub fn with_file<T>(file: PathBuf, f: impl FnOnce() -> T) -> T {
-    scoped(&SCOPED_FILE, Some(file), f)
+    crate::request::changed(|request| request.settings = Some(file), f)
 }
 
 /// Work as the page that reported this scheme sees. Nothing reported leaves what was there.
 pub fn seen_as<T>(scheme: Option<&str>, f: impl FnOnce() -> T) -> T {
     match scheme {
-        Some(scheme) => scoped(&SCOPED_SCHEME, Some(scheme.to_string()), f),
+        Some(scheme) => crate::request::changed(|request| request.scheme = Some(scheme.to_string()), f),
         None => f(),
     }
 }
@@ -361,7 +333,7 @@ pub fn seen_as<T>(scheme: Option<&str>, f: impl FnOnce() -> T) -> T {
 /// a day, leaves what was there.
 pub fn weeks_start_on<T>(day: Option<&str>, f: impl FnOnce() -> T) -> T {
     match day.and_then(a_day) {
-        Some(day) => scoped(&SCOPED_WEEK, Some(day.to_string()), f),
+        Some(day) => crate::request::changed(|request| request.week_start = Some(day), f),
         None => f(),
     }
 }
@@ -374,27 +346,27 @@ pub fn a_day(said: &str) -> Option<&'static str> {
 
 /// Work for someone who does, or does not, run the server.
 pub fn as_admin<T>(admin: bool, f: impl FnOnce() -> T) -> T {
-    scoped(&SCOPED_ADMIN, Some(admin), f)
+    crate::request::changed(|request| request.admin = Some(admin), f)
 }
 
 /// Work for someone who holds these keys, as `me/keys` lists them.
 pub fn with_keys<T>(keys: Vec<Key>, f: impl FnOnce() -> T) -> T {
-    scoped(&SCOPED_KEYS, Some(keys), f)
+    crate::request::changed(|request| request.keys = Some(Arc::new(keys)), f)
 }
 
 /// The keys of whoever is looking: none for nobody, and wherever no server said.
-fn keys() -> Vec<Key> {
+fn keys() -> Arc<Vec<Key>> {
     if looking().is_none() {
-        return Vec::new();
+        return Arc::default();
     }
-    SCOPED_KEYS.with(|held| held.borrow().clone()).unwrap_or_default()
+    crate::request::now(|request| request.keys.clone()).unwrap_or_default()
 }
 
 /// Work as a page that has this document open beside the one asked about. Nothing said leaves
 /// what was there.
 pub fn beside<T>(open: Option<Open>, f: impl FnOnce() -> T) -> T {
     match open {
-        Some(open) => scoped(&SCOPED_OPEN, Some(open), f),
+        Some(open) => crate::request::changed(|request| request.open = Some(Arc::new(open)), f),
         None => f(),
     }
 }
@@ -410,38 +382,26 @@ pub fn file() -> Option<PathBuf> {
     if LEFT_OUT.with(Cell::get) {
         return None;
     }
-    SCOPED_FILE
-        .with(|held| held.borrow().clone())
-        .or_else(|| FILE_HERE.lock().clone())
+    crate::request::said(|request| request.settings.clone())
 }
 
 /// The folder the settings are kept in, whether or not the document at hand is seen through them -
 /// where the user's own files are, such as the `libraries.txt` a mounted document's bases are
 /// looked for through as much as any other's.
 pub fn folder() -> Option<PathBuf> {
-    SCOPED_FILE
-        .with(|held| held.borrow().clone())
-        .or_else(|| FILE_HERE.lock().clone())
+    crate::request::said(|request| request.settings.clone())
         .and_then(|file| file.parent().map(Path::to_path_buf))
 }
 
 /// The scheme `"system"` stands for here: `"dark"` when that was reported, `"light"` otherwise.
 pub fn scheme() -> &'static str {
-    let reported = SCOPED_SCHEME
-        .with(|held| held.borrow().clone())
-        .or_else(|| SCHEME_HERE.lock().clone());
-    match reported.as_deref() {
-        Some("dark") => "dark",
-        _ => "light",
-    }
+    let dark = crate::request::said(|request| request.scheme.as_deref().map(|scheme| scheme == "dark"));
+    if dark == Some(true) { "dark" } else { "light" }
 }
 
 /// The day `week_start = "system"` stands for here: the one reported, Monday where none was.
 pub fn first_weekday() -> &'static str {
-    let reported = SCOPED_WEEK
-        .with(|held| held.borrow().clone())
-        .or_else(|| WEEK_HERE.lock().clone());
-    reported.as_deref().and_then(a_day).unwrap_or(DAYS[0])
+    crate::request::said(|request| request.week_start).unwrap_or(DAYS[0])
 }
 
 /// The day a week starts on at a document's top: what the settings say, settled, else the day
@@ -503,7 +463,7 @@ fn looking() -> Option<String> {
 
 /// Whether whoever is looking runs the server: false for nobody, and wherever no server said.
 fn admin() -> bool {
-    looking().is_some() && SCOPED_ADMIN.with(|held| held.borrow().unwrap_or(false))
+    looking().is_some() && crate::request::now(|request| request.admin.unwrap_or(false))
 }
 
 /// Whoever is looking, as `me` says them: their username and their name, both empty for nobody.
@@ -609,7 +569,7 @@ fn host(settings: Option<&[OverseerNode]>) -> OverseerNode {
         crate::access::asker(),
         crate::access::Asker::Person(_) | crate::access::Asker::Stranger
     );
-    let open = SCOPED_OPEN.with(|held| held.borrow().clone()).unwrap_or_default();
+    let open = crate::request::now(|request| request.open.clone()).unwrap_or_default();
     let mut text = format!(
         "context {} {{\n    string kind = {}\n    bool accounts = {}\n    string theme = {}\n    string chosen_mode = {}\n    string chosen_week_start = {}\n",
         HOST,
@@ -689,7 +649,7 @@ pub fn settle(node: &mut OverseerNode) {
 pub fn key() -> String {
     // What the page or the server says of the host, which no settings file holds. What it says of
     // the themes is read from files `held` names.
-    let open = SCOPED_OPEN.with(|held| held.borrow().clone());
+    let open = crate::request::now(|request| request.open.clone());
     let host = match open {
         Some(open) if !LEFT_OUT.with(Cell::get) => format!(
             ";open={}|{}|{}|{}|{}|{}",
