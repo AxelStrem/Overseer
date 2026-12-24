@@ -125,6 +125,8 @@ export class ListMethods {
                     })
                 }
             }
+            // A tree drawn while it was not shown had no rows to measure its lines by.
+            if (list.__treeLinesUnmeasured && list.classList.contains('view-tree')) this.drawTreeLines(list)
             if (!this._narrowTables) this._narrowTables = new Set()
             if (list.classList.contains('table-narrow')) this._narrowTables.add(list.dataset.path)
             else this._narrowTables.delete(list.dataset.path)

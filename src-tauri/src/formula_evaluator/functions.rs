@@ -81,6 +81,7 @@ pub(super) static FUNCTIONS: &[Function] = &[
     function("days_since", Takes::exactly("days_since(x)", 1), FormulaEvaluator::days_since),
     function("minutes_since", Takes::exactly("minutes_since(x)", 1), FormulaEvaluator::minutes_since),
     pure("date_add_days", Takes::exactly("date_add_days(x, n)", 2), FormulaEvaluator::date_add_days),
+    pure("date_add_months", Takes::exactly("date_add_months(x, n)", 2), FormulaEvaluator::date_add_months),
     pure("date_add_hours", Takes::exactly("date_add_hours(x, n)", 2), FormulaEvaluator::date_add_hours),
     pure("same_day", Takes::exactly("same_day(a, b)", 2), FormulaEvaluator::same_day),
     pure("weekday", Takes::exactly("weekday(x)", 1), FormulaEvaluator::weekday),
@@ -332,6 +333,52 @@ impl FormulaEvaluator {
                 "date_add_days: unsupported argument type".to_string(),
             )),
         }
+    }
+
+    /// date_add_months(x, n): the same day `n` months on, or the last day of a month too short to
+    /// have it. A month is not a number of days, so no arithmetic with `date_add_days` says this.
+    ///
+    /// A timestamp is moved by its local day and keeps its local time: the 1st at 01:00 east of
+    /// Greenwich is still the month before in UTC, and would be cut to the wrong month's length.
+    fn date_add_months(args: &[FormulaExpression], context: &EvaluationContext) -> Result<OverseerValue, OverseerError> {
+        let error = |what: &str| OverseerError::FormulaError(format!("date_add_months: {}", what));
+        let val = Self::evaluate_expression(&args[0], context)?;
+        let n: i64 = match Self::evaluate_expression(&args[1], context)? {
+            OverseerValue::Integer(i) => i,
+            OverseerValue::Float(f) => f as i64,
+            OverseerValue::String(s) => s.parse().map_err(|_| error("n must be integer"))?,
+            _ => return Err(error("n must be integer")),
+        };
+        let out_of_range = || error("the result is out of range");
+        let moved_day = |day: chrono::NaiveDate| {
+            let by = chrono::Months::new(u32::try_from(n.unsigned_abs()).ok()?);
+            let to = if n < 0 { day.checked_sub_months(by) } else { day.checked_add_months(by) };
+            to.filter(|to| (0..=9999).contains(&to.year()))
+        };
+        let text = match &val {
+            OverseerValue::Date(text) | OverseerValue::Timestamp(text) | OverseerValue::String(text) => text.trim(),
+            _ => return Err(error("unsupported argument type")),
+        };
+        if let Ok(day) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+            return moved_day(day)
+                .map(|to| OverseerValue::Date(crate::addressing::date_name(to)))
+                .ok_or_else(out_of_range);
+        }
+        let unread = || error("unable to parse timestamp/date");
+        let moment = Self::to_utc(&val).ok_or_else(unread)?;
+        let day = Self::to_local_date(&val).ok_or_else(unread)?;
+        let local = moved_day(day)
+            .ok_or_else(out_of_range)?
+            .and_time(DateTime::<Local>::from(moment).time());
+        // A time the clocks skip that day is the one an hour later, as the clocks themselves say.
+        let to = local
+            .and_local_timezone(Local)
+            .earliest()
+            .or_else(|| (local + TimeDelta::hours(1)).and_local_timezone(Local).earliest())
+            .ok_or_else(out_of_range)?;
+        Self::moved(to.with_timezone(&chrono::Utc), Some(TimeDelta::zero()))
+            .map(|to| OverseerValue::Timestamp(to.to_rfc3339()))
+            .ok_or_else(out_of_range)
     }
 
     /// same_day(a, b): true if both timestamps/dates fall on the same calendar day (local time for timestamps)
@@ -719,28 +766,58 @@ impl FormulaEvaluator {
         crate::dependencies::note_read_of_every_entry(list_path, std::slice::from_ref(&tree));
         crate::dependencies::note_read_of_every_entry(list_path, std::slice::from_ref(&key));
 
+        let depth = Self::depth_by_parent(&context.reads, list, &tree, &key, entry, || {
+            Self::depths_by_parent(&list.children, &tree, &key)
+        });
+        Ok(OverseerValue::Integer(depth.unwrap_or(0)))
+    }
+
+    /// The depth of every entry of a tree by a parent field, by place - see `depth` for what a
+    /// missing parent and a cycle give.
+    ///
+    /// Each chain is followed only as far as an entry whose depth is known, so the whole list
+    /// takes one step per entry however long its chains are.
+    fn depths_by_parent(entries: &[crate::types::OverseerNode], tree: &str, key: &str) -> Vec<i64> {
         let mut by_key: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for (place, child) in list.children.iter().enumerate() {
-            if let Some(k) = crate::addressing::key_of(child, &key) {
+        for (place, entry) in entries.iter().enumerate() {
+            if let Some(k) = crate::addressing::key_of(entry, key) {
                 by_key.entry(k).or_insert(place);
             }
         }
         let parent_of = |place: usize| -> Option<usize> {
-            let said = crate::addressing::key_of(&list.children[place], &tree)?;
+            let said = crate::addressing::key_of(&entries[place], tree)?;
             by_key.get(&said).copied().filter(|p| *p != place)
         };
-        let Some(start) = list.children.iter().position(|c| std::ptr::eq(c, entry)) else {
-            return Ok(OverseerValue::Integer(0));
-        };
-        let mut seen = vec![start];
-        let mut here = start;
-        while let Some(up) = parent_of(here) {
-            if let Some(cycle_from) = seen.iter().position(|s| *s == up) {
-                return Ok(OverseerValue::Integer(cycle_from as i64));
+        let mut depths: Vec<Option<i64>> = vec![None; entries.len()];
+        // Where each entry stands on the chain being followed. Every entry of a chain has its
+        // depth once the chain is done, so one that has a step and no depth is on this chain.
+        let mut step_of: Vec<Option<usize>> = vec![None; entries.len()];
+        for start in 0..entries.len() {
+            let mut chain: Vec<usize> = Vec::new();
+            let mut here = Some(start);
+            // What the last entry of the chain stands below: nothing, until one is met.
+            let mut above = -1;
+            while let Some(place) = here {
+                if let Some(known) = depths[place] {
+                    above = known;
+                    break;
+                }
+                if let Some(cycle_from) = step_of[place] {
+                    for on_cycle in chain.drain(cycle_from..) {
+                        depths[on_cycle] = Some(0);
+                    }
+                    above = 0;
+                    break;
+                }
+                step_of[place] = Some(chain.len());
+                chain.push(place);
+                here = parent_of(place);
             }
-            seen.push(up);
-            here = up;
+            for place in chain.into_iter().rev() {
+                above += 1;
+                depths[place] = Some(above);
+            }
         }
-        Ok(OverseerValue::Integer(seen.len() as i64 - 1))
+        depths.into_iter().map(|depth| depth.unwrap_or(0)).collect()
     }
 }

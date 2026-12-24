@@ -1,5 +1,5 @@
 use crate::marks;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use crate::source_registry::SourceRegistry;
 use crate::types::*;
@@ -19,6 +19,8 @@ struct At<'a> {
     list_indent_hint: Option<&'a str>,
     /// An entry of a list the template gave: written in full, its template's children and all.
     force_emit_template_children: bool,
+    /// What the file has before the node is written already, its indent and all.
+    gap_written: bool,
 }
 
 impl<'a> At<'a> {
@@ -29,6 +31,7 @@ impl<'a> At<'a> {
             unit,
             list_indent_hint: None,
             force_emit_template_children: false,
+            gap_written: false,
         }
     }
 
@@ -36,6 +39,42 @@ impl<'a> At<'a> {
     fn child(self) -> Self {
         At::level(self.level + 1, self.unit)
     }
+}
+
+/// A node being written, and what each way of writing it goes by.
+#[derive(Clone, Copy)]
+struct Writing<'a> {
+    node: &'a OverseerNode,
+    /// The text it was read as, when it was read or made from one that was.
+    snapshot: Option<&'a NodeSourceSnapshot>,
+    at: At<'a>,
+    /// Whether what lay before it when it was read - a comment, a blank line - is written too.
+    keep_trivia: bool,
+}
+
+impl<'a> Writing<'a> {
+    fn of(node: &'a OverseerNode, snapshot: Option<&'a NodeSourceSnapshot>, at: At<'a>) -> Self {
+        // What lies before an entry that was read from the file is the document's text, and is
+        // given back with it. Only an entry the writer made up has trivia that is not its own,
+        // and from those only the gap is taken.
+        let keep_trivia = !at.in_list_body
+            || snapshot.is_some_and(|snap| {
+                let leading = FileOperations::own_leading(snap);
+                matches!(snap.origin, SnapshotOrigin::Parsed) || (!leading.is_empty() && leading.trim().is_empty())
+            });
+        Writing { node, snapshot, at, keep_trivia }
+    }
+}
+
+/// A block's text being rewritten where it changed.
+struct Splice<'a> {
+    snap: &'a NodeSourceSnapshot,
+    /// The indent of the line the node begins, and that of what its block holds.
+    indent: &'a str,
+    inner_indent: &'a str,
+    unit: &'a str,
+    /// What goes in place of what, as places in the text the node was read as.
+    replacements: Vec<(usize, usize, String)>,
 }
 
 struct FormattingPreferences {
@@ -74,6 +113,33 @@ impl FileOperations {
         first_id(nodes).and_then(|id| SourceRegistry::document_trailing_for_id(&id))
     }
 
+    /// What the file has between `before` - the start of the file, when that is None - and `node`, if
+    /// nothing was read between them.
+    fn gap_between(before: Option<&OverseerNode>, node: &OverseerNode) -> Option<String> {
+        let parsed = |node| Self::snapshot_for(node).filter(|snap| matches!(snap.origin, SnapshotOrigin::Parsed));
+        let snap = parsed(node)?;
+        let source = snap.backing().0;
+        let from = match before {
+            Some(before) => {
+                let before = parsed(before).filter(|b| std::sync::Arc::ptr_eq(b.backing().0, source))?;
+                before.span().0 + before.full_text().trim_end().len()
+            }
+            None => 0,
+        };
+        let start = snap.span().0;
+        let leading = snap.leading_span().map_or(start, |(from, _)| from);
+        source.get(from..leading)?.trim().is_empty().then(|| source[from..start].to_string())
+    }
+
+    /// The space from the end of a node's own text to `trailing`, how its document ends, if the node
+    /// is the last that was read before it.
+    fn up_to_the_end(node: &OverseerNode, trailing: &str) -> Option<String> {
+        let snap = Self::snapshot_for(node).filter(|snap| matches!(snap.origin, SnapshotOrigin::Parsed))?;
+        let at = snap.span().0 + snap.full_text().trim_end().len();
+        let between = snap.backing().0.strip_suffix(trailing)?.get(at..)?;
+        between.trim().is_empty().then(|| between.to_string())
+    }
+
     pub fn serialize_nodes(nodes: &[OverseerNode]) -> Result<String> {
         // What is not the file's is left out before anything is written, so that no way of writing
         // a list can put it in the file.
@@ -91,16 +157,26 @@ impl FileOperations {
         let prefs = Self::detect_formatting(nodes, trailing.as_deref());
         let indent_fallback = prefs.indent_unit.clone();
 
+        let mut last: Option<&OverseerNode> = None;
         for node in nodes {
-            Self::serialize_node(node, &mut output, 0, indent_fallback.as_str())?;
-            // Beside the document's last node they are part of how the document ends, below.
-            let ends_the_document = || {
-                Self::snapshot_for(node).is_some_and(|snap| {
-                    let at = snap.span().0 + snap.full_text().trim_end().len();
-                    snap.backing().0.get(at..).is_none_or(Self::holds_only_trivia)
-                })
-            };
-            if let Some(comments) = Self::comments_beside_node(node).filter(|_| !ends_the_document()) {
+            let mut at = At::level(0, &indent_fallback);
+            // Between two nodes that stand as they were read, all there is goes back as it was,
+            // whatever became of the nodes.
+            if let Some(gap) = Self::gap_between(last, node) {
+                output.truncate(output.trim_end().len());
+                output.push_str(&gap.replace("\r\n", "\n"));
+                at.gap_written = true;
+            } else if let Some(comments) = last.and_then(Self::comments_beside_node) {
+                Self::write_beside(&mut output, &comments);
+            }
+            Self::serialize_node_context(node, &mut output, at)?;
+            last = Some(node);
+        }
+        // The space between the last node read and how the document ends, which that node took into
+        // its own text. The comments beside that node are part of how it ends.
+        let before_the_end = last.zip(trailing.as_deref()).and_then(|(last, end)| Self::up_to_the_end(last, end));
+        if before_the_end.is_none() {
+            if let Some(comments) = last.and_then(Self::comments_beside_node) {
                 Self::write_beside(&mut output, &comments);
             }
         }
@@ -116,6 +192,7 @@ impl FileOperations {
         // they were written with.
         if let Some(trailing) = &trailing {
             output.truncate(output.trim_end().len());
+            output.push_str(&before_the_end.unwrap_or_default().replace("\r\n", "\n"));
             output.push_str(&trailing.replace("\r\n", "\n"));
         }
 
@@ -188,8 +265,9 @@ impl FileOperations {
     }
 
     /// The comments on the line `at` stands in, from there to the last of them, when nothing else
-    /// follows them on it: `  // kept` after an entry's brace. They belong to what they stand
-    /// beside, so they are written with it and are no part of what lies before the next node.
+    /// follows them on it but text that could not be read, which is taken with them: `  // kept`
+    /// after an entry's brace. They belong to what they stand beside, so they are written with it
+    /// and are no part of what lies before the next node.
     fn comments_beside(source: &str, at: usize) -> &str {
         let Some(rest) = source.get(at..) else { return "" };
         let mut end = 0;
@@ -205,8 +283,13 @@ impl FileOperations {
                 end = start + close + 2;
                 continue;
             }
-            let ends_here = next.is_empty() || next.starts_with(['\n', '\r', '}']);
-            return if ends_here { &rest[..end] } else { "" };
+            if next.is_empty() || next.starts_with(['\n', '\r', '}']) {
+                return &rest[..end];
+            }
+            match crate::parser::unread_beside(next) {
+                0 => return "",
+                unread => end = start + unread,
+            }
         }
     }
 
@@ -222,7 +305,7 @@ impl FileOperations {
     fn own_leading(snap: &NodeSourceSnapshot) -> &str {
         let leading = snap.leading_trivia();
         let Some((start, _)) = snap.leading_span() else { return leading };
-        if !matches!(snap.origin, SnapshotOrigin::Parsed) || !leading.contains('/') {
+        if !matches!(snap.origin, SnapshotOrigin::Parsed) || leading.trim().is_empty() {
             return leading;
         }
         let source: &str = snap.backing().0;
@@ -311,7 +394,11 @@ impl FileOperations {
         if between.trim().is_empty() {
             return None;
         }
-        let after = Self::after_the_nodes(between)?;
+        let after = if node.parameters.contains_key(marks::TOO_DEEP) {
+            between
+        } else {
+            Self::after_the_nodes(between)?
+        };
         let tail = after.trim_end();
         // On one line with the brace, text that could not be read keeps the space before it: it
         // may be the brace of its own `{ }` that closed the block.
@@ -381,10 +468,11 @@ impl FileOperations {
         trivia: &str,
         node: &OverseerNode,
         allow: bool,
-        indent_level: usize,
-        in_list_body: bool,
-        unit: &str,
+        at: At,
     ) -> bool {
+        if at.gap_written {
+            return true;
+        }
         if let Some(text) = Self::before_as_written(node, trivia).filter(|text| allow && !text.is_empty()) {
             output.truncate(output.trim_end().len());
             output.push_str(&text);
@@ -420,7 +508,7 @@ impl FileOperations {
         } else {
             node.leading_blank_lines as usize
         };
-        if in_list_body {
+        if at.in_list_body {
             // An entry carries no count of the blank lines before it, so an entry read from the
             // file is given the ones its own trivia opens with, the newline that ends the entry
             // before not among them. One the writer made up gets none.
@@ -450,7 +538,7 @@ impl FileOperations {
             // whenever the node before was rebuilt rather than given back, since a rebuilt
             // container ends at its brace. Counted here too, the newlines already written are
             // taken off below, so a node given back as read gets nothing added.
-            if indent_level == 0 && !trivia_is_whitespace && !after_comments {
+            if at.level == 0 && !trivia_is_whitespace && !after_comments {
                 allowed_blank_lines = 0;
             } else if trivia_is_whitespace {
                 allowed_blank_lines = allowed_blank_lines.saturating_sub(1);
@@ -503,10 +591,16 @@ impl FileOperations {
             output.push('\n');
         }
         // The space before a node read in the middle of a line - after `{ ` or a sibling's `} ` -
-        // is no indent. Put on a line of its own, the node stands as deep as it is; given that
-        // space instead, it and everything in it were written one space in.
-        if trivia_is_whitespace && !trivia.contains('\n') && output.ends_with('\n') {
-            rest = unit.repeat(indent_level);
+        // is no indent, nor is the space before a comment that stands there with it. Put on a
+        // line of its own, the node stands as deep as it is; given that space instead, it and
+        // everything in it were written one space in.
+        let on_the_nodes_line = trivia.rsplit("*/").next().unwrap_or("");
+        if opening_newlines == 0 && !on_the_nodes_line.contains('\n') && output.ends_with('\n') {
+            let indent = match at.list_indent_hint.filter(|_| at.in_list_body) {
+                Some(hint) => hint.to_string(),
+                None => at.unit.repeat(at.level),
+            };
+            rest = format!("{}{}", indent, rest.trim_start_matches([' ', '\t']));
         }
 
         Self::push_trivia(output, &rest);
@@ -877,39 +971,34 @@ impl FileOperations {
             leading,
             node,
             allow,
-            at.level,
-            at.in_list_body,
-            at.unit,
+            at,
         );
         if !emitted && !at.in_list_body && output.ends_with('\n') {
             output.push_str(&at.unit.repeat(at.level));
         }
-        output.push_str(&text.replace("\r\n", "\n"));
-    }
-
-    fn emit_trailing_trivia(snapshot: &Option<std::sync::Arc<NodeSourceSnapshot>>, output: &mut String) {
-        if let Some(snap) = snapshot {
-            if snap.trailing_trivia().trim().is_empty() {
-                return;
+        // The space before a node read in the middle of a line was the one before's, and may have been
+        // trimmed with it: without it the two would be read as one word.
+        if !emitted && !output.is_empty() && !output.ends_with([' ', '\t', '\n']) {
+            if let Some(snap) = Self::snapshot_for(node).filter(|snap| matches!(snap.origin, SnapshotOrigin::Parsed)) {
+                let before = snap.backing().0.get(..snap.span().0).unwrap_or("");
+                output.push_str(&before[before.trim_end().len()..].replace("\r\n", "\n"));
             }
-            Self::push_trivia(output, snap.trailing_trivia());
         }
-    }
-
-    fn should_skip_trailing_trivia(node: &OverseerNode) -> bool {
-        let from_template = node.parameters.get(marks::FROM_TEMPLATE);
-        matches!(from_template, Some(OverseerValue::Boolean(true)))
+        output.push_str(&text.replace("\r\n", "\n"));
     }
 
     fn emit_trailing_trivia_if_allowed(
         node: &OverseerNode,
-        snapshot: &Option<std::sync::Arc<NodeSourceSnapshot>>,
+        snapshot: Option<&NodeSourceSnapshot>,
         output: &mut String,
     ) {
-        if Self::should_skip_trailing_trivia(node) {
-            return;
+        let from_template = matches!(
+            node.parameters.get(marks::FROM_TEMPLATE),
+            Some(OverseerValue::Boolean(true))
+        );
+        if let Some(snap) = snapshot.filter(|snap| !from_template && !snap.trailing_trivia().trim().is_empty()) {
+            Self::push_trivia(output, snap.trailing_trivia());
         }
-        Self::emit_trailing_trivia(snapshot, output);
     }
 
     /// The node's block exactly as authored, braces included.
@@ -940,20 +1029,22 @@ impl FileOperations {
         let inner = block.trim();
         let inner = inner.strip_prefix('{').unwrap_or(inner);
         let inner = inner.strip_suffix('}').unwrap_or(inner);
-        let mut rest = inner.to_string();
-        while let Some(open) = rest.find("/*") {
-            match rest[open..].find("*/") {
-                Some(close) => rest.replace_range(open..open + close + 2, " "),
-                None => rest.truncate(open),
-            }
-        }
-        rest.lines().all(|line| {
-            let line = match line.find("//") {
-                Some(at) => &line[..at],
-                None => line,
+        // Whichever comment opens first holds the other's marks as text.
+        let mut rest = inner.trim_start();
+        while !rest.is_empty() {
+            let end = if rest.starts_with("//") {
+                rest.find('\n').unwrap_or(rest.len())
+            } else if let Some(comment) = rest.strip_prefix("/*") {
+                match comment.find("*/") {
+                    Some(close) => close + 4,
+                    None => return false,
+                }
+            } else {
+                return false;
             };
-            line.trim().is_empty()
-        })
+            rest = rest[end..].trim_start();
+        }
+        true
     }
 
     fn snapshot_block_inner(snapshot: &NodeSourceSnapshot) -> Option<String> {
@@ -1056,7 +1147,17 @@ impl FileOperations {
         }
 
         let mut indent = None;
-        let mut newline = None;
+        // The document's own first newline. The nodes below hold text of the files their templates
+        // are in too, which may end their lines otherwise.
+        let mut newline = nodes
+            .iter()
+            .filter_map(Self::snapshot_for)
+            .find(|snap| matches!(snap.origin, SnapshotOrigin::Parsed))
+            .and_then(|snap| {
+                let text = snap.backing().0;
+                let at = text.find('\n')?;
+                Some(if text[..at].ends_with('\r') { "\r\n" } else { "\n" }.to_string())
+            });
         visit(nodes, &mut indent, &mut newline);
         // A document whose first newline comes after a comment beside its last node.
         if newline.is_none() && trailing.is_some_and(|text| text.contains("\r\n")) {
@@ -1069,15 +1170,9 @@ impl FileOperations {
         }
     }
 
-    fn serialize_node(
-        node: &OverseerNode,
-        output: &mut String,
-        indent_level: usize,
-        indent_unit: &str,
-    ) -> Result<()> {
-        Self::serialize_node_context(node, output, At::level(indent_level, indent_unit))
-    }
-
+    /// Write one node, in the first of these ways that fits it: its text as it was read, with
+    /// what changed spliced in; an entry of a list, `- { ... }`; an override, `- name = value`;
+    /// or a header and a body made afresh.
     fn serialize_node_context(node: &OverseerNode, output: &mut String, at: At) -> Result<()> {
         // A mount's children belong to another file. Loading one fills them in, which changes
         // the node's fingerprint, so the snapshot fast path stops replaying the authored
@@ -1092,841 +1187,550 @@ impl FileOperations {
             unit: if at.unit.is_empty() { "    " } else { at.unit },
             ..at
         };
-        let At {
-            level: indent_level,
-            in_list_body,
-            unit: fallback_indent_unit,
-            list_indent_hint,
-            force_emit_template_children,
-        } = at;
         let snapshot = Self::snapshot_for(node);
+        let writing = Writing::of(node, snapshot.as_deref(), at);
 
-        let inline_patched = if let Some(snap) = snapshot.as_ref() {
-            if matches!(snap.origin, SnapshotOrigin::Parsed) {
-                Self::try_inline_patch_snapshot(node, snap)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        let leading_whitespace_only = snapshot
-            .as_ref()
-            .map(|snap| !Self::own_leading(snap).is_empty() && Self::own_leading(snap).trim().is_empty())
-            .unwrap_or(false);
-        // What lies before an entry that was read from the file - a comment, a blank line - is
-        // the document's text, and is given back with it. Only an entry the writer made up has
-        // trivia that is not its own, and from those only the gap is taken.
-        let read_from_the_file = snapshot
-            .as_ref()
-            .is_some_and(|snap| matches!(snap.origin, SnapshotOrigin::Parsed));
-        let allow_snapshot_trivia = !in_list_body || leading_whitespace_only || read_from_the_file;
-
-        // An instance someone has written into is given back as the instance wrote it, with what
-        // changed since spliced in: the merged node holds the whole template around what it wrote,
-        // and rebuilding the block from that lost every unnamed step, `+` and nested override in it.
-        if Self::is_a_written_instance(node) {
-            if let Some(snap) = snapshot.as_ref() {
-                let unchanged = node.source_fingerprint() == Some(snap.fingerprint)
-                    && Self::children_match_snapshots(node);
-                let indent = fallback_indent_unit.repeat(indent_level);
-                let rewritten = if unchanged {
-                    Some(None)
-                } else {
-                    Self::rewrite_written(node, &indent, fallback_indent_unit, in_list_body)?
-                };
-                if let Some(rewritten) = rewritten {
-                    // An entry dragged here from another depth of a tree is given back at the
-                    // depth of the entries around it.
-                    let moved = Self::moved_from(snap, in_list_body, list_indent_hint);
-                    let leading = match &moved {
-                        Some((was, now)) => Self::shift_lines(Self::own_leading(snap), was, now),
-                        None => Self::own_leading(snap).to_string(),
-                    };
-                    let emitted = !leading.is_empty()
-                        && Self::emit_leading_trivia(
-                            output,
-                            &leading,
-                            node,
-                            allow_snapshot_trivia,
-                            indent_level,
-                            in_list_body,
-                            fallback_indent_unit,
-                        );
-                    if !emitted {
-                        // Its own line, at the indent it was read at, as the trivia would
-                        // have put it.
-                        let line_start = output.rfind('\n').map(|at| at + 1).unwrap_or(0);
-                        if !output[line_start..].trim().is_empty() {
-                            Self::trim_end_spaces(output);
-                            output.push('\n');
-                        } else {
-                            output.truncate(line_start);
-                        }
-                        let own = Self::own_leading(snap)
-                            .rsplit('\n')
-                            .next()
-                            .filter(|last| Self::own_leading(snap).contains('\n') && last.trim().is_empty())
-                            .map(|last| last.trim_end_matches('\r').to_string());
-                        output.push_str(
-                            &own.unwrap_or_else(|| fallback_indent_unit.repeat(indent_level)),
-                        );
-                    }
-                    let text = rewritten
-                        .unwrap_or_else(|| snap.full_text().replace("\r\n", "\n"));
-                    match moved {
-                        Some((_, now)) => output.push_str(&Self::at_indent(&text, now)),
-                        None => output.push_str(&text),
-                    }
-                    return Ok(());
-                }
-            }
-        }
-
-        if force_emit_template_children {
-            if let Some(snap) = snapshot.as_ref() {
-                // Written to since, it has no fingerprint, and its text says what it held before.
-                if matches!(snap.origin, SnapshotOrigin::Parsed)
-                    && node.source_fingerprint().is_some()
-                    && Self::children_match_snapshots(node)
-                {
-                    Self::replay(output, node, Self::own_leading(snap), snap.full_text(), allow_snapshot_trivia, at);
-                    return Ok(());
-                }
-            }
-        }
-
-        if let (Some(snap), Some(patched_text)) = (snapshot.as_ref(), inline_patched.as_ref()) {
-            Self::replay(output, node, Self::own_leading(snap), patched_text, allow_snapshot_trivia, at);
+        if Self::write_instance_as_written(writing, output)? || Self::write_as_read(writing, output) {
             return Ok(());
         }
 
-        if let (Some(snap), Some(fingerprint)) = (snapshot.as_ref(), node.source_fingerprint()) {
-            if matches!(snap.origin, SnapshotOrigin::Parsed)
-                && fingerprint == snap.fingerprint
-                && Self::children_match_snapshots(node)
-            {
-                // An entry dragged here from another depth of a tree reads the same, and
-                // is given back at the depth of the entries around it.
-                if let Some((was, now)) = Self::moved_from(snap, in_list_body, list_indent_hint) {
-                    let text = Self::at_indent(&snap.full_text().replace("\r\n", "\n"), now);
-                    let leading = Self::shift_lines(Self::own_leading(snap), &was, now);
-                    Self::replay(output, node, &leading, &text, allow_snapshot_trivia, at);
-                    return Ok(());
+        let indent = Self::write_gap_before(writing, output);
+        if at.in_list_body {
+            Self::write_list_entry(writing, output, &indent)?;
+        } else if !Self::write_override(writing, output, &indent)? {
+            Self::write_header(writing, output);
+            // A node may carry a value *and* a body: `int done (...) = 0 { on change { ... } }`.
+            // This used to take the value branch and drop the children on the floor, silently -
+            // the serializer half of why a field could not have a handler. The value is written
+            // here and, when there are children, the block after it writes them.
+            let value = node.parameters.get("value");
+            if let Some(value) = value {
+                output.push_str(&format!(" = {}", Self::serialize_value_with_node(node, value)));
+            }
+            if !node.children.is_empty() {
+                Self::write_block(writing, output, &indent, value.is_some())?;
+            } else {
+                if value.is_none() {
+                    Self::write_block_without_children(writing, output, &indent);
                 }
-                Self::replay(output, node, Self::own_leading(snap), snap.full_text(), allow_snapshot_trivia, at);
-                return Ok(());
+                output.push('\n');
             }
         }
+        Self::emit_trailing_trivia_if_allowed(node, writing.snapshot, output);
+        Ok(())
+    }
 
-        let mut emitted_leading_trivia = false;
-        if let Some(snap) = snapshot.as_ref() {
-            if Self::emit_leading_trivia(
-                output,
-                Self::own_leading(snap),
-                node,
-                allow_snapshot_trivia,
-                indent_level,
-                in_list_body,
-                fallback_indent_unit,
-            )
-            {
-                emitted_leading_trivia = true;
+    /// Write an instance someone has written into as the instance wrote it, with what changed
+    /// since spliced in, and say whether it could be: the merged node holds the whole template
+    /// around what it wrote, and rebuilding the block from that lost every unnamed step, `+` and
+    /// nested override in it.
+    fn write_instance_as_written(writing: Writing, output: &mut String) -> Result<bool> {
+        let Writing { node, at, .. } = writing;
+        let Some(snap) = writing.snapshot.filter(|_| Self::is_a_written_instance(node)) else {
+            return Ok(false);
+        };
+        let unchanged =
+            node.source_fingerprint() == Some(snap.fingerprint) && Self::children_match_snapshots(node);
+        let indent = at.unit.repeat(at.level);
+        let rewritten = if unchanged {
+            None
+        } else {
+            match Self::rewrite_written(node, &indent, at.unit, at.in_list_body)? {
+                Some(rewritten) => rewritten,
+                None => return Ok(false),
             }
+        };
+
+        // An entry dragged here from another depth of a tree is given back at the
+        // depth of the entries around it.
+        let moved = Self::moved_from(snap, at.in_list_body, at.list_indent_hint);
+        let own_leading = Self::own_leading(snap);
+        let leading = match &moved {
+            Some((was, now)) => Self::shift_lines(own_leading, was, now),
+            None => own_leading.to_string(),
+        };
+        if !at.gap_written && (leading.is_empty() || !Self::write_leading(writing, output, &leading)) {
+            // Its own line, at the indent it was read at, as the trivia would
+            // have put it.
+            let line_start = output.rfind('\n').map(|at| at + 1).unwrap_or(0);
+            if !output[line_start..].trim().is_empty() {
+                Self::trim_end_spaces(output);
+                output.push('\n');
+            } else {
+                output.truncate(line_start);
+            }
+            let read_at = own_leading
+                .rsplit_once('\n')
+                .map(|(_, last)| last)
+                .filter(|last| last.trim().is_empty())
+                .map(|last| last.trim_end_matches('\r'));
+            output.push_str(read_at.unwrap_or(&indent));
         }
+        let text = rewritten.unwrap_or_else(|| snap.full_text().replace("\r\n", "\n"));
+        match moved {
+            Some((_, now)) => output.push_str(&Self::at_indent(&text, now)),
+            None => output.push_str(&text),
+        }
+        Ok(true)
+    }
 
-        if !emitted_leading_trivia {
-            let mut blank_lines_to_emit = node.leading_blank_lines;
-            if in_list_body {
-                blank_lines_to_emit = 0;
-            }
-            if !output.is_empty() {
-                if indent_level == 0 {
-                    blank_lines_to_emit = 0;
-                } else {
-                    blank_lines_to_emit = blank_lines_to_emit.saturating_sub(1);
-                }
-            }
-            for _ in 0..blank_lines_to_emit {
+    /// Write a node read from the file as its text was, where nothing in it changed or what did
+    /// can be patched in, and say whether it could be.
+    fn write_as_read(writing: Writing, output: &mut String) -> bool {
+        let Writing { node, at, keep_trivia, .. } = writing;
+        let Some(snap) = writing.snapshot.filter(|snap| matches!(snap.origin, SnapshotOrigin::Parsed)) else {
+            return false;
+        };
+        let leading = Self::own_leading(snap);
+        if !Self::children_match_snapshots(node) {
+            let Some(patched) = Self::try_inline_patch_snapshot(node, snap) else {
+                return false;
+            };
+            Self::replay(output, node, leading, &patched, keep_trivia, at);
+            return true;
+        }
+        // Written to since, it has no fingerprint, and its text says what it held before.
+        let Some(fingerprint) = node.source_fingerprint() else {
+            return false;
+        };
+        if at.force_emit_template_children {
+            Self::replay(output, node, leading, snap.full_text(), keep_trivia, at);
+            return true;
+        }
+        if fingerprint != snap.fingerprint {
+            return false;
+        }
+        // An entry dragged here from another depth of a tree reads the same, and
+        // is given back at the depth of the entries around it.
+        if let Some((was, now)) = Self::moved_from(snap, at.in_list_body, at.list_indent_hint) {
+            let text = Self::at_indent(&snap.full_text().replace("\r\n", "\n"), now);
+            Self::replay(output, node, &Self::shift_lines(leading, &was, now), &text, keep_trivia, at);
+        } else {
+            Self::replay(output, node, leading, snap.full_text(), keep_trivia, at);
+        }
+        true
+    }
+
+    fn write_leading(writing: Writing, output: &mut String, leading: &str) -> bool {
+        let Writing { node, at, keep_trivia, .. } = writing;
+        Self::emit_leading_trivia(output, leading, node, keep_trivia, at)
+    }
+
+    /// Write what stands before a node made afresh - the trivia it was read with, or its blank
+    /// lines - and its indent, which is given back.
+    fn write_gap_before(writing: Writing, output: &mut String) -> String {
+        let Writing { node, snapshot, at, .. } = writing;
+        let emitted = snapshot.is_some_and(|snap| Self::write_leading(writing, output, Self::own_leading(snap)));
+        if !emitted {
+            let blank_lines = if at.in_list_body {
+                0
+            } else if output.is_empty() {
+                node.leading_blank_lines
+            } else if at.level == 0 {
+                0
+            } else {
+                node.leading_blank_lines.saturating_sub(1)
+            };
+            for _ in 0..blank_lines {
                 output.push('\n');
             }
             if !output.is_empty() && !output.ends_with('\n') {
-                    Self::trim_end_spaces(output);
+                Self::trim_end_spaces(output);
                 output.push('\n');
             }
         }
 
-        let snapshot_indent = snapshot
-            .as_ref()
+        let indent = snapshot
             .and_then(|snap| snap.indent_unit().map(str::to_string))
-            .filter(|ind| !ind.is_empty());
-        let indent = snapshot_indent
-            .clone()
-            .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level));
-        let needs_indent = !emitted_leading_trivia || output.ends_with('\n') || output.is_empty();
-        if needs_indent {
+            .filter(|indent| !indent.is_empty())
+            .unwrap_or_else(|| at.unit.repeat(at.level));
+        if !emitted || output.ends_with('\n') || output.is_empty() {
             output.push_str(&indent);
         }
+        indent
+    }
 
-        // Handle list-style items which start with '-'
-    if in_list_body
-            || (indent_level > 0 && node.node_type == "-" && !node.authored_plus)
-        {
-            // Special handling for real list bodies vs non-list contexts
-            // Where the opening of this entry actually lands, which is not always the
-            // indent computed above: inside a list body it is lined up with the entries
-            // around it. The closing brace has to follow, or an entry opens at one depth
-            // and closes at another - which is what a newly added entry did, and why the
-            // next save reflowed it and differed from the one before.
-            if in_list_body {
-                let mut required_indent = snapshot.as_ref().and_then(|snap| {
-                    let text = snap.full_text().replace("\r\n", "\n");
-                    for line in text.lines() {
-                        if line.trim().is_empty() {
-                            continue;
-                        }
-                        if let Some(dash_idx) = line.find('-') {
-                            let prefix = &line[..dash_idx];
-                            if prefix.chars().all(|c| c == ' ' || c == '\t') {
-                                return Some(prefix.to_string());
-                            }
-                        }
-                        break;
-                    }
-                    None
-                });
-                if let Some(hint) = list_indent_hint {
-                    required_indent = Some(match required_indent {
-                        Some(own) if own.len() >= hint.len() => own,
-                        _ => hint.to_string(),
-                    });
-                }
-                // Nothing to copy from: no neighbour to line up with, and no text of its own to
-                // read one out of. That is the first entry appended to a list, and the honest
-                // answer for it is how deep the node actually is - which `indent` already says.
-                //
-                // Saying it here rather than leaving it unset matters because the entry's line
-                // has usually been opened already, at whatever depth the enclosing block left
-                // the cursor at. Unset, the correction below had nothing to correct to and the
-                // entry stayed where the cursor happened to be: for a list nested inside a
-                // template entry, its parent list's depth, two levels short.
-                //
-                // An indent is kept as the text it is, not as a width: a neighbour's may hold tabs,
-                // and counting those as spaces wrote each new entry twice as deep as the last.
-                let required_indent = required_indent.unwrap_or_else(|| indent.clone());
-                let line_start = output.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
-                if output[line_start..].trim().is_empty() {
-                    output.truncate(line_start);
-                    output.push_str(&required_indent);
-                }
-                // Determine if this is a simple primitive list item (only when not template-derived)
-                let is_template_instance = node.template().is_some()
-                    || matches!(
-                        node.parameters.get(marks::FROM_TEMPLATE),
-                        Some(OverseerValue::Boolean(true))
-                    );
-                if let Some(value) = node.parameters.get("value") {
-                    // Only emit as simple value when NOT a template instance (true primitive lists)
-                    if !is_template_instance {
-                        output.push_str("- ");
-                        output.push_str(&Self::serialize_value_with_node(node, value));
-                        output.push('\n');
-                        Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
-                        return Ok(());
-                    }
-                }
-                // Complex/template-based item: emit as "- name { ... }" (name optional) and use the standard child emission (with concise override rules)
-                output.push_str("- ");
-                // What was stacked on the list's template for this entry, as it was written:
-                // `- <Catalog/[apple]> {`.
-                if let Some(OverseerValue::Template(stack)) | Some(OverseerValue::String(stack)) =
-                    node.parameters.get(crate::bases::STACKED)
-                {
-                    output.push_str(&format!("<{}> ", stack));
-                }
-                let entry_name = node.name.trim();
-                let has_displayable_name = !entry_name.is_empty()
-                    && entry_name != "-"
-                    && !Self::is_auto_generated_entry_name(entry_name);
-                if has_displayable_name {
-                    output.push_str(entry_name);
-                    output.push_str(" {\n");
-                } else {
-                    output.push_str("{\n");
-                }
-                let body_start = output.len();
-                let suppress_template_children = Self::writes_only_overrides(node);
-                for child in &node.children {
-                    let child_indent = Self::snapshot_for(child)
-                        .and_then(|snap| snap.indent_unit().map(str::to_string))
-                        .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level + 1));
-                    let before = output.len();
-                    if suppress_template_children
-                        && Self::write_instance_child(
-                            child,
-                            output,
-                            &child_indent,
-                            indent_level,
-                            fallback_indent_unit,
-                            false,
-                        )?
-                    {
-                        Self::write_comments_beside(child, output, before);
-                        continue;
-                    }
-                    // Fallback: serialize child normally inside the block (not as list body)
-                    // so field lines and nested blocks render correctly.
-                    Self::serialize_node_context(child, output, at.child())?;
-                    Self::write_comments_beside(child, output, before);
-                }
-                if !node.children.is_empty() {
-                    let inner = format!("{}{}", required_indent, fallback_indent_unit);
-                    Self::write_closing_comments(node, snapshot.as_deref(), output, &inner);
-                }
-                if node.children.is_empty() {
-                    if let Some(body_text) = snapshot
-                        .as_ref()
-                        .and_then(|snap| Self::snapshot_block_inner(snap))
-                    {
-                        Self::push_trivia(output, &body_text);
-                    }
-                }
-                // An entry that says nothing of its own - every field the template's - is `- { }`,
-                // as an empty list is, rather than a brace on a line of its own.
-                if output[body_start..].trim().is_empty() {
-                    output.truncate(body_start - 1);
-                    output.push_str(" }\n");
-                    Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
-                    return Ok(());
-                }
-                Self::trim_end_spaces(output);
-                if !output.ends_with('\n') {
-                    output.push('\n');
-                }
-                output.push_str(&required_indent);
-                output.push_str("}\n");
-                Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
-                return Ok(());
-            } else {
-                // Non-list context override: allow "- name = value" syntax
-                if let Some(value) = node.parameters.get("value") {
-                    if !node.name.is_empty() && node.children.is_empty() {
-                        output.push_str("- ");
-                        output.push_str(&node.name);
-                        output.push_str(" = ");
-                        output.push_str(&Self::serialize_value_with_node(node, value));
-                        output.push('\n');
-                        Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
-                        return Ok(());
-                    }
-                }
-                // Non-list context override: named nested block "- name { ... }"
-                if !node.name.is_empty() && !node.children.is_empty() {
-                    output.push_str("- ");
-                    output.push_str(&node.name);
-                    output.push_str(" {\n");
-                    for child in &node.children {
-                        let before = output.len();
-                        Self::serialize_node_context(child, output, at.child())?;
-                        Self::write_comments_beside(child, output, before);
-                    }
-                    let inner = format!("{}{}", indent, fallback_indent_unit);
-                    Self::write_closing_comments(node, snapshot.as_deref(), output, &inner);
-                    output.push_str(&format!("{}}}\n", indent));
-                    Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
-                    return Ok(());
-                }
-                // Else: fall through to normal serialization
-            }
-        } else {
-            // For children that belong to a list entry object (parent emitted as "- {")
-            // we want each field line to start as a list-style override "- name = value" when possible.
-            if in_list_body {
-                // In list bodies, if this is a simple value field or a parameter-only node with value,
-                // write as an inline override: "- name = value" and return.
-                if let Some(val) = node.parameters.get("value") {
-                    if !node.name.is_empty() && node.children.is_empty() {
-                        output.push_str("- ");
-                        output.push_str(&node.name);
-                        output.push_str(" = ");
-                        output.push_str(&Self::serialize_value_with_node(node, val));
-                        output.push('\n');
-                        Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
-                        return Ok(());
-                    }
-                }
-                // Otherwise, for structural children, use '-' as the node type marker
-                output.push('-');
-            } else {
-                // Handle node type or template path
-                if let Some(template_path) = node.template() {
-                    output.push_str(&format!("<{}>", template_path));
-                } else if let Some(OverseerValue::Template(tpl)) =
-                    node.parameters.get(marks::TEMPLATE_ORIGIN)
-                {
-                    output.push_str(&format!("<{}>", tpl));
-                } else if Self::is_a_list_override(node) {
-                    output.push('-');
-                } else if node.authored_plus {
-                    // `+` stands where the type does, and alone when the type is inferred.
-                    output.push('+');
-                    let inferred = node.node_type == "-"
-                        || matches!(
-                            node.parameters.get(marks::ORIGINAL_TYPE),
-                            Some(OverseerValue::String(t)) if t == "-"
-                        );
-                    if !inferred {
-                        output.push_str(&node.node_type);
-                    }
-                } else {
-                    // Check if this node had its type resolved and restore original
-                    if let Some(OverseerValue::String(original_type)) =
-                        node.parameters.get(marks::ORIGINAL_TYPE)
-                    {
-                        if original_type == "-" {
-                            output.push('-');
-                        } else {
-                            output.push_str(original_type);
-                        }
-                    } else {
-                        // Use "-" for type-inferred nodes, otherwise use the actual type
-                        if node.node_type == "-"
-                            || node.name == "-"
-                        {
-                            output.push('-');
-                        } else {
-                            output.push_str(&node.node_type);
-                        }
-                    }
-                }
-            }
+    /// Write an entry of a list's body: `- 5` in a list of plain values, `- name { ... }`, the
+    /// name optional, in any other.
+    fn write_list_entry(writing: Writing, output: &mut String, indent: &str) -> Result<()> {
+        let Writing { node, snapshot, at, .. } = writing;
+        // Where the opening of this entry actually lands, which is not always the
+        // indent it was given: inside a list body it is lined up with the entries
+        // around it. The closing brace has to follow, or an entry opens at one depth
+        // and closes at another - which is what a newly added entry did, and why the
+        // next save reflowed it and differed from the one before.
+        let entry_indent = Self::entry_indent(writing, indent);
+        let line_start = output.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
+        if output[line_start..].trim().is_empty() {
+            output.truncate(line_start);
+            output.push_str(&entry_indent);
+        }
+        output.push_str("- ");
 
-            // Handle node name - skip if it's "-" (unnamed node marker) or if it's auto-defaulted (name == type)
-            if !node.name.is_empty() && node.name != "-" {
-                // If the name is exactly the same as the type, treat it as auto-defaulted and omit it.
-                let auto_defaulted = node.name == node.node_type;
-                if !auto_defaulted {
-                    output.push(' ');
-                    output.push_str(&node.name);
-                }
-            }
+        // Only as a plain value when it is not made from a template.
+        let is_template_instance = node.template().is_some()
+            || matches!(
+                node.parameters.get(marks::FROM_TEMPLATE),
+                Some(OverseerValue::Boolean(true))
+            );
+        if let Some(value) = node.parameters.get("value").filter(|_| !is_template_instance) {
+            output.push_str(&Self::serialize_value_with_node(node, value));
+            output.push('\n');
+            return Ok(());
         }
 
-        // Handle parameters (excluding the special 'value' parameter for fields)
-        //
+        // What was stacked on the list's template for this entry, as it was written:
+        // `- <Catalog/[apple]> {`.
+        if let Some(OverseerValue::Template(stack)) | Some(OverseerValue::String(stack)) =
+            node.parameters.get(crate::bases::STACKED)
+        {
+            output.push_str(&format!("<{}> ", stack));
+        }
+        let entry_name = node.name.trim();
+        if !entry_name.is_empty() && entry_name != "-" && !Self::is_auto_generated_entry_name(entry_name) {
+            output.push_str(entry_name);
+            output.push(' ');
+        }
+        output.push_str("{\n");
+
+        let body_start = output.len();
+        let only_overrides = Self::writes_only_overrides(node);
+        for child in &node.children {
+            let before = output.len();
+            // Written in full, it is written as any node inside a block is, not as an entry.
+            if !(only_overrides && Self::write_instance_child(child, output, &Self::child_indent(child, at), at.level, at.unit, false)?) {
+                Self::serialize_node_context(child, output, at.child())?;
+            }
+            Self::write_comments_beside(child, output, before);
+        }
+        if !node.children.is_empty() {
+            Self::write_closing_comments(node, snapshot, output, &format!("{}{}", entry_indent, at.unit));
+        } else if let Some(body_text) = snapshot.and_then(Self::snapshot_block_inner) {
+            Self::push_trivia(output, &body_text);
+        }
+        // An entry that says nothing of its own - every field the template's - is `- { }`,
+        // as an empty list is, rather than a brace on a line of its own.
+        if output[body_start..].trim().is_empty() {
+            output.truncate(body_start - 1);
+            output.push_str(" }\n");
+            return Ok(());
+        }
+        Self::trim_end_spaces(output);
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(&entry_indent);
+        output.push_str("}\n");
+        Ok(())
+    }
+
+    /// The indent an entry of a list stands at: the one it was read at, or its neighbours' where
+    /// that is deeper.
+    ///
+    /// Nothing to copy from - no neighbour to line up with, and no text of its own to
+    /// read one out of - is the first entry appended to a list, and the honest
+    /// answer for it is how deep the node actually is, which `indent` already says.
+    ///
+    /// Saying it here rather than leaving it unset matters because the entry's line
+    /// has usually been opened already, at whatever depth the enclosing block left
+    /// the cursor at. Unset, there was nothing to correct that to and the
+    /// entry stayed where the cursor happened to be: for a list nested inside a
+    /// template entry, its parent list's depth, two levels short.
+    ///
+    /// An indent is kept as the text it is, not as a width: a neighbour's may hold tabs,
+    /// and counting those as spaces wrote each new entry twice as deep as the last.
+    fn entry_indent(writing: Writing, indent: &str) -> String {
+        let own = writing.snapshot.and_then(|snap| {
+            let line = snap.full_text().lines().find(|line| !line.trim().is_empty())?;
+            let before_dash = &line[..line.find('-')?];
+            before_dash
+                .chars()
+                .all(|c| c == ' ' || c == '\t')
+                .then(|| before_dash.to_string())
+        });
+        match (own, writing.at.list_indent_hint) {
+            (Some(own), Some(hint)) if own.len() < hint.len() => hint.to_string(),
+            (Some(own), _) => own,
+            (None, Some(hint)) => hint.to_string(),
+            (None, None) => indent.to_string(),
+        }
+    }
+
+    /// The indent an override written for `child` stands at.
+    fn child_indent(child: &OverseerNode, at: At) -> String {
+        Self::snapshot_for(child)
+            .and_then(|snap| snap.indent_unit().map(str::to_string))
+            .unwrap_or_else(|| at.unit.repeat(at.level + 1))
+    }
+
+    /// Write a node read with a dash for its type as the override it is, `- name = value` or
+    /// `- name { ... }`, and say whether it was one.
+    fn write_override(writing: Writing, output: &mut String, indent: &str) -> Result<bool> {
+        let Writing { node, snapshot, at, .. } = writing;
+        if at.level == 0 || node.node_type != "-" || node.authored_plus || node.name.is_empty() {
+            return Ok(false);
+        }
+        if !node.children.is_empty() {
+            output.push_str(&format!("- {} {{\n", node.name));
+            for child in &node.children {
+                let before = output.len();
+                Self::serialize_node_context(child, output, at.child())?;
+                Self::write_comments_beside(child, output, before);
+            }
+            Self::write_closing_comments(node, snapshot, output, &format!("{}{}", indent, at.unit));
+            output.push_str(&format!("{}}}\n", indent));
+            return Ok(true);
+        }
+        let Some(value) = node.parameters.get("value") else {
+            return Ok(false);
+        };
+        output.push_str(&format!("- {} = {}\n", node.name, Self::serialize_value_with_node(node, value)));
+        Ok(true)
+    }
+
+    /// Write a node's type or template, its name and its parameters.
+    fn write_header(writing: Writing, output: &mut String) {
+        let Writing { node, snapshot, .. } = writing;
+        let original_type = match node.parameters.get(marks::ORIGINAL_TYPE) {
+            Some(OverseerValue::String(original)) => Some(original.as_str()),
+            _ => None,
+        };
+        if let Some(template_path) = node.template() {
+            output.push_str(&format!("<{}>", template_path));
+        } else if let Some(OverseerValue::Template(tpl)) = node.parameters.get(marks::TEMPLATE_ORIGIN) {
+            output.push_str(&format!("<{}>", tpl));
+        } else if Self::is_a_list_override(node) {
+            output.push('-');
+        } else if node.authored_plus {
+            // `+` stands where the type does, and alone when the type is inferred.
+            output.push('+');
+            if node.node_type != "-" && original_type != Some("-") {
+                output.push_str(&node.node_type);
+            }
+        } else if let Some(original) = original_type {
+            // Its type was worked out since: the one it was written with.
+            output.push_str(original);
+        } else if node.name == "-" {
+            output.push('-');
+        } else {
+            output.push_str(&node.node_type);
+        }
+
+        // An unnamed node may be named `-`, or after its type; neither was written.
+        if !node.name.is_empty() && node.name != "-" && node.name != node.node_type {
+            output.push(' ');
+            output.push_str(&node.name);
+        }
+
         // Parameters that still say what the header said keep its text - line breaks, spacing
         // and all - since a change to the node's entries is no reason to reformat its header.
-        let kept_params = snapshot
-            .as_ref()
+        let kept = snapshot
             .and_then(|snap| snap.parameters())
             .filter(|slice| Self::params_said(slice.text) == Self::params_now(node))
             .map(|slice| slice.text.replace("\r\n", "\n"));
-        if let Some(params) = kept_params.or_else(|| Self::render_params(node)) {
+        if let Some(params) = kept.or_else(|| Self::render_params(node)) {
             output.push(' ');
             output.push_str(&params);
         }
+    }
 
-        // Handle body (value assignment, block, both, or nothing)
-        //
-        // A node may carry a value *and* a body: `int done (...) = 0 { on change { ... } }`.
-        // This used to take the value branch and drop the children on the floor, silently -
-        // the serializer half of why a field could not have a handler. The value is written
-        // here and, when there are children, the block arm below writes them.
-        let assigned = node
-            .parameters
-            .get("value")
-            .map(|value| Self::serialize_value_with_node(node, value));
-        if let Some(text) = &assigned {
-            output.push_str(&format!(" = {}", text));
-        }
-        if assigned.is_some() && node.children.is_empty() {
-            output.push('\n');
-        } else if node.children.is_empty() {
-            // Replay the authored block, braces and all. A node that had no block at all
-            // still gets none - the absence of an envelope in the snapshot is what says so,
-            // and inventing braces would be just as much of a change as dropping them.
-            //
-            // Only a block that held nothing to begin with, though - whitespace, comments. One
-            // that held entries and has lost them all is not the block that was authored, and
-            // replaying it put back exactly what had been taken out: removing the last entry of
-            // a list answered Ok and left the file as it was.
-            let authored = snapshot
-                .as_ref()
-                .and_then(|snap| Self::snapshot_block_verbatim(snap));
-            if authored.as_deref().is_some_and(|block| !Self::holds_only_trivia(block)) {
-                output.push_str(" {\n");
-                let inner = format!("{}{}", indent, fallback_indent_unit);
-                Self::write_closing_comments(node, snapshot.as_deref(), output, &inner);
-                output.push_str(&indent);
-                output.push('}');
-            } else if let Some(block) = authored {
-                let spacer = snapshot
-                    .as_ref()
-                    .map(|snap| snap.header_trailing())
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or(" ")
-                    .replace("\r\n", "\n");
-                output.push_str(&spacer);
-                output.push_str(&block);
-            } else if let Some(body_text) = snapshot
-                .as_ref()
-                .and_then(|snap| Self::snapshot_block_inner(snap))
-            {
-                Self::push_trivia(output, &body_text);
-            }
-            output.push('\n');
+    /// Write the block of a node that holds nothing, braces and all, as it was authored. A node
+    /// that had no block at all still gets none - the absence of an envelope in the snapshot is
+    /// what says so, and inventing braces would be just as much of a change as dropping them.
+    ///
+    /// Only a block that held nothing to begin with, though - whitespace, comments. One
+    /// that held entries and has lost them all is not the block that was authored, and
+    /// replaying it put back exactly what had been taken out: removing the last entry of
+    /// a list answered Ok and left the file as it was.
+    fn write_block_without_children(writing: Writing, output: &mut String, indent: &str) {
+        let Writing { node, snapshot, at, .. } = writing;
+        let Some((snap, block)) = snapshot.and_then(|snap| Some((snap, Self::snapshot_block_verbatim(snap)?)))
+        else {
+            return;
+        };
+        if Self::holds_only_trivia(&block) {
+            let before_brace = Some(snap.header_trailing()).filter(|gap| !gap.is_empty()).unwrap_or(" ");
+            output.push_str(&before_brace.replace("\r\n", "\n"));
+            output.push_str(&block);
         } else {
-            let mut header_trailing = if let Some(snap) = snapshot.as_ref() {
-                let trailing = if !snap.header_trailing().is_empty() {
-                    snap.header_trailing().replace("\r\n", "\n")
-                } else {
-                    let header_start = snap.header_span().0.saturating_sub(snap.span().0);
-                    let header_end = snap.header_span().1.saturating_sub(snap.span().0);
-                    if header_end <= snap.full_text().len() && header_start < header_end {
-                        let header_text = &snap.full_text()[header_start..header_end];
-                        let mut whitespace_start = header_text.len();
-                        for (idx, ch) in header_text.char_indices().rev() {
-                            if ch.is_whitespace() {
-                                whitespace_start = idx;
-                            } else {
-                                break;
-                            }
-                        }
-                        if whitespace_start < header_text.len() {
-                            let whitespace = &header_text[whitespace_start..];
-                            whitespace.replace("\r\n", "\n")
-                        } else {
-                            String::new()
-                        }
-                    } else {
-                        String::new()
-                    }
-                };
-                if trailing.is_empty() {
-                    " ".to_string()
-                } else {
-                    trailing
-                }
-            } else {
-                " ".to_string()
-            };
-            if !node.children.is_empty() {
-                let trimmed = header_trailing.trim_start();
-                if trimmed.starts_with('}') {
-                    header_trailing = " ".to_string();
-                }
-            }
-            // A node read without a block - `<Card> c` - is given one when something is written
-            // into it, and what followed its header is the gap to the next node, up to its indent,
-            // not the space before a brace. Written there, the brace went on a line of its own; it
-            // goes after the block instead.
-            let mut gap_after_block = None;
-            if assigned.is_none()
-                && snapshot
-                    .as_ref()
-                    .is_some_and(|snap| snap.open().is_none())
-            {
-                // Short of a newline it is the space before a comment, which is written with it.
-                gap_after_block = Some(std::mem::replace(&mut header_trailing, " ".to_string()))
-                    .filter(|gap| gap.contains('\n'));
-            }
-            // With a value already written, the snapshot's header trailing is the whitespace
-            // that sat before the `=` - replaying it here would put it after the value instead.
-            if assigned.is_some() {
-                header_trailing = " ".to_string();
-            }
-            let before_block = output.len();
-            output.push_str(&header_trailing);
+            output.push_str(" {\n");
+            Self::write_closing_comments(node, snapshot, output, &format!("{}{}", indent, at.unit));
+            output.push_str(indent);
+            output.push('}');
+        }
+    }
 
-            let open_fragment = snapshot
-                .as_ref()
-                .and_then(|snap| snap.open())
-                .map(|slice| {
-                    slice.text.replace("\r\n", "\n")
-                })
-                .unwrap_or_else(|| "{".to_string());
-            let open_fragment_text = open_fragment;
-            let open_fragment_start = output.len();
-            output.push_str(&open_fragment_text);
-            let mut open_fragment_adjusted = false;
-            let mut ensure_open_fragment_multiline = |output: &mut String| {
-                if !open_fragment_adjusted {
-                    output.truncate(open_fragment_start);
-                    let mut adjusted = open_fragment_text.replace("\r\n", "\n");
-                    if let Some(pos) = adjusted.rfind('{') {
-                        adjusted.truncate(pos + 1);
-                    } else {
-                        adjusted.clear();
-                        adjusted.push('{');
-                    }
-                    if let Some((snap, open)) = snapshot.as_ref().and_then(|snap| Some((snap, snap.open()?))) {
-                        let beside = Self::comments_beside(snap.backing().0, open.span.1);
-                        adjusted.push_str(&beside.replace("\r\n", "\n"));
-                    }
-                    adjusted.push('\n');
-                    output.push_str(&adjusted);
-                    open_fragment_adjusted = true;
-                } else if !output.ends_with('\n') {
-                    output.push('\n');
-                }
-            };
-            let mut inline_consumed_children: usize = 0;
-            let mut open_fragment_needs_multiline = false;
-            // The line after `{` copied as it was read holds the node's own `}` when the block
-            // closes on that line, and the closing brace is then not written a second time.
-            let mut close_written_inline = false;
-            if let Some(snap) = snapshot.as_ref() {
-                if let Some(open_slice) = snap.open() {
-                    let open_end = open_slice.span.1.saturating_sub(snap.span().0);
-                    if open_end < snap.full_text().len() {
-                        let remainder = &snap.full_text()[open_end..];
-                        if let Some(newline_idx) = remainder.find('\n') {
-                            if newline_idx > 0 {
-                                let inline_segment = &remainder[..newline_idx];
-                                if inline_segment.chars().any(|c| !c.is_whitespace()) {
-                                    let inline_start_abs = snap.span().0 + open_end;
-                                    let inline_end_abs = (inline_start_abs + newline_idx + 1)
-                                        .min(snap.span().0 + snap.full_text().len());
-                                    let close_on_line = snap.close().is_some_and(
-                                        |close| close.span.0 >= inline_start_abs && close.span.0 < inline_end_abs,
-                                    );
+    /// Write the block of a node that holds something, after its header and the value it may
+    /// have been `assigned`.
+    fn write_block(writing: Writing, output: &mut String, indent: &str, assigned: bool) -> Result<()> {
+        let Writing { node, snapshot, at, .. } = writing;
+        let (before_brace, gap_after) = Self::gaps_around_block(snapshot, assigned);
+        let before_block = output.len();
+        output.push_str(&before_brace);
+        let block_start = output.len();
+        let opened_up = Self::write_opening_line(writing, output);
 
-                                    let mut inline_child_records: Vec<(usize, std::sync::Arc<NodeSourceSnapshot>)> = Vec::new();
-                                    for (idx, child) in node.children.iter().enumerate() {
-                                        if let Some(child_snap) = Self::snapshot_for(child) {
-                                            let start = child_snap.span().0;
-                                            if start >= inline_end_abs {
-                                                break;
-                                            }
-                                            let end = child_snap.span().1;
-                                            if start >= inline_start_abs && end <= inline_end_abs {
-                                                inline_child_records.push((idx, child_snap));
-                                            } else {
-                                                break;
-                                            }
-                                        } else {
-                                            inline_child_records.clear();
-                                            break;
-                                        }
-                                    }
-
-                                    if inline_child_records.is_empty() {
-                                        let trimmed_inline = inline_segment.trim();
-                                        let has_structural_children = !node.children.is_empty();
-                                        let should_skip_inline = has_structural_children
-                                            && trimmed_inline.starts_with('}')
-                                            && trimmed_inline
-                                                .chars()
-                                                .all(|c| c == '}' || c.is_whitespace());
-                                        if has_structural_children {
-                                            open_fragment_needs_multiline = true;
-                                        } else if !should_skip_inline {
-                                            let normalized = inline_segment.replace("\r\n", "\n");
-                                            output.push_str(&normalized);
-                                            if !output.ends_with('\n') {
-                                                output.push('\n');
-                                            }
-                                            close_written_inline = close_on_line;
-                                        } else {
-                                            open_fragment_needs_multiline = true;
-                                        }
-                                    } else {
-                                        // A child counts as changed when anything under it did: a
-                                        // list given an entry keeps its own fingerprint, and copying
-                                        // the line as it was read lost the entry.
-                                        let any_changed = inline_child_records.iter().any(|(idx, child_snap)| {
-                                            let child = &node.children[*idx];
-                                            match child.source_fingerprint() {
-                                                Some(fp) => {
-                                                    fp != child_snap.fingerprint
-                                                        || !Self::children_match_snapshots(child)
-                                                }
-                                                None => true,
-                                            }
-                                        });
-
-                                        let mut consumed_inline_children = false;
-                                        if any_changed {
-                                            if let Some(patched) = Self::reconstruct_inline_segment(
-                                                node,
-                                                snap,
-                                                inline_start_abs,
-                                                inline_end_abs,
-                                                &inline_child_records,
-                                            ) {
-                                                output.push_str(&patched);
-                                                consumed_inline_children = true;
-                                            } else {
-                                                open_fragment_needs_multiline = true;
-                                            }
-                                        } else {
-                                            let normalized = inline_segment.replace("\r\n", "\n");
-                                            output.push_str(&normalized);
-                                            consumed_inline_children = true;
-                                        }
-
-                                        if consumed_inline_children {
-                                            if !output.ends_with('\n') {
-                                                output.push('\n');
-                                            }
-                                            inline_consumed_children = inline_child_records.len();
-                                            close_written_inline = close_on_line;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // Children under a list node are list-body items (render as '-')
-            let children_in_list_body = node.node_type == "list";
-            let mut list_indent_hints: VecDeque<String> = VecDeque::new();
-            let mut last_list_indent_hint: Option<String> = None;
-            if children_in_list_body {
-                if let Some(snap) = snapshot.as_ref() {
-                    if let Some(body_text) = Self::snapshot_block_inner(snap) {
-                        let mut depth: i32 = 0;
-                        for line in body_text.lines() {
-                            if line.trim().is_empty() {
-                                continue;
-                            }
-                            let content = line.trim_start_matches([' ', '\t']);
-                            if depth == 0 && content.starts_with("- {") {
-                                list_indent_hints
-                                    .push_back(line[..line.len() - content.len()].to_string());
-                            }
-                            let open_count = content.chars().filter(|c| *c == '{').count() as i32;
-                            let close_count = content.chars().filter(|c| *c == '}').count() as i32;
-                            depth += open_count;
-                            depth -= close_count;
-                            if depth < 0 {
-                                depth = 0;
-                            }
-                        }
-                    }
-                    // An empty list has no entry to line up with, and an entry dragged into it
-                    // from another depth was otherwise left at its old one. Its entries belong
-                    // one step in from the list's own line: the indent it was read at, or, for a
-                    // list read in the middle of a line, the one it is written at now.
-                    if list_indent_hints.is_empty() && matches!(snap.origin, SnapshotOrigin::Parsed) {
-                        last_list_indent_hint = Some(format!("{}{}", indent, fallback_indent_unit));
-                    }
-                }
-                // Nor has a list with no text of its own - one an entry left to its template
-                // until now - and its entries stand one step in from the line it is written on.
-                if list_indent_hints.is_empty() && last_list_indent_hint.is_none() {
-                    let line = Self::line_indent_at(output, open_fragment_start);
-                    last_list_indent_hint = Some(format!("{}{}", line, fallback_indent_unit));
-                }
-            }
-            let suppress_template_children = Self::writes_only_overrides(node);
-            let mut inline_consumed = inline_consumed_children;
-            for child in &node.children {
-                if inline_consumed > 0 {
-                    inline_consumed -= 1;
-                    continue;
-                }
-                if open_fragment_needs_multiline {
-                    ensure_open_fragment_multiline(output);
-                    open_fragment_needs_multiline = false;
-                    Self::trim_trailing_blank_lines(output);
-                }
-                let child_indent = Self::snapshot_for(child)
-                    .and_then(|snap| snap.indent_unit().map(str::to_string))
-                    .unwrap_or_else(|| fallback_indent_unit.repeat(indent_level + 1));
-                let is_template_list_entry = node.node_type == "list"
-                    && matches!(
-                        node.parameters.get("entry"),
-                        Some(OverseerValue::Template(entry_type))
-                            if crate::bases::reference(entry_type).name == child.node_type
-                    );
-                let before = output.len();
-                if suppress_template_children
-                    && Self::write_instance_child(
-                        child,
-                        output,
-                        &child_indent,
-                        indent_level,
-                        fallback_indent_unit,
-                        is_template_list_entry,
-                    )?
-                {
-                    Self::write_comments_beside(child, output, before);
-                    continue;
-                }
-                let current_list_hint = if children_in_list_body {
-                    if let Some(hint) = list_indent_hints.pop_front() {
-                        last_list_indent_hint = Some(hint);
-                    }
-                    last_list_indent_hint.as_deref()
-                } else {
-                    None
-                };
-                Self::serialize_node_context(
+        let is_list = node.node_type == "list";
+        let mut entry_indents = if is_list {
+            Self::entry_indents(writing, indent, &Self::line_indent_at(output, block_start))
+        } else {
+            VecDeque::new()
+        };
+        let mut entry_indent: Option<String> = None;
+        let only_overrides = Self::writes_only_overrides(node);
+        for child in &node.children {
+            let is_template_list_entry = is_list
+                && matches!(
+                    node.parameters.get("entry"),
+                    Some(OverseerValue::Template(entry_type))
+                        if crate::bases::reference(entry_type).name == child.node_type
+                );
+            let before = output.len();
+            if only_overrides
+                && Self::write_instance_child(
                     child,
                     output,
-                    At {
-                        in_list_body: children_in_list_body,
-                        list_indent_hint: current_list_hint,
-                        force_emit_template_children: is_template_list_entry,
-                        ..at.child()
-                    },
-                )?;
-                Self::trim_trailing_blank_lines(output);
+                    &Self::child_indent(child, at),
+                    at.level,
+                    at.unit,
+                    is_template_list_entry,
+                )?
+            {
                 Self::write_comments_beside(child, output, before);
+                continue;
             }
-            if !close_written_inline {
-                let inner = format!("{}{}", indent, fallback_indent_unit);
-                Self::write_closing_comments(node, snapshot.as_deref(), output, &inner);
-            }
-
-            // Read without a block, `<Kind> kind`, and with nothing to write in one: what it holds
-            // is its template's, and only its own line changed.
-            let nothing_written = output[open_fragment_start..].trim() == "{"
-                && snapshot
-                    .as_ref()
-                    .is_some_and(|snap| snap.open().is_none() && matches!(snap.origin, SnapshotOrigin::Parsed));
-            if nothing_written {
-                output.truncate(before_block);
-                output.push('\n');
-                if let Some(gap) = gap_after_block {
-                    Self::push_trivia(output, &gap);
-                }
-                Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
-                return Ok(());
-            }
-
-            let close_fragment = snapshot
-                .as_ref()
-                .and_then(|snap| snap.close())
-                .map(|slice| {
-                    slice.text.replace("\r\n", "\n")
-                })
-                .unwrap_or_else(|| format!("{}}}", indent));
-            let close_needs_indent = close_fragment
-                .chars()
-                .next()
-                .map(|c| !c.is_whitespace())
-                .unwrap_or(false);
-            if !close_written_inline {
-                if output.ends_with('\n') && close_needs_indent {
-                    output.push_str(&indent);
-                }
-                output.push_str(&close_fragment);
-            }
-            if !output.ends_with('\n') {
-                output.push('\n');
-            }
-            if let Some(gap) = gap_after_block {
-                Self::push_trivia(output, &gap);
-            }
+            // Past the last entry the list was read with, they stand where that one did.
+            entry_indent = entry_indents.pop_front().or(entry_indent);
+            Self::serialize_node_context(
+                child,
+                output,
+                At {
+                    in_list_body: is_list,
+                    list_indent_hint: entry_indent.as_deref(),
+                    force_emit_template_children: is_template_list_entry,
+                    ..at.child()
+                },
+            )?;
+            Self::trim_trailing_blank_lines(output);
+            Self::write_comments_beside(child, output, before);
         }
+        Self::write_closing_comments(node, snapshot, output, &format!("{}{}", indent, at.unit));
 
-        Self::emit_trailing_trivia_if_allowed(node, &snapshot, output);
-
+        // Read without a block, `<Kind> kind`, and with nothing to write in one: what it holds
+        // is its template's, and only its own line changed.
+        let nothing_written = output[block_start..].trim() == "{"
+            && snapshot.is_some_and(|snap| snap.open().is_none() && matches!(snap.origin, SnapshotOrigin::Parsed));
+        if nothing_written {
+            output.truncate(before_block);
+        } else {
+            // A child given back as it was read ends without a line break where the brace was
+            // beside it, and the brace of a block opened up stands on a line of its own.
+            if opened_up && !output.ends_with('\n') {
+                output.push('\n');
+            }
+            let close = snapshot
+                .and_then(|snap| snap.close())
+                .map(|slice| slice.text.replace("\r\n", "\n"))
+                .unwrap_or_else(|| format!("{}}}", indent));
+            if output.ends_with('\n') && close.starts_with(|c: char| !c.is_whitespace()) {
+                output.push_str(indent);
+            }
+            output.push_str(&close);
+        }
+        if nothing_written || !output.ends_with('\n') {
+            output.push('\n');
+        }
+        if let Some(gap) = gap_after {
+            Self::push_trivia(output, &gap);
+        }
         Ok(())
+    }
+
+    /// What goes between a node's header and its block's brace, and what goes after the block.
+    ///
+    /// A node read without a block - `<Card> c` - is given one when something is written
+    /// into it, and what followed its header is the gap to the next node, up to its indent,
+    /// not the space before a brace. Written there, the brace went on a line of its own; it
+    /// goes after the block instead.
+    fn gaps_around_block(snapshot: Option<&NodeSourceSnapshot>, assigned: bool) -> (String, Option<String>) {
+        let space = || " ".to_string();
+        // With a value already written, the snapshot's header trailing is the whitespace
+        // that sat before the `=` - replaying it here would put it after the value instead.
+        let Some(snap) = snapshot.filter(|_| !assigned) else {
+            return (space(), None);
+        };
+        let mut gap = snap.header_trailing();
+        if gap.is_empty() {
+            let base = snap.span().0;
+            let (start, end) = snap.header_span();
+            let header = snap
+                .full_text()
+                .get(start.saturating_sub(base)..end.saturating_sub(base))
+                .unwrap_or("");
+            gap = &header[header.trim_end().len()..];
+        }
+        if gap.is_empty() || gap.trim_start().starts_with('}') {
+            return (space(), None);
+        }
+        let gap = gap.replace("\r\n", "\n");
+        if snap.open().is_some() {
+            (gap, None)
+        } else {
+            // Short of a newline it is the space before a comment, which is written with it.
+            (space(), Some(gap).filter(|gap| gap.contains('\n')))
+        }
+    }
+
+    /// Write a block's `{`, with what follows it on its line where that is only layout. Where
+    /// children or the block's `}` stand on that line it is opened up: the brace and the comments
+    /// beside it end the line, and everything the block holds is written on lines of its own.
+    /// Says whether it was.
+    fn write_opening_line(writing: Writing, output: &mut String) -> bool {
+        let Some((snap, open)) = writing.snapshot.and_then(|snap| Some((snap, snap.open()?))) else {
+            output.push('{');
+            return false;
+        };
+        let brace = open.text.replace("\r\n", "\n");
+        let after = snap.full_text().get(open.span.1.saturating_sub(snap.span().0)..).unwrap_or("");
+        if after.lines().next().unwrap_or("").trim().is_empty() {
+            output.push_str(&brace);
+            return false;
+        }
+        output.push_str(brace.rfind('{').map_or("{", |at| &brace[..at + 1]));
+        output.push_str(&Self::comments_beside(snap.backing().0, open.span.1).replace("\r\n", "\n"));
+        output.push('\n');
+        Self::trim_trailing_blank_lines(output);
+        true
+    }
+
+    /// The indents of a list's entries as they were read, for those written now to stand at.
+    fn entry_indents(writing: Writing, indent: &str, line_indent: &str) -> VecDeque<String> {
+        let mut found = VecDeque::new();
+        let mut depth: i32 = 0;
+        let body = writing.snapshot.and_then(Self::snapshot_block_inner).unwrap_or_default();
+        for line in body.lines().filter(|line| !line.trim().is_empty()) {
+            let content = line.trim_start_matches([' ', '\t']);
+            if depth == 0 && content.starts_with("- {") {
+                found.push_back(line[..line.len() - content.len()].to_string());
+            }
+            depth += content.matches('{').count() as i32;
+            depth -= content.matches('}').count() as i32;
+            depth = depth.max(0);
+        }
+        // An empty list has no entry to line up with, and an entry dragged into it
+        // from another depth was otherwise left at its old one. Its entries belong
+        // one step in from the list's own line: the indent it was read at, or, for a
+        // list read in the middle of a line, the one it is written at now. Nor has a list with
+        // no text of its own - one an entry left to its template until now - and its entries
+        // stand one step in from the line it is written on.
+        if found.is_empty() {
+            let read = writing
+                .snapshot
+                .is_some_and(|snap| matches!(snap.origin, SnapshotOrigin::Parsed));
+            let list = if read { indent } else { line_indent };
+            found.push_back(format!("{}{}", list, writing.at.unit));
+        }
+        found
     }
 
     /// A node's own parameters as written in its header, `(k=v, ...)`, or nothing when it has none.
@@ -1994,7 +1798,9 @@ impl FileOperations {
     }
 
     fn holds_a_value(node: &OverseerNode) -> bool {
-        Self::is_a_field_type(node.kind())
+        // A value says so of a node of any type: `q0 = 1`, with the `int` before it lost to a broken
+        // line above, is a node of type `q0`, and what was set in it is to be written.
+        Self::is_a_field_type(node.kind()) || node.parameters.contains_key("value")
     }
 
     /// Whether a node of this type is a field, holding a value of its own.
@@ -2337,57 +2143,68 @@ impl FileOperations {
             if unchanged_self && Self::children_match_snapshots(node) {
                 return Ok(Some(None));
             }
-            if node.node_type == "list" {
-                if let Some(text) = Self::rewrite_list(node, &snap, indent, unit)? {
-                    return Ok(Some(text));
-                }
-            }
-            if node.children.is_empty() {
-                if let Some(text) = Self::rebuild_child_with_updated_value(node, &snap) {
-                    return Ok(Some(Some(text.replace("\r\n", "\n"))));
-                }
-            }
-            let mut text = String::from("\n");
-            let level = indent.len() / unit.len().max(1);
-            let at = if entry {
-                At {
-                    in_list_body: true,
-                    list_indent_hint: Some(indent),
-                    ..At::level(level, unit)
-                }
-            } else {
-                At::level(level, unit)
-            };
-            Self::serialize_node_context(node, &mut text, at)?;
-            // The trivia around the node stays where it is in the block's text; only the node's
-            // own text is replaced.
-            let mut text = text.trim().to_string();
-            let leading = Self::own_leading(&snap).trim();
-            if !leading.is_empty() && text.starts_with(leading) {
-                text = text[leading.len()..].trim_start().to_string();
-            }
-            let trailing = snap.trailing_trivia().trim();
-            if !trailing.is_empty() && text.ends_with(trailing) {
-                text = text[..text.len() - trailing.len()].trim_end().to_string();
-            }
-            return Ok(Some(Some(text)));
+            return Self::rewrite_own_kind(node, &snap, indent, unit, entry).map(Some);
         }
+        Self::splice_written(node, &snap, indent, unit, unchanged_self)
+    }
 
-        // Spliced in the text as it was read, whose spans these are; line ends are evened out
-        // once the text is whole.
-        let full = snap.full_text().to_string();
-        let base = snap.span().0;
-        let rel = |abs: usize| abs.checked_sub(base).filter(|r| *r <= full.len());
-        let mut replacements: Vec<(usize, usize, String)> = Vec::new();
-
-        if !unchanged_self {
-            match Self::own_line_changes(node, &snap, full.len()) {
-                Some(changes) => replacements.extend(changes),
-                None => return Ok(None),
+    /// The text of a node in a written block that is not its template's, changed since it was
+    /// read: a list spliced, a field with its value put in, and anything else written as it is
+    /// outside such a block.
+    fn rewrite_own_kind(
+        node: &OverseerNode,
+        snap: &NodeSourceSnapshot,
+        indent: &str,
+        unit: &str,
+        entry: bool,
+    ) -> Result<Option<String>> {
+        if node.node_type == "list" {
+            if let Some(text) = Self::rewrite_list(node, snap, indent, unit)? {
+                return Ok(text);
             }
         }
+        if node.children.is_empty() {
+            if let Some(text) = Self::rebuild_child_with_updated_value(node, snap) {
+                return Ok(Some(text.replace("\r\n", "\n")));
+            }
+        }
+        let mut text = String::from("\n");
+        let level = indent.len() / unit.len().max(1);
+        let at = if entry {
+            At {
+                in_list_body: true,
+                list_indent_hint: Some(indent),
+                ..At::level(level, unit)
+            }
+        } else {
+            At::level(level, unit)
+        };
+        Self::serialize_node_context(node, &mut text, at)?;
+        // The trivia around the node stays where it is in the block's text; only the node's
+        // own text is replaced.
+        let mut text = text.trim().to_string();
+        let leading = Self::own_leading(snap).trim();
+        if !leading.is_empty() && text.starts_with(leading) {
+            text = text[leading.len()..].trim_start().to_string();
+        }
+        let trailing = snap.trailing_trivia().trim();
+        if !trailing.is_empty() && text.ends_with(trailing) {
+            text = text[..text.len() - trailing.len()].trim_end().to_string();
+        }
+        Ok(Some(text))
+    }
 
-        // The block.
+    /// The text of a written instance, or of an override in one, with what changed in it spliced
+    /// into the text as it was read, whose spans these are; line ends are evened out once the
+    /// text is whole.
+    fn splice_written(
+        node: &OverseerNode,
+        snap: &NodeSourceSnapshot,
+        indent: &str,
+        unit: &str,
+        unchanged_self: bool,
+    ) -> Result<Option<Option<String>>> {
+        let full = snap.full_text();
         let mut anchor = None;
         let mut pieces = Vec::new();
         Self::gather_block(&node.children, 0, true, true, &mut anchor, &mut pieces);
@@ -2395,144 +2212,47 @@ impl FileOperations {
             .iter()
             .find_map(|piece| match piece {
                 BlockPiece::Written(_, child) => Self::snapshot_for(child)
-                    .and_then(|s| rel(s.span().0))
-                    .and_then(|at| Self::own_line_indent(&full, at)),
+                    .and_then(|s| Self::place_in(snap, s.span().0))
+                    .and_then(|at| Self::own_line_indent(full, at)),
                 BlockPiece::Added(..) => None,
             })
             .unwrap_or_else(|| format!("{}{}", indent, unit));
-        let mut ends: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-        let mut kept: Vec<usize> = Vec::new();
-        for piece in &pieces {
-            let BlockPiece::Written(at, child) = piece else { continue };
-            let Some(child_snap) = Self::snapshot_for(child) else {
-                return Ok(None);
-            };
-            let (Some(s), Some(e)) = (rel(child_snap.span().0), rel(child_snap.span().1)) else {
-                return Ok(None);
-            };
-            if s >= e || e > full.len() {
-                return Ok(None);
-            }
-            // A node's text runs on to where the next one starts; the layout after it is the
-            // block's, and stays where it is whatever replaces the node.
-            let e = s + full[s..e].trim_end().len();
-            // What is added after it goes after the comments beside it too.
-            ends.insert(*at, e + Self::comments_beside(&full, e).len());
-            match Self::rewrite_written(child, &inner_indent, unit, false)? {
+        let mut splice = Splice {
+            snap,
+            indent,
+            unit,
+            inner_indent: &inner_indent,
+            replacements: Vec::new(),
+        };
+
+        if !unchanged_self {
+            match Self::own_line_changes(node, snap, full.len()) {
+                Some(changes) => splice.replacements.extend(changes),
                 None => return Ok(None),
-                Some(None) => kept.push(s),
-                Some(Some(text)) => {
-                    if !text.trim().is_empty() {
-                        kept.push(s);
-                    }
-                    replacements.push(Self::replacing(&full, s, e, &text));
-                }
             }
         }
-        let added: Vec<(Option<usize>, &OverseerNode)> = pieces
-            .iter()
-            .filter_map(|piece| match piece {
-                BlockPiece::Added(anchor, child) => Some((*anchor, *child)),
-                BlockPiece::Written(..) => None,
-            })
-            .collect();
-        if !added.is_empty() && snap.open().is_none() && snap.value().is_none() {
-            // Written without a block, `calendar Days (...)`, and given one by the first thing
-            // written into it: the first note on any day of such a calendar was written as `{ }`,
-            // the note gone.
-            let Some(header_end) = rel(snap.header_span().1) else {
-                return Ok(None);
-            };
-            let mut block = String::from(" {\n");
-            for (_, child) in &added {
-                Self::write_added(child, &mut block, &inner_indent, unit, false)?;
-            }
-            block.push_str(indent);
-            block.push('}');
-            let at = full[..header_end].trim_end().len();
-            replacements.push((at, at, block));
-        } else if !added.is_empty() {
-            let (Some(open), Some(close)) = (
-                snap.open(),
-                snap.close(),
-            ) else {
-                return Ok(None);
-            };
-            let (Some(open_end), Some(close_start)) = (rel(open.span.1), rel(close.span.0)) else {
-                return Ok(None);
-            };
-            let mut by_place: Vec<(usize, String)> = Vec::new();
-            for (anchor, child) in &added {
-                let mut text = String::new();
-                Self::write_added(child, &mut text, &inner_indent, unit, false)?;
-                let at = match anchor {
-                    Some(a) => match ends.get(a) {
-                        Some(e) => *e,
-                        None => return Ok(None),
-                    },
-                    None => open_end + Self::comments_beside(&full, open_end).len(),
-                };
-                by_place.push((at, text));
-            }
-            let body_is_empty = full[open_end..close_start].trim().is_empty();
-            if body_is_empty {
-                // `{ }` opened up: the additions on lines of their own, and the brace closed on the
-                // line its node began.
-                let mut body = String::from("{\n");
-                for (_, text) in &by_place {
-                    body.push_str(text);
-                }
-                body.push_str(indent);
-                body.push('}');
-                let Some(open_start) = rel(open.span.0) else {
-                    return Ok(None);
-                };
-                let Some(close_end) = rel(close.span.1) else {
-                    return Ok(None);
-                };
-                replacements.push((open_start, close_end, body.trim_end_matches('\n').to_string()));
-                // `}` ends the block's text; what follows in a close slice is not ours to keep.
-                let close_tail = &full[close_start..close_end];
-                if let Some(brace) = close_tail.find('}') {
-                    if brace + 1 < close_tail.len() {
-                        let last = replacements.last_mut().unwrap();
-                        last.2.push_str(&close_tail[brace + 1..]);
-                    }
-                }
-            } else {
-                for (at, text) in by_place {
-                    // Each on a line of its own, after the line of what it follows.
-                    let line = format!("\n{}", text.trim_end_matches('\n'));
-                    replacements.push((at, at, line));
-                }
-            }
+        let Some((kept, ends)) = Self::splice_what_was_written(&pieces, &mut splice)? else {
+            return Ok(None);
+        };
+        if Self::splice_what_was_added(&pieces, &ends, &mut splice)?.is_none() {
+            return Ok(None);
         }
 
+        let mut replacements = splice.replacements;
         if let (Some(open), Some(close)) = (snap.open(), snap.close()) {
-            if let (Some(open_end), Some(close)) = (rel(open.span.1), rel(close.span.0)) {
+            if let (Some(open_end), Some(close)) =
+                (Self::place_in(snap, open.span.1), Self::place_in(snap, close.span.0))
+            {
                 if !full[open_end..close].trim().is_empty() {
-                    Self::open_up(&full, (open_end, close), &kept, (&inner_indent, indent), &mut replacements);
+                    Self::open_up(full, (open_end, close), &kept, (&inner_indent, indent), &mut replacements);
                 }
             }
         }
         if replacements.is_empty() {
             return Ok(Some(None));
         }
-        // Applied from the end, so the spans before each one stay where they were; insertions at
-        // one place keep the order they were made in.
-        let mut order: Vec<usize> = (0..replacements.len()).collect();
-        order.sort_by(|a, b| {
-            replacements[*b]
-                .0
-                .cmp(&replacements[*a].0)
-                .then_with(|| b.cmp(a))
-        });
-        let mut text = full.clone();
-        for i in order {
-            let (s, e, ref with) = replacements[i];
-            text.replace_range(s..e, with);
-        }
-        if let Some((open_end, close_start)) = Self::body_emptied(&full, &text, &snap, &replacements) {
+        let mut text = Self::with_replacements(full, &replacements);
+        if let Some((open_end, close_start)) = Self::body_emptied(full, &text, snap, &replacements) {
             // A cell's `- A1 { ... }` whose every override was taken back - a viewer's value,
             // kept out of the file - says nothing any more, and goes as an override's value
             // does. What it sat in, emptied by that, closes up to `{ }` as it was written.
@@ -2542,6 +2262,138 @@ impl FileOperations {
             text.replace_range(open_end..close_start, " ");
         }
         Ok(Some(Some(text.replace("\r\n", "\n"))))
+    }
+
+    /// Where a place of the document lies in the text a node was read as.
+    fn place_in(snap: &NodeSourceSnapshot, abs: usize) -> Option<usize> {
+        abs.checked_sub(snap.span().0)
+            .filter(|at| *at <= snap.full_text().len())
+    }
+
+    /// Splice in what changed in the elements a block wrote. Given back are the places where
+    /// those that still say something begin, and where each ends, the comments beside it and all;
+    /// nothing when one cannot be found in the block's text, or said by splicing.
+    #[allow(clippy::type_complexity)]
+    fn splice_what_was_written(
+        pieces: &[BlockPiece],
+        splice: &mut Splice,
+    ) -> Result<Option<(Vec<usize>, HashMap<usize, usize>)>> {
+        let snap = splice.snap;
+        let full = snap.full_text();
+        let mut kept = Vec::new();
+        let mut ends = HashMap::new();
+        for piece in pieces {
+            let BlockPiece::Written(at, child) = piece else { continue };
+            let Some(child_snap) = Self::snapshot_for(child) else {
+                return Ok(None);
+            };
+            let (start, end) = child_snap.span();
+            let (Some(s), Some(e)) = (Self::place_in(snap, start), Self::place_in(snap, end)) else {
+                return Ok(None);
+            };
+            if s >= e {
+                return Ok(None);
+            }
+            // A node's text runs on to where the next one starts; the layout after it is the
+            // block's, and stays where it is whatever replaces the node.
+            let e = s + full[s..e].trim_end().len();
+            // What is added after it goes after the comments beside it too.
+            ends.insert(*at, e + Self::comments_beside(full, e).len());
+            match Self::rewrite_written(child, splice.inner_indent, splice.unit, false)? {
+                None => return Ok(None),
+                Some(None) => kept.push(s),
+                Some(Some(text)) => {
+                    if !text.trim().is_empty() {
+                        kept.push(s);
+                    }
+                    splice.replacements.push(Self::replacing(full, s, e, &text));
+                }
+            }
+        }
+        Ok(Some((kept, ends)))
+    }
+
+    /// Splice in what was set since on what the template gave, each after the written element
+    /// before it, which ends where `ends` says. Nothing when there is no telling where it goes.
+    fn splice_what_was_added(
+        pieces: &[BlockPiece],
+        ends: &HashMap<usize, usize>,
+        splice: &mut Splice,
+    ) -> Result<Option<()>> {
+        let snap = splice.snap;
+        let full = snap.full_text();
+        let mut added: Vec<(Option<usize>, String)> = Vec::new();
+        for piece in pieces {
+            let BlockPiece::Added(anchor, child) = piece else { continue };
+            let mut text = String::new();
+            Self::write_added(child, &mut text, splice.inner_indent, splice.unit, false)?;
+            added.push((*anchor, text));
+        }
+        if added.is_empty() {
+            return Ok(Some(()));
+        }
+        // Each on a line of its own, and the brace on the line the node began.
+        let whole_block = || {
+            let texts: String = added.iter().map(|(_, text)| text.as_str()).collect();
+            format!("{{\n{}{}}}", texts, splice.indent)
+        };
+
+        if snap.open().is_none() && snap.value().is_none() {
+            // Written without a block, `calendar Days (...)`, and given one by the first thing
+            // written into it: the first note on any day of such a calendar was written as `{ }`,
+            // the note gone.
+            let Some(header_end) = Self::place_in(snap, snap.header_span().1) else {
+                return Ok(None);
+            };
+            let at = full[..header_end].trim_end().len();
+            let block = format!(" {}", whole_block());
+            splice.replacements.push((at, at, block));
+            return Ok(Some(()));
+        }
+
+        let (Some(open), Some(close)) = (snap.open(), snap.close()) else {
+            return Ok(None);
+        };
+        let (Some(open_start), Some(open_end), Some(close_start), Some(close_end)) = (
+            Self::place_in(snap, open.span.0),
+            Self::place_in(snap, open.span.1),
+            Self::place_in(snap, close.span.0),
+            Self::place_in(snap, close.span.1),
+        ) else {
+            return Ok(None);
+        };
+        if full[open_end..close_start].trim().is_empty() {
+            // `{ }` opened up. `}` ends the block's text; what follows in a close slice is not
+            // ours to keep.
+            let after_brace = full[close_start..close_end].split_once('}').map_or("", |(_, tail)| tail);
+            let block = format!("{}{}", whole_block(), after_brace);
+            splice.replacements.push((open_start, close_end, block));
+            return Ok(Some(()));
+        }
+        for (anchor, text) in &added {
+            let at = match anchor {
+                Some(anchor) => match ends.get(anchor) {
+                    Some(end) => *end,
+                    None => return Ok(None),
+                },
+                None => open_end + Self::comments_beside(full, open_end).len(),
+            };
+            // On a line of its own, after the line of what it follows.
+            splice.replacements.push((at, at, format!("\n{}", text.trim_end_matches('\n'))));
+        }
+        Ok(Some(()))
+    }
+
+    /// A text with each replacement made. Applied from the end, so the spans before each one stay
+    /// where they were; insertions at one place keep the order they were made in.
+    fn with_replacements(full: &str, replacements: &[(usize, usize, String)]) -> String {
+        let mut order: Vec<&(usize, usize, String)> = replacements.iter().collect();
+        order.sort_by_key(|(start, _, _)| *start);
+        let mut text = full.to_string();
+        for (start, end, with) in order.into_iter().rev() {
+            text.replace_range(*start..*end, with);
+        }
+        text
     }
 
     /// Where a block's body now lies in its rewritten text, when the replacements took everything
@@ -3120,7 +2972,15 @@ impl FileOperations {
     }
 
     fn children_match_snapshots(node: &OverseerNode) -> bool {
-        node.children.iter().all(|child| {
+        // The cells a grid, an array or a calendar made were read from nowhere, and until something
+        // is set in one there is nothing of it to write.
+        let makes_cells = matches!(node.kind(), "grid" | "array" | "calendar");
+        let made = |cell: &OverseerNode| {
+            Self::is_template_derived(cell)
+                && crate::resolver::written_mark(cell).is_none()
+                && !Self::was_set_since(cell, true)
+        };
+        node.children.iter().filter(|child| !(makes_cells && made(child))).all(|child| {
             if let Some(child_snap) = Self::snapshot_for(child) {
                 match child.source_fingerprint() {
                     Some(fp) if fp == child_snap.fingerprint => Self::children_match_snapshots(child),
@@ -3326,54 +3186,6 @@ impl FileOperations {
         updated_text.replace_range(rel_start..rel_end, &new_value);
 
         Some(updated_text)
-    }
-
-    fn reconstruct_inline_segment(
-        node: &OverseerNode,
-        snapshot: &NodeSourceSnapshot,
-        inline_start_abs: usize,
-        inline_end_abs: usize,
-        inline_child_records: &[(usize, std::sync::Arc<NodeSourceSnapshot>)],
-    ) -> Option<String> {
-        if inline_child_records.is_empty() {
-            return None;
-        }
-
-        let doc_start = snapshot.span().0;
-        if inline_start_abs < doc_start || inline_end_abs > doc_start + snapshot.full_text().len() {
-            return None;
-        }
-        let mut cursor = inline_start_abs - doc_start;
-        let inline_end_rel = inline_end_abs - doc_start;
-        let mut result = String::new();
-
-        for (idx, child_snapshot) in inline_child_records {
-            let child_rel_start = child_snapshot.span().0.checked_sub(doc_start)?;
-            let child_rel_end = child_snapshot.span().1.checked_sub(doc_start)?;
-            if child_rel_end > inline_end_rel || child_rel_start < cursor {
-                return None;
-            }
-
-            if child_rel_start > snapshot.full_text().len() || child_rel_end > snapshot.full_text().len()
-            {
-                return None;
-            }
-
-            let prefix = &snapshot.full_text()[cursor..child_rel_start];
-            result.push_str(&prefix.replace("\r\n", "\n"));
-
-            let child_render = Self::serialize_inline_simple_field(&node.children[*idx])?;
-            result.push_str(&child_render);
-
-            cursor = child_rel_end;
-        }
-
-        if cursor <= inline_end_rel && inline_end_rel <= snapshot.full_text().len() {
-            let suffix = &snapshot.full_text()[cursor..inline_end_rel];
-            result.push_str(&suffix.replace("\r\n", "\n"));
-        }
-
-        Some(result)
     }
 
     /// A string as a document may hold it: on one line, and readable back as itself.

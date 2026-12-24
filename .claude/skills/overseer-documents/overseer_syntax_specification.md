@@ -89,6 +89,10 @@ list Items (entry=string) {
 
 A line that cannot be read - a string without its closing quote, a `{` never closed, a stray word - does not stop the rest of the document from being read. It is passed over and left in the file as it stands, and the page says so in red on the nearest node, with its line: `The text on line 2 has no closing quote: string name = "A page`.
 
+Inside a block it is the rest of the line, from where reading failed, that is passed over: `int a = 1 ?? note` still gives `a`. A `{` on that part of the line takes the block it opens with it, up to its `}`. A name stands on the same line as its type, so a word alone on a line is a node without a name and takes nothing from the line below.
+
+Blocks can stand 200 deep inside one another. One deeper than that is passed over whole and left in the file in the same way.
+
 ### 2. Data Types
 
 #### Primitive Types:
@@ -165,6 +169,9 @@ int effort (label="Effort", view="icons", icon="bolt-filled", limit=3, color=#dc
 - `list`: Collection with CRUD operations and two entry types:
   - **Template node entries**: `list Tasks (entry=<../TaskTemplate>)` - structured objects following a template
   - **Vanilla type entries**: `list Names (entry=string)` - simple primitive values
+
+  Entries of either kind can share a line: `list Names (entry=string) { - "Eve" - "Mallory" }` holds
+  two. The dash of the next entry has a space on both sides, so `- well-known` is one value.
 - `grid`: A fixed number of cells in rows and columns, each made from one template or type - see
   "Grids"
 - `array`: A grid of one row: a fixed number of elements, each made from one template or type -
@@ -279,9 +286,13 @@ formula, `"a)b"`. It takes the escapes a document's strings do (see "Data Types"
 `\n`, `\t` and `\r`, so `$(acc + "\n")` adds a line break and `$("say \"hi\"")` holds quotes. An
 escape nobody defined keeps both of its characters, so `"C:\Users"` says what it shows.
 
+A formula can hold brackets 100 deep inside one another, and 1,000 operators in all; one past either
+is an invalid formula.
+
 #### Operators:
 - Arithmetic: `+`, `-`, `*`, `/`, `%`; a `-` before a value negates it (`-day_of_month(showing)`, `-(a + b)`, `-Items.count()`), and an empty value stays empty
-- Comparison: `>`, `<`, `>=`, `<=`, `==`, `!=`
+- Comparison: `>`, `<`, `>=`, `<=`, `==`, `!=`. Moments are compared by when they are, whatever
+  offset each is written with: `"2026-01-01T12:00:00+02:00" == "2026-01-01T10:00:00Z"`
 - Logic: `&&`, `||`, `!`
 - Conditional: `condition ? value_if_true : value_if_false`, and `a ?: b` for `a` when it holds,
   else `b`
@@ -302,7 +313,8 @@ taken as UTC, and a bare date as its midnight.
 | `now()` | the moment now, a timestamp |
 | `days_since(x)`, `minutes_since(x)` | whole days or minutes from `x` to now, negative when `x` is still to come - `minutes_since(due) > 0` is overdue |
 | `date_add_days(x, n)` | `n` days after `x`: a date stays a date, a timestamp a timestamp |
-| `date_add_hours(x, n)` | `n` hours after `x`, a timestamp; `n` may be fractional, and is kept to the second: `date_add_hours(now(), 90 / 3600)` is a minute and a half from now. Either one is an error when the result is outside the years 0000 to 9999 |
+| `date_add_hours(x, n)` | `n` hours after `x`, a timestamp; `n` may be fractional, and is kept to the second: `date_add_hours(now(), 90 / 3600)` is a minute and a half from now |
+| `date_add_months(x, n)` | the same day `n` months after `x`, or the last day of a month that is too short: a month after 31 January is 28 or 29 February. A date stays a date; a timestamp goes by its local day and keeps its local time. All three are an error when the result is outside the years 0000 to 9999 |
 | `same_day(a, b)` | whether two moments fall on the same local day |
 | `weekday(x)`, `day_of_month(x)`, `month_of(x)` | of the local day: 1 for Monday to 7 for Sunday; 1 to 31; 1 to 12 |
 | `day(x)`, `week(x)`, `month(x)`, `year(x)` | the local day, ISO week, month or year `x` falls in, as text that sorts in time order: `"2026-11-03"`, `"2026-W45"`, `"2026-11"`, `"2026"`. A week belongs to the ISO year of its Thursday, so 2026-12-31 is `"2026-W53"` and 2027-01-04 is `"2027-W01"` |
@@ -506,7 +518,9 @@ A `tags` field read by a formula is a list of its labels (see "Tags").
 A parameter that takes a value from each entry of a list takes either the name of a field or a
 lambda, and the two say the same: `sort-by="title"` is `sort-by=$(|x| x/title)`. These are a
 list's `sort-by` and `parts`, a plot's `x` and `y`, the `sort` action's `by`, a board's `by`, a
-canvas's `x` and `y`, a tree's `tree`, and the `by` of a box that narrows a list.
+canvas's `x` and `y`, a tree's `tree`, and the `by` of a box that narrows a list. A list sorted by
+a moment, by `sort-by` or by `sort`, is in the order they happened, whatever offsets they are
+written with.
 
 ```overseer
 list Tasks (entry=<Task>, view="board", by="stage", sort-by=$(|x| x/points > 3 ? 0 : 1)) { }
@@ -1360,6 +1374,7 @@ everything in every instance, entry, cell, day and mount - a few lines can ask f
 a grid in each cell of a grid, or templates that each hold several of another. What would go past
 that is not made: a list, a grid or an instance is kept as written, a calendar keeps the days its
 block wrote, a mount holds nothing, and each says so as a problem. The rest of the document works.
+The same goes for what would stand inside more than 400 others.
 
 #### How an instance is matched onto its template
 
@@ -1578,7 +1593,10 @@ what it means there - a bare `<Task>` that names a node of the base names that o
 names is looked for next to the base. A bare reference the base does not define is left for the
 deriving document to supply. A template that holds an instance of itself, in one file or across
 several, is refused, as is a reference to a file that is not there or a node it does not have;
-the instance is then kept as written. A document is worked out again once a base it was made from
+the instance is then kept as written. So is a list in a template that gives entries made from that
+same template, or a grid, an array or a calendar there with such cells: each would hold another
+without end. A list of its own template that gives no entry is fine, as a tree of tasks is, and
+holds what the document writes. A document is worked out again once a base it was made from
 changes, or a file that base was made from, or a missing base appears.
 
 An instance brings the base's node into the document, with all it holds. A template inside that

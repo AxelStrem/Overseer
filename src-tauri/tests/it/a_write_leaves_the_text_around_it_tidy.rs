@@ -306,3 +306,146 @@ fn entries_that_are_values_or_write_nothing_keep_their_comments() {
     let words = |second: &str| format!("    list L (entry=<Word>) {{\n        - \"a\"  // one\n        - \"{second}\"  // two\n    }}\n");
     becomes(&words("b"), Set("t/L/Word__2", "z"), &words("z"));
 }
+
+const NEW_K: &str = "        - {\n            - k = \"z\"\n        }\n";
+
+#[test]
+fn a_list_with_entries_on_the_line_of_its_brace_is_opened_up_by_a_write() {
+    const ADD: &str = "append (list=\"/t/L\") { - k = \"z\" }";
+    const LIST: &str = "    list L (entry=<Item>, key=\"k\") {";
+    for (body, opened, beside) in [
+        (" - { - k = \"a\" } }", "        - { - k = \"a\" }\n", ""),
+        (" - { - k = \"a\" } }", "        - { - k = \"a\" }\n", "  // kept"),
+        (" - { - k = \"a\" } - { - k = \"b\" } }", "        - { - k = \"a\" }\n        - { - k = \"b\" }\n", ""),
+        (
+            " /* one */ - { - k = \"a\" } /* two */ - { - k = \"b\" } /* three */ }",
+            "        /* one */ - { - k = \"a\" }\n        /* two */ - { - k = \"b\" } /* three */\n",
+            "",
+        ),
+        (
+            " - { - k = \"a\" } /* over\n  two */ - { - k = \"b\" } }",
+            "        - { - k = \"a\" }\n        /* over\n  two */ - { - k = \"b\" }\n",
+            "",
+        ),
+        (
+            " - { - k = \"a\" } // one\n        - { - k = \"b\" }\n    }",
+            "        - { - k = \"a\" } // one\n        - { - k = \"b\" }\n",
+            "",
+        ),
+        (" - {\n            - k = \"a\"\n        } }", "        - {\n            - k = \"a\"\n        }\n", ""),
+    ] {
+        for next in ["", "    int y = 1\n"] {
+            becomes(
+                &format!("{LIST}{body}{beside}\n{next}"),
+                Press(ADD),
+                &format!("{LIST}\n{opened}{NEW_K}    }}{beside}\n{next}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn text_that_cannot_be_read_stays_beside_the_entry_it_follows() {
+    const ADD: &str = "append (list=\"/t/L\") { - k = \"z\" }";
+    const LIST: &str = "    list L (entry=<Item>, key=\"k\") {\n";
+    for beside in [" ?? note", " ?? !!! // why", " /* one */ ?? a note", " ?? { a } note"] {
+        for next in ["", "        - { - k = \"b\" }\n", "        ?? below\n"] {
+            // A line of its own at the end of a list stays at its end.
+            let (above, below) = if next.contains("??") { ("", next) } else { (next, "") };
+            becomes(
+                &format!("{LIST}        - {{ - k = \"a\" }}{beside}\n{next}    }}\n"),
+                Press(ADD),
+                &format!("{LIST}        - {{ - k = \"a\" }}{beside}\n{above}{NEW_K}{below}    }}\n"),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_list_of_values_on_the_line_of_its_brace_is_opened_up_by_a_write() {
+    const ADD: &str = "append (list=\"/t/L\", value=\"z\")";
+    const LIST: &str = "    list L (entry=<Word>) {";
+    for (body, opened) in [
+        (" - \"a\" }", "        - \"a\"\n"),
+        (" - \"a\" /* one */ - \"b\" // two\n        - \"c\"\n    }", "        - \"a\"\n        /* one */ - \"b\" // two\n        - \"c\"\n"),
+        (" - \"a\" - \"b\" }", "        - \"a\"\n        - \"b\"\n"),
+        (" - \"a\" - \"b\"\n        - \"c\"\n    }", "        - \"a\"\n        - \"b\"\n        - \"c\"\n"),
+        // A value with more than an entry after it cannot be read, and what follows the dash stays there.
+        (" - \"a\" \"b\" }", "        - \"a\" \"b\"\n"),
+    ] {
+        becomes(&format!("{LIST}{body}\n"), Press(ADD), &format!("{LIST}\n{opened}        - \"z\"\n    }}\n"));
+    }
+}
+
+#[test]
+fn one_value_of_several_on_a_line_is_written_or_taken_out_alone() {
+    let line = |entry: &str| format!("    list L (entry={entry}) {{ - \"a\" - \"b\" - \"c\" }}\n    int y = 1\n");
+    let opened = |entry: &str, values: &str| format!("    list L (entry={entry}) {{\n{values}    }}\n    int y = 1\n");
+    becomes(&line("string"), Set("t/L/string__2", "x"), &line("string").replace("\"b\"", "\"x\""));
+    // Made from a field, an entry is written afresh, on a line of its own.
+    becomes(
+        &line("<Word>"),
+        Set("t/L/Word__2", "x"),
+        &opened("<Word>", "        - \"a\"\n        - \"x\"\n        - \"c\"\n"),
+    );
+    for (entry, second) in [("string", "string__2"), ("<Word>", "Word__2")] {
+        becomes(
+            &line(entry),
+            Press(&format!("remove (path=\"/t/L/{second}\")")),
+            &opened(entry, "        - \"a\"\n        - \"c\"\n"),
+        );
+    }
+}
+
+#[test]
+fn an_entry_goes_from_a_list_written_on_one_line() {
+    becomes(
+        "    list L (entry=<Item>, key=\"k\") { - { - k = \"a\" } - { - k = \"b\" } }\n    int y = 1\n",
+        Press("remove (path=\"/t/L/[a]\")"),
+        "    list L (entry=<Item>, key=\"k\") {\n        - { - k = \"b\" }\n    }\n    int y = 1\n",
+    );
+}
+
+#[test]
+fn a_block_with_fields_on_the_line_of_its_brace_is_opened_up_when_a_list_in_it_grows() {
+    const ADD: &str = "append (list=\"/t/d/L\") { - k = \"z\" }";
+    const SET_AND_ADD: &str = "set (path=\"/t/d/a\") = \"x\"\n            append (list=\"/t/d/L\") { - k = \"z\" }";
+    const LIST: &str = "list L (entry=<Item>, key=\"k\") {";
+    let grown = |fields: &str, had: &str| {
+        format!("    div d {{\n{fields}        {LIST}\n{had}            - {{\n                - k = \"z\"\n            }}\n        }}\n    }}\n")
+    };
+    let below = format!("\n        {LIST} }}\n    }}\n");
+    let two = |a: &str| format!("        string a = \"{a}\"\n        string b = \"2\"\n");
+    for (before, actions, expected) in [
+        (format!("string a = \"1\" string b = \"2\"{below}"), ADD, grown(&two("1"), "")),
+        (format!("string a = \"1\" string b = \"2\"{below}"), SET_AND_ADD, grown(&two("x"), "")),
+        (
+            format!("string a = \"1\" /* one */ string b = \"2\" // two{below}"),
+            ADD,
+            grown("        string a = \"1\"\n        /* one */ string b = \"2\" // two\n", ""),
+        ),
+        (
+            format!("string a = \"1\" {LIST} - {{ - k = \"a\" }} }} }}\n"),
+            ADD,
+            grown("        string a = \"1\"\n", "            - { - k = \"a\" }\n"),
+        ),
+        (
+            format!("div e {{ string q = \"1\" int r = 2 }} {LIST} }} }}\n"),
+            ADD,
+            grown("        div e { string q = \"1\" int r = 2 }\n", ""),
+        ),
+    ] {
+        becomes(&format!("    div d {{ {before}"), Press(actions), &expected);
+    }
+}
+
+#[test]
+fn a_block_on_one_line_stays_on_it_when_nothing_is_added_to_it() {
+    let block = |a: &str| format!("    div d {{ string a = \"{a}\" /* one */ string b = \"2\" }}\n");
+    becomes(&block("1"), Set("t/d/a", "x"), &block("x"));
+    becomes(
+        &format!("{}    <Item> c {{ }}\n", block("1")),
+        SET_K,
+        &format!("{}    <Item> c {{\n        - k = \"a\"\n    }}\n", block("1")),
+    );
+}

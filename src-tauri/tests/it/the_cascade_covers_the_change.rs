@@ -297,8 +297,8 @@ fn the_real_documents_hold_up() {
 fn a_chain_through_stored_values_is_followed_to_its_end() {
     let _shared = shared();
     // What the cascade holds is a value - `t/b#_computed_value` - and what a reader records is the
-    // node it read, `t/b`. The cascade used to look only at the value, and reached `c` only because
-    // the read that recorded `b` had worked `b` out on the spot and handed up what that read too.
+    // node it read, `t/b`. The cascade used to look only at the value, and reached `c` only when
+    // the read that recorded `b` had worked `b` out on the spot.
     // Once a pass reads the document it is writing, `b` is often already stored, `c` records `b`
     // alone, and the chain stopped there: a meal added moved the day's grams and not the figures
     // per hundred grams worked out from them.

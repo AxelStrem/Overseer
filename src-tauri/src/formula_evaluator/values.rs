@@ -1,7 +1,8 @@
 //! Values: operators, comparison, and one kind of value read as another.
 
 use crate::types::{OverseerError, OverseerValue};
-use chrono::{DateTime, Local, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, Local, TimeDelta, Utc};
+use std::borrow::Cow;
 use super::{BinaryOperator, FormulaEvaluator, ListItem, Reads};
 
 impl FormulaEvaluator {
@@ -151,11 +152,60 @@ impl FormulaEvaluator {
                 let (x, y) = (of(a), of(b));
                 x.partial_cmp(&y).unwrap_or_else(|| x.total_cmp(&y))
             }
-            _ => Self::value_to_string(a).cmp(&Self::value_to_string(b)),
+            _ => Self::text_compared(a).cmp(&Self::text_compared(b)),
         })
     }
 
-    /// Compare values (numbers/strings/bools/dates/timestamps) with sensible defaults.
+    /// The text a value is compared by: its own, but for a moment, which is written one way
+    /// whatever offset it was given in, so that the order of the texts is the order of the
+    /// moments and one moment is one text.
+    ///
+    /// Everything that compares goes by this one text - the operators, `max` and `min`, a sort, an
+    /// index's keys and a summary's - so none can answer differently from another. And since every
+    /// value has just one, the order has no circles in a list that mixes moments with other text,
+    /// as it would were a pair compared as moments only when both are.
+    pub(crate) fn text_compared(value: &OverseerValue) -> Cow<'_, str> {
+        match value {
+            OverseerValue::String(s) | OverseerValue::Date(s) | OverseerValue::Timestamp(s) => {
+                Self::moment_compared(s).map_or(Cow::Borrowed(s.as_str()), Cow::Owned)
+            }
+            other => Cow::Owned(Self::value_to_string(other)),
+        }
+    }
+
+    /// A whole moment as `text_compared` writes it, or nothing for any other text: in UTC, with
+    /// what is zero at its end left out, `2026-01-01T10:00:00.5`, and only the date at midnight.
+    /// So a longer one is always the later, and a bare date, which is its midnight, is already
+    /// written so.
+    fn moment_compared(text: &str) -> Option<String> {
+        // Asked of every text compared, nearly none of them a moment: a look at its shape first.
+        let b = text.as_bytes();
+        let shaped = b.len() > 10
+            && b[4] == b'-'
+            && b[7] == b'-'
+            && matches!(b[10], b'T' | b't' | b' ')
+            && [0, 1, 2, 3, 5, 6, 8, 9].iter().all(|at| b[*at].is_ascii_digit());
+        if !shaped {
+            return None;
+        }
+        let moment = Self::moment_in(text)?;
+        // An offset can take a moment out of the years four digits write, and such a one would not
+        // sort by its text.
+        if !(0..=9999).contains(&moment.year()) {
+            return None;
+        }
+        if moment.time() == chrono::NaiveTime::MIN {
+            return Some(moment.format("%Y-%m-%d").to_string());
+        }
+        let mut written = moment.format("%Y-%m-%dT%H:%M:%S%.f").to_string();
+        if written.contains('.') {
+            written.truncate(written.trim_end_matches('0').len());
+        }
+        Some(written)
+    }
+
+    /// Compare values (numbers/strings/bools/dates/timestamps) with sensible defaults. Text, dates
+    /// and timestamps are compared by `text_compared`, and so is a value with one of another kind.
     pub(super) fn compare_values(
         a: &OverseerValue,
         b: &OverseerValue,
@@ -172,27 +222,9 @@ impl FormulaEvaluator {
             (OverseerValue::Float(x), OverseerValue::Integer(y)) => {
                 x.partial_cmp(&(*y as f64)).unwrap_or(Ordering::Equal)
             }
-            (OverseerValue::String(x), OverseerValue::String(y)) => x.cmp(y),
             (OverseerValue::Boolean(x), OverseerValue::Boolean(y)) => x.cmp(y),
-            (OverseerValue::Date(x), OverseerValue::Date(y)) => x.cmp(y),
-            (OverseerValue::Timestamp(x), OverseerValue::Timestamp(y)) => x.cmp(y),
-            // Mixed date/timestamp: coerce date to start-of-day timestamp
-            (OverseerValue::Date(x), OverseerValue::Timestamp(y)) => {
-                Self::date_to_timestamp(x).cmp(y)
-            }
-            (OverseerValue::Timestamp(x), OverseerValue::Date(y)) => {
-                x.cmp(&Self::date_to_timestamp(y))
-            }
-            // Fallback to string representations
-            _ => Self::value_to_string(a).cmp(&Self::value_to_string(b)),
+            _ => Self::text_compared(a).cmp(&Self::text_compared(b)),
         })
-    }
-
-    fn date_to_timestamp(date: &str) -> String {
-        if date.contains('T') {
-            return date.to_string();
-        }
-        format!("{}T00:00:00Z", date)
     }
 
     /// Convert an OverseerValue to a number for arithmetic/comparisons
@@ -255,12 +287,17 @@ impl FormulaEvaluator {
     /// and a silent change of meaning is worse than a documented guess. Anything writing a
     /// timestamp should include the offset; the guides say so.
     pub(crate) fn to_utc(v: &OverseerValue) -> Option<chrono::DateTime<chrono::Utc>> {
-        use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
-        let text = match v {
-            OverseerValue::Date(d) => d,
-            OverseerValue::Timestamp(ts) | OverseerValue::String(ts) => ts,
-            _ => return None,
-        };
+        match v {
+            OverseerValue::Date(text) | OverseerValue::Timestamp(text) | OverseerValue::String(text) => {
+                Self::moment_in(text)
+            }
+            _ => None,
+        }
+    }
+
+    /// `to_utc`, of text.
+    fn moment_in(text: &str) -> Option<DateTime<Utc>> {
+        use chrono::{NaiveDate, NaiveDateTime};
         let txt = text.trim();
         if let Ok(dt) = DateTime::parse_from_rfc3339(txt) {
             return Some(dt.with_timezone(&Utc));
@@ -285,7 +322,6 @@ impl FormulaEvaluator {
     /// the result falls outside the years 0000 to 9999. The library reaches further, but a year
     /// past those is written with a sign, and a timestamp written so is not read back.
     pub(crate) fn moved(from: DateTime<Utc>, by: Option<TimeDelta>) -> Option<DateTime<Utc>> {
-        use chrono::Datelike;
         from.checked_add_signed(by?).filter(|to| (0..=9999).contains(&to.year()))
     }
 

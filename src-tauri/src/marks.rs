@@ -195,6 +195,10 @@ pub const PARSE_ERROR: &str = "_parse_error";
 /// read as several nodes, and the writer keeps them on it - see `Unread::mark_pieces`.
 pub const PIECE_OF_A_LINE: &str = "_piece_of_a_line";
 
+/// On a node whose block stands inside too many others to be read - see `deep::BLOCKS_DEEP`. All the
+/// block holds is text no node has.
+pub const TOO_DEEP: &str = "_too_deep";
+
 // Lists kept in parts - the names the notes give are `parts`'s.
 
 /// On an entry: the key of the part it was read from, or is to be written to. Never written.

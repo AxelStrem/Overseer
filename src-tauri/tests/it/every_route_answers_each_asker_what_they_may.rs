@@ -421,24 +421,31 @@ fn another_site_writes_nothing_to_a_server_open_to_this_machine() {
 }
 
 #[test]
-fn an_entry_is_removed_unless_the_body_expects_another() {
+fn a_removal_is_checked_against_what_it_was_sent_and_never_goes_unchecked() {
     let _shared = shared();
-    let server = start(47989, "remove", false);
+    let server = start(47989, "removal", false);
     let file = server.dir.join("documents/bob/own.os");
     let before = std::fs::read_to_string(&file).unwrap();
-    let remove = "/v1/remove?document=bob/own.os&address=t/Rows/[one]";
-    for body in ["{", "[1]", r#"{"fields":{"name":"one"}}"#, r#"{"fields":{"name":{"String":"two"}}}"#] {
-        let answer = ask(&server, "POST", remove, &[], Some((JSON, body)));
-        assert_eq!(answer.status, 400, "{}: {}", body, answer.body);
-        assert!(answer.body.contains("\"error\""), "{}: {}", body, answer.body);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "{}", body);
+    let remove = |body| ask(&server, "POST", "/v1/remove?document=bob/own.os&address=t/Rows/[one]", &[], body);
+    for wrong in [
+        (JSON, r#"{"fields":{"name":{"String":"two"}}}"#),
+        (JSON, r#"{"fields":{"name":"#),
+        (JSON, r#"{"fields":{"name":"one"}}"#),
+        (JSON, "[1]"),
+        // Sent as `curl -d` sends it unless told otherwise.
+        (FORM, r#"{"fields":{"name":{"String":"two"}}}"#),
+    ] {
+        let refused = remove(Some(wrong));
+        assert_eq!(refused.status, 400, "{:?}: {}", wrong, refused.body);
+        assert!(refused.body.starts_with(r#"{"error":""#), "{:?}: {}", wrong, refused.body);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "{:?}", wrong);
     }
-    let right = r#"{"fields":{"name":{"String":"one"}}}"#;
-    for body in [None, Some((JSON, "")), Some((JSON, "{}")), Some((JSON, right))] {
-        let answer = ask(&server, "POST", remove, &[], body);
-        assert_eq!(answer.status, 200, "{:?}: {}", body, answer.body);
+    for right in [None, Some((JSON, "")), Some((JSON, "{}")), Some((JSON, r#"{"fields":{"name":{"String":"one"}}}"#))] {
+        let removed = remove(right);
+        assert_eq!(removed.status, 200, "{:?}: {}", right, removed.body);
+        assert_ne!(std::fs::read_to_string(&file).unwrap(), before, "{:?}", right);
         assert_eq!(ask(&server, "POST", "/v1/undo?document=bob/own.os", &[], None).status, 200);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "{:?}", right);
     }
 }
 

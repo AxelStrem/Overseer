@@ -1,5 +1,6 @@
 //! Reading a formula: the parsers, and where a formula ends.
 
+use std::cell::Cell;
 use crate::types::{OverseerError, OverseerValue};
 use super::{BinaryOperator, FormulaEvaluator, FormulaExpression, MethodCall, UnaryOperator};
 use nom::{
@@ -23,6 +24,8 @@ impl FormulaEvaluator {
     /// Parse a formula string into a FormulaExpression
     pub(super) fn parse_expression(input: &str) -> Result<FormulaExpression, String> {
         let trimmed = input.trim();
+        let _brackets = crate::scoped::put_value(&BRACKETS, 0);
+        let _joined = crate::scoped::put_value(&JOINED, 0);
         match expression(trimmed) {
             Ok((remaining, expr)) => {
                 if remaining.trim().is_empty() {
@@ -36,12 +39,39 @@ impl FormulaEvaluator {
     }
 }
 
+thread_local! {
+    /// How many expressions the one being read stands inside.
+    static BRACKETS: Cell<usize> = const { Cell::new(0) };
+    /// How many times the formula being read has made an expression out of another.
+    static JOINED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A failure no other way of reading the text is tried after.
+fn beyond_limits(input: &str) -> nom::Err<nom::error::Error<&str>> {
+    nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::TooLarge))
+}
+
+/// Count `more` expressions made out of others - see `deep::OPERATORS`.
+fn joining(input: &str, more: usize) -> Result<(), nom::Err<nom::error::Error<&str>>> {
+    let joined = JOINED.get() + more;
+    JOINED.set(joined);
+    if joined > crate::deep::OPERATORS {
+        return Err(beyond_limits(input));
+    }
+    Ok(())
+}
+
 // Parser combinators for formula expressions
 
 /// Parse a complete expression with operator precedence
 fn expression(input: &str) -> IResult<&str, FormulaExpression> {
+    let inside = BRACKETS.get();
+    if inside > crate::deep::BRACKETS_DEEP {
+        return Err(beyond_limits(input));
+    }
+    let _deeper = crate::scoped::put_value(&BRACKETS, inside + 1);
     // Highest level: ternary operator
-    ternary_expression(input)
+    crate::deep::with_room(|| ternary_expression(input))
 }
 
 /// Ternary operator: condition ? then : else
@@ -63,22 +93,23 @@ fn ternary_expression(input: &str) -> IResult<&str, FormulaExpression> {
     // Try to parse '?' following the condition
     let r1 = skip_ws(rest);
     if let Some(after_q) = r1.strip_prefix('?') {
+        joining(r1, 1)?;
         let after_q = skip_ws(after_q);
         if let Some(after_colon) = after_q.strip_prefix(':') {
             // Elvis form: A ?: C  => then = A, else = C
             let after_colon = skip_ws(after_colon);
-            let (rest_after, else_e) = ternary_expression(after_colon)?;
+            let (rest_after, else_e) = crate::deep::with_room(|| ternary_expression(after_colon))?;
             return Ok((
                 rest_after,
                 FormulaExpression::Conditional {
-                    condition: Box::new(cond.clone()),
-                    then_branch: Box::new(cond),
+                    condition: Box::new(cond),
+                    then_branch: None,
                     else_branch: Box::new(else_e),
                 },
             ));
         } else {
             // Standard ternary: parse then and else branches
-            let (after_then, then_e) = ternary_expression(after_q)?;
+            let (after_then, then_e) = crate::deep::with_room(|| ternary_expression(after_q))?;
             let r2 = skip_ws(after_then);
             if !r2.starts_with(':') {
                 return Err(nom::Err::Error(nom::error::Error {
@@ -88,12 +119,12 @@ fn ternary_expression(input: &str) -> IResult<&str, FormulaExpression> {
             }
             let mut after_colon = &r2[1..];
             after_colon = skip_ws(after_colon);
-            let (rest_after, else_e) = ternary_expression(after_colon)?;
+            let (rest_after, else_e) = crate::deep::with_room(|| ternary_expression(after_colon))?;
             return Ok((
                 rest_after,
                 FormulaExpression::Conditional {
                     condition: Box::new(cond),
-                    then_branch: Box::new(then_e),
+                    then_branch: Some(Box::new(then_e)),
                     else_branch: Box::new(else_e),
                 },
             ));
@@ -109,6 +140,7 @@ fn logical_or_expression(input: &str) -> IResult<&str, FormulaExpression> {
         delimited(multispace0, tag("||"), multispace0),
         logical_and_expression,
     ))(input)?;
+    joining(input, ops.len())?;
     Ok((
         input,
         ops.into_iter()
@@ -127,6 +159,7 @@ fn logical_and_expression(input: &str) -> IResult<&str, FormulaExpression> {
         delimited(multispace0, tag("&&"), multispace0),
         comparison_expression,
     ))(input)?;
+    joining(input, ops.len())?;
     Ok((
         input,
         ops.into_iter()
@@ -156,6 +189,7 @@ fn comparison_expression(input: &str) -> IResult<&str, FormulaExpression> {
         ),
         additive_expression,
     ))(input)?;
+    joining(input, ops.len())?;
 
     Ok((
         input,
@@ -185,6 +219,7 @@ fn additive_expression(input: &str) -> IResult<&str, FormulaExpression> {
         delimited(multispace0, alt((char('+'), char('-'))), multispace0),
         multiplicative_expression,
     ))(input)?;
+    joining(input, operations.len())?;
 
     Ok((
         input,
@@ -210,6 +245,7 @@ fn multiplicative_expression(input: &str) -> IResult<&str, FormulaExpression> {
         delimited(multispace0, alt((char('*'), char('/'), char('%'))), multispace0),
         unary_expression,
     ))(input)?;
+    joining(input, operations.len())?;
 
     Ok((
         input,
@@ -246,6 +282,7 @@ fn unary_expression(input: &str) -> IResult<&str, FormulaExpression> {
         map(delimited(multispace0, char('!'), multispace0), |_| UnaryOperator::Not),
         negation,
     )))(input)?;
+    joining(input, prefixes.len())?;
     let (input, mut expr) = primary_expression(input)?;
     // Parse zero or more method calls for chaining
     let (input, calls) = many0(method_call)(input)?;
@@ -290,6 +327,7 @@ fn unary_expression(input: &str) -> IResult<&str, FormulaExpression> {
         if calls.is_empty() {
             break;
         }
+        joining(rest, 2)?;
         expr = FormulaExpression::MethodChain { base: Box::new(expr), calls };
         let (rest, tail_segments) = many0(preceded(
             char('/'),
@@ -390,6 +428,29 @@ fn method_call(input: &str) -> IResult<&str, MethodCall> {
 /// `$("\")" + "b")` are one formula each.
 pub(crate) fn formula_end(after_open: &str) -> Option<usize> {
     let mut depth = 1;
+    brackets(after_open, |i, opens| {
+        depth = if opens { depth + 1 } else { depth - 1 };
+        (depth == 0).then_some(i)
+    })
+}
+
+/// Of a formula nothing closes: where what follows each `(` that stays open begins, its own first.
+/// A formula begun at one of those has no end either.
+pub(crate) fn never_closed(after_open: &str) -> Vec<usize> {
+    let mut open = vec![0];
+    let _: Option<()> = brackets(after_open, |i, opens| {
+        if opens {
+            open.push(i + 1);
+        } else {
+            open.pop();
+        }
+        None
+    });
+    open
+}
+
+/// Tell `each` of every bracket outside a string, and whether it opens, until it answers.
+fn brackets<T>(after_open: &str, mut each: impl FnMut(usize, bool) -> Option<T>) -> Option<T> {
     let mut in_string = false;
     let mut chars = after_open.char_indices();
     while let Some((i, c)) = chars.next() {
@@ -398,11 +459,9 @@ pub(crate) fn formula_end(after_open: &str) -> Option<usize> {
                 chars.next();
             }
             '"' => in_string = !in_string,
-            '(' if !in_string => depth += 1,
-            ')' if !in_string => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
+            '(' | ')' if !in_string => {
+                if let Some(answer) = each(i, c == '(') {
+                    return Some(answer);
                 }
             }
             _ => {}

@@ -77,6 +77,9 @@ tab project (label=$(name), mutable=true) {
                     if (cond=$(../open_count > 0)) {
                         refuse = "open items still carry this tag"
                     }
+                    if (cond=$(/project/Rules.filter(|x| x/labels.filter(|t| t == ../tag).count() > 0).count() > 0)) {
+                        refuse = "a rule still carries this tag"
+                    }
                     remove (list="/project/Labels", key-field="tag", key-value=$(../tag))
                 }
             }
@@ -94,6 +97,9 @@ tab project (label=$(name), mutable=true) {
                 on click {
                     if (cond=$(../open_count > 0)) {
                         refuse = "open items still carry this milestone"
+                    }
+                    if (cond=$(/project/Rules.filter(|x| x/milestones.filter(|t| t == ../tag).count() > 0).count() > 0)) {
+                        refuse = "a rule still carries this milestone"
                     }
                     remove (list="/project/Milestones", key-field="tag", key-value=$(../tag))
                 }
@@ -195,6 +201,24 @@ tab project (label=$(name), mutable=true) {
                 - name = "high"
                 - title = "Several parts, real analysis"
                 - color = "#b91c1c"
+            }
+        }
+
+        list Units (entry=<Label>, key="tag") {
+            - {
+                - tag = "days"
+                - name = "days"
+                - color = "#0f766e"
+            }
+            - {
+                - tag = "weeks"
+                - name = "weeks"
+                - color = "#1d4ed8"
+            }
+            - {
+                - tag = "months"
+                - name = "months"
+                - color = "#7e22ce"
             }
         }
 
@@ -593,6 +617,140 @@ tab project (label=$(name), mutable=true) {
             on dblclick {
                 call (name="copy") {
                     - link = $("project/Items/[" + handle + "]")
+                }
+            }
+        }
+
+        // A rule is what an item is copied from, at a press or each time its interval has passed.
+        // An agent loop reads `every` and `next_at` as they are written, and presses `spawn_due`.
+        div Rule (layout="horizontal", margin=0, margin-bottom=3px, spacing=6, padding=2, alignment="center",
+                  background-color="inherit") {
+            context hover-text = true
+
+            mark (type="grip")
+            timestamp added (hidden=true) = "2026-01-01T00:00:00Z"
+            string handle (label="id", font-size=11px, width=9%) = ""
+            mark (type="separator")
+            enum owner (label="by", vocabulary="/project/people/People", chip="icon", placeholder="", clearable=true, font-size=11px, width=32px,
+                        alignment="center",
+                        hover-text=$(../owner == "" ? "Nobody owns this rule" : "This rule and its items are owned by <@" + ../owner + ">")) = ""
+            mark (type="separator")
+            enum assignee (label="for", vocabulary="/project/people/People", chip="icon", placeholder="", clearable=true, font-size=11px, width=32px,
+                           alignment="center",
+                           hover-text=$(../assignee == "" ? "Its items are for nobody in particular" : "Its items are for <@" + ../assignee + ">")) = ""
+            mark (type="separator")
+            string title (label="title", font-size=14px, width=19%,
+                          hover-text="The title its items are given") = ""
+            mark (type="separator")
+            enum stage (label="stage", vocabulary="/project/Stages", width=5%, alignment="center",
+                        hover-text="The stage its items start at",
+                        withhold="testing, parts, finished, cancelled") = "filed"
+            mark (type="separator")
+            enum parent (label="under", vocabulary="/project/Items", placeholder="", clearable=true, width=7%,
+                         hover-text="The item its items go under, while that one is open") = ""
+            mark (type="separator")
+            tags after (label="after", vocabulary="/project/Items", width=6%,
+                        hover-text="The list of items its items wait on") = ""
+            mark (type="separator")
+            tags labels (label="tags", vocabulary="/project/Labels", width=7%,
+                         hover-text="Project tags") = ""
+            mark (type="separator")
+            tags milestones (label="milestones", vocabulary="/project/Milestones", shape="slant", width=7%,
+                             hover-text="Milestones") = ""
+            mark (type="separator")
+            tags flags (label="flags", vocabulary="/project/Flags", width=6%,
+                        hover-text="Workflow flags") = ""
+            mark (type="separator")
+            int points (label="pts", format="trim", width=3%, alignment="center",
+                        hover-text="Estimated points") = 1
+            mark (type="separator")
+            enum complexity (label="think", vocabulary="/project/Complexities", width=6%, alignment="center",
+                             hover-text="Estimated cognitive effort: the model is selected based on it") = "unassigned"
+            mark (type="separator")
+            int every (label="every", width=5%, alignment="center",
+                       hover-text="How often an agent loop spawns it by itself - 0 for never") = 0 {
+                on change {
+                    press (path="../schedule")
+                }
+            }
+            enum unit (label="", vocabulary="/project/Units", width=8%, font-size=11px,
+                       hidden=$(every <= 0)) = "days" {
+                on change {
+                    press (path="../schedule")
+                }
+            }
+            mark (type="separator")
+            timestamp next_at (label="next", format="date", font-size=11px, width=7%, hidden=$(every <= 0),
+                               hover-text="When it is spawned next - pick another day to move it") = "2026-01-01T00:00:00Z"
+            int spawned (hidden=true) = 0
+            timestamp touched_at (hidden=true) = "2026-01-01T00:00:00Z"
+
+            mark (type="separator")
+            button talk (icon="note", margin=0, width=36px, hover-text="The rule itself, and what is only for its next item",
+                         font-color=$(../Talk/Comments.count() == 0 ? "#6b7280" : "inherit")) {
+                on click {
+                    toggle_fold (path="../Talk")
+                }
+            }
+            button spawn (icon="copy-plus", margin=0, width=48px, background-color="#16a34a", font-color="#ffffff",
+                          hover-text="Spawn it: put a copy into the open items, and keep only the first comment here") {
+                on click {
+                    inc (path="../spawned")
+                    prepend (list="/project/Items", from="..") {
+                        - handle = $(/project/Items.filter(|x| x/handle == ../handle + "-" + ../spawned).count()
+                                     + /project/History.filter(|x| x/handle == ../handle + "-" + ../spawned).count()
+                                     + /project/Discussion.filter(|x| x/handle == ../handle + "-" + ../spawned).count()
+                                     + /project/Rules.filter(|x| x/handle == ../handle + "-" + ../spawned).count() == 0
+                                     ? ../handle + "-" + ../spawned
+                                     : fresh_key(/project/Items, /project/History, /project/Discussion, /project/Rules))
+                        - parent = $(/project/Items.filter(|x| x/handle == ../parent).count() > 0 ? ../parent : "")
+                        - added = $(now())
+                        - touched_at = $(now())
+                    }
+                    each (in=$(../Talk/Comments), as="comment") {
+                        if (cond=$(../Talk/Comments.count() > 1)) {
+                            remove (path="../Talk/Comments[-1]")
+                        }
+                    }
+                    press (path="../schedule")
+                }
+            }
+            button drop (icon="cross", margin=0, width=36px) {
+                on click {
+                    remove (list="/project/Rules", key-field="handle", key-value=$(../handle))
+                }
+            }
+            button schedule (hidden=true) {
+                on click {
+                    if (cond=$(../every > 0)) {
+                        set (path="../next_at") = $(../unit == "months" ? date_add_months(now(), ../every)
+                                                    : date_add_days(now(), ../every * (../unit == "weeks" ? 7 : 1)))
+                    }
+                }
+            }
+            // The check and the new date are one write, so of two loops pressing at once one
+            // spawns the rule and the other is refused.
+            button spawn_due (hidden=true) {
+                on click {
+                    if (cond=$(../every <= 0 || now() < ../next_at)) {
+                        refuse = "not due yet"
+                    }
+                    press (path="../spawn")
+                }
+            }
+
+            div Talk (foldable=true, folded=true, span="row", layout="vertical", margin=0, spacing=4) {
+                list Comments (entry=<Comment>, layout="vertical", spacing=4, border-style=none) { }
+                button add (label="add comment", icon="message-square-plus", margin-top=4, margin-bottom=8,
+                            margin-left=0, margin-right=0) {
+                    on click {
+                        set (path="../../touched_at") = $(now())
+                        append (list="../Comments") {
+                            - at = $(now())
+                            - author = $(me/handle == "" ? "owner" : me/handle)
+                        }
+                        start_editing (path="../Comments[-1]/body")
+                    }
                 }
             }
         }
@@ -1013,7 +1171,7 @@ tab project (label=$(name), mutable=true) {
                     border-style=none, hidden=$(/project/Inbox.count() == 0)) { }
 
         div NewTask (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none) {
-            textbox handle (label="", placeholder="id", width=10%, min-width=90px) = $(fresh_key(/project/Items, /project/History, /project/Discussion))
+            textbox handle (label="", placeholder="id", width=10%, min-width=90px) = $(fresh_key(/project/Items, /project/History, /project/Discussion, /project/Rules))
             textbox title (label="", placeholder="what needs doing", width=18%, min-width=220px) = ""
             textbox parent (label="", placeholder="under", vocabulary="/project/Items", limit=1, width=8%, min-width=90px) = ""
             textbox after (label="", placeholder="after", vocabulary="/project/Items, /project/History",
@@ -1028,7 +1186,7 @@ tab project (label=$(name), mutable=true) {
                     if (cond=$(../handle == "")) {
                         refuse = "say an id"
                     }
-                    if (cond=$(/project/Items.filter(|x| x/handle == ../handle).count() > 0 || /project/History.filter(|x| x/handle == ../handle).count() > 0 || /project/Discussion.filter(|x| x/handle == ../handle).count() > 0)) {
+                    if (cond=$(/project/Items.filter(|x| x/handle == ../handle).count() > 0 || /project/History.filter(|x| x/handle == ../handle).count() > 0 || /project/Discussion.filter(|x| x/handle == ../handle).count() > 0 || /project/Rules.filter(|x| x/handle == ../handle).count() > 0)) {
                         refuse = "this id is taken, say another"
                     }
                     prepend (list="/project/Items", from="..") {
@@ -1047,6 +1205,49 @@ tab project (label=$(name), mutable=true) {
             int points_won (label="points finished") =
                 $(/project/History.filter(|x| x/status != "cancelled").map(|x| x/points).sum())
         }
+    }
+
+    // A tracker writes `- Rules { ... }` beside `- Items` once it holds any rule.
+    tab (label="Rules", hover-text="What new items are made from, by hand or every so often") {
+        context theme {
+            - table {
+                - frame = "none"
+                - row {
+                    - pointed = "tint"
+                }
+                - field {
+                    - spacing = "4px"
+                }
+            }
+        }
+        div NewRule (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none) {
+            textbox handle (label="", placeholder="id", width=10%, min-width=90px) = $(fresh_key(/project/Items, /project/History, /project/Discussion, /project/Rules))
+            textbox title (label="", placeholder="what needs doing, time and again", width=18%, min-width=220px) = ""
+            textbox parent (label="", placeholder="under", vocabulary="/project/Items", limit=1, width=8%, min-width=90px) = ""
+            textbox after (label="", placeholder="after", vocabulary="/project/Items", width=8%, min-width=90px) = ""
+            textbox labels (label="", placeholder="tags", vocabulary="/project/Labels", width=8%, min-width=90px) = ""
+            textbox milestones (label="", placeholder="milestones", vocabulary="/project/Milestones",
+                                shape="slant", width=9%, min-width=120px) = ""
+            textbox flags (label="", placeholder="flags", vocabulary="/project/Flags", width=8%, min-width=110px) = ""
+            textbox points (label="", placeholder="pts", width=7%, min-width=60px) = "5"
+            button add (label="+ rule", margin=0, width=12%, min-width=100px) {
+                on click {
+                    if (cond=$(../handle == "")) {
+                        refuse = "say an id"
+                    }
+                    if (cond=$(/project/Items.filter(|x| x/handle == ../handle).count() > 0 || /project/History.filter(|x| x/handle == ../handle).count() > 0 || /project/Discussion.filter(|x| x/handle == ../handle).count() > 0 || /project/Rules.filter(|x| x/handle == ../handle).count() > 0)) {
+                        refuse = "this id is taken, say another"
+                    }
+                    prepend (list="/project/Rules", from="..") {
+                        - added = $(now())
+                        - touched_at = $(now())
+                        - owner = $(me/handle)
+                    }
+                }
+            }
+        }
+
+        list Rules (entry=<Rule>, key="handle", layout="vertical", spacing=1, view="table", header=true, sticky=true, movable="anywhere") { }
     }
 
     tab (label="Closed", hover-text="Finished and cancelled items, newest first") {
@@ -1072,14 +1273,14 @@ tab project (label=$(name), mutable=true) {
         }
 
         div NewTopic (layout="horizontal", margin=0, spacing=6, alignment="center", border-style=none) {
-            textbox handle (label="", placeholder="id", width=10%) = $(fresh_key(/project/Items, /project/History, /project/Discussion))
+            textbox handle (label="", placeholder="id", width=10%) = $(fresh_key(/project/Items, /project/History, /project/Discussion, /project/Rules))
             textbox title (label="", placeholder="what to talk over", width=56%) = ""
             button add (label="+ topic", margin=0, width=12%) {
                 on click {
                     if (cond=$(../handle == "")) {
                         refuse = "say an id"
                     }
-                    if (cond=$(/project/Items.filter(|x| x/handle == ../handle).count() > 0 || /project/History.filter(|x| x/handle == ../handle).count() > 0 || /project/Discussion.filter(|x| x/handle == ../handle).count() > 0)) {
+                    if (cond=$(/project/Items.filter(|x| x/handle == ../handle).count() > 0 || /project/History.filter(|x| x/handle == ../handle).count() > 0 || /project/Discussion.filter(|x| x/handle == ../handle).count() > 0 || /project/Rules.filter(|x| x/handle == ../handle).count() > 0)) {
                         refuse = "this id is taken, say another"
                     }
                     prepend (list="/project/Discussion", from="..") {
@@ -1518,7 +1719,7 @@ tab project (label=$(name), mutable=true) {
 
         <StatCard> {
             div (foldable=true, folded=true, label="How this tracker works", margin=0) {
-                text help (font-size=14px, mutable=false) = "**Items:** the open list is in the owner's order: new items go on top, and an item can be dragged to another place. A pinned item stays on top, where it cannot be dragged, and the rest are dragged among themselves below it. A heading with a sort icon sorts the list by its column while the page is open, without changing the file, pinned items still first; a sorted list cannot be dragged. A larger piece of work is the parent of smaller ones, which stand under it, indented, and fold away under its chevron; an item dragged carries its parts with it, and carried right or left as it is let go it goes under another item or out from under one; a parent reads how much of its parts is done; points say how big each is, 1 the smallest thing worth writing down and 8 most of a day; think says how much thinking building it takes, from trivial, straightforward however much of it, through low and medium to high, which wants a good understanding of several parts of the project - unassigned until it is ready; after names the items one waits on, and it is drawn grey while any of them is still open; by names whose item it is - whoever added it, and for an item an agent filed, the owner of the item it came from. for names who is to work it, usually a bot account; either can be emptied again from its picker. An item an agent loop is working on has a green border and a turning green icon by its id, and a line over it naming the account at work, as its chip, and the model it runs; other loops leave it alone. A request in the inbox an agent loop is filing has a green border too. **Stages:** an item starts filed; planning means its plan is being worked out; ready that nothing is left to decide; testing that it is done and waits to be confirmed; parts that nothing is left on it but its parts, and once the last of them is finished or cancelled it moves to testing by itself; later that it is decided against for now. Picking finished moves it to Closed, from where it reaches the task history. Picking cancelled moves it there too, marked cancelled: it counts as neither work done nor an open part of its parent, and never reaches the task history. Neither can be picked while any part of the item is still open. A closed item is rated from 1 to 5 stars in its row: 4, which it has until another is pressed, is the ideal outcome, and 5 is for a result beyond all expectations. **Flags:** the same in every project, unlike the tags. manual marks an item for a person to work, which agents leave alone - an item added here starts with it, and taking it off hands the item to them; auto one an agent filed of its own accord; first one to take before anything else, whatever its stage; asked one whose note holds a question for the owner - once it is answered there, the flag comes off and work goes on; discuss one the owner wants an opinion on before anything is decided, which an agent gives in the note, moving the item at most to planning and flagging it asked. review one the owner wants to check: the agent loop finishes an item as soon as it reaches testing, unless it is flagged review, which leaves it at testing until a person has checked it. **Milestones:** the releases or goals an item counts towards, picked from the project's list of them as tags are, and drawn leaning so they read apart from the tags beside them. **Tags and milestones** are added on this tab, each with the name its chips show, the id items carry, a colour, a line shown on hover and, under its note button, what it is about; the cross removes one, once no open item carries it. **Discussion:** anything to talk over that is neither an item nor a feature - a question, an idea not yet a plan, a note for everyone. A topic has an id, whose it is, a title and its comments; it is pinned and dropped as an item is, and its id is never one an item has or had, so a chip naming it is never ambiguous. **Features:** what the project could become, kept apart from the plan: each is a card with a handle in capitals, so it is never taken for an item's, a line saying what it is, its description, pros and cons, and the features it needs, excludes or goes with - those that are set stay on the card, each with its + to add more, and the link button on the card opens a picker for each that is still empty - which the area draws as lines between the cards: an arrow to a feature it needs, a red dashed line to one it excludes, a green one to one it goes with. Its standing - proposed, wanted, accepted or discarded - colours the card. Cards are placed by dragging them anywhere on the area, so features that belong together can stand together; several are moved at once by picking them with Ctrl or Shift and a click, or with a band drawn on the bare area, and dragging one of them - Escape lets go of them; a new one starts at the area's top left corner, to be dragged where it belongs. Areas, added with + area, are drawn behind the cards to show which features belong together: each has a title and a colour of its own, is dragged by its title bar and resized by its bottom right corner, and dragged with Alt or Shift held it carries the features standing in it; its body is bare area, where a band starts. Text names a feature as <$HANDLE>, which draws its chip. Text names a person as <@username>, which draws their chip, an item as <#handle> and a topic as <:handle>. **Stats:** the project added up, worked out from the lists and writing nothing: how many tasks and points there are, open and finished, and the share finished; what holds open items up - other items they wait on, a question to the owner, a check at testing; the open items by stage and by how much thinking they take; the open items by owner, and by who wrote the last comment on them, where every comment not signed by a person counts as the agents'; the closed items by status, finished or cancelled, and the finished ones by thinking, by owner and by who wrote last, counted the same way; the points finished in each of the last eight weeks, against the best of them; the points finished on each of the last year's days, the darker the more; what the agents' work on the project cost - its sessions, the dollars spent, the thousands of tokens written out, read from the cache and written to it, and the hours worked - all told and in the last thirty days, where the thirty days count the runs on open items made in them and every run on an item finished in them; the dollars a finished task the agents worked on cost on average, month by month over the last year; and how much of each tag is done, its points finished out of all its points, open and finished - an item with several tags counts in each; how far each milestone is, the same way; and the points finished by tag, where an item with several tags counts in each slice, so a slice is that tag's share of the tagged work rather than of all the points; and the dollars spent by tag, open and closed items alike, counted the same way. **Tabs:** the plan has two pages, Open, what is still to do, and Closed, what was finished or cancelled; Discussion is for what is neither an item nor a feature; Features is what the project could become; Stats is the project added up; Definition is what the project is, as the document beside the tracker says it, the tags and milestones items are given, where new ones are added, and this help. A tab beside the plan is the project's own."
+                text help (font-size=14px, mutable=false) = "**Items:** the open list is in the owner's order: new items go on top, and an item can be dragged to another place. A pinned item stays on top, where it cannot be dragged, and the rest are dragged among themselves below it. A heading with a sort icon sorts the list by its column while the page is open, without changing the file, pinned items still first; a sorted list cannot be dragged. A larger piece of work is the parent of smaller ones, which stand under it, indented, and fold away under its chevron; an item dragged carries its parts with it, and carried right or left as it is let go it goes under another item or out from under one; a parent reads how much of its parts is done; points say how big each is, 1 the smallest thing worth writing down and 8 most of a day; think says how much thinking building it takes, from trivial, straightforward however much of it, through low and medium to high, which wants a good understanding of several parts of the project - unassigned until it is ready; after names the items one waits on, and it is drawn grey while any of them is still open; by names whose item it is - whoever added it, and for an item an agent filed, the owner of the item it came from. for names who is to work it, usually a bot account; either can be emptied again from its picker. An item an agent loop is working on has a green border and a turning green icon by its id, and a line over it naming the account at work, as its chip, and the model it runs; other loops leave it alone. A request in the inbox an agent loop is filing has a green border too. **Stages:** an item starts filed; planning means its plan is being worked out; ready that nothing is left to decide; testing that it is done and waits to be confirmed; parts that nothing is left on it but its parts, and once the last of them is finished or cancelled it moves to testing by itself; later that it is decided against for now. Picking finished moves it to Closed, from where it reaches the task history. Picking cancelled moves it there too, marked cancelled: it counts as neither work done nor an open part of its parent, and never reaches the task history. Neither can be picked while any part of the item is still open. A closed item is rated from 1 to 5 stars in its row: 4, which it has until another is pressed, is the ideal outcome, and 5 is for a result beyond all expectations. **Flags:** the same in every project, unlike the tags. manual marks an item for a person to work, which agents leave alone - an item added here starts with it, and taking it off hands the item to them; auto one an agent filed of its own accord; first one to take before anything else, whatever its stage; asked one whose note holds a question for the owner - once it is answered there, the flag comes off and work goes on; discuss one the owner wants an opinion on before anything is decided, which an agent gives in the note, moving the item at most to planning and flagging it asked. review one the owner wants to check: the agent loop finishes an item as soon as it reaches testing, unless it is flagged review, which leaves it at testing until a person has checked it. **Rules:** a rule is what new items are made from. It has an item's fields, and its green button spawns it: a copy goes on top of the open items with everything the rule says, all its comments too, starting at the stage the rule names. The rule then keeps only its first comment, so the first says what is to be done every time, and any after it are for the next item alone. With every set above 0 - 7 days, 1 month - an agent loop working on the project spawns the rule by itself at its first look after the next date, which can be moved by hand; each spawn, by hand too, sets it one interval on, and a rule missed for several intervals is spawned once. **Milestones:** the releases or goals an item counts towards, picked from the project's list of them as tags are, and drawn leaning so they read apart from the tags beside them. **Tags and milestones** are added on this tab, each with the name its chips show, the id items carry, a colour, a line shown on hover and, under its note button, what it is about; the cross removes one, once no open item and no rule carries it. **Discussion:** anything to talk over that is neither an item nor a feature - a question, an idea not yet a plan, a note for everyone. A topic has an id, whose it is, a title and its comments; it is pinned and dropped as an item is, and its id is never one a rule has, or an item has or had, so a chip naming it is never ambiguous. **Features:** what the project could become, kept apart from the plan: each is a card with a handle in capitals, so it is never taken for an item's, a line saying what it is, its description, pros and cons, and the features it needs, excludes or goes with - those that are set stay on the card, each with its + to add more, and the link button on the card opens a picker for each that is still empty - which the area draws as lines between the cards: an arrow to a feature it needs, a red dashed line to one it excludes, a green one to one it goes with. Its standing - proposed, wanted, accepted or discarded - colours the card. Cards are placed by dragging them anywhere on the area, so features that belong together can stand together; several are moved at once by picking them with Ctrl or Shift and a click, or with a band drawn on the bare area, and dragging one of them - Escape lets go of them; a new one starts at the area's top left corner, to be dragged where it belongs. Areas, added with + area, are drawn behind the cards to show which features belong together: each has a title and a colour of its own, is dragged by its title bar and resized by its bottom right corner, and dragged with Alt or Shift held it carries the features standing in it; its body is bare area, where a band starts. Text names a feature as <$HANDLE>, which draws its chip. Text names a person as <@username>, which draws their chip, an item as <#handle> and a topic as <:handle>. **Stats:** the project added up, worked out from the lists and writing nothing: how many tasks and points there are, open and finished, and the share finished; what holds open items up - other items they wait on, a question to the owner, a check at testing; the open items by stage and by how much thinking they take; the open items by owner, and by who wrote the last comment on them, where every comment not signed by a person counts as the agents'; the closed items by status, finished or cancelled, and the finished ones by thinking, by owner and by who wrote last, counted the same way; the points finished in each of the last eight weeks, against the best of them; the points finished on each of the last year's days, the darker the more; what the agents' work on the project cost - its sessions, the dollars spent, the thousands of tokens written out, read from the cache and written to it, and the hours worked - all told and in the last thirty days, where the thirty days count the runs on open items made in them and every run on an item finished in them; the dollars a finished task the agents worked on cost on average, month by month over the last year; and how much of each tag is done, its points finished out of all its points, open and finished - an item with several tags counts in each; how far each milestone is, the same way; and the points finished by tag, where an item with several tags counts in each slice, so a slice is that tag's share of the tagged work rather than of all the points; and the dollars spent by tag, open and closed items alike, counted the same way. **Tabs:** the plan has two pages, Open, what is still to do, and Closed, what was finished or cancelled; Rules, between them, is what new items are made from; Discussion is for what is neither an item nor a feature; Features is what the project could become; Stats is the project added up; Definition is what the project is, as the document beside the tracker says it, the tags and milestones items are given, where new ones are added, and this help. A tab beside the plan is the project's own."
             }
         }
     }

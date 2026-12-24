@@ -2,7 +2,7 @@
 
 use crate::marks;
 use crate::types::{OverseerNode, OverseerValue};
-use super::FormulaEvaluator;
+use super::{EvaluationContext, FormulaEvaluator};
 
 #[cfg(test)]
 mod tests {
@@ -979,5 +979,67 @@ mod passes {
         assert!(outcome.is_err());
         let again = FormulaEvaluator::work_out_once(&path, "value", &reads, || Ok(OverseerValue::Integer(7)));
         assert!(matches!(again, Some(OverseerValue::Integer(7))), "{again:?}");
+    }
+}
+
+/// The same numbers on every run and every machine.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % sides as u64) as usize
+    }
+    fn of<'a>(&mut self, all: &[&'a str]) -> &'a str {
+        all[self.roll(all.len())]
+    }
+    fn one_in(&mut self, n: usize) -> bool {
+        self.roll(n) == 0
+    }
+}
+
+/// A formula out of names, numbers, operators and calls, most of them about nothing.
+fn formula(dice: &mut Dice, names: &[&str], deep: usize) -> String {
+    if deep == 0 || dice.one_in(4) {
+        return dice.of(names).to_string();
+    }
+    let inner = |dice: &mut Dice| formula(dice, names, deep - 1);
+    match dice.roll(8) {
+        0..=2 => format!("{} {} {}", inner(dice), dice.of(&["+", "-", "*", "/", "%"]), inner(dice)),
+        3 => format!("({} {} {})", inner(dice), dice.of(&["==", "<", ">=", "!=", "&&", "||"]), inner(dice)),
+        4 => format!("({} ? {} : {})", inner(dice), inner(dice), inner(dice)),
+        5 => format!("({} ?: {})", inner(dice), inner(dice)),
+        6 => format!("{}({})", dice.of(&["-", "!", "round", "abs", "floor", ""]), inner(dice)),
+        _ => format!("{}({}, {})", dice.of(&["round", "date_add", "replace", "left", "random", "days_since"]), inner(dice), inner(dice)),
+    }
+}
+
+#[test]
+fn any_formula_has_an_answer_or_says_what_is_wrong() {
+    let source = "div d {\n    int i = 3\n    string s = \"añb\"\n    float f = 1.5\n    bool b = true\n    date day = 2026-02-28\n    list L {\n        - 1\n        - 2\n    }\n}\n";
+    let nodes = crate::app_api::load_document(source.to_string()).unwrap();
+    let names = [
+        "i", "s", "f", "b", "day", "L", "0", "-1", "2.5", "\"\"", "\"é%\"", "true", "inf", "nan", "9223372036854775807", "1e308",
+        "L.count()", "L.sum()", "L.at(-1)", "L.first()", "L.map(|x| x / 0)", "L.filter(|x| x > 1)", "L.at(9223372036854775807)",
+        "s.left(-1)", "s.length()", "L.reduce(|a, x| a + x, 0)", "../nothing", "L.join(s)", "today()", "now()",
+    ];
+    let functions: Vec<&str> = super::functions::FUNCTIONS.iter().map(|f| f.name).collect();
+    let methods: Vec<&str> = super::methods::METHODS.iter().flat_map(|m| m.names).copied().collect();
+    let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+    let context = EvaluationContext::new_with_current(&nodes[0], vec!["d".to_string()], &nodes);
+    for _ in 0..20_000 {
+        let deep = 1 + dice.roll(4);
+        let mut text = formula(&mut dice, &names, deep);
+        let arguments = |dice: &mut Dice| (0..dice.roll(4)).map(|_| dice.of(&names)).collect::<Vec<_>>().join(", ");
+        match dice.roll(3) {
+            0 => text = format!("{}({})", dice.of(&functions), arguments(&mut dice)),
+            1 => text = format!("{}.{}({})", dice.of(&["L", "s", "i", "day"]), dice.of(&methods), arguments(&mut dice)),
+            _ => {}
+        }
+        // An answer or an error; a panic fails the test, and says which formula it was.
+        let asked = std::panic::AssertUnwindSafe(|| FormulaEvaluator::evaluate_formula(&text, &context));
+        assert!(std::panic::catch_unwind(asked).is_ok(), "panicked: {}", text);
     }
 }

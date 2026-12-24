@@ -1,8 +1,7 @@
 //! Text the parser cannot read is reported where it is, with its line.
 //!
 //! The parser recovers from what it cannot read - a top-level line is passed over, and inside a
-//! block it moves on until something reads again - so that one stray line does not lose a whole
-//! document. It used to do so without a word: a document with an unterminated string and a
+//! block the rest of the line is - so that one stray line does not lose a whole document. It used to do so without a word: a document with an unterminated string and a
 //! missing brace opened as a few empty fields, and nothing said why. Now each passage it passes
 //! over is left in `_parse_error` on the node nearest to it - the one it follows on its line,
 //! else the next one, else the block it is in - and the page draws it there.
@@ -147,8 +146,7 @@ fn lines_that_cannot_be_read_are_kept_in_and_between_a_lists_entries() {
                 list A (entry=<Row>) {\n    - {\n        - k = 1\n        ??? junk\n        - m = 3\n    }\n    \
                 ??? between\n    - {\n        - m = 5\n    }\n    ??? !!!\n}\n";
     a_press_changes_only(list, "/A/Row__1/m", "- m = 3", "- m = 4");
-    // `between` reads as a node, and is counted.
-    a_press_changes_only(list, "/A/Row__3/m", "- m = 5", "- m = 6");
+    a_press_changes_only(list, "/A/Row__2/m", "- m = 5", "- m = 6");
 }
 
 #[test]
@@ -238,4 +236,98 @@ fn text_of_several_bytes_inside_a_block_is_read_whole() {
     let name = nodes[0].children.iter().find(|c| c.name == "name").expect("name is read");
     assert_eq!(name.parameters.get("value"), Some(&OverseerValue::String("café ☕".to_string())));
     assert_eq!(app_api::canonicalize_document(text), text);
+}
+
+const FOOD: &str = "div (hidden=true) {\n    div Food {\n        string title = \"\"\n        int left = 5\n    }\n}\n";
+
+/// `stray` above a list of one entry: the list is still one, its entry is made from its template,
+/// and a press puts another in it. The text is given back as it was.
+fn the_list_below_is_whole(stray: &str) {
+    let text = format!(
+        "{FOOD}tab main (mutable=true) {{\n    {stray}\n    list Foods (entry=<Food>) {{\n        - {{\n            \
+         - title = \"Rice\"\n        }}\n    }}\n    button add {{\n        on click {{\n            \
+         append (list=\"../Foods\") {{\n                - title = \"Oats\"\n            }}\n        }}\n    }}\n}}\n"
+    );
+    assert_eq!(app_api::canonicalize_document(&text), text);
+    let mut nodes = app_api::load_document(text.clone()).expect("opens");
+    let list = overseer::addressing::find(&nodes, "main/Foods").unwrap_or_else(|| panic!("no list under {stray}"));
+    assert_eq!(list.node_type, "list", "{stray}");
+    assert_eq!(list.children.len(), 1, "{stray}");
+    assert!(list.children[0].children.iter().any(|c| c.name == "left"), "made from no template under {stray}");
+    app_api::execute_event(&mut nodes, &["main".to_string(), "add".to_string()], "click")
+        .unwrap_or_else(|e| panic!("{stray}: {e:?}"));
+    assert_eq!(overseer::addressing::find(&nodes, "main/Foods").unwrap().children.len(), 2, "{stray}");
+    let saved = FileOperations::serialize_nodes(&nodes).expect("saved");
+    assert!(saved.contains(&format!("    {stray}\n    list Foods")), "{saved}");
+}
+
+#[test]
+fn a_stray_line_in_a_block_leaves_the_list_below_it_whole() {
+    let _shared = shared();
+    for stray in [
+        "?? a note typed in haste",
+        "?? a note typed in some haste",
+        "a note typed in haste",
+        "haste",
+        "- haste ?? note typed in",
+        "?? a note /* with a comment */ typed in haste",
+        "?? a note // typed } in haste",
+        "?? a \"note } typed\" in haste",
+        "?? a note { typed in } haste",
+        "?? a note {\n        int a = 1\n    }",
+        "?? a note\n    ?? typed in haste",
+    ] {
+        the_list_below_is_whole(stray);
+    }
+}
+
+/// The names of the children of `Page`, once `body` stands in it, and that a save changes nothing.
+fn names_in_page(body: &str) -> Vec<String> {
+    let text = format!("div Page {{{body}}}\nint after = 1\n");
+    assert_eq!(app_api::canonicalize_document(&text), text);
+    let nodes = app_api::load_document(text.clone()).expect("opens");
+    assert!(nodes.iter().any(|n| n.name == "after"), "the block closes where its brace stands: {text}");
+    let page = nodes.iter().find(|n| n.name == "Page").expect("the block");
+    page.children.iter().map(|c| c.name.to_string()).collect()
+}
+
+#[test]
+fn the_rest_of_a_line_that_cannot_be_read_is_not_read_as_nodes() {
+    let _shared = shared();
+    assert_eq!(names_in_page("\n    int a = 1\n    ?? some more junk\n    int b = 2\n"), ["a", "b"]);
+    assert_eq!(names_in_page("\n    int a (from=2026-12-01) = 3\n    int b = 2\n"), ["a", "b"]);
+    assert_eq!(names_in_page(" int a = 1 ?? some junk "), ["a"]);
+    assert_eq!(names_in_page(" ?? some junk "), Vec::<String>::new());
+    assert_eq!(names_in_page("\n    ?? see /* one\n    two */ int b = 2\n"), ["b"]);
+}
+
+#[test]
+fn a_block_opened_on_a_line_that_cannot_be_read_is_passed_over_with_it() {
+    let _shared = shared();
+    let body = "\n    int a = 1\n    ?? junk {\n        int c = 1\n        div d { int e = 2 }\n    }\n    int b = 2\n";
+    assert_eq!(names_in_page(body), ["a", "b"]);
+    let errors = errors_of(&format!("div Page {{{body}}}\n"));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let (name, why) = &errors[0];
+    assert_eq!(name, "b");
+    assert!(why.contains("line 3") && why.contains("nothing in the block it opens is read"), "{why}");
+}
+
+#[test]
+fn each_line_that_cannot_be_read_is_said() {
+    let _shared = shared();
+    let errors = errors_of("div Page {\n    ?? one\n    ?? two\n    int b = 2\n}\n");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].1.contains("line 2") && errors[0].1.contains("line 3"), "{errors:?}");
+}
+
+#[test]
+fn a_name_stands_on_the_line_of_its_type() {
+    let _shared = shared();
+    let text = "a note typed in haste\nint b = 2\n";
+    let nodes = app_api::load_document(text.to_string()).expect("opens");
+    let b = nodes.iter().find(|n| n.name == "b").expect("b is read");
+    assert_eq!(b.node_type, "int");
+    assert_eq!(app_api::canonicalize_document(text), text);
+    assert_eq!(names_in_page("\n    haste\n    int b = 2\n"), ["haste", "b"]);
 }

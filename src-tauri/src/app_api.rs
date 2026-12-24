@@ -20,6 +20,8 @@ use crate::types::*;
 /// worse than writing exactly what the caller asked for.
 pub fn canonicalize_document(text: &str) -> String {
     match parse_document(text) {
+        // Only comments, or nothing that could be read: there is no node to hold the text.
+        Ok((_rem, nodes)) if nodes.is_empty() => text.to_string(),
         Ok((_rem, mut nodes)) => {
             resolver::resolve_document(&mut nodes);
             FileOperations::serialize_nodes(&nodes).unwrap_or_else(|_| text.to_string())
@@ -4104,6 +4106,8 @@ fn put_back_authored(node: &mut OverseerNode, value: Option<OverseerValue>) {
 /// sending back the whole document to be serialized.
 pub fn save_document_from_text(content: String, guarded: Vec<GuardedRevert>) -> Result<String> {
     match parse_document(&content) {
+        // Only comments, or nothing that could be read: there is no node to hold the text.
+        Ok((_rem, nodes)) if nodes.is_empty() => Ok(content),
         Ok((_rem, mut nodes)) => {
             resolver::resolve_document(&mut nodes);
             for revert in guarded {

@@ -519,6 +519,8 @@ removal, from taking out the wrong entry:
 400 {"error":"'shopping/List/[2026-10-18T12:00:00Z]' is not the entry you meant: its 'handle' is milk, not bread. ..."}
 ```
 
+A body that cannot be read is refused with 400 too, and nothing is removed.
+
 Answers with the list the entry came out of.
 
 ## Pressing something: `POST /v1/event`

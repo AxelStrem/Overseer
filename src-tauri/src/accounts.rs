@@ -167,6 +167,7 @@ fn new_token() -> String {
 }
 
 fn hash_password(password: &str) -> Result<String, AccountError> {
+    // The salt is made here too, a random one for each hash.
     Argon2::default()
         .hash_password(password.as_bytes())
         .map(|h| h.to_string())
@@ -774,6 +775,27 @@ fn invite_resets(bound: &Option<String>, username: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Written by argon2 0.5, as the accounts files in use hold them: an update that could not
+    /// read it would lock everyone out.
+    const KEPT_HASH: &str =
+        "$argon2id$v=19$m=19456,t=2,p=1$ZViUGt1Ws6fxNN5UKQG1mA$ItNxR42lV+z4nVSKYq8RspzSGN9GUy5Z5qFVDCIz324";
+
+    #[test]
+    fn a_password_hash_kept_from_before_still_lets_its_owner_in() {
+        assert!(password_matches("correct horse", KEPT_HASH));
+        assert!(!password_matches("correct horsf", KEPT_HASH));
+    }
+
+    #[test]
+    fn a_password_is_hashed_as_before_with_a_salt_of_its_own() {
+        let one = hash_password("correct horse").unwrap();
+        let other = hash_password("correct horse").unwrap();
+        assert!(one.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{}", one);
+        assert_ne!(one, other);
+        assert!(password_matches("correct horse", &one));
+        assert!(!password_matches("another horse", &one));
+    }
 
     #[test]
     fn a_password_kept_by_an_older_release_still_signs_in() {

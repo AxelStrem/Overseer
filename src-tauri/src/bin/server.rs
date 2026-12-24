@@ -1516,7 +1516,8 @@ async fn remove_at(
     axum::extract::Query(target): axum::extract::Query<Target>,
     // Optional, and optional on purpose: a list with a key addresses its entries by that key
     // and cannot go stale, so insisting would be noise. Sent, it is checked - see `remove_at`.
-    // Read here rather than by axum, which refuses an empty body that calls itself JSON.
+    // Taken as bytes, since an empty body is none whatever its headers call it, and one that
+    // cannot be read must not pass for none: the entry would go unchecked.
     body: axum::body::Bytes,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     let expect = if body.is_empty() {
@@ -2366,16 +2367,22 @@ async fn asked_to_stop() {
 
 fn stopping() {
     println!("stopping: closing connections, {} s for the requests under way", STOPPING_GRACE.as_secs());
+    // Begun now rather than once the connections are closed: with a page open they never are, and
+    // the grace below is all the time there is.
+    overseer::document_cache::keep_for_the_next_start();
     std::thread::spawn(|| {
         std::thread::sleep(STOPPING_GRACE);
         println!("stopped with requests still under way");
+        if !overseer::document_disk::settled_within(std::time::Duration::ZERO) {
+            println!("stopped with documents still being written to the disk cache");
+        }
         std::process::exit(0);
     });
 }
 
-/// Wait, within the same grace, for the documents the cache is writing to disk. A document read
-/// back from disk is deleted as it is read, and written again when the cache lets it go: stopped
-/// in the middle, the next start finds nothing and works it out cold.
+/// Wait, within the same grace, for the documents being written to disk: those the cache let go of,
+/// and those it held when the server was asked to stop - see `stopping`. One not written by then
+/// is worked out again after the next start.
 fn finish_writing() {
     if !overseer::document_disk::settled_within(STOPPING_GRACE) {
         println!("stopped with documents still being written to the disk cache");

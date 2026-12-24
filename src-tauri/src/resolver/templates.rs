@@ -21,6 +21,9 @@ pub(crate) struct Walk {
     levels: Vec<crate::addressing::Level>,
     /// The templates whose instances the walk is inside of, innermost last.
     instantiating: Vec<String>,
+    /// The templates of the entries and cells the walk is inside of, innermost last, since the
+    /// last one the document wrote - see `endless`.
+    making_entries: Vec<String>,
     /// The templates `as_a_template` is working out, innermost last.
     working_out: Vec<String>,
     /// The templates the blocks of the instances the walk is inside of wrote onto, innermost
@@ -36,9 +39,10 @@ impl Walk {
         Walk { trail, levels: vec![crate::addressing::Level::default()], ..Walk::default() }
     }
 
-    /// The same, inside instances: what their blocks wrote onto, and the templates they are of.
-    pub(super) fn inside(trail: Vec<String>, brought_in: Vec<BroughtIn>, instantiating: Vec<String>) -> Walk {
-        Walk { brought_in, instantiating, ..Walk::at(trail) }
+    /// The same, inside an entry the document wrote: what the blocks of the instances around it
+    /// wrote onto, and the template it is made from.
+    pub(super) fn inside(trail: Vec<String>, brought_in: Vec<BroughtIn>, made_from: Vec<String>) -> Walk {
+        Walk { brought_in, making_entries: made_from.clone(), instantiating: made_from, ..Walk::at(trail) }
     }
 
     /// Go on from `trail`, with no name met there yet.
@@ -637,6 +641,16 @@ pub(super) fn resolve_node_templates(
         node.node_type
     );
 
+    let entries_of = match node.parameters.get("entry") {
+        Some(OverseerValue::Template(path)) => Some(crate::bases::short(path)),
+        _ => None,
+    };
+    if let Some(why) = entries_of.as_deref().and_then(|key| endless(node, key, walk)) {
+        node.parameters
+            .insert(crate::bases::ERROR.to_string(), OverseerValue::String(why));
+        return false;
+    }
+
     if node.node_type == "list" && make_list_entries(node, all_nodes, walk) {
         local_progress = true;
     }
@@ -652,13 +666,35 @@ pub(super) fn resolve_node_templates(
         local_progress = true;
     }
 
-    // Recursively process children
+    // Recursively process children. One made in an earlier pass is an instance still, or what was
+    // refused inside it then, for holding another of the same, would be made in this one, out of the
+    // template as it has grown since - and more of them in each pass after.
+    let instantiating = instantiating.or_else(|| match node.parameters.get(marks::TEMPLATE_ORIGIN) {
+        Some(OverseerValue::Template(path)) if node.template().is_none() => Some(crate::bases::short(path)),
+        _ => None,
+    });
     let above = (walk.instantiating.len(), walk.brought_in.len());
     walk.instantiating.extend(instantiating);
     walk.brought_in.extend(brought_in);
+    let _further_in = room::further_in();
+    let cells = node.node_type != "list" && node.parameters.contains_key(marks::TEMPLATE_NODE);
     for child in node.children.iter_mut() {
-        if walk.stepping_into(child, |walk, child| resolve_node_templates(child, all_nodes, walk)) {
+        // Inside an entry the document wrote, what its template holds begins afresh.
+        let outer = entries_of.as_ref().map(|key| {
+            let mut making = Vec::new();
+            if cells || is_a_given_entry(child) {
+                making = walk.making_entries.clone();
+            }
+            making.push(key.clone());
+            std::mem::replace(&mut walk.making_entries, making)
+        });
+        if walk.stepping_into(child, |walk, child| {
+            crate::deep::with_room(|| resolve_node_templates(child, all_nodes, walk))
+        }) {
             local_progress = true;
+        }
+        if let Some(outer) = outer {
+            walk.making_entries = outer;
         }
     }
     walk.instantiating.truncate(above.0);
@@ -671,6 +707,27 @@ pub(super) fn resolve_node_templates(
         local_progress
     );
     local_progress
+}
+
+/// Why a list, a grid or a calendar a template gave can make no entries of `template`: it stands in
+/// one, with nothing the document wrote between the two, so each would hold another without end. A
+/// list that gives no entries of its own has none until the document writes one.
+fn endless(node: &OverseerNode, template: &str, walk: &Walk) -> Option<String> {
+    let makes_its_own = match node.node_type.as_str() {
+        "list" => node.children.iter().any(|entry| entry.node_type == "-" && is_a_given_entry(entry)),
+        "grid" | "array" | "calendar" => node.parameters.contains_key(marks::TEMPLATE_NODE),
+        _ => false,
+    };
+    let inside_one = || walk.making_entries.iter().any(|key| key == template);
+    (makes_its_own && inside_one()).then(|| {
+        format!(
+            "'{}' holds {} '{}', which makes one '{}' inside another without end",
+            crate::bases::reference(template).name,
+            node.node_type,
+            node.name,
+            crate::bases::reference(template).name
+        )
+    })
 }
 
 /// Makes the entries of a list from its `entry=`, a template or a field type, and says whether
@@ -825,6 +882,10 @@ fn make_entries_from_template(
         } else {
             instantiate(&mut made, template, Made::Entry(&style), copy);
             keep_its_own_text(&mut made, list_item);
+        }
+        // The template's entry still, though it wrote nothing: no document's to write or to change.
+        if is_a_given_entry(list_item) {
+            made.parameters.insert(super::GIVEN_ENTRY.to_string(), OverseerValue::Boolean(true));
         }
         infer_dash_types_from_template(&mut made, template);
         if let Some(stacked) = &stacked {

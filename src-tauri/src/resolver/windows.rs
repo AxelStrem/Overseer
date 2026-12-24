@@ -324,12 +324,7 @@ fn name_the_entries(list: &mut OverseerNode) {
     let Some(OverseerValue::Template(path)) = list.parameters.get("entry") else {
         return;
     };
-    let template = path
-        .trim_start_matches("../")
-        .split('/')
-        .next_back()
-        .unwrap_or("")
-        .to_string();
+    let template = crate::bases::reference(path).name;
     if template.is_empty() {
         return;
     }
@@ -366,16 +361,16 @@ fn name_the_entries(list: &mut OverseerNode) {
 /// change needs, see `app_api::follow_the_shape`.
 pub fn name_entries_as_parsed(nodes: &mut [OverseerNode]) -> Vec<(String, String, String)> {
     fn entries_of(node: &mut OverseerNode, trail: &[String], renamed: &mut Vec<(String, String, String)>) {
+        // `entry=` on anything else - a misspelt list, one a broken line above it took the type of -
+        // makes no entries, and what stands in it has the names it was written with.
+        if node.kind() != "list" {
+            return;
+        }
         let base = match node.parameters.get("entry") {
-            Some(OverseerValue::Template(path)) | Some(OverseerValue::String(path)) => path
-                .trim()
-                .trim_start_matches('<')
-                .trim_end_matches('>')
-                .trim_start_matches("../")
-                .split('/')
-                .next_back()
-                .unwrap_or("")
-                .to_string(),
+            // Of several, `<Card, Fancy>`, an entry is named for the first.
+            Some(OverseerValue::Template(path)) | Some(OverseerValue::String(path)) => {
+                crate::bases::reference(path.trim().trim_start_matches('<').trim_end_matches('>')).name
+            }
             _ => String::new(),
         };
         if base.is_empty() {
@@ -466,13 +461,7 @@ fn narrow(
     // entries: an entry added never left view, the count of those left out came out short - 50 of
     // the food tracker's 53 - and an entry that should have come back into view never did.
     let template = match node.parameters.get("entry") {
-        Some(OverseerValue::Template(path)) => path
-            .trim_matches(['<', '>'])
-            .trim_start_matches("../")
-            .split('/')
-            .next_back()
-            .unwrap_or("")
-            .to_string(),
+        Some(OverseerValue::Template(path)) => crate::bases::reference(path.trim_matches(['<', '>'])).name,
         _ => String::new(),
     };
     let entries: Vec<usize> = node

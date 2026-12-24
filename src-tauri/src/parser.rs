@@ -22,6 +22,7 @@ macro_rules! debug_parser {
     };
 }
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::hash::Hasher;
 use twox_hash::XxHash64;
 
@@ -35,6 +36,35 @@ thread_local! {
     static PARSER_CONTEXT_STACK: RefCell<Vec<ParserInputContext>> = const { RefCell::new(Vec::new()) };
     /// The text being parsed, shared by every snapshot taken from it - see `snapshot`.
     static PARSER_SOURCE_STACK: RefCell<Vec<std::sync::Arc<str>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What one parse has learnt of its text that would otherwise be found out again at every place it
+/// matters: a text with much in it that never closes took time that doubled with each `{`.
+#[derive(Default)]
+struct Learnt {
+    /// Where each `{` stands that no `}` closes. The node it follows is read again without it, and
+    /// then the text after it, which holds the rest of them.
+    open_blocks: HashSet<usize>,
+    /// The same of each `(` that no `)` closes, of those looked at as part of a formula.
+    open_brackets: HashSet<usize>,
+    /// From where on there is no `*/`.
+    no_comment_closes: Option<usize>,
+    /// A block was met that nothing closes, so nothing closes those around it either: read without
+    /// it, the text goes on as it did in it, up to the end.
+    ran_out: bool,
+    /// How many blocks the text being read stands in.
+    blocks: usize,
+    /// Where text was last said to be passed over, and the number of its line.
+    counted: (usize, usize),
+}
+
+thread_local! {
+    static LEARNT: RefCell<Vec<Learnt>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Ask or tell what the parse under way has learnt; None outside one.
+fn learnt<R>(with: impl FnOnce(&mut Learnt) -> R) -> Option<R> {
+    LEARNT.with(|stack| stack.borrow_mut().last_mut().map(with))
 }
 
 #[derive(Debug)]
@@ -99,6 +129,8 @@ struct BlockCapture {
     close_span: (usize, usize),
     /// What was passed over with nothing read after it, said on the node the block is the body of.
     unread: Vec<String>,
+    /// It stands inside too many others, and nothing in it was read.
+    too_deep: bool,
 }
 
 enum BodyKind {
@@ -127,6 +159,7 @@ impl ParserContextGuard {
         };
         PARSER_CONTEXT_STACK.with(|stack| stack.borrow_mut().push(ctx));
         PARSER_SOURCE_STACK.with(|stack| stack.borrow_mut().push(std::sync::Arc::from(input)));
+        LEARNT.with(|stack| stack.borrow_mut().push(Learnt::default()));
         ParserContextGuard
     }
 }
@@ -138,6 +171,9 @@ impl Drop for ParserContextGuard {
             stack.pop();
         });
         PARSER_SOURCE_STACK.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+        LEARNT.with(|stack| {
             stack.borrow_mut().pop();
         });
     }
@@ -168,7 +204,15 @@ fn unread_at(ptr: usize) -> Option<(usize, String)> {
     }
     let line_start = source[..offset].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let line_end = source[offset..].find('\n').map(|i| offset + i).unwrap_or(source.len());
-    let number = source[..offset].matches('\n').count() + 1;
+    // Counted on from the last place asked about, or a text with much to say is counted through
+    // from its start for each line of it.
+    let number = learnt(|l| {
+        let (at, number) = if l.counted.0 <= offset { l.counted } else { (0, 0) };
+        l.counted = (offset, number + source[at..offset].matches('\n').count());
+        l.counted.1
+    })
+    .unwrap_or_else(|| source[..offset].matches('\n').count())
+        + 1;
     let line = source[line_start..line_end].trim();
     let shown: String = if line.chars().count() > 80 {
         line.chars().take(80).chain("...".chars()).collect()
@@ -191,7 +235,8 @@ fn on_one_line(from: usize, to: usize) -> bool {
     if from > to || from < ctx.base_ptr || to > ctx.base_ptr + ctx.len {
         return false;
     }
-    !slice_from_offsets(ctx, from - ctx.base_ptr, to - ctx.base_ptr).contains('\n')
+    let Some(source) = current_source(ctx) else { return false };
+    source.get(from - ctx.base_ptr..to - ctx.base_ptr).is_some_and(|between| !between.contains('\n'))
 }
 
 fn say_unread(node: &mut OverseerNode, why: String) {
@@ -209,13 +254,12 @@ struct Unread {
     /// Where the last sibling's own text ended, and that it is the last in `nodes`.
     last_end: Option<usize>,
     waiting: Vec<String>,
-    /// Lines already said. Passing over a line a character at a time can read a word of it as a
-    /// node and then pass over the rest, and the line is still one line that could not be read.
-    said: Vec<usize>,
+    /// Lines already said: a line can be passed over in two places, on either side of a block.
+    said: HashSet<usize>,
     /// Where each line with text passed over starts in the document.
-    lines: Vec<usize>,
+    lines: HashSet<usize>,
     /// Where text was last passed over, so that a long line is not searched back through for its
-    /// start at every character of it.
+    /// start at every place on it.
     noted: usize,
 }
 
@@ -225,12 +269,14 @@ fn line_start(source: &str, offset: usize) -> usize {
 }
 
 impl Unread {
-    fn passed_over(&mut self, nodes: &mut [OverseerNode], ptr: usize) {
-        let Some((line, why)) = unread_at(ptr) else { return };
-        if self.said.contains(&line) {
+    fn passed_over(&mut self, nodes: &mut [OverseerNode], ptr: usize, with_a_block: bool) {
+        let Some((line, mut why)) = unread_at(ptr) else { return };
+        if !self.said.insert(line) {
             return;
         }
-        self.said.push(line);
+        if with_a_block {
+            why.push_str(" - and nothing in the block it opens is read");
+        }
         match (self.last_end, nodes.last_mut()) {
             (Some(end), Some(last)) if on_one_line(end, ptr) => say_unread(last, why),
             _ => self.waiting.push(why),
@@ -238,8 +284,8 @@ impl Unread {
     }
 
     fn read(&mut self, node: &mut OverseerNode, end: usize) {
-        for why in self.waiting.drain(..) {
-            say_unread(node, why);
+        if !self.waiting.is_empty() {
+            say_unread(node, std::mem::take(&mut self.waiting).join("\n"));
         }
         self.last_end = Some(end);
     }
@@ -254,22 +300,28 @@ impl Unread {
         if same_line {
             return;
         }
-        let start = line_start(&source, offset);
-        if self.lines.last() != Some(&start) {
-            self.lines.push(start);
-        }
+        self.lines.insert(line_start(&source, offset));
     }
 
     /// Mark the nodes that begin on a line with text passed over. `int broken (from=2026-12-01)`
-    /// reads as `int broken`, `from=2026-` and `12-` with the rest passed over, and a writer that
-    /// gives each node a line of its own would break the line up.
+    /// reads as `int broken` with the rest passed over, and a writer that gives each node a line of
+    /// its own would break the line up.
     fn mark_pieces(&self, nodes: &mut [OverseerNode]) {
         if self.lines.is_empty() {
             return;
         }
+        // One after another in the text, so what starts a line is looked for back to the one before.
+        let (mut at, mut start) = (0, 0);
         for node in nodes {
             let on_such_a_line = node.source_snapshot.as_ref().is_some_and(|snap| {
-                self.lines.contains(&line_start(snap.backing().0, snap.span().0))
+                let (source, here) = (snap.backing().0, snap.span().0);
+                match source.get(at..here).map(|between| between.rfind('\n')) {
+                    Some(None) => {}
+                    Some(Some(newline)) => start = at + newline + 1,
+                    None => start = line_start(source, here),
+                }
+                at = here;
+                self.lines.contains(&start)
             });
             if on_such_a_line {
                 node.parameters
@@ -288,15 +340,6 @@ fn current_source(ctx: ParserInputContext) -> Option<std::sync::Arc<str>> {
 
 fn byte_at(ctx: ParserInputContext, at: usize) -> Option<u8> {
     current_source(ctx)?.as_bytes().get(at).copied()
-}
-
-fn slice_from_offsets(ctx: ParserInputContext, start: usize, end: usize) -> String {
-    if end <= start {
-        return String::new();
-    }
-    current_source(ctx)
-        .and_then(|source| source.get(start..end).map(str::to_string))
-        .unwrap_or_default()
 }
 
 fn assign_snapshot(
@@ -488,9 +531,6 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
     // comments, and lines that could not be read.
     let mut last_node_end = input.as_ptr() as usize;
     let mut unread = Unread::default();
-    // A line passed over is passed over from where the cursor was, which may be lines of
-    // comments above it: the same text is then met again, and is said once.
-    let mut last_passed_over: Option<usize> = None;
     loop {
         // Skip EOF / pure whitespace remainder
         if cur.trim().is_empty() {
@@ -507,7 +547,9 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
             break;
         }
         // Attempt parse at after_comments
-        match parse_node_with_meta(after_comments) {
+        let node = parse_node_with_meta(after_comments);
+        learnt(|l| l.ran_out = false);
+        match node {
             Ok((rest, parsed)) => {
                 let own_end = parsed.snapshot.trailing_start_ptr;
                 let node_start_ptr = after_comments.as_ptr() as usize;
@@ -533,14 +575,14 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
             }
             Err(_) => {
                 let at = after_comments.as_ptr() as usize;
-                if !after_comments.trim().is_empty() && last_passed_over != Some(at) {
-                    last_passed_over = Some(at);
-                    unread.passed_over(&mut nodes, at);
+                if !after_comments.trim().is_empty() {
+                    unread.passed_over(&mut nodes, at, false);
                     unread.note_line(at);
                 }
-                // Failed to parse a node; consume one physical line from original cursor to avoid infinite loop
-                if let Some(pos) = cur.find('\n') {
-                    cur = &cur[pos + 1..];
+                // On by a line, from after the comments: a line on from before them may be inside one,
+                // whose words would be read as nodes.
+                if let Some(pos) = after_comments.find('\n') {
+                    cur = &after_comments[pos + 1..];
                 } else {
                     break;
                 }
@@ -552,8 +594,8 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
     // Nothing read after it: said on what came before. A document of which nothing at all could
     // be read has nowhere to say it, and opens empty.
     if let Some(last) = nodes.last_mut() {
-        for why in unread.waiting.drain(..) {
-            say_unread(last, why);
+        if !unread.waiting.is_empty() {
+            say_unread(last, unread.waiting.join("\n"));
         }
     }
     // Post-parse enhancement: heuristic pass to improve authored_dash detection for nested dash override lines.
@@ -646,7 +688,15 @@ fn skip_single_line_comment(input: &str) -> IResult<&str, ()> {
 
 /// Skip multi-line comment /* comment */
 fn skip_multi_line_comment(input: &str) -> IResult<&str, ()> {
-    map(delimited(tag("/*"), take_until("*/"), tag("*/")), |_| ())(input)
+    let (inside, _) = tag("/*")(input)?;
+    let at = inside.as_ptr() as usize;
+    if learnt(|l| l.no_comment_closes.is_some_and(|from| from <= at)) != Some(true) {
+        if let Some(end) = inside.find("*/") {
+            return Ok((&inside[end + 2..], ()));
+        }
+        learnt(|l| l.no_comment_closes = Some(at));
+    }
+    Err(nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::TakeUntil)))
 }
 
 /// Skip whitespace
@@ -745,11 +795,17 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
     }
     cur = next;
     let (next, _) = multispace0(cur)?;
-    cur = next;
+    // A name stands on the line of its type. Looked for past the end of the line, it was the type
+    // of the node below that a word alone took, and a stray word spoilt what came after it.
+    let another_node_below = cur[..cur.len() - next.len()].contains('\n')
+        && alt((parse_date_name, parse_identifier))(next).is_ok();
+    if !another_node_below {
+        cur = next;
+    }
 
     // A dash followed by a plain value is a list entry that is that value - see
     // `parse_dash_value_capture`. Looked for before a name, which would otherwise take a number.
-    let dash_value = if node_type_value.as_deref() == Some("-") {
+    let dash_value = if node_type_value.as_deref() == Some("-") && !another_node_below {
         parse_dash_value_capture(cur).ok()
     } else {
         None
@@ -757,7 +813,7 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
 
     // Parse optional name
     let name_start_ptr = cur.as_ptr() as usize;
-    let (after_name, name_opt) = if dash_value.is_some() {
+    let (after_name, name_opt) = if dash_value.is_some() || another_node_below {
         (cur, None)
     } else {
         opt(alt((parse_date_name, parse_identifier)))(cur)?
@@ -769,8 +825,10 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
         let name_end_ptr = cur.as_ptr() as usize;
         name_span = Some((name_start_ptr, name_end_ptr));
     }
-    let (next, _) = multispace0(cur)?;
-    cur = next;
+    if !another_node_below {
+        let (next, _) = multispace0(cur)?;
+        cur = next;
+    }
 
     debug_parser!(
         "[PARSER] Before parsing parameters, input: {}",
@@ -807,7 +865,9 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
         cur.chars().take(50).collect::<String>()
     );
     let body_start_ptr = cur.as_ptr() as usize;
-    let body_kind = if let Some((after_value, capture)) = dash_value {
+    let body_kind = if another_node_below {
+        BodyKind::None
+    } else if let Some((after_value, capture)) = dash_value {
         cur = after_value;
         BodyKind::DirectValue(capture)
     } else if let Ok((after_assign, capture)) = parse_value_assignment_capture(cur) {
@@ -860,6 +920,7 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
     let mut raw_value_literal: Option<String> = None;
     let mut value_parameter: Option<OverseerValue> = None;
     let mut unread_in_body: Vec<String> = Vec::new();
+    let mut too_deep = false;
 
     match body_kind {
         BodyKind::ValueAssignment(capture) => {
@@ -877,6 +938,7 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
             block_close_span = Some(capture.close_span);
             children = capture.children;
             unread_in_body = capture.unread;
+            too_deep = capture.too_deep;
         }
         BodyKind::ValueThenBlock(value, block) => {
             assignment_span = Some(value.assignment_span);
@@ -887,6 +949,7 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
             block_close_span = Some(block.close_span);
             children = block.children;
             unread_in_body = block.unread;
+            too_deep = block.too_deep;
         }
         BodyKind::None => {}
     }
@@ -932,8 +995,11 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
             .insert(crate::bases::STACKED.to_string(), OverseerValue::Template(stack));
     }
     node.children = children;
-    for why in unread_in_body {
-        say_unread(&mut node, why);
+    if !unread_in_body.is_empty() {
+        say_unread(&mut node, unread_in_body.join("\n"));
+    }
+    if too_deep {
+        node.parameters.insert(crate::marks::TOO_DEEP.to_string(), OverseerValue::Boolean(true));
     }
 
     if authored_plus {
@@ -1112,8 +1178,10 @@ fn parse_direct_value_capture(input: &str) -> IResult<&str, DirectValueCapture> 
 /// A plain value after a dash - `- "milk"`, `- 3`, `- true` - which is the entry itself, where a
 /// dash followed by a name is a field of one: `- priority = 5`.
 ///
-/// Told apart by the line: a value that ends it is an entry, one with anything after it but a
-/// comment or a closing brace is the start of something else, and the dash reads as before. The
+/// Told apart by what follows on the line: a value is an entry when nothing does, or a comment, a
+/// closing brace or the dash of the next entry - `- "a" - "b"`. With anything else after it, it is
+/// the start of something else, and the dash reads as before. A dash is the next entry's only with
+/// a space after it: `- 1 -3` is not two entries. The
 /// value used to be looked for only when nothing at all came after it, so inside a list - where
 /// the next line is the next entry - it never was: `- "a"` came out as a bare dash and a node named
 /// `a`, and `- 1` as a dash *named* 1 with no value, so a list of two counted four, or two of
@@ -1131,11 +1199,15 @@ fn parse_dash_value_capture(input: &str) -> IResult<&str, DirectValueCapture> {
         parse_unquoted_string_value,
     ))(input)?;
     let rest_of_line = remaining.split('\n').next().unwrap_or("").trim();
-    let ends_the_line = rest_of_line.is_empty()
+    let next_entry = rest_of_line
+        .strip_prefix('-')
+        .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
+    let ends_here = next_entry
+        || rest_of_line.is_empty()
         || rest_of_line.starts_with("//")
         || rest_of_line.starts_with("/*")
         || rest_of_line.starts_with('}');
-    if !ends_the_line {
+    if !ends_here {
         return Err(nom::Err::Error(nom::error::Error::new(
             input,
             nom::error::ErrorKind::Tag,
@@ -1154,15 +1226,151 @@ fn parse_dash_value_capture(input: &str) -> IResult<&str, DirectValueCapture> {
 /// Parse a block { ... } capturing brace spans
 fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
     let (after_ws, _) = multispace0(input)?;
-    let open_start_ptr = after_ws.as_ptr() as usize;
-    let (mut cursor, _) = char('{')(after_ws)?;
+    let (inside, _) = char('{')(after_ws)?;
+    let at = after_ws.as_ptr() as usize;
+    let deep = learnt(|l| {
+        if l.open_blocks.contains(&at) {
+            return None;
+        }
+        l.blocks += 1;
+        Some(l.blocks)
+    });
+    let captured = match deep {
+        Some(None) => None,
+        Some(Some(deep)) if deep > crate::deep::BLOCKS_DEEP => block_not_read(after_ws, inside),
+        _ => crate::deep::with_room(|| read_block(after_ws, inside)),
+    };
+    learnt(|l| {
+        if deep != Some(None) {
+            l.blocks -= 1;
+        }
+        if captured.is_none() {
+            l.open_blocks.insert(at);
+            l.ran_out = true;
+        }
+    });
+    captured.ok_or_else(|| nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Char)))
+}
+
+/// The text from the `}` that closes a block on, given what stands after its `{`: past those in
+/// strings, comments and blocks of its own. None when nothing closes it.
+fn closing_brace(inside: &str) -> Option<&str> {
+    let mut open = 1;
+    let mut cursor = inside;
+    loop {
+        cursor = &cursor[cursor.find(['{', '}', '"', '/'])?..];
+        let rest = &cursor[1..];
+        cursor = match cursor.as_bytes()[0] {
+            b'"' => parse_quoted_string_value(cursor).map_or(rest, |(after, _)| after),
+            b'/' => alt((skip_single_line_comment, skip_multi_line_comment))(cursor).map_or(rest, |(after, _)| after),
+            b'{' => {
+                open += 1;
+                rest
+            }
+            _ => {
+                open -= 1;
+                if open == 0 {
+                    return Some(cursor);
+                }
+                rest
+            }
+        };
+    }
+}
+
+/// What follows the rest of a line in a block that cannot be read, and whether a block it opens
+/// was passed over with it.
+///
+/// Its words are not looked at as nodes: read in pairs, as a type and a name, they would stand
+/// among the real ones. It ends early at the `}` of the block it is in and at a `//` comment, and
+/// goes on to the `}` of a block it opens, which would else close the one it is in.
+fn past_the_line(line: &str) -> (&str, bool) {
+    let mut cursor = line;
+    let mut with_a_block = false;
+    loop {
+        let Some(at) = cursor.find(['\n', '{', '}', '"', '/']) else {
+            return (&cursor[cursor.len()..], with_a_block);
+        };
+        cursor = &cursor[at..];
+        let rest = &cursor[1..];
+        cursor = match cursor.as_bytes()[0] {
+            b'"' => {
+                // Closed on this line or not a string at all: a stray quote would take what is
+                // below it up to the next one.
+                let on_the_line = cursor.split('\n').next().unwrap_or(cursor);
+                parse_quoted_string_value(on_the_line)
+                    .map_or(rest, |(after, _)| &cursor[on_the_line.len() - after.len()..])
+            }
+            b'/' if rest.starts_with('*') => match skip_multi_line_comment(cursor) {
+                Ok((after, _)) if cursor[..cursor.len() - after.len()].contains('\n') => return (after, with_a_block),
+                Ok((after, _)) => after,
+                Err(_) => rest,
+            },
+            b'/' if !rest.starts_with('/') => rest,
+            b'{' => {
+                let brace = cursor.as_ptr() as usize;
+                let known_open = learnt(|l| l.open_blocks.contains(&brace)) == Some(true);
+                match if known_open { None } else { closing_brace(rest) } {
+                    Some(close) => {
+                        with_a_block = true;
+                        &close[1..]
+                    }
+                    None => {
+                        learnt(|l| l.open_blocks.insert(brace));
+                        rest
+                    }
+                }
+            }
+            _ => return (cursor, with_a_block),
+        };
+    }
+}
+
+/// How much of `text`, which follows something on its line, is the rest of a line that cannot be
+/// read: 0 when it begins a node, or when a block or a comment in it goes on to another line.
+pub(crate) fn unread_beside(text: &str) -> usize {
+    let begins_a_node = match text.strip_prefix('+') {
+        Some(rest) if rest.starts_with('-') => false,
+        Some(rest) if rest.starts_with(char::is_whitespace) => true,
+        rest => alt((map(parse_template_value, |_| ()), map(parse_node_type, |_| ())))(rest.unwrap_or(text)).is_ok(),
+    };
+    if begins_a_node {
+        return 0;
+    }
+    let passed = &text[..text.len() - past_the_line(text).0.len()];
+    if passed.contains('\n') { 0 } else { passed.trim_end().len() }
+}
+
+/// A block inside too many others, passed over whole.
+fn block_not_read<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, BlockCapture)> {
+    let close = closing_brace(inside)?;
+    let (open_ptr, close_ptr) = (whole.as_ptr() as usize, close.as_ptr() as usize);
+    let line = unread_at(open_ptr).map_or(0, |(line, _)| line);
+    let why = format!(
+        "The {{ on line {line} stands inside {} others, and nothing in it is read",
+        crate::deep::BLOCKS_DEEP
+    );
+    Some((
+        &close[1..],
+        BlockCapture {
+            children: Vec::new(),
+            open_span: (open_ptr, open_ptr + 1),
+            close_span: (close_ptr, close_ptr + 1),
+            unread: vec![why],
+            too_deep: true,
+        },
+    ))
+}
+
+/// What a block holds, up to its `}`; None when nothing closes it. `whole` begins with its `{`,
+/// and `inside` after it.
+fn read_block<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, BlockCapture)> {
+    let open_start_ptr = whole.as_ptr() as usize;
+    let mut cursor = inside;
     let open_end_ptr = cursor.as_ptr() as usize;
     let mut children: Vec<OverseerNode> = Vec::new();
     let mut pending_whitespace_bytes: usize = 0;
     let mut unread = Unread::default();
-    // Inside a block the parser passes over what it cannot read a character at a time, until
-    // something reads again; the run is said once, from where it began.
-    let mut passing_over: Option<usize> = None;
     // Where what stands before the next node begins, once text has been passed over: the text is
     // part of it, as a comment is, or the writer would have nowhere to give it back from.
     let mut passed_from: Option<usize> = None;
@@ -1178,33 +1386,32 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
         let node_start_ptr = after_comments.as_ptr() as usize;
 
         if let Some(rest) = after_comments.strip_prefix('}') {
-            if let Some(at) = passing_over.take() {
-                unread.passed_over(&mut children, at);
-            }
             unread.mark_pieces(&mut children);
             for (idx, ch) in children.iter_mut().enumerate() {
                 ch.set_child_original_index(Some(idx));
             }
             let close_start_ptr = after_comments.as_ptr() as usize;
             let close_end_ptr = rest.as_ptr() as usize;
-            return Ok((
+            return Some((
                 rest,
                 BlockCapture {
                     children,
                     open_span: (open_start_ptr, open_end_ptr),
                     close_span: (close_start_ptr, close_end_ptr),
                     unread: unread.waiting,
+                    too_deep: false,
                 },
             ));
         }
 
-        match parse_node_with_meta(after_comments) {
+        let node = parse_node_with_meta(after_comments);
+        if learnt(|l| l.ran_out) == Some(true) {
+            return None;
+        }
+        match node {
             Ok((rest, parsed)) => {
                 let trailing_whitespace_bytes = parsed.snapshot.trailing_whitespace_bytes;
                 let own_end = parsed.snapshot.trailing_start_ptr;
-                if let Some(at) = passing_over.take() {
-                    unread.passed_over(&mut children, at);
-                }
                 passed_from = None;
                 let mut node = finalize_parsed_node(parsed, leading_ptr, node_start_ptr);
                 unread.read(&mut node, own_end);
@@ -1231,23 +1438,18 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
                     break;
                 }
                 passed_from = Some(leading_ptr);
+                // On from after the comments, whose words would else be read as nodes.
+                let (after_line, with_a_block) = past_the_line(after_comments);
                 if !after_comments.is_empty() {
-                    passing_over.get_or_insert(node_start_ptr);
+                    unread.passed_over(&mut children, node_start_ptr, with_a_block);
                     unread.note_line(node_start_ptr);
                 }
-                // One character on, not one byte: a byte inside a character of several (an
-                // accented letter in a name nothing could read) is no place to cut the text.
-                // On from after the comments, whose words would else be read as nodes.
-                let step = after_comments.chars().next().map_or(0, char::len_utf8);
-                cursor = &after_comments[step..];
+                cursor = after_line;
             }
         }
     }
 
-    Err(nom::Err::Error(nom::error::Error::new(
-        input,
-        nom::error::ErrorKind::Char,
-    )))
+    None
 }
 
 /// Parse different types of values
@@ -1294,10 +1496,15 @@ fn parse_formula_value(input: &str) -> IResult<&str, OverseerValue> {
     // Expect the opening '$( '
     let (after_open, _) = tag("$(")(input)?;
 
-    if let Some(end) = crate::formula_evaluator::formula_end(after_open) {
-        let content = &after_open[..end];
-        let remaining = &after_open[end + 1..];
-        return Ok((remaining, OverseerValue::Formula(content.into())));
+    let at = after_open.as_ptr() as usize;
+    if learnt(|l| l.open_brackets.contains(&at)) != Some(true) {
+        if let Some(end) = crate::formula_evaluator::formula_end(after_open) {
+            let content = &after_open[..end];
+            let remaining = &after_open[end + 1..];
+            return Ok((remaining, OverseerValue::Formula(content.into())));
+        }
+        let open = crate::formula_evaluator::never_closed(after_open);
+        learnt(|l| l.open_brackets.extend(open.into_iter().map(|i| at + i)));
     }
 
     // If we reach here, no matching ')'

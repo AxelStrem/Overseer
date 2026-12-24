@@ -112,9 +112,20 @@ pub(super) fn refresh_sort_keys_holding(
         };
         if let Some(node) = crate::addressing::node_at_indices_mut(nodes, &list.at) {
             for (child, key) in node.children.iter_mut().zip(keys) {
-                child.parameters.insert(marks::UI_SORT_KEY.to_string(), key);
+                child.parameters.insert(marks::UI_SORT_KEY.to_string(), key_for_the_page(key));
             }
         }
+    }
+}
+
+/// A sort key as the page is given it. The page puts keys in order as numbers or as plain text, so
+/// text, a date or a timestamp goes as the text the engine itself would compare it by.
+fn key_for_the_page(key: OverseerValue) -> OverseerValue {
+    match key {
+        OverseerValue::String(_) | OverseerValue::Date(_) | OverseerValue::Timestamp(_) => {
+            OverseerValue::String(crate::formula_evaluator::FormulaEvaluator::text_compared(&key).into_owned())
+        }
+        other => other,
     }
 }
 
@@ -142,7 +153,7 @@ pub(super) fn compute_list_ui_sort_keys(nodes: &mut [OverseerNode]) {
             entry = &mut entry.children[c];
         }
         // Store as internal UI-only key
-        entry.parameters.insert(marks::UI_SORT_KEY.to_string(), key);
+        entry.parameters.insert(marks::UI_SORT_KEY.to_string(), key_for_the_page(key));
     }
 }
 

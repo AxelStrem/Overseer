@@ -301,7 +301,7 @@ knowing about because each has a cost:
   the summariser's version and holding every chain's summary of it by the chain with its entries'
   template, so a server that has just started reads no part a summary was kept for, and one file
   for each part rather than one for each chain. Kept by the summariser's version, which a change
-  to how summaries are made raises, rather than by the build as the documents are: a deploy of a
+  to how summaries are made raises, rather than by the program's sources as the documents are: a deploy of a
   new server reads the summaries the old one wrote, where it used to read every part of every
   tracker's history again on its first open. Summaries made meanwhile are added to their part's file in the
   background, which keeps the 64 chains written last.

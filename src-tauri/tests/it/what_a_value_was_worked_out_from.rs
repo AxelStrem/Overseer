@@ -64,10 +64,73 @@ tab shop (label="Shop") {
 }
 "#;
 
-/// Whether anything recorded as a dependency of `value` matches, allowing for the path being a
-/// container of what was actually read.
+/// Whether `value` read this, itself or through its formula, which is recorded under a name of its
+/// own.
 fn depends_on(graph: &dependencies::Graph, value: &str, wanted: &str) -> bool {
-    graph.reads(value).iter().any(|read| read == wanted)
+    graph.reads(value).iter().any(|read| {
+        read == wanted || (read.contains('$') && depends_on(graph, read, wanted))
+    })
+}
+
+/// A list where each entry's balance is the one before or after it plus one.
+fn chain(length: usize, newest_first: bool) -> String {
+    let formula = if newest_first {
+        format!("nth == {length} ? 1 : L.find(nth + 1)/balance + 1")
+    } else {
+        "nth == 1 ? 1 : L.find(nth - 1)/balance + 1".to_string()
+    };
+    let entries: String = (1..=length).map(|nth| format!("    - {{\n        - nth = {nth}\n    }}\n")).collect();
+    format!(
+        "div (hidden=true) {{\n    div Move {{\n        int nth = 0\n        int balance = $({formula})\n    }}\n}}\nlist L (entry=<Move>, key=\"nth\") {{\n{entries}}}\n"
+    )
+}
+
+fn edges(graph: &dependencies::Graph) -> usize {
+    graph.values().iter().map(|value| graph.reads(value).len()).sum()
+}
+
+#[test]
+fn a_chain_of_values_is_recorded_a_link_at_a_time_whichever_way_it_is_read() {
+    let _shared = shared();
+    // Counted rather than timed. Each value used to be recorded as reading all that the ones it
+    // read had read, so a balance kept newest first had edges by the square of its length.
+    for newest_first in [true, false] {
+        let (short, long) = (edges(&graph_of(&chain(40, newest_first))), edges(&graph_of(&chain(80, newest_first))));
+        assert!(long <= short * 2 + 10, "newest first {newest_first}: {short} edges for 40 entries, {long} for 80");
+    }
+}
+
+#[test]
+fn a_change_at_the_far_end_of_a_chain_reaches_every_link() {
+    let _shared = shared();
+    for (newest_first, far) in [(true, 40), (false, 1)] {
+        let graph = graph_of(&chain(40, newest_first));
+        let far = graph
+            .values()
+            .into_iter()
+            .map(|value| dependencies::Graph::node_of(&value).to_string())
+            .find(|node| node.starts_with("L/") && node.ends_with(&format!("__{far}/balance")))
+            .expect("the far end was not recorded");
+        let nth = far.replace("/balance", "/nth");
+        let reached = graph.nodes_to_work_out_again(&[nth]);
+        let balances = reached.iter().filter(|node| node.starts_with("L/") && node.ends_with("/balance")).count();
+        assert_eq!(balances, 40, "newest first {newest_first}: {reached:?}");
+    }
+}
+
+#[test]
+fn a_value_that_read_the_theme_holds_what_the_theme_was_made_from() {
+    let _shared = shared();
+    let me = "div me {\n    string name = \"a\"\n}\n";
+    let theme = "div theme {\n    string text = $(/me/name)\n}\n";
+    let doc = "tab doc {\n    string title = $(/theme/text)\n}\n";
+    let names = ["theme".to_string(), "me".to_string(), "mode".to_string()];
+    // Whichever stands first, and so whether the theme was worked out before the title or for it.
+    for source in [[me, theme, doc].concat(), [doc, theme, me].concat()] {
+        assert_eq!(graph_of(&source).names_read_from_outside(&names), ["theme", "me"], "{source}");
+    }
+    // What the theme alone reads is no value of the document's.
+    assert!(graph_of(&[me, theme].concat()).names_read_from_outside(&names).is_empty());
 }
 
 #[test]
@@ -171,7 +234,9 @@ fn the_food_tracker_records_what_its_days_are_made_of() {
 
     let reaches_the_meals = day_totals
         .iter()
-        .any(|v| graph.reads(v).iter().any(|r| r.contains("intake")));
+        .any(|v| graph.reads(v).iter().any(|r| {
+            r.contains("intake") || (r.contains('$') && graph.reads(r).iter().any(|r| r.contains("intake")))
+        }));
     assert!(
         reaches_the_meals,
         "a day's calories do not depend on what was eaten: {:?}",

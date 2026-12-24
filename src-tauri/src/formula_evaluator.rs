@@ -52,7 +52,7 @@ mod unit_tests;
 
 pub use self::frames::KeptMount;
 pub use self::pass::{ClockPin, IndexesHeld, Pass, PressScope, Reads};
-pub(crate) use self::parse::formula_end;
+pub(crate) use self::parse::{formula_end, never_closed};
 
 /// A value bound in lambda evaluation: either a node reference or a value
 #[derive(Debug, Clone)]
@@ -129,7 +129,8 @@ pub enum FormulaExpression {
     },
     Conditional {
         condition: Box<FormulaExpression>,
-        then_branch: Box<FormulaExpression>,
+        /// None in `a ?: b`, whose answer is the condition's own.
+        then_branch: Option<Box<FormulaExpression>>,
         else_branch: Box<FormulaExpression>,
     },
     // Follow a child path from an expression that resolves to a node, e.g., expr/child/grand
@@ -536,18 +537,20 @@ impl FormulaEvaluator {
             None
         };
         if let Some(key) = memo_key.as_ref() {
-            if let Some((hit, reads)) = Self::memo_lookup(&context.reads, key) {
+            if let Some((hit, read)) = Self::memo_lookup(&context.reads, key) {
                 // The answer came from the cache, so none of the reads that produced it happen
                 // again - and whatever asked for it would look as though it depends on nothing.
-                // Saying them again is what the second evaluation would have done.
-                crate::dependencies::replay_reads(&reads);
+                // It read this formula, whose own reads are recorded under its name.
+                if let Some(read) = read {
+                    crate::dependencies::note_read_of_formula(read);
+                }
                 return Ok(hit);
             }
         }
-        // Worked out under its own name, so its reads can be kept with it as well as attributed
-        // to whatever asked. Costs nothing when no graph is being recorded.
+        // Worked out under its own name, which is what whatever asked is recorded as reading.
+        // Costs nothing when no graph is being recorded.
         let cuts_before = Self::circles_cut();
-        let (outcome, reads) = crate::dependencies::reads_while(
+        let (outcome, read) = crate::dependencies::reads_while(
             // Built only when it will be used: this runs for every formula in the document on
             // every pass, and joining a path and a formula into a string each time made opening
             // the food tracker six times slower than resolving it.
@@ -561,7 +564,7 @@ impl FormulaEvaluator {
         // and the value moved a pass later for no reason in the document.
         if let (Some(key), Ok(value)) = (memo_key, outcome.as_ref()) {
             if Self::circles_cut() == cuts_before {
-                Self::memo_store(&context.reads, key, value.clone(), reads);
+                Self::memo_store(&context.reads, key, value.clone(), read);
             }
         }
         outcome
@@ -603,7 +606,8 @@ impl FormulaEvaluator {
             return Ok(OverseerValue::Null);
         };
 
-        // Evaluate the parsed expression
+        // Evaluate the parsed expression. A field may read one that reads another, down a list of
+        // thousands: `evaluate_expression` sees to the stack that takes.
         // Named for the line below, which only a debugging build has.
         #[allow(clippy::let_and_return)]
         let result = Self::evaluate_expression(&expression, context);
@@ -616,8 +620,15 @@ impl FormulaEvaluator {
     }
 
     /// Evaluate a parsed FormulaExpression within the given context
-    #[allow(clippy::let_and_return, reason = "the debug-evaluator feature prints each result before it is returned")]
     fn evaluate_expression(
+        expr: &FormulaExpression,
+        context: &EvaluationContext,
+    ) -> Result<OverseerValue, OverseerError> {
+        crate::deep::with_room(|| Self::evaluate_expression_here(expr, context))
+    }
+
+    #[allow(clippy::let_and_return, reason = "the debug-evaluator feature prints each result before it is returned")]
+    fn evaluate_expression_here(
         expr: &FormulaExpression,
         context: &EvaluationContext,
     ) -> Result<OverseerValue, OverseerError> {
@@ -753,7 +764,10 @@ impl FormulaEvaluator {
                 let cond_bool = Self::value_to_bool(&cond_val)?;
                 debug_evaluator!("[EVAL] Ternary condition {:?} => {}", cond_val, cond_bool);
                 if cond_bool {
-                    Self::evaluate_expression(then_branch, context)
+                    match then_branch {
+                        Some(then_branch) => Self::evaluate_expression(then_branch, context),
+                        None => Ok(cond_val),
+                    }
                 } else {
                     Self::evaluate_expression(else_branch, context)
                 }

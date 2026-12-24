@@ -71,6 +71,8 @@ url = "2"
 # Locks that do not poison, so one panic cannot turn a cache, the accounts or the source registry off
 # until a restart: every lock in `src` is one of these. tokio compiles it anyway.
 parking_lot = "0.12"
+# More stack where a document's own shape decides how deep the work goes - see `deep`.
+stacker = "0.1"
 
 # Telling the kernel which files it need not keep in its cache - see `document_disk::let_go`.
 [target.'cfg(target_os = "linux")'.dependencies]

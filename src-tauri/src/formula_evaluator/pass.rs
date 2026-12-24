@@ -7,19 +7,27 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
+use crate::dependencies::FormulaRead;
 use super::frames::Boundary;
 use super::indexes::EqualityIndex;
 use super::{CLOCK, FormulaEvaluator, PRESSED_ENTRY};
 
 /// What a pass has worked out already: each formula, by where it stands and what it says, with its
-/// value and what it was worked out from - see `Pass::memo`.
-type Memo = HashMap<(String, String), (OverseerValue, Vec<String>)>;
+/// value and the name it was recorded under, if it was - see `Pass::memo`.
+type Memo = HashMap<(String, String), (OverseerValue, Option<FormulaRead>)>;
 
 /// The indexes a pass has built, by the list's address in memory and the field it is keyed on;
 /// `None` for a list that cannot be indexed - see `Pass::indexes`.
 type Indexes = HashMap<(usize, String), Option<EqualityIndex>>;
 
+/// The depths a pass has worked out for trees by a parent field: for a list, by its address in
+/// memory, its `tree=` field and its key field, the depth of each entry by the entry's own
+/// address - see `FormulaEvaluator::depth_by_parent`.
+type TreeDepths = HashMap<(usize, String, String), HashMap<usize, i64>>;
+
 thread_local! {
+    /// See `FormulaEvaluator::trees_measured`.
+    static TREES_MEASURED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// See `FormulaEvaluator::circles_cut`.
     pub(super) static CIRCLES_CUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// See `FormulaEvaluator::doubts`.
@@ -89,6 +97,9 @@ pub struct Pass {
     /// A stored `None` is a verdict rather than a gap - it records that this list cannot be
     /// indexed, so a list of numbers is examined once instead of on each of thousands of calls.
     indexes: RefCell<Option<Indexes>>,
+    /// The depths of the trees measured during this pass, held for exactly as long as the indexes
+    /// and for the same reason.
+    depths: RefCell<Option<TreeDepths>>,
     /// The same for the levels steps are taken into, held exactly as long.
     steps: crate::addressing::StepIndexes,
     /// Where every node is, gathered the first time one is asked for.
@@ -110,6 +121,7 @@ impl Pass {
             document: (document.as_ptr() as usize, document.len()),
             memo: None,
             indexes: RefCell::default(),
+            depths: RefCell::default(),
             steps: Default::default(),
             paths: OnceCell::new(),
             boundaries: OnceCell::new(),
@@ -162,6 +174,7 @@ impl Pass {
 
     fn index_from_here(&self) {
         *self.indexes.borrow_mut() = Some(HashMap::new());
+        *self.depths.borrow_mut() = Some(HashMap::new());
         self.steps.hold();
     }
 
@@ -185,6 +198,7 @@ pub struct IndexesHeld<'p> {
 impl Drop for IndexesHeld<'_> {
     fn drop(&mut self) {
         *self.pass.indexes.borrow_mut() = None;
+        *self.pass.depths.borrow_mut() = None;
         self.pass.steps.let_go();
     }
 }
@@ -518,12 +532,12 @@ impl FormulaEvaluator {
         Self::get_effective_param(&node.parameters, "value").cloned()
     }
 
-    /// The answer a pass has kept, and what it was worked out from.
-    pub(super) fn memo_lookup(reads: &Reads, key: &(String, String)) -> Option<(OverseerValue, Vec<String>)> {
+    /// The answer a pass has kept, and the name it was recorded under.
+    pub(super) fn memo_lookup(reads: &Reads, key: &(String, String)) -> Option<(OverseerValue, Option<FormulaRead>)> {
         reads.pass()?.memo.as_ref()?.borrow().get(key).cloned()
     }
 
-    pub(super) fn memo_store(reads: &Reads, key: (String, String), value: OverseerValue, read: Vec<String>) {
+    pub(super) fn memo_store(reads: &Reads, key: (String, String), value: OverseerValue, read: Option<FormulaRead>) {
         if let Some(memo) = reads.pass().and_then(|pass| pass.memo.as_ref()) {
             memo.borrow_mut().insert(key, (value, read));
         }
@@ -532,5 +546,39 @@ impl FormulaEvaluator {
     /// Whether what is worked out is kept at all.
     pub(super) fn keeps_answers(reads: &Reads) -> bool {
         reads.pass().is_some_and(|pass| pass.memo.is_some())
+    }
+
+    /// How deep an entry stands in the tree its list draws by a parent field, from the depths of
+    /// the whole list: worked out by `measure` the first time a pass asks, and every time when
+    /// nothing holds the document still. `None` for a node that is not one of the list's own.
+    pub(super) fn depth_by_parent(
+        reads: &Reads,
+        list: &OverseerNode,
+        tree: &str,
+        key: &str,
+        entry: &OverseerNode,
+        measure: impl FnOnce() -> Vec<i64>,
+    ) -> Option<i64> {
+        let entry = entry as *const OverseerNode as usize;
+        let measured = || {
+            TREES_MEASURED.with(|n| n.set(n.get() + 1));
+            let addresses = list.children.iter().map(|child| child as *const OverseerNode as usize);
+            addresses.zip(measure()).collect::<HashMap<usize, i64>>()
+        };
+        let mut kept = reads.pass().map(|pass| pass.depths.borrow_mut());
+        match kept.as_mut().and_then(|kept| kept.as_mut()) {
+            Some(kept) => kept
+                .entry((list as *const OverseerNode as usize, tree.to_string(), key.to_string()))
+                .or_insert_with(measured)
+                .get(&entry)
+                .copied(),
+            None => measured().get(&entry).copied(),
+        }
+    }
+
+    /// How many times on this thread the depths of a whole list were worked out: the answers are
+    /// the same either way, so only a count can tell that they were kept.
+    pub fn trees_measured() -> u64 {
+        TREES_MEASURED.with(|n| n.get())
     }
 }
