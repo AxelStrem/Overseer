@@ -345,13 +345,30 @@ fn a_list_with_entries_on_the_line_of_its_brace_is_opened_up_by_a_write() {
 }
 
 #[test]
+fn text_that_cannot_be_read_stays_beside_the_entry_it_follows() {
+    const ADD: &str = "append (list=\"/t/L\") { - k = \"z\" }";
+    const LIST: &str = "    list L (entry=<Item>, key=\"k\") {\n";
+    for beside in [" ?? note", " ?? !!! // why", " /* one */ ?? a note", " ?? { a } note"] {
+        for next in ["", "        - { - k = \"b\" }\n", "        ?? below\n"] {
+            // A line of its own at the end of a list stays at its end.
+            let (above, below) = if next.contains("??") { ("", next) } else { (next, "") };
+            becomes(
+                &format!("{LIST}        - {{ - k = \"a\" }}{beside}\n{next}    }}\n"),
+                Press(ADD),
+                &format!("{LIST}        - {{ - k = \"a\" }}{beside}\n{above}{NEW_K}{below}    }}\n"),
+            );
+        }
+    }
+}
+
+#[test]
 fn a_list_of_values_on_the_line_of_its_brace_is_opened_up_by_a_write() {
     const ADD: &str = "append (list=\"/t/L\", value=\"z\")";
     const LIST: &str = "    list L (entry=<Word>) {";
     for (body, opened) in [
         (" - \"a\" }", "        - \"a\"\n"),
         (" - \"a\" /* one */ - \"b\" // two\n        - \"c\"\n    }", "        - \"a\"\n        /* one */ - \"b\" // two\n        - \"c\"\n"),
-        // A value written straight after another stays beside it.
+        // A value with more after it on its line cannot be read, and what follows the dash stays there.
         (" - \"a\" - \"b\" }", "        - \"a\" - \"b\"\n"),
         (" - \"a\" - \"b\"\n        - \"c\"\n    }", "        - \"a\" - \"b\"\n        - \"c\"\n"),
     ] {

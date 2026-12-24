@@ -245,8 +245,9 @@ impl FileOperations {
     }
 
     /// The comments on the line `at` stands in, from there to the last of them, when nothing else
-    /// follows them on it: `  // kept` after an entry's brace. They belong to what they stand
-    /// beside, so they are written with it and are no part of what lies before the next node.
+    /// follows them on it but text that could not be read, which is taken with them: `  // kept`
+    /// after an entry's brace. They belong to what they stand beside, so they are written with it
+    /// and are no part of what lies before the next node.
     fn comments_beside(source: &str, at: usize) -> &str {
         let Some(rest) = source.get(at..) else { return "" };
         let mut end = 0;
@@ -262,8 +263,13 @@ impl FileOperations {
                 end = start + close + 2;
                 continue;
             }
-            let ends_here = next.is_empty() || next.starts_with(['\n', '\r', '}']);
-            return if ends_here { &rest[..end] } else { "" };
+            if next.is_empty() || next.starts_with(['\n', '\r', '}']) {
+                return &rest[..end];
+            }
+            match crate::parser::unread_beside(next) {
+                0 => return "",
+                unread => end = start + unread,
+            }
         }
     }
 
@@ -279,7 +285,7 @@ impl FileOperations {
     fn own_leading(snap: &NodeSourceSnapshot) -> &str {
         let leading = snap.leading_trivia();
         let Some((start, _)) = snap.leading_span() else { return leading };
-        if !matches!(snap.origin, SnapshotOrigin::Parsed) || !leading.contains('/') {
+        if !matches!(snap.origin, SnapshotOrigin::Parsed) || leading.trim().is_empty() {
             return leading;
         }
         let source: &str = snap.backing().0;

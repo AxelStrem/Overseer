@@ -89,6 +89,8 @@ list Items (entry=string) {
 
 A line that cannot be read - a string without its closing quote, a `{` never closed, a stray word - does not stop the rest of the document from being read. It is passed over and left in the file as it stands, and the page says so in red on the nearest node, with its line: `The text on line 2 has no closing quote: string name = "A page`.
 
+Inside a block it is the rest of the line, from where reading failed, that is passed over: `int a = 1 ?? note` still gives `a`. A `{` on that part of the line takes the block it opens with it, up to its `}`. A name stands on the same line as its type, so a word alone on a line is a node without a name and takes nothing from the line below.
+
 Blocks can stand 200 deep inside one another. One deeper than that is passed over whole and left in the file in the same way.
 
 ### 2. Data Types

@@ -248,12 +248,10 @@ fn the_same_walk_merges_a_list_entry() {
 #[test]
 fn a_plus_never_combines_with_a_dash() {
     let _shared = shared();
-    // A block steps over what it cannot read a character at a time, so `+-` is read as the `-`
-    // after it: an ordinary element, not a new one.
-    let nodes = resolved("tab t {\n    +- x = 1\n}\n");
-    let x = find(&nodes, "x").unwrap();
-    assert!(!x.authored_plus);
-    assert!(x.authored_dash);
+    // Its line cannot be read, and is passed over whole.
+    let nodes = resolved("tab t {\n    +- x = 1\n    int y = 2\n}\n");
+    assert!(find(&nodes, "x").is_none());
+    assert!(find(&nodes, "y").unwrap().parameters.contains_key("_parse_error"));
 }
 
 #[test]

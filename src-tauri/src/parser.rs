@@ -254,13 +254,12 @@ struct Unread {
     /// Where the last sibling's own text ended, and that it is the last in `nodes`.
     last_end: Option<usize>,
     waiting: Vec<String>,
-    /// Lines already said. Passing over a line a character at a time can read a word of it as a
-    /// node and then pass over the rest, and the line is still one line that could not be read.
+    /// Lines already said: a line can be passed over in two places, on either side of a block.
     said: HashSet<usize>,
     /// Where each line with text passed over starts in the document.
     lines: HashSet<usize>,
     /// Where text was last passed over, so that a long line is not searched back through for its
-    /// start at every character of it.
+    /// start at every place on it.
     noted: usize,
 }
 
@@ -270,10 +269,13 @@ fn line_start(source: &str, offset: usize) -> usize {
 }
 
 impl Unread {
-    fn passed_over(&mut self, nodes: &mut [OverseerNode], ptr: usize) {
-        let Some((line, why)) = unread_at(ptr) else { return };
+    fn passed_over(&mut self, nodes: &mut [OverseerNode], ptr: usize, with_a_block: bool) {
+        let Some((line, mut why)) = unread_at(ptr) else { return };
         if !self.said.insert(line) {
             return;
+        }
+        if with_a_block {
+            why.push_str(" - and nothing in the block it opens is read");
         }
         match (self.last_end, nodes.last_mut()) {
             (Some(end), Some(last)) if on_one_line(end, ptr) => say_unread(last, why),
@@ -302,8 +304,8 @@ impl Unread {
     }
 
     /// Mark the nodes that begin on a line with text passed over. `int broken (from=2026-12-01)`
-    /// reads as `int broken`, `from=2026-` and `12-` with the rest passed over, and a writer that
-    /// gives each node a line of its own would break the line up.
+    /// reads as `int broken` with the rest passed over, and a writer that gives each node a line of
+    /// its own would break the line up.
     fn mark_pieces(&self, nodes: &mut [OverseerNode]) {
         if self.lines.is_empty() {
             return;
@@ -574,7 +576,7 @@ pub fn parse_document(input: &str) -> IResult<&str, Vec<OverseerNode>> {
             Err(_) => {
                 let at = after_comments.as_ptr() as usize;
                 if !after_comments.trim().is_empty() {
-                    unread.passed_over(&mut nodes, at);
+                    unread.passed_over(&mut nodes, at, false);
                     unread.note_line(at);
                 }
                 // On by a line, from after the comments: a line on from before them may be inside one,
@@ -793,11 +795,17 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
     }
     cur = next;
     let (next, _) = multispace0(cur)?;
-    cur = next;
+    // A name stands on the line of its type. Looked for past the end of the line, it was the type
+    // of the node below that a word alone took, and a stray word spoilt what came after it.
+    let another_node_below = cur[..cur.len() - next.len()].contains('\n')
+        && alt((parse_date_name, parse_identifier))(next).is_ok();
+    if !another_node_below {
+        cur = next;
+    }
 
     // A dash followed by a plain value is a list entry that is that value - see
     // `parse_dash_value_capture`. Looked for before a name, which would otherwise take a number.
-    let dash_value = if node_type_value.as_deref() == Some("-") {
+    let dash_value = if node_type_value.as_deref() == Some("-") && !another_node_below {
         parse_dash_value_capture(cur).ok()
     } else {
         None
@@ -805,7 +813,7 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
 
     // Parse optional name
     let name_start_ptr = cur.as_ptr() as usize;
-    let (after_name, name_opt) = if dash_value.is_some() {
+    let (after_name, name_opt) = if dash_value.is_some() || another_node_below {
         (cur, None)
     } else {
         opt(alt((parse_date_name, parse_identifier)))(cur)?
@@ -817,8 +825,10 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
         let name_end_ptr = cur.as_ptr() as usize;
         name_span = Some((name_start_ptr, name_end_ptr));
     }
-    let (next, _) = multispace0(cur)?;
-    cur = next;
+    if !another_node_below {
+        let (next, _) = multispace0(cur)?;
+        cur = next;
+    }
 
     debug_parser!(
         "[PARSER] Before parsing parameters, input: {}",
@@ -855,7 +865,9 @@ fn parse_node_with_meta(input: &str) -> IResult<&str, ParsedNode> {
         cur.chars().take(50).collect::<String>()
     );
     let body_start_ptr = cur.as_ptr() as usize;
-    let body_kind = if let Some((after_value, capture)) = dash_value {
+    let body_kind = if another_node_below {
+        BodyKind::None
+    } else if let Some((after_value, capture)) = dash_value {
         cur = after_value;
         BodyKind::DirectValue(capture)
     } else if let Ok((after_assign, capture)) = parse_value_assignment_capture(cur) {
@@ -1234,12 +1246,12 @@ fn parse_block_capture(input: &str) -> IResult<&str, BlockCapture> {
     captured.ok_or_else(|| nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Char)))
 }
 
-/// A block inside too many others, passed over whole: to the `}` that closes it, past those in
-/// strings, comments and blocks of its own.
-fn block_not_read<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, BlockCapture)> {
+/// The text from the `}` that closes a block on, given what stands after its `{`: past those in
+/// strings, comments and blocks of its own. None when nothing closes it.
+fn closing_brace(inside: &str) -> Option<&str> {
     let mut open = 1;
     let mut cursor = inside;
-    let close = loop {
+    loop {
         cursor = &cursor[cursor.find(['{', '}', '"', '/'])?..];
         let rest = &cursor[1..];
         cursor = match cursor.as_bytes()[0] {
@@ -1252,12 +1264,80 @@ fn block_not_read<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, Block
             _ => {
                 open -= 1;
                 if open == 0 {
-                    break cursor;
+                    return Some(cursor);
                 }
                 rest
             }
         };
+    }
+}
+
+/// What follows the rest of a line in a block that cannot be read, and whether a block it opens
+/// was passed over with it.
+///
+/// Its words are not looked at as nodes: read in pairs, as a type and a name, they would stand
+/// among the real ones. It ends early at the `}` of the block it is in and at a `//` comment, and
+/// goes on to the `}` of a block it opens, which would else close the one it is in.
+fn past_the_line(line: &str) -> (&str, bool) {
+    let mut cursor = line;
+    let mut with_a_block = false;
+    loop {
+        let Some(at) = cursor.find(['\n', '{', '}', '"', '/']) else {
+            return (&cursor[cursor.len()..], with_a_block);
+        };
+        cursor = &cursor[at..];
+        let rest = &cursor[1..];
+        cursor = match cursor.as_bytes()[0] {
+            b'"' => {
+                // Closed on this line or not a string at all: a stray quote would take what is
+                // below it up to the next one.
+                let on_the_line = cursor.split('\n').next().unwrap_or(cursor);
+                parse_quoted_string_value(on_the_line)
+                    .map_or(rest, |(after, _)| &cursor[on_the_line.len() - after.len()..])
+            }
+            b'/' if rest.starts_with('*') => match skip_multi_line_comment(cursor) {
+                Ok((after, _)) if cursor[..cursor.len() - after.len()].contains('\n') => return (after, with_a_block),
+                Ok((after, _)) => after,
+                Err(_) => rest,
+            },
+            b'/' if !rest.starts_with('/') => rest,
+            b'{' => {
+                let brace = cursor.as_ptr() as usize;
+                let known_open = learnt(|l| l.open_blocks.contains(&brace)) == Some(true);
+                match if known_open { None } else { closing_brace(rest) } {
+                    Some(close) => {
+                        with_a_block = true;
+                        &close[1..]
+                    }
+                    None => {
+                        learnt(|l| l.open_blocks.insert(brace));
+                        rest
+                    }
+                }
+            }
+            _ => return (cursor, with_a_block),
+        };
+    }
+}
+
+/// How much of `text`, which follows something on its line, is the rest of a line that cannot be
+/// read: 0 when it begins a node, or when a block or a comment in it goes on to another line.
+pub(crate) fn unread_beside(text: &str) -> usize {
+    let begins_a_node = match text.strip_prefix('+') {
+        Some(rest) if rest.starts_with('-') => false,
+        Some(rest) if rest.starts_with(char::is_whitespace) => true,
+        rest => alt((map(parse_template_value, |_| ()), map(parse_node_type, |_| ())))(rest.unwrap_or(text)).is_ok(),
     };
+    if begins_a_node {
+        return 0;
+    }
+    let passed = &text[..text.len() - past_the_line(text).0.len()];
+    if passed.contains('\n') { 0 } else { passed.trim_end().len() }
+}
+
+/// A block inside too many others, passed over whole.
+fn block_not_read<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, BlockCapture)> {
+    let close = closing_brace(inside)?;
     let (open_ptr, close_ptr) = (whole.as_ptr() as usize, close.as_ptr() as usize);
     let line = unread_at(open_ptr).map_or(0, |(line, _)| line);
     let why = format!(
@@ -1285,9 +1365,6 @@ fn read_block<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, BlockCapt
     let mut children: Vec<OverseerNode> = Vec::new();
     let mut pending_whitespace_bytes: usize = 0;
     let mut unread = Unread::default();
-    // Inside a block the parser passes over what it cannot read a character at a time, until
-    // something reads again; the run is said once, from where it began.
-    let mut passing_over: Option<usize> = None;
     // Where what stands before the next node begins, once text has been passed over: the text is
     // part of it, as a comment is, or the writer would have nowhere to give it back from.
     let mut passed_from: Option<usize> = None;
@@ -1303,9 +1380,6 @@ fn read_block<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, BlockCapt
         let node_start_ptr = after_comments.as_ptr() as usize;
 
         if let Some(rest) = after_comments.strip_prefix('}') {
-            if let Some(at) = passing_over.take() {
-                unread.passed_over(&mut children, at);
-            }
             unread.mark_pieces(&mut children);
             for (idx, ch) in children.iter_mut().enumerate() {
                 ch.set_child_original_index(Some(idx));
@@ -1332,9 +1406,6 @@ fn read_block<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, BlockCapt
             Ok((rest, parsed)) => {
                 let trailing_whitespace_bytes = parsed.snapshot.trailing_whitespace_bytes;
                 let own_end = parsed.snapshot.trailing_start_ptr;
-                if let Some(at) = passing_over.take() {
-                    unread.passed_over(&mut children, at);
-                }
                 passed_from = None;
                 let mut node = finalize_parsed_node(parsed, leading_ptr, node_start_ptr);
                 unread.read(&mut node, own_end);
@@ -1361,15 +1432,13 @@ fn read_block<'a>(whole: &'a str, inside: &'a str) -> Option<(&'a str, BlockCapt
                     break;
                 }
                 passed_from = Some(leading_ptr);
+                // On from after the comments, whose words would else be read as nodes.
+                let (after_line, with_a_block) = past_the_line(after_comments);
                 if !after_comments.is_empty() {
-                    passing_over.get_or_insert(node_start_ptr);
+                    unread.passed_over(&mut children, node_start_ptr, with_a_block);
                     unread.note_line(node_start_ptr);
                 }
-                // One character on, not one byte: a byte inside a character of several (an
-                // accented letter in a name nothing could read) is no place to cut the text.
-                // On from after the comments, whose words would else be read as nodes.
-                let step = after_comments.chars().next().map_or(0, char::len_utf8);
-                cursor = &after_comments[step..];
+                cursor = after_line;
             }
         }
     }
