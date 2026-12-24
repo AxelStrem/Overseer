@@ -169,6 +169,9 @@ int effort (label="Effort", view="icons", icon="bolt-filled", limit=3, color=#dc
 - `list`: Collection with CRUD operations and two entry types:
   - **Template node entries**: `list Tasks (entry=<../TaskTemplate>)` - structured objects following a template
   - **Vanilla type entries**: `list Names (entry=string)` - simple primitive values
+
+  Entries of either kind can share a line: `list Names (entry=string) { - "Eve" - "Mallory" }` holds
+  two. The dash of the next entry has a space on both sides, so `- well-known` is one value.
 - `grid`: A fixed number of cells in rows and columns, each made from one template or type - see
   "Grids"
 - `array`: A grid of one row: a fixed number of elements, each made from one template or type -

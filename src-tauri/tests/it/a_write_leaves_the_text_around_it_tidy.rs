@@ -368,11 +368,32 @@ fn a_list_of_values_on_the_line_of_its_brace_is_opened_up_by_a_write() {
     for (body, opened) in [
         (" - \"a\" }", "        - \"a\"\n"),
         (" - \"a\" /* one */ - \"b\" // two\n        - \"c\"\n    }", "        - \"a\"\n        /* one */ - \"b\" // two\n        - \"c\"\n"),
-        // A value with more after it on its line cannot be read, and what follows the dash stays there.
-        (" - \"a\" - \"b\" }", "        - \"a\" - \"b\"\n"),
-        (" - \"a\" - \"b\"\n        - \"c\"\n    }", "        - \"a\" - \"b\"\n        - \"c\"\n"),
+        (" - \"a\" - \"b\" }", "        - \"a\"\n        - \"b\"\n"),
+        (" - \"a\" - \"b\"\n        - \"c\"\n    }", "        - \"a\"\n        - \"b\"\n        - \"c\"\n"),
+        // A value with more than an entry after it cannot be read, and what follows the dash stays there.
+        (" - \"a\" \"b\" }", "        - \"a\" \"b\"\n"),
     ] {
         becomes(&format!("{LIST}{body}\n"), Press(ADD), &format!("{LIST}\n{opened}        - \"z\"\n    }}\n"));
+    }
+}
+
+#[test]
+fn one_value_of_several_on_a_line_is_written_or_taken_out_alone() {
+    let line = |entry: &str| format!("    list L (entry={entry}) {{ - \"a\" - \"b\" - \"c\" }}\n    int y = 1\n");
+    let opened = |entry: &str, values: &str| format!("    list L (entry={entry}) {{\n{values}    }}\n    int y = 1\n");
+    becomes(&line("string"), Set("t/L/string__2", "x"), &line("string").replace("\"b\"", "\"x\""));
+    // Made from a field, an entry is written afresh, on a line of its own.
+    becomes(
+        &line("<Word>"),
+        Set("t/L/Word__2", "x"),
+        &opened("<Word>", "        - \"a\"\n        - \"x\"\n        - \"c\"\n"),
+    );
+    for (entry, second) in [("string", "string__2"), ("<Word>", "Word__2")] {
+        becomes(
+            &line(entry),
+            Press(&format!("remove (path=\"/t/L/{second}\")")),
+            &opened(entry, "        - \"a\"\n        - \"c\"\n"),
+        );
     }
 }
 

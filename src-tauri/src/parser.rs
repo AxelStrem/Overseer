@@ -1178,8 +1178,10 @@ fn parse_direct_value_capture(input: &str) -> IResult<&str, DirectValueCapture> 
 /// A plain value after a dash - `- "milk"`, `- 3`, `- true` - which is the entry itself, where a
 /// dash followed by a name is a field of one: `- priority = 5`.
 ///
-/// Told apart by the line: a value that ends it is an entry, one with anything after it but a
-/// comment or a closing brace is the start of something else, and the dash reads as before. The
+/// Told apart by what follows on the line: a value is an entry when nothing does, or a comment, a
+/// closing brace or the dash of the next entry - `- "a" - "b"`. With anything else after it, it is
+/// the start of something else, and the dash reads as before. A dash is the next entry's only with
+/// a space after it: `- 1 -3` is not two entries. The
 /// value used to be looked for only when nothing at all came after it, so inside a list - where
 /// the next line is the next entry - it never was: `- "a"` came out as a bare dash and a node named
 /// `a`, and `- 1` as a dash *named* 1 with no value, so a list of two counted four, or two of
@@ -1197,11 +1199,15 @@ fn parse_dash_value_capture(input: &str) -> IResult<&str, DirectValueCapture> {
         parse_unquoted_string_value,
     ))(input)?;
     let rest_of_line = remaining.split('\n').next().unwrap_or("").trim();
-    let ends_the_line = rest_of_line.is_empty()
+    let next_entry = rest_of_line
+        .strip_prefix('-')
+        .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
+    let ends_here = next_entry
+        || rest_of_line.is_empty()
         || rest_of_line.starts_with("//")
         || rest_of_line.starts_with("/*")
         || rest_of_line.starts_with('}');
-    if !ends_the_line {
+    if !ends_here {
         return Err(nom::Err::Error(nom::error::Error::new(
             input,
             nom::error::ErrorKind::Tag,

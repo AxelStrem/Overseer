@@ -118,3 +118,58 @@ fn an_edited_value_is_written_in_its_place() {
     assert_eq!(changed, vec![("        - \"Mallory\"", "        - \"Trent\"")], "{}", after);
     assert_eq!(DOCUMENT.lines().count(), after.lines().count(), "{}", after);
 }
+
+/// The values of the entries of a list written `{ body }`, whatever is said about the text of the
+/// document, and its bytes given back.
+fn read(entry: &str, body: &str) -> (Vec<Option<OverseerValue>>, bool) {
+    let document = format!("tab t (mutable=true) {{\n    list L (entry={entry}) {{ {body} }}\n    int after = 1\n}}\n");
+    let nodes = app_api::load_document(document.clone()).expect("open");
+    let saved = overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("save");
+    assert_eq!(saved, document);
+    assert!(nodes[0].children.iter().any(|c| c.name == "after"), "{body}");
+    let values = list(&nodes, "L").children.iter().map(|e| e.parameters.get("value").cloned()).collect();
+    (values, format!("{nodes:?}").contains("_parse_error"))
+}
+
+#[test]
+fn values_share_a_line_as_entries_with_a_block_do() {
+    let _shared = shared();
+    let text = |s: &str| Some(OverseerValue::String(s.into()));
+    let int = |i| Some(OverseerValue::Integer(i));
+    let formula = |s: &str| Some(OverseerValue::Formula(s.into()));
+    for (entry, body, values) in [
+        ("string", r#"- "a" - "b""#, vec![text("a"), text("b")]),
+        ("string", r#"- "a - b" -	"c" /* one */ - "d""#, vec![text("a - b"), text("c"), text("d")]),
+        ("string", "- \"a\" - \"b\" // two\n        - \"c\" - \"d\"\n    ", vec![text("a"), text("b"), text("c"), text("d")]),
+        ("string", "- milk - well-known - eggs", vec![text("milk"), text("well-known"), text("eggs")]),
+        ("int", "- 1 - -2 - 3", vec![int(1), int(-2), int(3)]),
+        ("bool", "- true - false", vec![Some(OverseerValue::Boolean(true)), Some(OverseerValue::Boolean(false))]),
+        ("int", "- $(1 - 2) - $(3)", vec![formula("1 - 2"), formula("3")]),
+    ] {
+        assert_eq!(read(entry, body), (values, false), "{body}");
+    }
+}
+
+#[test]
+fn a_value_with_anything_but_another_entry_after_it_is_not_read() {
+    let _shared = shared();
+    for (entry, body) in [("string", r#"- "a" ?? note"#), ("string", r#"- "a" "b""#), ("string", r#"- "a" -"b""#)] {
+        let (values, said) = read(entry, body);
+        assert!(said, "{body}: {values:?}");
+        assert!(!values.contains(&Some(OverseerValue::String("a".into()))), "{body}: {values:?}");
+    }
+}
+
+#[test]
+fn fields_on_a_line_are_still_fields() {
+    let _shared = shared();
+    let nodes = app_api::load_document(DOCUMENT.replace(
+        "- {\n            - title = \"dishes\"\n            - priority = 5\n        }",
+        "- { - priority = 5 - title = \"dishes\" }",
+    ))
+    .expect("open");
+    let rule = &list(&nodes, "Rules").children[0];
+    let field = |name: &str| rule.children.iter().find(|c| c.name == name).and_then(|c| c.parameters.get("value").cloned());
+    assert_eq!(field("title"), Some(OverseerValue::String("dishes".into())));
+    assert_eq!(field("priority"), Some(OverseerValue::Integer(5)));
+}
