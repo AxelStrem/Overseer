@@ -347,15 +347,10 @@ export class TreeMethods {
                 })
                 above = { inner: bottom, outer: box.bottom }
             })
-            // Drawn before the page laid the table out: measured again once it has.
-            if (measured.size === 0 && shows.some(Boolean) && !element.__treeMeasureAsked) {
-                element.__treeMeasureAsked = true
-                requestAnimationFrame(() => {
-                    element.__treeMeasureAsked = false
-                    if (element.isConnected) this.drawTreeLines(element)
-                })
-            }
         }
+        // Nothing had a height: the table is on a tab not shown, or not in the page yet. Its lines
+        // are drawn again once it has a size, which its watcher is told of (`watchTableWidth`).
+        element.__treeLinesUnmeasured = !!measured && measured.size === 0 && shows.some(Boolean)
         return { rows, shows, last, anyKidShows, treeAt, unlined, guttered, gap, measured }
     }
 

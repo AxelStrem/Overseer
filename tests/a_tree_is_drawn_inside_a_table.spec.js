@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 // A list that is both `view="table"` and `tree=` keeps its columns aligned: the rows stay as wide
 // as the table, and only the cell of one column - the key's, which is what a parent names, or
@@ -181,5 +181,60 @@ describe('a tree drawn inside a table', () => {
     list().style.setProperty('--ov-tree-stand', 'column')
     app.renderer.drawTreeLines(list())
     expect(list().classList.contains('tree-stands')).toBe(false)
+  })
+})
+
+// A tab not shown gives its rows no height to measure the lines by, and nothing tells when it will
+// but the watcher of the table's size.
+describe('the lines of a tree in a table that is not shown', () => {
+  let shown
+  let watchers
+  let frames
+  beforeEach(() => {
+    setupDOM()
+    sessionStorage.clear()
+    invoke.mockReset()
+    shown = false
+    watchers = []
+    frames = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(told) { this.told = told; this.on = new Set(); watchers.push(this) }
+      observe(element) { this.on.add(element) }
+      unobserve(element) { this.on.delete(element) }
+      disconnect() { this.on.clear() }
+    })
+    vi.stubGlobal('requestAnimationFrame', (run) => frames.push(run))
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => (shown ? 1000 : 0))
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => (shown ? 20 : 0))
+  })
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  const resized = () => {
+    for (const watcher of watchers) if (watcher.on.has(list())) watcher.told([], watcher)
+  }
+  const measured = () => rows().map((row) =>
+    row.querySelector(':scope > .tree-lines').style.getPropertyValue('--tree-elbow-y') !== '')
+
+  it('are not drawn again on the frames that follow', () => {
+    open(doc([['site', ''], ['pages', 'site']]))
+    const painted = vi.spyOn(app.renderer, 'paintTreeLines')
+    for (let frame = 0; frame < 5; frame++) for (const run of frames.splice(0)) run()
+    expect(painted).not.toHaveBeenCalled()
+  })
+
+  it('are measured and drawn once when it is shown', () => {
+    open(doc([['site', ''], ['pages', 'site']]))
+    const painted = vi.spyOn(app.renderer, 'paintTreeLines')
+    resized()
+    expect(painted).not.toHaveBeenCalled()
+    expect(measured()).toEqual([false, false])
+
+    shown = true
+    resized()
+    expect(painted).toHaveBeenCalledTimes(1)
+    expect(measured()).toEqual([true, true])
+
+    resized()
+    expect(painted).toHaveBeenCalledTimes(1)
   })
 })
