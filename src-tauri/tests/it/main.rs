@@ -326,6 +326,7 @@ mod each_persons_documents_are_their_own;
 mod edit_value_persists;
 mod empty_block_bodies;
 mod event_from_text;
+mod a_project_rule_spawns_items;
 mod every_project_tracker_has_a_discussion_tab;
 mod every_project_tracker_has_a_features_canvas;
 mod every_shipped_document_is_written_in_the_current_syntax;

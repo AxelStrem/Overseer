@@ -1,4 +1,4 @@
-//! `date_add_days` and `date_add_hours` answer with an error when the result is outside the years
+//! `date_add_days`, `date_add_hours` and `date_add_months` answer with an error when the result is outside the years
 //! 0000 to 9999, the ones a date is written with. The library under them panics past its own
 //! range, and a panic here is a document nobody can open.
 
@@ -29,6 +29,8 @@ fn days_too_far_from(date: &str) {
     for n in DAYS {
         out_of_range(&format!("date_add_days({date}, {n})"));
         out_of_range(&format!("date_add_days({date}, -{n})"));
+        out_of_range(&format!("date_add_months({date}, {n})"));
+        out_of_range(&format!("date_add_months({date}, -{n})"));
     }
 }
 

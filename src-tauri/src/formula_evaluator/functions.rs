@@ -81,6 +81,7 @@ pub(super) static FUNCTIONS: &[Function] = &[
     function("days_since", Takes::exactly("days_since(x)", 1), FormulaEvaluator::days_since),
     function("minutes_since", Takes::exactly("minutes_since(x)", 1), FormulaEvaluator::minutes_since),
     pure("date_add_days", Takes::exactly("date_add_days(x, n)", 2), FormulaEvaluator::date_add_days),
+    pure("date_add_months", Takes::exactly("date_add_months(x, n)", 2), FormulaEvaluator::date_add_months),
     pure("date_add_hours", Takes::exactly("date_add_hours(x, n)", 2), FormulaEvaluator::date_add_hours),
     pure("same_day", Takes::exactly("same_day(a, b)", 2), FormulaEvaluator::same_day),
     pure("weekday", Takes::exactly("weekday(x)", 1), FormulaEvaluator::weekday),
@@ -332,6 +333,52 @@ impl FormulaEvaluator {
                 "date_add_days: unsupported argument type".to_string(),
             )),
         }
+    }
+
+    /// date_add_months(x, n): the same day `n` months on, or the last day of a month too short to
+    /// have it. A month is not a number of days, so no arithmetic with `date_add_days` says this.
+    ///
+    /// A timestamp is moved by its local day and keeps its local time: the 1st at 01:00 east of
+    /// Greenwich is still the month before in UTC, and would be cut to the wrong month's length.
+    fn date_add_months(args: &[FormulaExpression], context: &EvaluationContext) -> Result<OverseerValue, OverseerError> {
+        let error = |what: &str| OverseerError::FormulaError(format!("date_add_months: {}", what));
+        let val = Self::evaluate_expression(&args[0], context)?;
+        let n: i64 = match Self::evaluate_expression(&args[1], context)? {
+            OverseerValue::Integer(i) => i,
+            OverseerValue::Float(f) => f as i64,
+            OverseerValue::String(s) => s.parse().map_err(|_| error("n must be integer"))?,
+            _ => return Err(error("n must be integer")),
+        };
+        let out_of_range = || error("the result is out of range");
+        let moved_day = |day: chrono::NaiveDate| {
+            let by = chrono::Months::new(u32::try_from(n.unsigned_abs()).ok()?);
+            let to = if n < 0 { day.checked_sub_months(by) } else { day.checked_add_months(by) };
+            to.filter(|to| (0..=9999).contains(&to.year()))
+        };
+        let text = match &val {
+            OverseerValue::Date(text) | OverseerValue::Timestamp(text) | OverseerValue::String(text) => text.trim(),
+            _ => return Err(error("unsupported argument type")),
+        };
+        if let Ok(day) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+            return moved_day(day)
+                .map(|to| OverseerValue::Date(crate::addressing::date_name(to)))
+                .ok_or_else(out_of_range);
+        }
+        let unread = || error("unable to parse timestamp/date");
+        let moment = Self::to_utc(&val).ok_or_else(unread)?;
+        let day = Self::to_local_date(&val).ok_or_else(unread)?;
+        let local = moved_day(day)
+            .ok_or_else(out_of_range)?
+            .and_time(DateTime::<Local>::from(moment).time());
+        // A time the clocks skip that day is the one an hour later, as the clocks themselves say.
+        let to = local
+            .and_local_timezone(Local)
+            .earliest()
+            .or_else(|| (local + TimeDelta::hours(1)).and_local_timezone(Local).earliest())
+            .ok_or_else(out_of_range)?;
+        Self::moved(to.with_timezone(&chrono::Utc), Some(TimeDelta::zero()))
+            .map(|to| OverseerValue::Timestamp(to.to_rfc3339()))
+            .ok_or_else(out_of_range)
     }
 
     /// same_day(a, b): true if both timestamps/dates fall on the same calendar day (local time for timestamps)

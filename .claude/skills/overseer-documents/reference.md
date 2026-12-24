@@ -60,7 +60,7 @@ side is text that doesn't read as a number.
 | --- | --- |
 | `today()`, `now()` | the local date; the moment now |
 | `days_since(x)`, `minutes_since(x)` | whole days or minutes from `x` to now, negative in the future |
-| `date_add_days(x, n)`, `date_add_hours(x, n)` | `x` moved on; hours may be fractional, kept to the second |
+| `date_add_days(x, n)`, `date_add_hours(x, n)`, `date_add_months(x, n)` | `x` moved on; hours may be fractional, kept to the second; months keep the day, or take a shorter month's last |
 | `same_day(a, b)` | whether two moments share a local day |
 | `weekday(x)`, `day_of_month(x)`, `month_of(x)` | 1 (Monday) to 7; 1 to 31; 1 to 12 |
 | `day(x)`, `week(x)`, `month(x)`, `year(x)` | sortable text: `"2026-11-03"`, `"2026-W45"`, `"2026-11"`, `"2026"` |
