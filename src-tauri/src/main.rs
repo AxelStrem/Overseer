@@ -405,7 +405,7 @@ async fn execute_overseer_event_update(request: tauri::ipc::Request<'_>) -> Resu
 /// so any file they opened is theirs to read.
 #[command]
 async fn read_overseer_source(path: String) -> Result<serde_json::Value> {
-    let text = std::fs::read_to_string(&path)
+    let text = overseer::writelock::read_to_string(&path)
         .map_err(|e| OverseerError::IoError(format!("Failed to read file: {}", e)))?;
     Ok(serde_json::json!({ "version": app_api::version_of(&text), "text": text }))
 }

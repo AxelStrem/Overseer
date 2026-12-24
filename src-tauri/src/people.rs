@@ -89,10 +89,7 @@ pub fn write(root: &Path, people: &[Person]) -> std::io::Result<()> {
     if std::fs::read(&file).ok().as_deref() == Some(wanted.as_bytes()) {
         return Ok(());
     }
-    // Written beside it and moved into place, so a reader never meets half a file.
-    let fresh = file.with_extension("tmp");
-    std::fs::write(&fresh, wanted.as_bytes())?;
-    std::fs::rename(&fresh, &file)
+    crate::writelock::replace(&file, wanted.as_bytes())
 }
 
 type Stamp = Option<(std::time::SystemTime, u64)>;
@@ -118,7 +115,7 @@ pub fn person_of(root: &Path, username: &str) -> Option<Person> {
 /// Everyone the directory in `root` names, whole - see `read`.
 fn everyone(root: &Path) -> Vec<Person> {
     let file = root.join(FILE);
-    let stamp = std::fs::metadata(&file)
+    let stamp = crate::writelock::metadata(&file)
         .ok()
         .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
     {
@@ -129,7 +126,7 @@ fn everyone(root: &Path) -> Vec<Person> {
             }
         }
     }
-    let people = std::fs::read_to_string(&file)
+    let people = crate::writelock::read_to_string(&file)
         .ok()
         .and_then(|text| crate::parser::parse_document(&text).ok().map(|(_, nodes)| nodes))
         .map(|mut nodes| {

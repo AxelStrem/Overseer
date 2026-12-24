@@ -162,13 +162,14 @@ fn look_again(path: &Path, watched: &Watched) {
     let mut seen = watched.seen.lock();
     let first = seen.heard.version.is_empty();
     let mut moved = false;
-    let meta = std::fs::metadata(path).ok();
+    let meta = crate::writelock::metadata(path).ok();
     let modified = meta.as_ref().and_then(|m| m.modified().ok());
     let len = meta.as_ref().map_or(0, |m| m.len());
     if first || seen.modified != modified || seen.len != len {
+        let Ok(text) = crate::writelock::read_to_string(path) else { return };
+        // Only once it was read: a file that could not be is asked for again at the next look.
         seen.modified = modified;
         seen.len = len;
-        let Ok(text) = std::fs::read_to_string(path) else { return };
         let version = crate::app_api::version_of(&text);
         if version != seen.heard.version {
             seen.heard.version = version;

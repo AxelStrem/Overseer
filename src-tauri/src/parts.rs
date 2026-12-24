@@ -240,7 +240,7 @@ fn without_what_a_save_reads(node: &mut OverseerNode) {
 
 /// A part's text and its nodes, parsed from its file, as `read` describes.
 fn parse(file: &Path) -> Option<(String, Vec<OverseerNode>)> {
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = crate::writelock::read_to_string(file).ok()?;
     PARSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (rest, nodes) = crate::parser::parse_document(&text).ok()?;
     if !rest.trim().is_empty() || passed_over(&nodes) {

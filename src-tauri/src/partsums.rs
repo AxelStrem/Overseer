@@ -498,7 +498,7 @@ mod on_disk {
                 return Some(*text);
             }
         }
-        let hashed = text(&std::fs::read_to_string(file).ok()?);
+        let hashed = text(&crate::writelock::read_to_string(file).ok()?);
         HASHED.lock().insert(file.to_string(), (stamp.to_string(), hashed));
         Some(hashed)
     }

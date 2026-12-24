@@ -112,7 +112,7 @@ fn entries(nodes: &[OverseerNode]) -> Vec<(String, Place)> {
 
 fn read(file: &Path) -> Result<Vec<OverseerNode>> {
     ensure(file)?;
-    let text = std::fs::read_to_string(file)
+    let text = crate::writelock::read_to_string(file)
         .map_err(|e| OverseerError::IoError(format!("could not read the menu: {}", e)))?;
     app_api::load_document(text)
 }
@@ -184,7 +184,7 @@ pub fn labelled(places: Vec<Place>, locate: impl Fn(&str) -> Option<std::path::P
 /// is worked out from the whole document; one that cannot be is no label.
 pub fn label_in(file: &Path) -> Option<String> {
     use std::io::BufRead;
-    let reader = std::io::BufReader::new(std::fs::File::open(file).ok()?);
+    let reader = std::io::BufReader::new(crate::writelock::open(file).ok()?);
     let mut head = String::new();
     for line in reader.lines().take(200) {
         let line = line.ok()?;
@@ -248,7 +248,7 @@ fn tab_label(node: &OverseerNode, beside: &Path, depth: usize) -> Option<Label> 
 /// again, a large tracker cost seconds on each of them. Otherwise the open goes through
 /// `load_document`, which holds what it works out for the next time.
 fn worked_out_label(file: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = crate::writelock::read_to_string(file).ok()?;
     crate::docmgr::manager::DocumentManager::with_document_file(Some(file.to_path_buf()), || {
         if let Some(held) = crate::document_cache::with_nodes(&text, |nodes| nodes.first().and_then(label_of)) {
             return held;

@@ -525,7 +525,7 @@ pub fn shared_by(folder: &Path) -> Vec<Share> {
 /// once their `sharing.os` has changed, or a file it is made from.
 pub fn sharing_of(folder: &Path) -> Sharing {
     let file = folder.join(SHARING);
-    let stamp = std::fs::metadata(&file)
+    let stamp = crate::writelock::metadata(&file)
         .ok()
         .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
     {
@@ -539,7 +539,7 @@ pub fn sharing_of(folder: &Path) -> Sharing {
     let (sharing, bases) = {
         let _reading = SharingRead::of(folder);
         crate::docmgr::manager::DocumentManager::with_document(Some(folder.to_path_buf()), || {
-            std::fs::read_to_string(&file).ok().map(|text| read_with_bases(&text)).unwrap_or_default()
+            crate::writelock::read_to_string(&file).ok().map(|text| read_with_bases(&text)).unwrap_or_default()
         })
     };
     SHARED.lock().insert(file, (stamp, bases, sharing.clone()));

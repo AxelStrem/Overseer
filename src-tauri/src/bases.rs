@@ -801,7 +801,7 @@ type Stamp = (std::time::SystemTime, u64);
 
 fn stamp(path: &str) -> Option<Stamp> {
     remembered(|memo| &mut memo.stamps, path.to_string(), |path| {
-        std::fs::metadata(path)
+        crate::writelock::metadata(path)
             .ok()
             .and_then(|m| m.modified().ok().map(|t| (t, m.len())))
     })
@@ -846,7 +846,7 @@ pub fn load(file: &str) -> Result<Arc<Vec<OverseerNode>>, String> {
         }
     }
     let shown = file_name(file);
-    let text = std::fs::read_to_string(&key).map_err(|_| format!("{} could not be read", shown))?;
+    let text = crate::writelock::read_to_string(&key).map_err(|_| format!("{} could not be read", shown))?;
     let nodes = Arc::new(parse_as_at(&text, &key)?);
     if let Some(now) = now {
         {

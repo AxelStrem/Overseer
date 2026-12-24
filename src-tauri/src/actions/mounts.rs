@@ -158,7 +158,7 @@ fn within_of(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
 /// When a file was last written and how long it is: what decides whether something read from it
 /// is still what it says. Anything that changes the file changes at least one of them.
 fn file_stamp(path: &str) -> Option<(std::time::SystemTime, u64)> {
-    std::fs::metadata(path)
+    crate::writelock::metadata(path)
         .ok()
         .and_then(|m| m.modified().ok().map(|t| (t, m.len())))
 }
@@ -785,7 +785,7 @@ impl ActionExecutor {
         let _reading = ReadingFile;
         let circle = CircleMet(CIRCLE_MET.with(|met| met.replace(false)));
 
-        let content = std::fs::read_to_string(path)
+        let content = crate::writelock::read_to_string(path)
             .map_err(|e| format!("Failed to read mount file '{}': {}", path, e))?;
         let (_rem, mut ext_nodes) = crate::parser::parse_document(&content)
             .map_err(|e| format!("Failed to parse mount file '{}': {:?}", path, e))?;

@@ -99,30 +99,26 @@ fn wait_for(slot: Arc<Slot>) -> Held {
     Held(slot)
 }
 
-/// Held alone while a file is put in another's place, on Windows only - see `real_path`.
+/// Held alone while a file is put in another's place, on Windows only - see `settled`.
 static REPLACING: RwLock<()> = RwLock::new(());
 
-/// `Path::canonicalize`, for a file that may be replaced at any moment - see `replace`.
+/// What `look` finds out about a file that may be replaced at any moment - see `replace`.
 ///
-/// Windows works the real path out in two steps, opening the file and then asking what the open
-/// file is called. For one replaced in between the answer is "not found", "access denied", or
-/// where the volume keeps what is deleted but still open; on a busy machine the name can even be
-/// without a file for a moment. So any answer but a plain one is asked for again with no
-/// replacement of this process's under way, which settles it. Something outside the process may
-/// be replacing the file too, so while it is there to be seen there are some more tries.
+/// Windows does not replace a file in one step: someone asking for it at that moment can be told
+/// "not found" or "access denied", though a file is there before and after. So either answer is
+/// asked for again with no replacement of this process's under way, which settles it. Something
+/// outside the process may be replacing the file too, so while it is there to be seen there are
+/// some more tries. A file that is not there is said to be missing at once.
 ///
-/// `WouldBlock` when the file is there and its path could still not be told. Elsewhere a file is
-/// replaced in one step, and there is nothing to ask twice.
-pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
-    use std::io::ErrorKind::{NotFound, PermissionDenied, WouldBlock};
+/// Nothing when the file is there and `look` was still refused. Elsewhere a file is replaced in
+/// one step, and there is nothing to ask twice. `look` must replace no file itself: it is called
+/// with `REPLACING` held.
+fn settled<T>(path: &Path, look: impl Fn() -> std::io::Result<T>) -> std::io::Result<Option<T>> {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
     const TRIES: u32 = 100;
-    let look = || {
-        let real = path.canonicalize()?;
-        if is_deleted(&real) { Err(std::io::Error::from(NotFound)) } else { Ok(real) }
-    };
     let first = look();
     if !cfg!(windows) || first.is_ok() {
-        return first;
+        return first.map(Some);
     }
     for n in 0..TRIES {
         let settled = REPLACING.read();
@@ -132,7 +128,7 @@ pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
                     return Err(e);
                 }
             }
-            answer => return answer,
+            answer => return answer.map(Some),
         }
         drop(settled);
         if n < 10 {
@@ -141,7 +137,54 @@ pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
-    Err(WouldBlock.into())
+    Ok(None)
+}
+
+/// `Path::canonicalize`, for a file that may be replaced at any moment - see `settled`.
+///
+/// Windows works the real path out in two steps, opening the file and then asking what the open
+/// file is called, so one replaced in between can also be named where the volume keeps what is
+/// deleted but still open. That is no answer either.
+///
+/// `WouldBlock` when the file is there and its path could still not be told.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    use std::io::ErrorKind::{NotFound, WouldBlock};
+    settled(path, || {
+        let real = path.canonicalize()?;
+        if is_deleted(&real) { Err(NotFound.into()) } else { Ok(real) }
+    })?
+    .ok_or_else(|| WouldBlock.into())
+}
+
+/// `look` at a file, asked again where the file was only being replaced - see `settled`.
+fn looked_at<T>(path: &Path, look: impl Fn(&Path) -> std::io::Result<T>) -> std::io::Result<T> {
+    match look(path) {
+        // A folder is refused as a file on its way out is, and will be however often it is asked.
+        Err(e) if path.is_dir() => Err(e),
+        Err(_) => settled(path, || look(path))?.map_or_else(|| look(path), Ok),
+        found => found,
+    }
+}
+
+/// `std::fs::read_to_string`, for a file read without its lock: one being replaced at that moment
+/// is read all the same. So are the three below.
+pub fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
+    looked_at(path.as_ref(), |path| std::fs::read_to_string(path))
+}
+
+/// `std::fs::read` - see `read_to_string`.
+pub fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    looked_at(path.as_ref(), |path| std::fs::read(path))
+}
+
+/// `std::fs::metadata` - see `read_to_string`.
+pub fn metadata(path: impl AsRef<Path>) -> std::io::Result<std::fs::Metadata> {
+    looked_at(path.as_ref(), |path| std::fs::metadata(path))
+}
+
+/// `std::fs::File::open` - see `read_to_string`.
+pub fn open(path: impl AsRef<Path>) -> std::io::Result<std::fs::File> {
+    looked_at(path.as_ref(), |path| std::fs::File::open(path))
 }
 
 /// Whether a real path is the one NTFS gives a file deleted while something still has it open:

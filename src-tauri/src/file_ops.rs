@@ -1,6 +1,5 @@
 use crate::marks;
 use std::collections::VecDeque;
-use tokio::fs;
 
 use crate::source_registry::SourceRegistry;
 use crate::types::*;
@@ -46,7 +45,7 @@ struct FormattingPreferences {
 
 impl FileOperations {
     pub async fn read_file(path: &str) -> Result<String> {
-        match fs::read_to_string(path).await {
+        match crate::writelock::read_to_string(path) {
             Ok(content) => Ok(content),
             Err(e) => Err(OverseerError::IoError(format!(
                 "Failed to read file '{}': {}",

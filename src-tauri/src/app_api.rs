@@ -1185,7 +1185,7 @@ fn change_document(
 /// `watch` - and it is answered the way an edit is, so the page takes it the way it takes one.
 /// Worked out as this viewer sees it, so what is theirs comes back as they left it.
 pub fn catch_up_at(path: &str, document: &str, session: &str) -> Result<ResolvedUpdate> {
-    let as_it_stands = std::fs::read_to_string(path)
+    let as_it_stands = crate::writelock::read_to_string(path)
         .map_err(|e| OverseerError::IoError(format!("could not read the document: {}", e)))?;
     let mut update = change_or_look(path, document, session, false, |_| Ok(()))?;
     // Said the way a write says it, for a later save to be checked against the file as it is now.
@@ -1240,7 +1240,7 @@ fn run_for_the_viewer_at(
     because: &str,
     only: Option<&[String]>,
 ) -> Result<ResolvedUpdate> {
-    let as_it_stands = std::fs::read_to_string(path)
+    let as_it_stands = crate::writelock::read_to_string(path)
         .map_err(|e| OverseerError::IoError(format!("could not read the document: {}", e)))?;
     let mut update = change_or_look(path, document, session, false, |nodes| {
         let owners: Vec<Vec<String>> = nodes
@@ -1487,7 +1487,7 @@ impl Opened {
         };
         // What this change takes out of the cache is what it works on - see `document_cache::Taken`.
         crate::document_cache::taking_afresh();
-        let as_it_stood = std::fs::read_to_string(path)
+        let as_it_stood = crate::writelock::read_to_string(path)
             .map_err(|e| OverseerError::IoError(format!("could not read the document: {}", e)))?;
         // Worked out as this viewer sees it, or a second press on a day button would start from
         // what the file says again and never get past the first step back.
@@ -2753,7 +2753,7 @@ pub fn show_more_at(
     until: Option<&str>,
     whole_tabs: Option<&[Vec<usize>]>,
 ) -> Result<ResolvedUpdate> {
-    let text = std::fs::read_to_string(path)
+    let text = crate::writelock::read_to_string(path)
         .map_err(|e| OverseerError::IoError(format!("could not read the document: {}", e)))?;
     let address = list_path.join("/");
     match until {
@@ -3153,7 +3153,7 @@ pub struct Settings {
 
 /// The settings kept in this file, or those every document is drawn through until there is one.
 pub fn settings_in(file: &std::path::Path) -> Settings {
-    let text = std::fs::read_to_string(file)
+    let text = crate::writelock::read_to_string(file)
         .unwrap_or_else(|_| crate::environment::DEFAULT.to_string());
     let nodes = crate::parser::parse_document(&text).map(|(_, nodes)| nodes).unwrap_or_default();
     let theme = chosen_theme(&nodes);
@@ -3414,7 +3414,7 @@ pub fn refuse_if_moved_on(
     if was.is_none() && version.is_none() {
         return Ok(());
     }
-    let Ok(on_disk) = std::fs::read_to_string(path) else {
+    let Ok(on_disk) = crate::writelock::read_to_string(path) else {
         return Ok(());
     };
     let still = match was {
@@ -3547,7 +3547,7 @@ pub fn text_of_version(path: &str, version: &str) -> Option<String> {
         return Some(text.to_string());
     }
     drop(kept);
-    let on_disk = std::fs::read_to_string(path).ok()?;
+    let on_disk = crate::writelock::read_to_string(path).ok()?;
     (version_of(&on_disk) == version).then_some(on_disk)
 }
 

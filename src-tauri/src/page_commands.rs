@@ -426,7 +426,7 @@ pub fn open_file(
 ) -> Result<Opened> {
     let OpenFile { whole_tabs, shown } = read("open_overseer_document", args)?;
     let _showing = shown.apply();
-    let content = std::fs::read_to_string(path)
+    let content = crate::writelock::read_to_string(path)
         .map_err(|e| OverseerError::IoError(format!("could not read the file: {}", e)))?;
     let version = app_api::version_of(&content);
     let nodes = open_text(content, whole_tabs, Some(document), session, opened)?;

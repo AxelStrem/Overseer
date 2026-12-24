@@ -564,7 +564,7 @@ impl DocumentRoot {
         name: &str,
     ) -> std::result::Result<Vec<OverseerNode>, RequestError> {
         let path = self.resolve(name)?;
-        let text = std::fs::read_to_string(&path)
+        let text = crate::writelock::read_to_string(&path)
             .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", name, e)))?;
         // Naming the document is what lets its mounts resolve against its own directory, and
         // what keeps two documents being served at once from deciding for each other. Named in
@@ -583,7 +583,7 @@ impl DocumentRoot {
         look: impl FnOnce(&[OverseerNode]) -> R,
     ) -> std::result::Result<R, RequestError> {
         let path = self.resolve(name)?;
-        let text = std::fs::read_to_string(&path)
+        let text = crate::writelock::read_to_string(&path)
             .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", name, e)))?;
         let full = self.full_name(name);
         self.within(Some(path.clone()), || app_api::with_document_for(text, &full, session, look))
@@ -889,7 +889,7 @@ impl DocumentRoot {
                 let path = arg_str(args, &["path"])
                     .ok_or_else(|| RequestError::Rejected("'path' is required".into()))?;
                 let file = self.resolve(&path)?;
-                let text = std::fs::read_to_string(&file)
+                let text = crate::writelock::read_to_string(&file)
                     .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", path, e)))?;
                 raw(serde_json::Value::String(text))
             }
@@ -2286,7 +2286,7 @@ impl DocumentRoot {
     /// but its bases, which are left empty.
     fn source_unparsed(&self, name: &str) -> std::result::Result<(PathBuf, Source), RequestError> {
         let path = self.resolve_for(name, crate::access::Need::ReadSource)?;
-        let text = std::fs::read_to_string(&path)
+        let text = crate::writelock::read_to_string(&path)
             .map_err(|e| RequestError::Failed(format!("could not read '{}': {}", name, e)))?;
         // A library's document is named as it was asked for, not in the asker's folder.
         let document = if name.starts_with(LIBRARY) { name.to_string() } else { self.named(name) };
@@ -2415,7 +2415,7 @@ impl DocumentRoot {
     pub fn kept_file(&self, name: &str, path: &str) -> std::result::Result<Vec<u8>, RequestError> {
         let document = self.resolve_for(name, crate::access::Need::Read)?;
         let found = app_api::kept_file(&document, path).map_err(refused_file)?;
-        std::fs::read(&found).map_err(|_| RequestError::NotFound(format!("no file '{}'", path)))
+        crate::writelock::read(&found).map_err(|_| RequestError::NotFound(format!("no file '{}'", path)))
     }
 
     /// Keeps a file beside a document, for whoever may change the document - see
