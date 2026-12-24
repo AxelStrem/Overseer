@@ -34,6 +34,7 @@ use axum::{routing::get, Router};
 use axum::Extension;
 use overseer::access::Asker;
 use overseer::accounts::{AccountError, Accounts, User};
+use overseer::request::Request;
 use overseer::server::{
     from_environment, is_loopback, is_switched_on, refuse_to_start, Access, DocumentRoot, Expect,
     KnownHosts, RequestError, SourceSince,
@@ -84,6 +85,42 @@ impl Caller {
             Caller::Visitor => Asker::Visitor,
         }
     }
+}
+
+/// What a caller's request is worked out under: who they are, and what the accounts know of them.
+/// Every route that works on documents for its caller begins here, so a document reads the same
+/// `me` whichever way it is asked for.
+fn request_of(service: &Service, caller: &Caller) -> Request {
+    let request = service.documents.request_of(caller.asker());
+    match (caller, &service.accounts) {
+        (Caller::Person(user), Some(accounts)) => {
+            // Read from the store the accounts hold in memory: a few names and dates.
+            let keys = accounts.keys(&user.username).into_iter();
+            let keys = keys.map(|key| overseer::environment::Key { name: key.name, made: key.made, used: key.used });
+            request.with_account(user.admin, keys.collect())
+        }
+        _ => request,
+    }
+}
+
+/// Runs `work` on the documents as the caller. An error is a panic in it.
+async fn worked_as<T: Send + 'static>(
+    service: &Service,
+    caller: &Caller,
+    work: impl FnOnce(&DocumentRoot) -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    worked_under(service, request_of(service, caller), work).await
+}
+
+/// The same, under a request the caller's page said more of. Off the async threads: working out a
+/// document is CPU work, long enough on a large one to block the thread it lands on.
+async fn worked_under<T: Send + 'static>(
+    service: &Service,
+    request: Request,
+    work: impl FnOnce(&DocumentRoot) -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let documents = service.documents.clone();
+    tokio::task::spawn_blocking(move || overseer::access::answering(request, || work(&documents))).await
 }
 
 /// Every request to the examples comes from a visitor, whoever sent it: nothing there is theirs
@@ -162,25 +199,11 @@ async fn command(
         };
         return json_bytes(&json!({ "result": preview }));
     }
-    let documents = service.documents.clone();
     let person = match &caller {
         Caller::Person(user) => Some(user.clone()),
         _ => None,
     };
-    let admin = person.as_ref().is_some_and(|user| user.admin);
-    // Read from the store the accounts hold in memory, for `me/keys`: a few names and dates.
-    let keys = match (&person, &service.accounts) {
-        (Some(user), Some(accounts)) => accounts
-            .keys(&user.username)
-            .into_iter()
-            .map(|key| overseer::environment::Key {
-                name: key.name,
-                made: key.made,
-                used: key.used,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    let request = request_of(&service, &caller).from_page(body.scheme, body.week_start.as_deref());
     let asked = cmd.clone();
     // What a visitor is looking at is kept apart from what the same tab looked at in someone's
     // documents, where a document of the same name may be quite another.
@@ -188,28 +211,18 @@ async fn command(
         (Caller::Visitor, Some(session)) => Some(format!("examples:{}", session)),
         (_, session) => session,
     };
-    // Resolving is CPU work, long enough on a large document to block the thread it lands on.
-    let outcome = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || {
-            // The document open beside is described in the same scopes the page's own requests
-            // for it are worked out in: its label may be a formula, read from the tree the cache
-            // holds, which is handed only to an environment that sees it as that tree was seen.
-            let within = || {
-                overseer::environment::seen_as(body.scheme.as_deref(), || {
-                    overseer::environment::weeks_start_on(body.week_start.as_deref(), || {
-                        let open = body.open.as_deref().map(|name| documents.open_beside(name));
-                        overseer::environment::beside(open, || {
-                            documents.command_raw_for(
-                                session.as_deref().unwrap_or(""),
-                                body.document.as_deref(),
-                                &cmd,
-                                &body.args,
-                            )
-                        })
-                    })
-                })
-            };
-            overseer::environment::as_admin(admin, || overseer::environment::with_keys(keys, within))
+    let outcome = worked_under(&service, request, move |documents| {
+        // The document open beside is described under the request the page's own requests for it
+        // are worked out under: its label may be a formula, read from the tree the cache holds,
+        // which is handed only to an environment that sees it as that tree was seen.
+        let open = body.open.as_deref().map(|name| documents.open_beside(name));
+        overseer::environment::beside(open, || {
+            documents.command_raw_for(
+                session.as_deref().unwrap_or(""),
+                body.document.as_deref(),
+                &cmd,
+                &body.args,
+            )
         })
     })
     .await
@@ -255,13 +268,10 @@ async fn document_or_page(
     // A stranger following a link to what is not shared with everyone is better served by the
     // way in than by a page that cannot open it.
     if wants_a_page(&headers) && matches!(caller, Caller::Stranger) {
-        let documents = service.documents.clone();
-        let asked = name.clone();
-        let public = tokio::task::spawn_blocking(move || {
-            documents.as_asker(Asker::Stranger, || documents.resolve(&asked).is_ok())
-        })
-        .await
-        .unwrap_or(false);
+        let named = name.clone();
+        let public = worked_as(&service, &caller, move |documents| documents.resolve(&named).is_ok())
+            .await
+            .unwrap_or(false);
         if !public {
             return to_sign_in(&uri);
         }
@@ -343,11 +353,6 @@ fn page_files(dir: &std::path::Path, kept: &'static str) -> Router {
             // A missing file may be there after the next release, so its absence is not kept.
             if status.is_success() || status == StatusCode::NOT_MODIFIED {
                 headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static(kept));
-            }
-            // `ServeDir` does not say that a compressed copy is only for those who take it. The
-            // compression layer says so of what it compresses itself, so this is for the rest.
-            if headers.contains_key(header::CONTENT_ENCODING) {
-                headers.insert(header::VARY, header::HeaderValue::from_static("accept-encoding"));
             }
             response
         }))
@@ -1282,10 +1287,7 @@ async fn read_at(
     Extension(caller): Extension<Caller>,
     axum::extract::Query(target): axum::extract::Query<Target>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
-    let view = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.read_at(&target.document, &target.address))
-    })
+    let view = worked_as(&service, &caller, move |documents| documents.read_at(&target.document, &target.address))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("reading panicked: {}", e))))?
         .map_err(respond)?;
@@ -1315,11 +1317,8 @@ async fn search_at(
     Extension(caller): Extension<Caller>,
     axum::extract::Query(asked): axum::extract::Query<SearchQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
-    let found = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || {
-            documents.search(&asked.document, &asked.address, &asked.q, asked.by.as_deref(), asked.limit)
-        })
+    let found = worked_as(&service, &caller, move |documents| {
+        documents.search(&asked.document, &asked.address, &asked.q, asked.by.as_deref(), asked.limit)
     })
         .await
         .map_err(|e| respond(RequestError::Failed(format!("searching panicked: {}", e))))?
@@ -1347,7 +1346,6 @@ async fn read_source(
     headers: HeaderMap,
     axum::extract::Query(which): axum::extract::Query<SourceQuery>,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
     let document = which.document;
     let mut held: Vec<String> = Vec::new();
     held.extend(which.since);
@@ -1357,9 +1355,7 @@ async fn read_source(
     let is_held = move |tag: &str| {
         held.iter().any(|version| version.trim().trim_start_matches("W/").trim_matches('"') == tag)
     };
-    let since = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.source_unless(&document, is_held))
-    })
+    let since = worked_as(&service, &caller, move |documents| documents.source_unless(&document, is_held))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("reading panicked: {}", e))))?
         .map_err(respond)?;
@@ -1399,10 +1395,7 @@ async fn write_source(
         ),
         (None, None) => Expect::Anything,
     };
-    let documents = service.documents.clone();
-    let put = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.put_source(&which.document, &text, expect))
-    })
+    let put = worked_as(&service, &caller, move |documents| documents.put_source(&which.document, &text, expect))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("writing panicked: {}", e))))?
         .map_err(respond)?;
@@ -1431,10 +1424,7 @@ async fn read_file(
     headers: HeaderMap,
     axum::extract::Query(which): axum::extract::Query<FileQuery>,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
-    let bytes = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.kept_file(&which.doc, &which.path))
-    })
+    let bytes = worked_as(&service, &caller, move |documents| documents.kept_file(&which.doc, &which.path))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("reading panicked: {}", e))))?
         .map_err(respond)?;
@@ -1462,12 +1452,9 @@ async fn keep_file(
     axum::extract::Query(which): axum::extract::Query<FileQuery>,
     body: axum::body::Bytes,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
     let path = which.path.clone();
     let sha256 = sha256_of(&body);
-    tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.keep_file(&which.doc, &which.path, &body))
-    })
+    worked_as(&service, &caller, move |documents| documents.keep_file(&which.doc, &which.path, &body))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("writing panicked: {}", e))))?
         .map_err(respond)?;
@@ -1480,11 +1467,8 @@ async fn drop_file(
     Extension(caller): Extension<Caller>,
     axum::extract::Query(which): axum::extract::Query<FileQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
     let path = which.path.clone();
-    tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.drop_file(&which.doc, &which.path))
-    })
+    worked_as(&service, &caller, move |documents| documents.drop_file(&which.doc, &which.path))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("removing panicked: {}", e))))?
         .map_err(respond)?;
@@ -1498,11 +1482,8 @@ async fn append_at(
     axum::extract::Query(target): axum::extract::Query<Target>,
     Json(body): Json<WriteBody>,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || {
-            documents.append_at_with(&target.document, &target.address, &body.fields, body.with.as_deref())
-        })
+    let outcome = worked_as(&service, &caller, move |documents| {
+        documents.append_at_with(&target.document, &target.address, &body.fields, body.with.as_deref())
     })
         .await
         .map_err(|e| respond(RequestError::Failed(format!("writing panicked: {}", e))))?
@@ -1520,10 +1501,7 @@ async fn set_at(
     let Some(value) = body.value else {
         return Err(respond(RequestError::Rejected("'value' is required".into())));
     };
-    let documents = service.documents.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.set_at(&target.document, &target.address, value))
-    })
+    let outcome = worked_as(&service, &caller, move |documents| documents.set_at(&target.document, &target.address, value))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("writing panicked: {}", e))))?
         .map_err(respond)?;
@@ -1538,14 +1516,18 @@ async fn remove_at(
     axum::extract::Query(target): axum::extract::Query<Target>,
     // Optional, and optional on purpose: a list with a key addresses its entries by that key
     // and cannot go stale, so insisting would be noise. Sent, it is checked - see `remove_at`.
-    body: Option<Json<WriteBody>>,
+    // Read here rather than by axum, which refuses an empty body that calls itself JSON.
+    body: axum::body::Bytes,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
-    let expect = body.map(|Json(b)| b.fields).unwrap_or_default();
-    let outcome = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || {
-            documents.remove_at(&target.document, &target.address, &expect)
-        })
+    let expect = if body.is_empty() {
+        Default::default()
+    } else {
+        serde_json::from_slice::<WriteBody>(&body)
+            .map_err(|e| respond(RequestError::Rejected(format!("the body is not what the entry must hold: {}", e))))?
+            .fields
+    };
+    let outcome = worked_as(&service, &caller, move |documents| {
+        documents.remove_at(&target.document, &target.address, &expect)
     })
         .await
         .map_err(|e| respond(RequestError::Failed(format!("writing panicked: {}", e))))?
@@ -1566,11 +1548,8 @@ async fn run_event(
     axum::extract::Query(target): axum::extract::Query<Target>,
     Json(body): Json<EventBody>,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || {
-            documents.run_event(&target.document, &target.address, &body.event)
-        })
+    let outcome = worked_as(&service, &caller, move |documents| {
+        documents.run_event(&target.document, &target.address, &body.event)
     })
     .await
     .map_err(|e| respond(RequestError::Failed(format!("the event panicked: {}", e))))?
@@ -1584,10 +1563,7 @@ async fn undo(
     Extension(caller): Extension<Caller>,
     axum::extract::Query(which): axum::extract::Query<Which>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let documents = service.documents.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.undo(&which.document))
-    })
+    let outcome = worked_as(&service, &caller, move |documents| documents.undo(&which.document))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("the undo panicked: {}", e))))?
         .map_err(respond)?;
@@ -1646,17 +1622,14 @@ async fn watch(
         }
         _ => return Err(respond(RequestError::Rejected("name one `document`, or several `documents`".into()))),
     };
-    let documents = service.documents.clone();
-    let listened = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || {
-            names
-                .into_iter()
-                .map(|name| {
-                    let listening = documents.resolve(&name).map(|path| overseer::watch::listen(&path));
-                    (name, listening)
-                })
-                .collect::<Vec<_>>()
-        })
+    let listened = worked_as(&service, &caller, move |documents| {
+        names
+            .into_iter()
+            .map(|name| {
+                let listening = documents.resolve(&name).map(|path| overseer::watch::listen(&path));
+                (name, listening)
+            })
+            .collect::<Vec<_>>()
     })
     .await
     .map_err(|e| respond(RequestError::Failed(format!("watching panicked: {}", e))))?;
@@ -1749,10 +1722,7 @@ async fn list(
     if matches!(caller, Caller::Stranger) {
         return Err(sign_in_first());
     }
-    let documents = service.documents.clone();
-    let listing = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.listing())
-    })
+    let listing = worked_as(&service, &caller, move |documents| documents.listing())
     .await
     .map_err(|e| respond(RequestError::Failed(format!("listing panicked: {}", e))))?;
     Ok(Json(json!(listing)))
@@ -1779,10 +1749,7 @@ async fn document(
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
     // Resolving is CPU work rather than IO, and long enough on a large document to block the
     // runtime thread it lands on, so it runs where blocking is expected.
-    let documents = service.documents.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        documents.as_asker(caller.asker(), || documents.open(&name))
-    })
+    let resolved = worked_as(&service, &caller, move |documents| documents.open(&name))
         .await
         .map_err(|e| respond(RequestError::Failed(format!("resolving panicked: {}", e))))?
         .map_err(respond)?;
@@ -2185,11 +2152,11 @@ async fn serve() {
     let mut app = Router::new()
         .route("/documents", get(list))
         // A name may contain directories, so it is matched to the end of the path.
-        .route("/doc/*name", get(document_or_page))
+        .route("/doc/{*name}", get(document_or_page))
         // A pasted image travels as base64 inside the JSON, a third larger than the image, and
         // axum refuses bodies over 2 MB by default; this lets one as large as is kept through.
         .route(
-            "/api/:cmd",
+            "/api/{cmd}",
             post(command).layer(axum::extract::DefaultBodyLimit::max(API_MOST_BYTES)),
         )
         // The document API: a subtree is named by an address that survives a resolve.
@@ -2226,7 +2193,7 @@ async fn serve() {
         .route("/account/invite", post(invite))
         .route("/account/sharing", get(sharing_reach).post(start_sharing))
         .route("/account/keys", get(keys).post(make_key))
-        .route("/account/keys/:name", axum::routing::delete(revoke_key))
+        .route("/account/keys/{name}", axum::routing::delete(revoke_key))
         .route("/", get(index));
     if examples.is_none() {
         app = app
@@ -2289,7 +2256,7 @@ async fn serve() {
             };
             let examples_app = Router::new()
                 .route(
-                    "/api/:cmd",
+                    "/api/{cmd}",
                     post(command).layer(axum::extract::DefaultBodyLimit::max(API_MOST_BYTES)),
                 )
                 .route("/v1/node", get(read_at))
@@ -2297,7 +2264,7 @@ async fn serve() {
                 .route("/v1/watch", get(watch))
                 .route("/v1/source", get(read_source))
                 .route("/v1/file", get(read_file))
-                .route("/*name", get(example_or_page))
+                .route("/{*name}", get(example_or_page))
                 .layer(axum::middleware::from_fn(as_visitor))
                 .with_state(visiting);
             let mut app = app

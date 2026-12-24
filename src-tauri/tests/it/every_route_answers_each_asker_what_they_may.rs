@@ -421,6 +421,28 @@ fn another_site_writes_nothing_to_a_server_open_to_this_machine() {
 }
 
 #[test]
+fn an_entry_is_removed_unless_the_body_expects_another() {
+    let _shared = shared();
+    let server = start(47989, "remove", false);
+    let file = server.dir.join("documents/bob/own.os");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let remove = "/v1/remove?document=bob/own.os&address=t/Rows/[one]";
+    for body in ["{", "[1]", r#"{"fields":{"name":"one"}}"#, r#"{"fields":{"name":{"String":"two"}}}"#] {
+        let answer = ask(&server, "POST", remove, &[], Some((JSON, body)));
+        assert_eq!(answer.status, 400, "{}: {}", body, answer.body);
+        assert!(answer.body.contains("\"error\""), "{}: {}", body, answer.body);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "{}", body);
+    }
+    let right = r#"{"fields":{"name":{"String":"one"}}}"#;
+    for body in [None, Some((JSON, "")), Some((JSON, "{}")), Some((JSON, right))] {
+        let answer = ask(&server, "POST", remove, &[], body);
+        assert_eq!(answer.status, 200, "{:?}: {}", body, answer.body);
+        assert_eq!(ask(&server, "POST", "/v1/undo?document=bob/own.os", &[], None).status, 200);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+}
+
+#[test]
 fn a_document_not_there_to_replace_leaves_no_folder_behind() {
     let _shared = shared();
     let server = start(47988, "folders", true);

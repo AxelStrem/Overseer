@@ -735,6 +735,16 @@ mod trims {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_text_hashes_as_it_did_when_the_files_on_disk_were_named() {
+        // Documents, summaries and fingerprints on disk are found by this hash: were it to
+        // change with the library, `SUMMARY_VERSION` would have to be raised with it.
+        let mut hasher = twox_hash::XxHash64::with_seed(0);
+        std::hash::Hasher::write(&mut hasher, b"list Items ");
+        std::hash::Hasher::write(&mut hasher, b"(entry=<Item>, key=\"handle\") { }");
+        assert_eq!(std::hash::Hasher::finish(&hasher), 0xd7972e1c68399fac);
+    }
+
     /// How many of the file's pages the kernel holds in its cache, and how many it has.
     fn resident(file: &Path) -> (usize, usize) {
         use std::os::fd::AsRawFd;
