@@ -1035,27 +1035,3 @@ pub fn restamp(nodes: &mut [OverseerNode], wrote: &[crate::undo::Along]) {
 pub fn lives_in_a_part(entry: &OverseerNode) -> bool {
     entry.parameters.contains_key(PART)
 }
-
-/// Whether anything in the tree lives in a part.
-pub fn holds_one(nodes: &[OverseerNode]) -> bool {
-    nodes.iter().any(|node| lives_in_a_part(node) || holds_one(&node.children))
-}
-
-/// Take out of a tree about to be written as its document's text every entry a part holds.
-///
-/// A list left with nothing of the document's own is no edit of the document's. An append marks
-/// the list it went into as written here, and in an instance of another file's template that made
-/// the writer give the instance a `list History` it never said.
-pub fn leave_out(nodes: &mut [OverseerNode]) {
-    for node in nodes.iter_mut() {
-        if node.node_type == "list" && key_of(node).is_some() && node.children.iter().any(lives_in_a_part) {
-            node.children.retain(|entry| !lives_in_a_part(entry));
-            if node.children.is_empty() {
-                for mark in [marks::EXPLICIT_CHILD_OVERRIDE, crate::file_ops::EDITED_HERE] {
-                    node.parameters.remove(mark);
-                }
-            }
-        }
-        leave_out(&mut node.children);
-    }
-}

@@ -76,21 +76,12 @@ impl FileOperations {
     }
 
     pub fn serialize_nodes(nodes: &[OverseerNode]) -> Result<String> {
-        // A list entry the template gave is the template's text, not this document's: taken out
-        // before anything is written, so that no way of writing a list can put it in the file.
-        // Nor a context's copy, which the resolver works out from the declarations the file holds.
-        // Nor an entry kept in a part, which is that file's - see `parts`.
-        let without_given;
-        let nodes = if Self::holds_a_given_entry(nodes)
-            || crate::contexts::holds_a_copy(nodes)
-            || crate::parts::holds_one(nodes)
-        {
-            let mut copy = nodes.to_vec();
-            Self::leave_out_given_entries(&mut copy);
-            crate::contexts::leave_out_copies(&mut copy);
-            crate::parts::leave_out(&mut copy);
-            without_given = copy;
-            without_given.as_slice()
+        // What is not the file's is left out before anything is written, so that no way of writing
+        // a list can put it in the file.
+        let own;
+        let nodes = if Self::holds_what_is_not_the_files(nodes) {
+            own = nodes.iter().filter(|node| !Self::is_worked_out(node)).map(Self::own_copy).collect::<Vec<_>>();
+            own.as_slice()
         } else {
             nodes
         };
@@ -142,17 +133,47 @@ impl FileOperations {
         Ok(output)
     }
 
-    fn holds_a_given_entry(nodes: &[OverseerNode]) -> bool {
+    /// Whether a node is there only because the resolver put it there: a list entry the template
+    /// gave, which is the template's text, or a context's copy, worked out from the declarations
+    /// the file holds.
+    fn is_worked_out(node: &OverseerNode) -> bool {
+        crate::resolver::is_a_given_entry(node) || crate::contexts::is_copy(node)
+    }
+
+    /// Whether anything in the tree is no part of the document's own text - see `own_copy`.
+    fn holds_what_is_not_the_files(nodes: &[OverseerNode]) -> bool {
         nodes.iter().any(|node| {
-            crate::resolver::is_a_given_entry(node) || Self::holds_a_given_entry(&node.children)
+            Self::is_worked_out(node)
+                || crate::parts::lives_in_a_part(node)
+                || Self::holds_what_is_not_the_files(&node.children)
         })
     }
 
-    fn leave_out_given_entries(nodes: &mut Vec<OverseerNode>) {
-        nodes.retain(|node| !crate::resolver::is_a_given_entry(node));
-        for node in nodes.iter_mut() {
-            Self::leave_out_given_entries(&mut node.children);
+    /// A copy of a node holding only what its document's file does: without what the resolver
+    /// worked out, and without the entries a list keeps in parts, which are those files' - see
+    /// `parts`. Those are never copied at all, for in a long tracker they are most of the tree.
+    ///
+    /// A list left with nothing of the document's own is no edit of the document's. An append
+    /// marks the list it went into as written here, and in an instance of another file's template
+    /// that made the writer give the instance a `list History` it never said.
+    fn own_copy(node: &OverseerNode) -> OverseerNode {
+        let mut copy = node.without_children();
+        copy.children.reserve_exact(node.children.len());
+        let in_parts = crate::parts::key_of(node).is_some();
+        let mut left_to_a_part = false;
+        for child in node.children.iter().filter(|child| !Self::is_worked_out(child)) {
+            if in_parts && crate::parts::lives_in_a_part(child) {
+                left_to_a_part = true;
+            } else {
+                copy.children.push(Self::own_copy(child));
+            }
         }
+        if left_to_a_part && copy.children.is_empty() {
+            for mark in [marks::EXPLICIT_CHILD_OVERRIDE, EDITED_HERE] {
+                copy.parameters.remove(mark);
+            }
+        }
+        copy
     }
 
     /// A list its template gave, named by an instance with a dash: `- Items (base=none)`. It
@@ -1065,9 +1086,7 @@ impl FileOperations {
         // Serializing the declaration with an empty body states the invariant directly:
         // whatever a mount is currently holding, none of it is this document's text.
         if node.node_type == "mount" && !node.children.is_empty() {
-            let mut declaration_only = node.clone();
-            declaration_only.children.clear();
-            return Self::serialize_node_context(&declaration_only, output, at);
+            return Self::serialize_node_context(&node.without_children(), output, at);
         }
 
         let at = At {

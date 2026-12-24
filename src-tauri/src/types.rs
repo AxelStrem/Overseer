@@ -1602,6 +1602,27 @@ impl OverseerNode {
         }
     }
 
+    /// A copy of the node by itself, holding no children: what a clone would copy only to drop.
+    /// Every field is named, so that one added to a node has to be added here to compile.
+    pub(crate) fn without_children(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            parameters: self.parameters.clone(),
+            children: Vec::new(),
+            node_type: self.node_type.clone(),
+            child_original_index: self.child_original_index,
+            is_hierarchy_transparent: self.is_hierarchy_transparent,
+            authored_dash: self.authored_dash,
+            authored_plus: self.authored_plus,
+            leading_blank_lines: self.leading_blank_lines,
+            param_order: self.param_order.clone(),
+            source_fingerprint: self.source_fingerprint,
+            source_snapshot: self.source_snapshot.clone(),
+            extras: self.extras.clone(),
+            source_key: self.source_key,
+        }
+    }
+
     /// Construct a node with an explicit `node_type` and optional `name`.
     ///
     /// Transparency rules (kept in sync with the renderer's "generic transparent" logic):
