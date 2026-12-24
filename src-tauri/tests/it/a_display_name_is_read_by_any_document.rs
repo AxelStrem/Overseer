@@ -153,6 +153,25 @@ fn a_new_name_is_seen_without_writing_the_document() {
 }
 
 #[test]
+fn a_new_name_is_seen_by_a_document_that_reads_it_through_its_theme() {
+    let _shared = shared();
+    let (documents, accounts, root) = served("rename-theme");
+    // Nothing here is read from the directory, which a new name rewrites: only the theme's own
+    // reading of `me` says the document was worked out for a name.
+    write(
+        &root,
+        "ap31/signed.os",
+        "context theme {\n    - accent = $(me/name)\n}\n\ntab signed {\n    string viewer = $(theme/accent)\n}\n",
+    );
+    let viewer = || documents.as_asker(person("ap31"), || text(&documents.open("signed.os").unwrap(), "viewer"));
+    assert_eq!(viewer(), "Dmitrii");
+    accounts
+        .change_own("ap31", Some("Dima"), None, None, None, None, None, None, chrono::Utc::now())
+        .unwrap();
+    assert_eq!(viewer(), "Dima");
+}
+
+#[test]
 fn a_styled_name_and_a_chosen_colour_reach_the_directory() {
     let _shared = shared();
     let (documents, accounts, root) = served("styled");

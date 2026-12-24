@@ -9,8 +9,8 @@ use super::indexes::EqualityIndex;
 use super::{CLOCK, FormulaEvaluator, PRESSED_ENTRY};
 
 /// What a pass has worked out already: each formula, by where it stands and what it says, with its
-/// value and what it was worked out from - see `FormulaEvaluator::with_memo`.
-type Memo = std::collections::HashMap<(String, String), (OverseerValue, Vec<String>)>;
+/// value and the name it was recorded under, if it was - see `FormulaEvaluator::with_memo`.
+type Memo = std::collections::HashMap<(String, String), (OverseerValue, Option<crate::dependencies::FormulaRead>)>;
 
 /// The indexes a pass has built, by the list's address in memory and the field it is keyed on;
 /// `None` for a list that cannot be indexed - see `FormulaEvaluator::with_index_cache`.
@@ -587,15 +587,21 @@ impl FormulaEvaluator {
         TREES_MEASURED.with(|n| n.get())
     }
 
-    /// The answer, and what it was worked out from.
-    pub(super) fn memo_lookup(key: &(String, String)) -> Option<(OverseerValue, Vec<String>)> {
+    /// The answer, and the name it was recorded under.
+    pub(super) fn memo_lookup(
+        key: &(String, String),
+    ) -> Option<(OverseerValue, Option<crate::dependencies::FormulaRead>)> {
         Self::with_memo(|slot| slot.as_ref().and_then(|m| m.get(key).cloned()))
     }
 
-    pub(super) fn memo_store(key: &(String, String), value: OverseerValue, reads: Vec<String>) {
+    pub(super) fn memo_store(
+        key: &(String, String),
+        value: OverseerValue,
+        read: Option<crate::dependencies::FormulaRead>,
+    ) {
         Self::with_memo(|slot| {
             if let Some(m) = slot.as_mut() {
-                m.insert(key.clone(), (value, reads));
+                m.insert(key.clone(), (value, read));
             }
         });
     }

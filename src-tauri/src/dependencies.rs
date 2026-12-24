@@ -50,9 +50,8 @@ thread_local! {
     /// The value currently being worked out, if any, and what it has read so far.
     ///
     /// A stack, because working one value out can require working out another - a formula read
-    /// through a node whose own value is a formula, or an answer taken from the memo. What the
-    /// inner one reads the outer one reads too, and that is settled when a frame closes rather
-    /// than on every read.
+    /// through a node whose own value is a formula. What the inner one read is settled when its
+    /// frame closes rather than on every read - see `close_frame` and `reads_while`.
     static BEING_WORKED_OUT: RefCell<Vec<(PathId, Vec<PathId>)>> =
         const { RefCell::new(Vec::new()) };
 
@@ -364,48 +363,68 @@ fn note_read_of<'s>(head: &'s [String], tail: impl Iterator<Item = &'s str> + Cl
 }
 
 /// Close the innermost frame: write what it read against its own name, and hand the same reads to
-/// the frame above.
-///
-/// The handing up is the propagation - working one value out can require working out another, and
-/// what the inner one read the outer one read too. Done here, in bulk, rather than on every read.
-fn close_frame() -> Vec<String> {
-    let Some((target, reads)) = BEING_WORKED_OUT.with(|s| s.borrow_mut().pop()) else {
-        return Vec::new();
-    };
-    RECORDED.with(|r| {
-        let mut recorded = r.borrow_mut();
-        recorded.entry(target).or_default().extend(reads.iter().copied());
-    });
-    BEING_WORKED_OUT.with(|s| {
-        if let Some((_, above)) = s.borrow_mut().last_mut() {
-            above.extend(reads.iter().copied());
-        }
-    });
-    // Named for the one caller that keeps them: the memo, which hands the same reads back every
-    // later time it answers from its cache.
-    NAMES.with(|names| {
-        let names = names.borrow();
-        reads
-            .into_iter()
-            .filter_map(|id| names.get(&id).cloned())
-            .collect()
-    })
+/// the frame above - a plot's to the chart it is drawn on, whose bounds are worked out from them.
+fn close_frame() {
+    if let Some(reads) = settle_frame() {
+        BEING_WORKED_OUT.with(|s| {
+            if let Some((_, above)) = s.borrow_mut().last_mut() {
+                above.extend(reads);
+            }
+        });
+    }
 }
 
-/// Work something out under its own name, and say what it read.
+/// Take the innermost frame off, write what it read against its own name, and give the reads back.
+fn settle_frame() -> Option<Vec<PathId>> {
+    let (target, reads) = BEING_WORKED_OUT.with(|s| s.borrow_mut().pop())?;
+    RECORDED.with(|r| {
+        r.borrow_mut().entry(target).or_default().extend(reads.iter().copied());
+    });
+    Some(reads)
+}
+
+/// Work a formula out under a name of its own, its `formula_key`, and note that name as read by
+/// whatever asked. Gives the name back for a memo to keep with the answer and note again, with
+/// `note_read_of_formula`, each time it hands the answer out. Gives nothing when not recording,
+/// and does not build the name.
 ///
-/// For a memoised answer: the reads belong to the answer, so the next thing handed that answer can
-/// be told the same ones. Gives back nothing when not recording, and does not build the name.
-pub fn reads_while<T>(name: impl FnOnce() -> String, work: impl FnOnce() -> T) -> (T, Vec<String>) {
+/// Only the name goes up, and not what the formula read: `Graph::cascade` goes from what changed
+/// to the formula and from the formula to what asked for it. Handed the reads themselves, the
+/// first of a chain of values was recorded as reading everything the rest of it read, and a
+/// running balance kept newest first had as many edges as the square of its length.
+pub fn reads_while<T>(name: impl FnOnce() -> String, work: impl FnOnce() -> T) -> (T, Option<FormulaRead>) {
     if !is_recording() {
-        return (work(), Vec::new());
+        return (work(), None);
     }
     let named = name();
     let id = hash_path(&named);
     name_it(id, || named);
     BEING_WORKED_OUT.with(|s| s.borrow_mut().push((id, Vec::new())));
     let out = work();
-    (out, close_frame())
+    settle_frame();
+    let read = FormulaRead(id);
+    note_read_of_formula(read);
+    (out, Some(read))
+}
+
+/// A formula worked out while recording, as a memo holds it. It names something only in the
+/// recording it was made in, which the pass that keeps the memo is inside of.
+#[derive(Clone, Copy, Debug)]
+pub struct FormulaRead(PathId);
+
+/// Note that the value being worked out read this formula's answer.
+pub fn note_read_of_formula(FormulaRead(id): FormulaRead) {
+    if !is_recording() {
+        return;
+    }
+    BEING_WORKED_OUT.with(|stack| {
+        if let Some((target, reads)) = stack.borrow_mut().last_mut() {
+            // Reading itself says nothing.
+            if *target != id {
+                reads.push(id);
+            }
+        }
+    });
 }
 
 /// Work something out without anything it reads counting as read by what is being worked out.
@@ -439,30 +458,6 @@ pub fn unrecorded<T>(work: impl FnOnce() -> T) -> T {
 
 /// The frame `apart` opens. Named by no path, so nothing is ever recorded against it.
 const APART: PathId = 0;
-
-/// Attribute reads that something else made earlier to whatever is being worked out now.
-pub fn replay_reads(reads: &[String]) {
-    if !is_recording() || reads.is_empty() {
-        return;
-    }
-    for read in reads {
-        let id = hash_path(read);
-        let first_time = BEING_WORKED_OUT.with(|stack| {
-            let mut stack = stack.borrow_mut();
-            let Some((target, collected)) = stack.last_mut() else {
-                return false;
-            };
-            if *target == id {
-                return false;
-            }
-            collected.push(id);
-            true
-        });
-        if first_time {
-            name_it(id, || read.clone());
-        }
-    }
-}
 
 /// The step a path takes below `list`, and the rest of it: `list/Task__3/title#_computed_value` is
 /// `Task__3` and `/title#_computed_value`. Nothing when the path is not under `list`.
@@ -588,6 +583,18 @@ impl Paths {
             at = self.find_node(at, self.find_step(step)?)?;
         }
         Some(at)
+    }
+
+    /// The path of the node a recorded key belongs to, as `Graph::node_of` names it, or the key
+    /// itself when no path here is that node's.
+    fn node_of(&self, id: u32) -> u32 {
+        let (above, step) = self.nodes[id as usize];
+        let text = text_of(&self.step_text, &self.step_spans, step);
+        let node = Graph::node_of(text);
+        if node.len() == text.len() {
+            return id;
+        }
+        self.find_step(node).and_then(|step| self.find_node(above, step)).unwrap_or(id)
     }
 
     fn intern_step(&mut self, step: &str) -> u32 {
@@ -890,25 +897,42 @@ impl Graph {
     /// someone who sees it otherwise - see `document_cache`. A value outside them that read one is
     /// worked out from it, and holds only for whoever sees it the same. A copy is a step of a path
     /// below wherever it was put, so any step counts: a read of `project/Items/Item__3/theme/text`
-    /// is the theme's as much as one of `theme/text`.
+    /// is the theme's as much as one of `theme/text`. What the copy's value was worked out from is
+    /// followed too, so a value that read the theme leans on `me` when the theme's own did.
     pub fn names_read_from_outside(&self, names: &[String]) -> Vec<String> {
-        let under = |key: &str| -> Option<usize> {
-            Self::node_of(key).split('/').find_map(|step| {
-                let step = step.split('#').next().unwrap_or(step);
+        // Which name each path is under, told by its steps' numbers rather than its text: this is
+        // asked after every write. A path's own number is above that of the path above it.
+        let step_names: Vec<Option<usize>> = (0..self.paths.step_spans.len() as u32)
+            .map(|id| {
+                let step = text_of(&self.paths.step_text, &self.paths.step_spans, id);
+                let step = step.split(['#', '$']).next().unwrap_or(step);
                 names.iter().position(|name| name == step)
             })
-        };
-        // Asked once a path rather than once an edge.
-        let mut seen: Vec<Option<Option<usize>>> = vec![None; self.paths.len()];
-        let mut under_id = |id: u32| *seen[id as usize].get_or_insert_with(|| under(&self.paths.get(id)));
+            .collect();
+        let mut within: Vec<Option<usize>> = Vec::with_capacity(self.paths.len());
+        for &(above, step) in &self.paths.nodes {
+            let above = if above == TOP { None } else { within[above as usize] };
+            within.push(above.or(step_names[step as usize]));
+        }
+        // From each value outside to what it read, and on through what that was worked out from
+        // inside the copies: a title in the theme's colour holds who is looking when the theme
+        // asks who that is.
         let mut found = vec![false; names.len()];
-        for value in 0..self.reads.len() as u32 {
-            if !self.is_value[value as usize] || under_id(value).is_some() {
-                continue;
-            }
+        let mut seen = vec![false; self.paths.len()];
+        let mut inside: Option<HashMap<u32, Vec<u32>>> = None;
+        let mut queue: Vec<u32> = (0..self.reads.len() as u32)
+            .filter(|&id| self.is_value[id as usize] && within[id as usize].is_none())
+            .collect();
+        while let Some(value) = queue.pop() {
             for &source in &self.reads[value as usize] {
-                if let Some(at) = under_id(source) {
-                    found[at] = true;
+                let Some(at) = within[source as usize] else { continue };
+                if std::mem::replace(&mut seen[source as usize], true) {
+                    continue;
+                }
+                found[at] = true;
+                let inside = inside.get_or_insert_with(|| self.values_by_node(&within));
+                if let Some(values) = inside.get(&self.paths.node_of(source)) {
+                    queue.extend(values);
                 }
             }
             if found.iter().all(|f| *f) {
@@ -916,6 +940,20 @@ impl Graph {
             }
         }
         names.iter().zip(found).filter(|(_, f)| *f).map(|(name, _)| name.clone()).collect()
+    }
+
+    /// The values that are `within` something, by the path of their node and by every path above
+    /// it that is within it too: reading a node whole reads what is under it.
+    fn values_by_node(&self, within: &[Option<usize>]) -> HashMap<u32, Vec<u32>> {
+        let mut by_node: HashMap<u32, Vec<u32>> = HashMap::new();
+        for value in (0..self.reads.len() as u32).filter(|&id| self.is_value[id as usize]) {
+            let mut at = self.paths.node_of(value);
+            while at != TOP && within[at as usize].is_some() {
+                by_node.entry(at).or_default().push(value);
+                at = self.paths.nodes[at as usize].0;
+            }
+        }
+        by_node
     }
 
     /// The node a recorded key belongs to.
@@ -1170,11 +1208,9 @@ impl Graph {
             //
             // The node, because a value to be worked out again is a node's value, and what read
             // the node read it. Its key - `t/total#_computed_value` - is what the cascade holds,
-            // while a reader records the node, `t/total`. This used to be reached anyway, and only
-            // by accident: every read of a formula found it not yet worked out and worked it out
-            // on the spot, which handed what that read up to the reader, so `share` was recorded
-            // as reading the list `total` adds up as well as `total`. A read that finds the value
-            // already stored records `total` alone, and the chain stopped at it.
+            // while a reader records the node, `t/total`, and stopping at the key would end the
+            // chain there. A reader that had `total` worked out on the spot reads its formula's key
+            // as well - see `reads_while` - and one that found it stored reads the node alone.
             let node = Self::node_of(path);
             let mut steps: Vec<&str> = vec![path];
             if node != path {

@@ -510,18 +510,20 @@ impl FormulaEvaluator {
             None
         };
         if let Some(key) = memo_key.as_ref() {
-            if let Some((hit, reads)) = Self::memo_lookup(key) {
+            if let Some((hit, read)) = Self::memo_lookup(key) {
                 // The answer came from the cache, so none of the reads that produced it happen
                 // again - and whatever asked for it would look as though it depends on nothing.
-                // Saying them again is what the second evaluation would have done.
-                crate::dependencies::replay_reads(&reads);
+                // It read this formula, whose own reads are recorded under its name.
+                if let Some(read) = read {
+                    crate::dependencies::note_read_of_formula(read);
+                }
                 return Ok(hit);
             }
         }
-        // Worked out under its own name, so its reads can be kept with it as well as attributed
-        // to whatever asked. Costs nothing when no graph is being recorded.
+        // Worked out under its own name, which is what whatever asked is recorded as reading.
+        // Costs nothing when no graph is being recorded.
         let cuts_before = Self::circles_cut();
-        let (outcome, reads) = crate::dependencies::reads_while(
+        let (outcome, read) = crate::dependencies::reads_while(
             // Built only when it will be used: this runs for every formula in the document on
             // every pass, and joining a path and a formula into a string each time made opening
             // the food tracker six times slower than resolving it.
@@ -535,7 +537,7 @@ impl FormulaEvaluator {
         // and the value moved a pass later for no reason in the document.
         if let (Some(key), Ok(value)) = (memo_key, outcome.as_ref()) {
             if Self::circles_cut() == cuts_before {
-                Self::memo_store(&key, value.clone(), reads);
+                Self::memo_store(&key, value.clone(), read);
             }
         }
         outcome

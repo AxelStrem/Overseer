@@ -846,12 +846,12 @@ pub fn add_to_graph(text: &str, newer: crate::dependencies::Graph) {
     with(|store| {
         if let Some((found, _)) = at(store, text, &want) {
             let entry = &mut store[found];
-            if entry.graph.is_some() {
-                let newly = leans_of_graph(&newer, &entry.names);
-                entry.graph_leans = entry.graph_leans.map(|held| held.or(newly));
-            }
             if let Some(graph) = entry.graph.as_mut() {
                 graph.merge(newer);
+                // Asked of the whole graph: a value worked out now may read a theme that was
+                // worked out before, and only the graph held knows what that was made from.
+                let now = leans_of_graph(graph, &entry.names);
+                entry.graph_leans = entry.graph_leans.map(|held| held.or(now));
             }
         }
     })
