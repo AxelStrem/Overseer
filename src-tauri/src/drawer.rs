@@ -35,7 +35,7 @@ pub fn in_shipped_library(file: &Path) -> bool {
     let Some(dir) = crate::bases::library().and_then(|dir| dir.canonicalize().ok()) else {
         return false;
     };
-    file.canonicalize().is_ok_and(|file| file.starts_with(dir))
+    crate::writelock::real_path(file).is_ok_and(|file| file.starts_with(dir))
 }
 
 /// The drawer's file, made the first time it is asked for from what `menu` held.

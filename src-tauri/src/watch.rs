@@ -100,7 +100,7 @@ fn watched() -> &'static Mutex<HashMap<PathBuf, Arc<Watched>>> {
 
 /// The same file named the same way, whichever way the writer named it.
 fn key(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    crate::writelock::real_path(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Listen for a document: its version now, and each new one as it comes.

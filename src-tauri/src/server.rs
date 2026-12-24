@@ -379,8 +379,7 @@ impl DocumentRoot {
     fn resolve_name(&self, name: &str) -> std::result::Result<PathBuf, RequestError> {
         let relative = self.checked_name(name)?;
         let candidate = self.root.join(relative);
-        let resolved = candidate
-            .canonicalize()
+        let resolved = crate::writelock::real_path(&candidate)
             .map_err(|_| RequestError::NotFound(format!("no document '{}'", name)))?;
         if !resolved.starts_with(&self.root) {
             // Reported as missing rather than refused: which paths exist outside the root is

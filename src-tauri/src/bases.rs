@@ -130,9 +130,9 @@ where
     }
 }
 
-/// `Path::canonicalize`, asked once per pin.
+/// A file's real path, asked once per pin.
 pub fn canonical(path: &Path) -> Option<PathBuf> {
-    remembered(|memo| &mut memo.canonical, path.to_path_buf(), |path| path.canonicalize().ok())
+    remembered(|memo| &mut memo.canonical, path.to_path_buf(), |path| crate::writelock::real_path(path).ok())
 }
 
 /// `Path::exists`, asked once per pin.
@@ -570,7 +570,7 @@ pub fn library_file(name: &str) -> Option<PathBuf> {
         return None;
     }
     libraries().into_iter().find_map(|dir| {
-        let file = dir.join(path).canonicalize().ok()?;
+        let file = crate::writelock::real_path(&dir.join(path)).ok()?;
         let dir = dir.canonicalize().ok()?;
         file.starts_with(&dir).then_some(file)
     })
@@ -579,7 +579,7 @@ pub fn library_file(name: &str) -> Option<PathBuf> {
 /// A file's name in the libraries, as `library_file` reads it: its path in the first library that
 /// holds it, with forward slashes. Nothing for a file in none of them.
 pub fn library_name(file: &Path) -> Option<String> {
-    let file = file.canonicalize().ok()?;
+    let file = crate::writelock::real_path(file).ok()?;
     libraries().into_iter().find_map(|dir| {
         let dir = dir.canonicalize().ok()?;
         let relative = file.strip_prefix(&dir).ok()?;
@@ -607,7 +607,7 @@ pub fn files_of(nodes: &[OverseerNode], beside: &Path) -> Vec<PathBuf> {
         for one in references(path) {
             if let Some(file) = reference(&one).file {
                 let found = locate(&file, Some(beside));
-                let Ok(found) = found.canonicalize() else { continue };
+                let Ok(found) = crate::writelock::real_path(&found) else { continue };
                 if found.is_file() && !out.contains(&found) {
                     out.push(found);
                 }

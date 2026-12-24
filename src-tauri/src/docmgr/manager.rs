@@ -56,7 +56,7 @@ impl DocumentManager {
     pub fn set_current_document(path: Option<&str>) {
         let dir = path.and_then(|p| {
             let p = PathBuf::from(p);
-            let abs = p.canonicalize().unwrap_or(p);
+            let abs = crate::writelock::real_path(&p).unwrap_or(p);
             abs.parent().map(|d| d.to_path_buf())
         });
         *BASE_DIR.lock() = dir;
@@ -118,7 +118,7 @@ impl DocumentManager {
     /// The directory a document path implies, for handing to [`Self::with_document`].
     pub fn dir_of(path: &str) -> Option<PathBuf> {
         let p = PathBuf::from(path);
-        let abs = p.canonicalize().unwrap_or(p);
+        let abs = crate::writelock::real_path(&p).unwrap_or(p);
         abs.parent().map(|d| d.to_path_buf())
     }
 

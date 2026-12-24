@@ -4668,7 +4668,7 @@ fn file_in(
     let kind = what.strip_prefix("an ").or_else(|| what.strip_prefix("a ")).unwrap_or(what);
     let missing = || IconRefused::Missing(format!("no {} '{}'", kind, name));
     let folder = folder.canonicalize().map_err(|_| missing())?;
-    let found = folder.join(relative).canonicalize().map_err(|_| missing())?;
+    let found = crate::writelock::real_path(&folder.join(relative)).map_err(|_| missing())?;
     if !found.starts_with(&folder) || !found.is_file() {
         return Err(missing());
     }

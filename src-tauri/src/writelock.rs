@@ -10,7 +10,7 @@
 //! The lock is the process's, not a `DocumentRoot`'s: two roots over one folder still write one
 //! file.
 
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, RwLock};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,7 +45,7 @@ impl Drop for Held {
 /// Not reentrant: whoever holds it must not ask for the same document again.
 pub fn lock(path: &Path) -> Held {
     // Two names for one file share a lock; a file not yet there is known by the name given.
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let key = real_path(path).unwrap_or_else(|_| path.to_path_buf());
     let slot = {
         let mut all = slots().lock();
         // A document nobody is writing or waiting on has nothing to keep, so the map stays the
@@ -60,6 +60,61 @@ pub fn lock(path: &Path) -> Held {
     *busy = true;
     drop(busy);
     Held(slot)
+}
+
+/// Held alone while a file is put in another's place, on Windows only - see `real_path`.
+static REPLACING: RwLock<()> = RwLock::new(());
+
+/// `Path::canonicalize`, for a file that may be replaced at any moment - see `replace`.
+///
+/// Windows works the real path out in two steps, opening the file and then asking what the open
+/// file is called. For one replaced in between the answer is "not found", "access denied", or
+/// where the volume keeps what is deleted but still open; on a busy machine the name can even be
+/// without a file for a moment. So any answer but a plain one is asked for again with no
+/// replacement of this process's under way, which settles it. Something outside the process may
+/// be replacing the file too, so while it is there to be seen there are some more tries.
+///
+/// `WouldBlock` when the file is there and its path could still not be told. Elsewhere a file is
+/// replaced in one step, and there is nothing to ask twice.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    use std::io::ErrorKind::{NotFound, PermissionDenied, WouldBlock};
+    const TRIES: u32 = 100;
+    let look = || {
+        let real = path.canonicalize()?;
+        if is_deleted(&real) { Err(std::io::Error::from(NotFound)) } else { Ok(real) }
+    };
+    let first = look();
+    if !cfg!(windows) || first.is_ok() {
+        return first;
+    }
+    for n in 0..TRIES {
+        let settled = REPLACING.read();
+        match look() {
+            Err(e) if matches!(e.kind(), NotFound | PermissionDenied) => {
+                if std::fs::metadata(path).is_err_and(|e| e.kind() != PermissionDenied) {
+                    return Err(e);
+                }
+            }
+            answer => return answer,
+        }
+        drop(settled);
+        if n < 10 {
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    Err(WouldBlock.into())
+}
+
+/// Whether a real path is the one NTFS gives a file deleted while something still has it open:
+/// `\$Extend\$Deleted\<number>` on its volume. No other file can be there.
+fn is_deleted(real: &Path) -> bool {
+    use std::path::Component::Normal;
+    let mut names = real.components().filter(|c| matches!(c, Normal(_)));
+    cfg!(windows)
+        && names.next() == Some(Normal("$Extend".as_ref()))
+        && names.next() == Some(Normal("$Deleted".as_ref()))
 }
 
 /// Replace a file with `bytes`, so a reader never sees half of it.
@@ -78,6 +133,7 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         WRITES.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::write(&temporary, bytes)?;
+    let _alone = cfg!(windows).then(|| REPLACING.write());
     std::fs::rename(&temporary, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&temporary);
     })

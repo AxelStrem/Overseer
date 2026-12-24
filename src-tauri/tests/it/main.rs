@@ -82,6 +82,7 @@ mod a_described_change_is_the_same_however_it_is_found;
 mod a_display_name_is_read_by_any_document;
 mod a_div_folds_away_and_comes_back;
 mod a_div_without_a_name_is_only_layout;
+mod a_document_being_replaced_is_still_there;
 mod a_document_brings_its_own_icons;
 mod a_document_follows_its_base_when_the_base_changes;
 mod a_document_held_is_marked_with_the_minute_it_was_worked_out_in;

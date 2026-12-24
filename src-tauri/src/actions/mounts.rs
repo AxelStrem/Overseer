@@ -651,7 +651,7 @@ impl ActionExecutor {
         let stamp = file_stamp(path);
         // Under the name a mount keeps for its file, so a write through it finds it - see
         // `with_mounted_document`.
-        let key = std::fs::canonicalize(path).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| path.to_string());
+        let key = crate::writelock::real_path(std::path::Path::new(path)).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| path.to_string());
 
         // Entries a host reached past a window of this file's - see `resolver::resolve_document`.
         // Those of lists it has not are the host's own, or another file's. A calendar holds the
@@ -841,7 +841,7 @@ impl ActionExecutor {
                 .to_string();
             // Taken before the file is read, so a write landing in between makes the stamp older
             // than what was read, and the next look finds it stale - never the other way round.
-            let file = std::fs::canonicalize(&fp).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| fp.clone());
+            let file = crate::writelock::real_path(std::path::Path::new(&fp)).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| fp.clone());
             read_from = Some((file.clone(), mount_stamp(&file)));
             match Self::load_mounted_document(&fp) {
                 Ok(ext_nodes) => Some(ext_nodes),

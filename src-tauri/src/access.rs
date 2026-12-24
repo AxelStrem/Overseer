@@ -130,15 +130,19 @@ pub fn may(file: &Path, need: Need) -> bool {
     if let Some(folder) = SHARING_READ.with(|held| held.borrow().clone()) {
         return !need.writes()
             && (crate::bases::in_a_library(file)
-                || matches!((file.canonicalize(), folder.canonicalize()), (Ok(file), Ok(folder)) if file.starts_with(&folder)));
+                || matches!((crate::writelock::real_path(file), folder.canonicalize()), (Ok(file), Ok(folder)) if file.starts_with(&folder)));
     }
     let allowed = ASKING.with(|held| {
         let held = held.borrow();
         let Some(asking) = held.as_ref() else {
             return true;
         };
-        let Some(file) = crate::bases::canonical(file) else {
-            return true;
+        // Asked again when there is no answer: the one remembered may be from before the file was
+        // made. A file that is there and whose path cannot be told is refused, since whose it is
+        // cannot be told either.
+        let file = match crate::bases::canonical(file).map_or_else(|| crate::writelock::real_path(file), Ok) {
+            Ok(file) => file,
+            Err(e) => return !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::PermissionDenied),
         };
         let Ok(within_root) = file.strip_prefix(&asking.root) else {
             // The templates that ship with Overseer are read by every document a server works
