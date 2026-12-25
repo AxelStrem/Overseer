@@ -10,6 +10,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The steps that name what failed search the output of cargo by how its lines begin, and the
+# toolchain action turns colours on, which would put escape codes there, unless this is set.
+env:
+  CARGO_TERM_COLOR: never
+
 jobs:
   test:
     name: Tests (${{ matrix.os }})
@@ -87,9 +92,27 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # Kept going, so that the errors of one target do not hide those of another.
       - name: Clippy
+        id: clippy
         working-directory: src-tauri
-        run: cargo clippy --locked --features server --all-targets -- -D warnings
+        shell: bash
+        run: cargo clippy --locked --keep-going --features server --all-targets -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
+
+      # An annotation, as for the Rust tests: each error, where it is, and its lint, which Clippy
+      # names in the link to its help and the compiler in a note.
+      - name: Say what Clippy found
+        if: failure() && steps.clippy.outcome == 'failure'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/clippy.log"
+          found="$(sed -nE -e '/^error: could not compile/d' -e '/^error|^ *--> /p' -e 's/^ *= help: .*rust-clippy.*#/  lint: clippy::/p' -e '/clippy::/d' -e '/implied by/p' "$log")"
+          grep -q '^error' <<< "$found" || found="$(tail -n 20 "$log")"
+          # Cut before escaping, so that no escape is split.
+          found="${found:0:4000}"
+          found="${found//'%'/%25}"
+          found="${found//$'\r'/}"
+          echo "::error title=Clippy::${found//$'\n'/%0A}"
 
   # The desktop app is behind a feature the tests do not turn on, so they can pass while it no
   # longer builds. Windows is left out: its build needs the fixed WebView2 runtime, which is not
