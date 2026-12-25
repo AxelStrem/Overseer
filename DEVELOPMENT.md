@@ -136,6 +136,21 @@ variables in a debugger, build with `CARGO_PROFILE_DEV_DEBUG=2` set. That brings
 Overseer's own code only; for a dependency, change `debug` under `[profile.dev.package."*"]` in
 `src-tauri/Cargo.toml`.
 
+## Old builds
+
+Cargo never removes an old build, and each release builds everything of Overseer's under new names,
+so `src-tauri/target/debug` grows by gigabytes a week.
+
+```bash
+npm run prune                  # clean it, if it is over 5 GB
+npm run prune -- --limit 8     # another limit, in GB
+npm run prune -- --dry-run     # only say what would be done
+```
+
+It removes Overseer's own development builds, and the dependencies' too only if those alone are over
+the limit. The next build then compiles what was removed. While any cargo runs, or a program from
+that folder, it says so and removes nothing. The release build is never touched.
+
 ## WebView2 on Windows
 
 Release builds bundle a fixed version of the WebView2 runtime rather than using whatever is
