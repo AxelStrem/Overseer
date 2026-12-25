@@ -4957,6 +4957,56 @@ body.source-open #main > #content-area {
 .source-body .cm-activeLine {
     background: color-mix(in srgb, var(--ov-text) 5%, transparent);
 }
+/* The search over the text - CodeMirror's own panel, whose colours are a light page's. */
+.source-body .cm-panels {
+    background: var(--ov-surface);
+    color: var(--ov-text);
+    border-bottom: 1px solid var(--ov-line);
+}
+.source-body .cm-panel.cm-search,
+.source-body .cm-dialog {
+    padding: 2px 32px 4px 12px;
+    font-family: var(--ov-font);
+}
+.source-body .cm-panels .cm-textfield {
+    padding: 2px 6px;
+    font-size: 13px;
+    background: var(--ov-background);
+    color: var(--ov-text);
+    border: 1px solid var(--ov-line);
+    border-radius: 4px;
+}
+.source-body .cm-panels .cm-button {
+    padding: 2px 10px;
+    font-size: 13px;
+    background: var(--ov-background);
+    color: var(--ov-text);
+    border: 1px solid var(--ov-line);
+    border-radius: 4px;
+}
+.source-body .cm-panel.cm-search label,
+.source-body .cm-panel.cm-search input[type="checkbox"] {
+    vertical-align: middle;
+}
+.source-body .cm-panel.cm-search [name="close"] {
+    top: 4px;
+    right: 12px;
+    font-size: 18px;
+    color: var(--ov-muted);
+    cursor: pointer;
+}
+.source-body .cm-searchMatch {
+    background: color-mix(in srgb, var(--ov-accent) 25%, transparent);
+}
+.source-body .cm-searchMatch-selected {
+    background: color-mix(in srgb, var(--ov-accent) 25%, transparent);
+    outline: 1px solid var(--ov-accent);
+}
+/* A match gone to is selected, and CodeMirror's own selection is a light page's, on which a dark
+   theme's text is not read. */
+.source-body .cm-editor .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+    background: color-mix(in srgb, var(--ov-accent) 35%, transparent) !important;
+}
 
 /* A link to a page, drawn as the page's picture and title - see linkPreviewCard. The address stays
    under it, small, where the field may be changed; alone where it may not. */

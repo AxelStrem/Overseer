@@ -13,6 +13,7 @@
 import { EditorState, Compartment } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from '@codemirror/view'
 import { history, defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
 import { overseerLanguage, overseerHighlight } from './source_language.js'
 import { overseerFolding } from './source_folding.js'
 
@@ -68,13 +69,19 @@ export class SourceEditor {
             b.addEventListener('click', run)
             return b
         }
+        this.findButton = button('Find', 'Search the text (Ctrl+F)', () => openSearchPanel(this.view))
         this.saveButton = button('Save', 'Write the text to the document (Ctrl+S)', () => this.save())
         this.reloadButton = button('Reload', 'Read the text again, as the document says it now', () => this.reload({ asked: true }))
         this.closeButton = button('Close', 'Close the source (Esc)', () => this.close())
-        head.append(this.title, this.note, this.saveButton, this.reloadButton, this.closeButton)
+        head.append(this.title, this.note, this.findButton, this.saveButton, this.reloadButton, this.closeButton)
 
         const body = document.createElement('div')
         body.className = 'source-body'
+        // The search reads its fields as a key is let go, and so misses what was pasted with the
+        // mouse or put in by an input method: it is told of any input as a change.
+        body.addEventListener('input', (e) => {
+            if (e.target.closest('.cm-search')) e.target.dispatchEvent(new Event('change'))
+        })
 
         panel.append(divider, head, body)
         this.panel = panel
@@ -91,8 +98,16 @@ export class SourceEditor {
                     overseerLanguage,
                     overseerHighlight,
                     overseerFolding(),
+                    // A search of the editor's own: only the lines in view are in the page, so the
+                    // browser's finds nothing in the rest of the text.
+                    search({
+                        top: true,
+                        scrollToMatch: (range) => EditorView.scrollIntoView(range, { y: 'center' }),
+                    }),
                     keymap.of([
-                        { key: 'Mod-s', run: () => { this.save(); return true }, preventDefault: true },
+                        { key: 'Mod-s', scope: 'editor search-panel', run: () => { this.save(); return true }, preventDefault: true },
+                        // Before the Escape below: it closes an open search first.
+                        ...searchKeymap,
                         { key: 'Escape', run: () => { this.close(); return true } },
                         ...defaultKeymap,
                         ...historyKeymap,
@@ -107,7 +122,12 @@ export class SourceEditor {
 
     lock() {
         const reading = this.access !== 'edit'
-        return [EditorState.readOnly.of(reading), EditorView.editable.of(!reading)]
+        return [
+            EditorState.readOnly.of(reading),
+            EditorView.editable.of(!reading),
+            // Content that is not editable takes the focus, and so the keys, only with a tabindex.
+            reading ? EditorView.contentAttributes.of({ tabindex: '0' }) : [],
+        ]
     }
 
     /// What may be done with the text, told again - another document, or the access changed.

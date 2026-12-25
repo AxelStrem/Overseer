@@ -136,7 +136,7 @@ may read a document in the page can see its text there with a browser's tools. `
 for keeping programs that read documents as text to the documents meant for them. The page's source
 editor, which shows a document's text under it to edit as text (Ctrl+U), is guarded by them as
 the text routes are: it opens only for whoever has `read_source`, and saves only for whoever has
-`edit_source`, onto the version it read.
+`edit_source`, onto the version it read. Ctrl+F in it, or its Find button, searches the text.
 
 One entry can cover more than one of each. `document` may name several documents, separated by
 commas, or a folder, ending in `/`: `projects/` covers every document under it, in folders within
