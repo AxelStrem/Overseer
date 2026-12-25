@@ -38,6 +38,7 @@ mod a_field_named_after_its_type_is_written;
 mod a_button_in_an_unnamed_instance_beside_its_template_appends;
 mod a_press_in_the_second_of_two_same_named_nodes_reaches_beside_it;
 mod a_lookup_finds_only_what_the_specification_says;
+#[cfg(feature = "server")]
 mod an_agent_works_a_server_over_mcp;
 mod an_append_into_a_bases_list_is_written_as_an_override;
 mod an_append_writes_a_field_with_on_change_in_an_unnamed_div;
