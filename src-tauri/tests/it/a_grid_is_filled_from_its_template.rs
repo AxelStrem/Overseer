@@ -81,13 +81,6 @@ fn every_cell_is_made_and_named_by_its_place() {
 }
 
 #[test]
-fn an_untouched_grid_saves_as_it_was_written() {
-    let _guard = serial();
-    let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
-}
-
-#[test]
 fn a_cell_set_since_is_written_into_the_block() {
     let _guard = serial();
     let mut nodes = app_api::load_document(DOC.to_string()).unwrap();
@@ -127,6 +120,7 @@ fn a_cell_written_outside_the_grid_is_kept_and_said() {
     let scores = overseer::addressing::find(&nodes, "t/Scores").expect("the grid");
     let why = scores.parameters.get("_inherit_error").expect("a problem said");
     assert!(matches!(why, OverseerValue::String(s) if s.contains("C3")), "{:?}", why);
+    // Untouched, a grid saves as it was written.
     assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
 }
 

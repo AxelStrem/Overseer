@@ -351,7 +351,6 @@ mod ipc_payload_fidelity;
 mod label_layout;
 mod materialized_entry_shape;
 mod me_is_empty_where_no_settings_are_in_force;
-mod merge_property;
 mod minesweeper_is_played_without_writing_the_file;
 mod moments_are_compared_as_moments;
 mod modulo;

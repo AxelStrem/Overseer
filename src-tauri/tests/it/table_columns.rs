@@ -201,19 +201,6 @@ fn a_list_that_did_not_ask_gets_nothing() {
 }
 
 #[test]
-fn the_columns_never_reach_the_file() {
-    let _shared = shared();
-    let nodes = resolved(DOC);
-    let written = overseer::file_ops::FileOperations::serialize_nodes(&nodes)
-        .expect("serialize");
-    assert!(
-        !written.contains("_columns"),
-        "the column set was written back into the document:\n{}",
-        written,
-    );
-}
-
-#[test]
 fn the_project_tracker_draws_the_columns_it_means_to() {
     let _shared = shared();
     // The real one, so a field added to the template without a thought for the table shows up

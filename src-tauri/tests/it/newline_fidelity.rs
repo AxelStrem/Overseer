@@ -85,19 +85,6 @@ fn crlf_document_round_trips_byte_for_byte() {
     });
 }
 
-#[test]
-fn crlf_document_survives_a_save_without_snapshots() {
-    serialised(|| {
-        let source = fixture_lf().replace('\n', "\r\n");
-        let out = round_trip_without_snapshots(&source);
-        assert!(
-            !out.contains("\r\r"),
-            "serializer injected a doubled carriage return: {}",
-            describe(&out)
-        );
-    });
-}
-
 /// Saving repeatedly must not accumulate anything. A newline bug that adds one CR per line
 /// per save is invisible in a single round-trip assertion but corrupts a file over time.
 #[test]

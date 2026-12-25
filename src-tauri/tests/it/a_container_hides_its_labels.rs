@@ -158,20 +158,9 @@ fn load_and_save(text: &str) -> String {
 
 #[test]
 fn the_document_comes_back_as_it_was_written() {
+    // Nor are the copies handed down to a container's children written into it.
     let text = DOC.trim_start();
     assert_eq!(load_and_save(text), text);
-}
-
-#[test]
-fn the_instruction_is_not_copied_onto_every_field() {
-    let text = DOC.trim_start();
-    let saved = load_and_save(text);
-    assert_eq!(
-        saved.matches("hide-labels").count(),
-        4,
-        "the copies handed down to children were written to disk:\n{}",
-        saved
-    );
 }
 
 /// The trap a parameter handed down once walked into, kept for the context that replaced it.

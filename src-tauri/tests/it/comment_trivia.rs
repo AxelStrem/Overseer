@@ -26,27 +26,6 @@ fn comment_block_split_by_blank_line_survives_round_trip() {
     assert_eq!(round_trip(source), source);
 }
 
-/// From the third blank-line-separated leading comment block onwards, a blank line used to be
-/// prepended to the top of the document - N blocks yielded N-2 of them - and since saving
-/// rewrites the file they accumulated, one more on every save.
-///
-/// The blank lines between the blocks are part of the trivia's own text. The count of them was
-/// emitted in front of it as well, which is that spacing said twice. Two blocks round-trip
-/// either way, which is why `comment_block_split_by_blank_line_...` above never caught it, and
-/// why `library/calories/foods_template.os` had to be written as one contiguous block.
-#[test]
-fn several_leading_comment_blocks_survive_round_trip() {
-    let _serial = serial();
-    let source = "// one\n\n// two\n\n// three\ndiv root {\n    int a = 1\n}\n";
-    let out = round_trip(source);
-    assert_eq!(
-        out,
-        source,
-        "{} blank line(s) were prepended",
-        out.chars().take_while(|c| *c == '\n').count()
-    );
-}
-
 #[test]
 fn a_header_of_many_paragraphs_survives_too() {
     let _serial = serial();
@@ -59,6 +38,13 @@ fn a_header_of_many_paragraphs_survives_too() {
     assert_eq!(round_trip(&source), source);
 }
 
+/// From the third blank-line-separated leading comment block onwards, a blank line used to be
+/// prepended to the top of the document - N blocks yielded N-2 of them.
+///
+/// The blank lines between the blocks are part of the trivia's own text. The count of them was
+/// emitted in front of it as well, which is that spacing said twice. Two blocks round-trip
+/// either way, which is why `comment_block_split_by_blank_line_...` above never caught it, and
+/// why `library/calories/foods_template.os` had to be written as one contiguous block.
 #[test]
 fn saving_repeatedly_does_not_accumulate_blank_lines() {
     let _serial = serial();

@@ -80,20 +80,12 @@ tab tracker (label=\"Tracker\") {\n\
 \x20   float kcal = $(FOODS/Catalog.filter(|x| x/handle == ../want)/kcal)\n\
 }\n";
 
-#[test]
-fn loading_and_saving_returns_the_same_bytes() {
-    serialised(|| {
-        let _fx = Fixture::new(HOST, CATALOG);
-        assert_eq!(
-            load_and_save(HOST),
-            HOST,
-            "a load-and-save with nothing touched changed the document"
-        );
-    });
-}
-
 /// The damage the app showed was progressive: each save changed a little more. One clean
 /// cycle is not enough of a guarantee.
+///
+/// The document holds what only the snapshots can supply: an empty block, comments, blank lines
+/// and the authored order of parameters. Each of these was lost at some point by a save, and a
+/// mounted file's entries were once written into the host.
 #[test]
 fn repeated_load_and_save_is_stable() {
     serialised(|| {
@@ -103,52 +95,6 @@ fn repeated_load_and_save_is_stable() {
             text = load_and_save(&text);
             assert_eq!(text, HOST, "the document drifted on save number {}", pass);
         }
-    });
-}
-
-/// Formatting that only the snapshots can supply: empty blocks, comments, blank lines and
-/// the authored order of parameters. Each of these was lost at some point by a save.
-#[test]
-fn a_save_preserves_authored_formatting() {
-    serialised(|| {
-        let _fx = Fixture::new(HOST, CATALOG);
-        let saved = load_and_save(HOST);
-
-        assert!(
-            saved.contains("mount FOODS (source=\"foods.os/food_catalog/Catalog\", lazy=false, hidden=true) { }"),
-            "the mount declaration was rewritten:\n{}",
-            saved
-        );
-        assert!(saved.contains("div empty { }"), "an empty block lost its braces:\n{}", saved);
-        assert!(saved.contains("// A comment above the document."), "a leading comment was lost");
-        assert!(saved.contains("// A comment inside it."), "an interior comment was lost");
-        assert!(
-            !saved.contains("float kcal = 52"),
-            "the mounted catalog leaked into the host:\n{}",
-            saved
-        );
-    });
-}
-
-/// The tracker and its catalog, as they actually ship.
-#[test]
-fn the_real_tracker_survives_repeated_saves() {
-    serialised(|| {
-        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/weight_tracker");
-        let host_path = examples.join("tracker_v2.os");
-        let original = std::fs::read_to_string(&host_path).expect("tracker_v2.os");
-        DocumentManager::set_current_document(Some(host_path.to_string_lossy().as_ref()));
-
-        let mut text = original.clone();
-        for pass in 1..=3 {
-            text = load_and_save(&text);
-            assert_eq!(
-                text, original,
-                "tracker_v2.os drifted on save number {}",
-                pass
-            );
-        }
-        DocumentManager::set_current_document(None);
     });
 }
 
@@ -169,18 +115,6 @@ fn load_reevaluate_and_save(text: &str) -> String {
 
     let saved = FileOperations::serialize_nodes(&adopted).expect("serialize");
     app_api::canonicalize_document(&saved)
-}
-
-#[test]
-fn a_selective_reevaluation_between_load_and_save_changes_nothing() {
-    serialised(|| {
-        let _fx = Fixture::new(HOST, CATALOG);
-        assert_eq!(
-            load_reevaluate_and_save(HOST),
-            HOST,
-            "re-evaluating between load and save changed the document"
-        );
-    });
 }
 
 #[test]

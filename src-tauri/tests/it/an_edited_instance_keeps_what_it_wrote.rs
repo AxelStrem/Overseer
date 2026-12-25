@@ -160,13 +160,6 @@ fn written_through_the_server(tag: &str, text: &str, address: &str, value: Overs
 }
 
 #[test]
-fn an_unedited_instance_saves_as_it_was_written() {
-    let _shared = shared();
-    let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
-}
-
-#[test]
 fn each_edit_changes_only_its_own_line_from_the_page() {
     let _shared = shared();
     for (path, value, expected) in cases() {

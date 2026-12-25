@@ -288,23 +288,9 @@ fn load_and_save(text: &str) -> String {
     overseer::app_api::canonicalize_document(&out)
 }
 
-#[test]
-fn a_wrapper_does_not_change_what_a_record_stores() {
-    // An entry keeps what distinguishes it and nothing else. Wrapping the template's fields
-    // for layout put the instance's overrides into every record on disk - a two-line entry
-    // became eight, and each copy stopped tracking the template it came from.
-    let saved = load_and_save(WITH_INSTANCE);
-    // Only inside the list: the template above legitimately says `- input =`, which is where
-    // that override belongs and the whole point of it not being copied downwards.
-    let records = &saved[saved.find("list rows").expect("the list")..];
-    assert!(
-        !records.contains("- input ="),
-        "the record gained the template's own overrides:\n{}",
-        records
-    );
-    assert!(records.contains("- amount = 3"), "the record lost what it did say");
-}
-
+/// An entry keeps what distinguishes it and nothing else. Wrapping the template's fields for
+/// layout once put the instance's overrides, `- input = ...`, into every record on disk - a
+/// two-line entry became eight, and each copy stopped tracking the template it came from.
 #[test]
 fn a_document_with_a_wrapper_round_trips() {
     let once = load_and_save(WITH_INSTANCE);

@@ -78,19 +78,6 @@ fn colouring_a_template_does_not_empty_the_group_inside_it() {
         "the group's contents were dropped:\n{}",
         saved
     );
+    // The colour stands once, on the node that set it, and on nothing inside it.
     assert_eq!(saved, coloured, "the coloured document drifted on save");
-}
-
-#[test]
-fn a_container_colour_is_not_written_onto_children() {
-    // The colour belongs to the node that set it, and writing it onto every descendant would
-    // make each of them state something the document never said.
-    let coloured = document(", background-color=\"#16203a\"");
-    let saved = load_and_save(&coloured);
-    assert_eq!(
-        saved.matches("background-color").count(),
-        1,
-        "the colour was persisted onto children:\n{}",
-        saved
-    );
 }

@@ -135,14 +135,8 @@ fn a_name_that_is_no_day_is_said() {
     let steps = overseer::addressing::find(&nodes, "t/Steps").expect("the calendar");
     let why = steps.parameters.get("_inherit_error").expect("a problem said");
     assert!(matches!(why, OverseerValue::String(s) if s.contains("B3")), "{:?}", why);
+    // Untouched, a calendar saves as it was written.
     assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), doc);
-}
-
-#[test]
-fn an_untouched_calendar_saves_as_it_was_written() {
-    let _guard = serial();
-    let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
 }
 
 #[test]

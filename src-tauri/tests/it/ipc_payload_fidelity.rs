@@ -35,6 +35,8 @@ fn across_ipc(nodes: &[OverseerNode]) -> Vec<OverseerNode> {
     serde_json::from_str(&json).expect("deserialize from json")
 }
 
+/// Explicit type keywords are part of that text. Losing them rewrites `int p1 = 1` into
+/// `- p1 = 1`, which is how the corruption showed up on disk.
 #[test]
 fn nodes_that_crossed_the_ipc_boundary_still_round_trip() {
     serialised(|| {
@@ -51,28 +53,6 @@ fn nodes_that_crossed_the_ipc_boundary_still_round_trip() {
         assert_eq!(
             out, original,
             "a document saved through the IPC boundary drifted from its source"
-        );
-    });
-}
-
-/// Explicit type keywords are part of the authored text. Losing them rewrites
-/// `int p1 = 1` into `- p1 = 1`, which is how the corruption showed up on disk.
-#[test]
-fn explicit_type_keywords_survive_the_ipc_boundary() {
-    serialised(|| {
-        let original = fixture();
-        let typed_before = original.matches("int p1").count();
-        assert!(typed_before > 0, "fixture should contain explicit int fields");
-
-        let nodes = parse(&original);
-        let out =
-            FileOperations::serialize_nodes(&across_ipc(&nodes)).expect("serialize nodes");
-
-        assert_eq!(
-            out.matches("int p1").count(),
-            typed_before,
-            "explicit `int` keywords were rewritten; output now has {} dash-form entries",
-            out.matches("- p1").count()
         );
     });
 }

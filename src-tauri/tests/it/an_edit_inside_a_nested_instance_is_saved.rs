@@ -69,13 +69,6 @@ fn edited_from_the_page() -> Vec<OverseerNode> {
 }
 
 #[test]
-fn an_unedited_document_saves_as_it_was_written() {
-    let _guard = serial();
-    let nodes = app_api::load_document(DOC.to_string()).unwrap();
-    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), DOC);
-}
-
-#[test]
 fn an_edit_from_the_page_is_saved_on_its_entry() {
     let _guard = serial();
     let nodes = edited_from_the_page();
