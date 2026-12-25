@@ -59,6 +59,10 @@ const withFiles = (type, files, key) => {
 }
 const paste = (textarea, files) => textarea.dispatchEvent(withFiles('paste', files, 'clipboardData'))
 const drop = (textarea, files) => textarea.dispatchEvent(withFiles('drop', files, 'dataTransfer'))
+// Reading a file takes several turns of the event loop, which on a busy machine outlast any fixed
+// wait: what is to arrive is waited for, the last thing to happen first. `settle` is only for
+// where nothing should.
+const until = (check) => vi.waitFor(check, { timeout: 4000, interval: 10 })
 const settle = () => new Promise((r) => setTimeout(r, 20))
 
 beforeEach(() => { saved.length = 0; refuse = false })
@@ -69,9 +73,8 @@ describe('a pasted image lands in the text as a reference', () => {
     expect(textarea.classList.contains('markdown-editor')).toBe(true)
     textarea.setSelectionRange(5, 5)
     expect(paste(textarea, [aPng()])).toBe(false)
-    await settle()
+    await until(() => expect(textarea.value).toBe('See: ![](images/tracker/20261014-153012.png)here'))
     expect(saved).toEqual([{ path: 'projects/tracker.os', mime: 'image/png', data: btoa(String.fromCharCode(...PNG_BYTES)) }])
-    expect(textarea.value).toBe('See: ![](images/tracker/20261014-153012.png)here')
     expect(textarea.selectionStart).toBe('See: ![](images/tracker/20261014-153012.png)'.length)
   })
 
@@ -79,8 +82,7 @@ describe('a pasted image lands in the text as a reference', () => {
     const textarea = openEditor()
     textarea.setSelectionRange(5, 9)
     paste(textarea, [aPng()])
-    await settle()
-    expect(textarea.value).toBe('See: ![](images/tracker/20261014-153012.png)')
+    await until(() => expect(textarea.value).toBe('See: ![](images/tracker/20261014-153012.png)'))
   })
 
   it('leaves a paste of anything but an image to the browser', async () => {
@@ -96,18 +98,16 @@ describe('a pasted image lands in the text as a reference', () => {
     refuse = true
     const textarea = openEditor()
     paste(textarea, [aPng()])
-    await settle()
+    await until(() => expect(document.querySelector('.overseer-refusal')?.textContent).toMatch(/not kept/))
     expect(textarea.value).toBe('See: here')
-    expect(document.querySelector('.overseer-refusal').textContent).toMatch(/not kept/)
   })
 
   it('a dropped image is kept the same way', async () => {
     const textarea = openEditor()
     textarea.setSelectionRange(0, 0)
     expect(drop(textarea, [aPng(), aPng()])).toBe(false)
-    await settle()
+    await until(() => expect(textarea.value).toBe('![](images/tracker/20261014-153012.png)![](images/tracker/20261014-153012-2.png)See: here'))
     expect(saved).toHaveLength(2)
-    expect(textarea.value).toBe('![](images/tracker/20261014-153012.png)![](images/tracker/20261014-153012-2.png)See: here')
   })
 
   it('a text that draws no markdown takes no images', async () => {
