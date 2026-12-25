@@ -109,9 +109,25 @@ fn an_unchanged_document_is_written_as_it_was_read() {
 }
 
 #[test]
-fn a_field_set_twice_changes_nothing_but_the_field() {
+fn a_field_of_an_entry_set_twice_changes_nothing_but_the_field() {
+    set_twice_changes_nothing_else("t/Rows/[a]/qty");
+}
+
+#[test]
+fn a_field_of_a_tab_set_twice_changes_nothing_but_the_field() {
+    set_twice_changes_nothing_else("t/qty");
+}
+
+#[test]
+fn a_field_that_ends_the_document_set_twice_changes_nothing_but_the_field() {
+    set_twice_changes_nothing_else("qty");
+}
+
+fn set_twice_changes_nothing_else(field: &str) {
     let _serial = serial();
-    let wrong: Vec<_> = cases()
+    let of_the_field: Vec<_> = cases().into_iter().filter(|(address, _)| *address == field).collect();
+    assert!(!of_the_field.is_empty(), "no document has {}", field);
+    let wrong: Vec<_> = of_the_field
         .into_iter()
         .map(|(address, text)| (after_setting("set", &text, address, &[5, 7]), with_qty(&text, 7)))
         .filter(|(after, expected)| after != expected)

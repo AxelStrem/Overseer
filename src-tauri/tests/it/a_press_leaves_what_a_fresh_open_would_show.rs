@@ -15,6 +15,16 @@ use std::path::{Path, PathBuf};
 
 const STEPS: usize = 6;
 
+/// The shipped documents are dealt out among this many tests, which can run side by side.
+const HANDS: usize = 8;
+
+/// The hand a document is dealt to, by the letters of its name: one more document changes what is
+/// tried in its own hand and no other.
+fn hand_of(document: &Path) -> usize {
+    let name = document.file_name().unwrap().to_string_lossy();
+    name.bytes().map(usize::from).sum::<usize>() % HANDS
+}
+
 /// The same numbers on every run and every machine.
 pub struct Dice(pub u64);
 
@@ -250,19 +260,20 @@ pub fn try_out(file: &Path, folder: &Path, named: &str, dice: &mut Dice, tried: 
     }
 }
 
-#[test]
-fn presses_writes_and_drags_at_random_leave_what_a_fresh_open_shows_and_can_be_undone() {
+/// Tries every document of one hand, with dice of its own. `drags` is the fewest drags there must
+/// have been: only some hands have a document with a list to drag in.
+fn presses_writes_and_drags_at_random(hand: usize, seed: u64, drags: usize) {
     let _serial = serial();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize().unwrap();
-    let root = std::env::temp_dir().join(format!("overseer_random_{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("overseer_random_{}_{}", hand, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     for folder in ["examples", "library"] {
         copy(&repo.join(folder), &root.join(folder));
     }
     FormulaEvaluator::set_time_override(Some("2026-08-12T12:00:00Z".parse().unwrap()));
     let mut tried = Tried::default();
-    let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
-    for document in shipped_documents() {
+    let mut dice = Dice(seed);
+    for document in shipped_documents().into_iter().filter(|document| hand_of(document) == hand) {
         let within = document.canonicalize().unwrap().strip_prefix(&repo).unwrap().to_path_buf();
         let file = root.join(&within);
         let folder = file.parent().unwrap().to_path_buf();
@@ -275,5 +286,45 @@ fn presses_writes_and_drags_at_random_leave_what_a_fresh_open_shows_and_can_be_u
     assert!(tried.wrong.is_empty(), "{} wrong of {}:\n{}", tried.wrong.len(), tried.done, tried.wrong.join("\n"));
     // No number is a target: they say the documents were really pressed, dragged in, and undone.
     let Tried { done, dragged, undone, .. } = tried;
-    assert!(done > 100 && dragged > 5 && undone > 20, "{done} done, {dragged} of them drags, {undone} undone");
+    assert!(done > 15 && dragged >= drags && undone > 3, "{done} done, {dragged} of them drags, {undone} undone");
+}
+
+#[test]
+fn presses_writes_and_drags_at_random_in_the_first_hand_leave_what_a_fresh_open_shows_and_can_be_undone() {
+    presses_writes_and_drags_at_random(0, 6_000_018, 0);
+}
+
+#[test]
+fn presses_writes_and_drags_at_random_in_the_second_hand_leave_what_a_fresh_open_shows_and_can_be_undone() {
+    presses_writes_and_drags_at_random(1, 3_000_009, 2);
+}
+
+#[test]
+fn presses_writes_and_drags_at_random_in_the_third_hand_leave_what_a_fresh_open_shows_and_can_be_undone() {
+    presses_writes_and_drags_at_random(2, 6_000_018, 0);
+}
+
+#[test]
+fn presses_writes_and_drags_at_random_in_the_fourth_hand_leave_what_a_fresh_open_shows_and_can_be_undone() {
+    presses_writes_and_drags_at_random(3, 6_000_018, 0);
+}
+
+#[test]
+fn presses_writes_and_drags_at_random_in_the_fifth_hand_leave_what_a_fresh_open_shows_and_can_be_undone() {
+    presses_writes_and_drags_at_random(4, 5_000_015, 0);
+}
+
+#[test]
+fn presses_writes_and_drags_at_random_in_the_sixth_hand_leave_what_a_fresh_open_shows_and_can_be_undone() {
+    presses_writes_and_drags_at_random(5, 2_000_006, 0);
+}
+
+#[test]
+fn presses_writes_and_drags_at_random_in_the_seventh_hand_leave_what_a_fresh_open_shows_and_can_be_undone() {
+    presses_writes_and_drags_at_random(6, 3_000_009, 0);
+}
+
+#[test]
+fn presses_writes_and_drags_at_random_in_the_eighth_hand_leave_what_a_fresh_open_shows_and_can_be_undone() {
+    presses_writes_and_drags_at_random(7, 3_000_009, 2);
 }

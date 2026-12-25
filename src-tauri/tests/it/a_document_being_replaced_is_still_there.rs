@@ -15,6 +15,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const READERS: usize = 4;
 const READS: usize = 1500;
 
+/// Opening a document costs far more than looking at a file, and with the fault back even
+/// thousands of opens did not always meet it.
+/// `a_document_mounting_a_file_refused_for_a_moment_finds_it` meets it every time.
+const OPENS: usize = 200;
+
 const TEXT: &str = "int hits (mutable=true) = 1\n";
 
 fn folder(name: &str) -> PathBuf {
@@ -27,7 +32,7 @@ fn folder(name: &str) -> PathBuf {
 
 /// `look`, many times over from several threads, while `file` is replaced without a pause. What
 /// it finds wrong is returned.
-fn while_replaced(file: &Path, look: impl Fn() -> Result<(), String> + Sync) -> Vec<String> {
+fn while_replaced(file: &Path, times: usize, look: impl Fn() -> Result<(), String> + Sync) -> Vec<String> {
     let done = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
@@ -36,7 +41,7 @@ fn while_replaced(file: &Path, look: impl Fn() -> Result<(), String> + Sync) -> 
             }
         });
         let readers: Vec<_> = (0..READERS)
-            .map(|_| scope.spawn(|| (0..READS).filter_map(|_| look().err()).collect::<Vec<_>>()))
+            .map(|_| scope.spawn(|| (0..times).filter_map(|_| look().err()).collect::<Vec<_>>()))
             .collect();
         let wrong: Vec<Vec<String>> = readers.into_iter().map(|r| r.join().unwrap_or_else(|_| vec!["a reader panicked".into()])).collect();
         done.store(true, Ordering::Relaxed);
@@ -50,7 +55,7 @@ fn a_read_that_meets_a_write_finds_the_document() {
     let _shared = shared();
     let root = folder("found");
     let service = DocumentRoot::new(&root).expect("a root");
-    let wrong = while_replaced(&root.join("ap31/b.os"), || {
+    let wrong = while_replaced(&root.join("ap31/b.os"), READS, || {
         service.source("ap31/b.os").map(|_| ()).map_err(|e| format!("{:?}", e))
     });
     assert!(wrong.is_empty(), "{} reads failed, the first with {}", wrong.len(), wrong[0]);
@@ -62,7 +67,7 @@ fn a_document_has_one_real_path_while_it_is_replaced() {
     let root = folder("one_path");
     let file = root.join("ap31/b.os");
     // What a lock, a watcher and a held mount are each known by.
-    let wrong = while_replaced(&file, || match overseer::writelock::real_path(&file) {
+    let wrong = while_replaced(&file, READS, || match overseer::writelock::real_path(&file) {
         Ok(real) if real == file => Ok(()),
         other => Err(format!("{:?}", other)),
     });
@@ -75,7 +80,7 @@ fn a_document_not_shared_is_refused_while_it_is_replaced() {
     let _shared = shared();
     let root = folder("private");
     let file = root.join("ap31/b.os");
-    let wrong = while_replaced(&file, || {
+    let wrong = while_replaced(&file, READS, || {
         let allowed = overseer::access::within(Asker::Person("bob".into()), &root, || {
             overseer::access::may(&file, Need::Read)
         });
@@ -99,7 +104,7 @@ fn a_file_being_replaced_can_be_read() {
     use overseer::writelock;
     let root = folder("read");
     let file = root.join("ap31/b.os");
-    let wrong = while_replaced(&file, || {
+    let wrong = while_replaced(&file, READS, || {
         let said = |what: &str, e: std::io::Error| format!("{}: {}", what, e);
         let text = writelock::read_to_string(&file).map_err(|e| said("the text", e))?;
         let bytes = writelock::read(&file).map_err(|e| said("the bytes", e))?;
@@ -117,7 +122,7 @@ fn a_document_mounting_a_file_being_replaced_finds_it() {
     let root = folder("mounted");
     std::fs::write(root.join("ap31/a.os"), "mount held (source=\"b.os\", lazy=false) { }\n").expect("write");
     let service = DocumentRoot::new(&root).expect("a root");
-    let wrong = while_replaced(&root.join("ap31/b.os"), || {
+    let wrong = while_replaced(&root.join("ap31/b.os"), OPENS, || {
         let nodes = service.open_for("", "ap31/a.os").map_err(|e| format!("{:?}", e))?;
         let brought = nodes[0].children.iter().any(|child| child.name == "hits");
         if brought { Ok(()) } else { Err(format!("{:?}", nodes[0])) }
@@ -206,6 +211,18 @@ fn a_file_refused_for_a_moment_is_read_once_it_is_back() {
     assert_eq!(while_refused(&file, || writelock::read(&file)).expect("the bytes"), TEXT.as_bytes());
     assert_eq!(while_refused(&file, || writelock::metadata(&file)).expect("the stamp").len(), TEXT.len() as u64);
     while_refused(&file, || writelock::open(&file)).expect("opening it");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_document_mounting_a_file_refused_for_a_moment_finds_it() {
+    let _shared = shared();
+    let root = folder("mount_refused");
+    std::fs::write(root.join("ap31/a.os"), "mount held (source=\"b.os\", lazy=false) { }\n").expect("write");
+    let service = DocumentRoot::new(&root).expect("a root");
+    let nodes = going::while_refused(&root.join("ap31/b.os"), || service.open_for("", "ap31/a.os")).expect("open");
+    assert!(nodes[0].children.iter().any(|child| child.name == "hits"), "{:?}", nodes[0]);
     let _ = std::fs::remove_dir_all(&root);
 }
 

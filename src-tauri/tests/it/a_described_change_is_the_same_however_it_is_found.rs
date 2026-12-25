@@ -4,13 +4,14 @@
 //! in that order, and a walk that skipped something would leave the page showing what is no longer
 //! there.
 
-use crate::common::serial;
+use crate::common::{serial, shared};
 use overseer::addressing;
 use overseer::app_api;
 use overseer::delta::{self, DocumentChange, Entry};
 use overseer::docmgr::manager::DocumentManager;
 use overseer::types::*;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 mod reference {
     use super::*;
@@ -340,12 +341,10 @@ fn the_same(label: &str, before: &[OverseerNode], after: &[OverseerNode]) {
     );
 }
 
-fn changed_every_way(label: &str, nodes: &[OverseerNode], seed: u64, rounds: usize) {
-    let places = every_place(nodes);
-    let mut steps = Steps(seed);
+/// The roots, every way: they are few among thousands of places, and the one level where a node
+/// can go without its parent being reported.
+fn roots_changed_every_way(label: &str, nodes: &[OverseerNode]) {
     the_same(&format!("{} unchanged", label), nodes, nodes);
-    // The roots, every way: they are few among thousands of places, and the one level where a
-    // node can go without its parent being reported.
     for root in 0..nodes.len() {
         for kind in 0..KINDS {
             let mut after = nodes.to_vec();
@@ -354,7 +353,14 @@ fn changed_every_way(label: &str, nodes: &[OverseerNode], seed: u64, rounds: usi
             the_same(&format!("{} root {} kind {} undone", label, root, kind), &after, nodes);
         }
     }
-    for round in 0..rounds {
+}
+
+/// Changes at places picked at random. The rounds before `rounds` are made too and not compared,
+/// so a round is the same change whichever test it falls in.
+fn places_changed_at_random(label: &str, nodes: &[OverseerNode], seed: u64, rounds: Range<usize>) {
+    let places = every_place(nodes);
+    let mut steps = Steps(seed);
+    for round in 0..rounds.end {
         let mut after = nodes.to_vec();
         // One change most of the time, several now and then, as a press with several actions.
         let count = 1 + if steps.next(4) == 0 { steps.next(4) } else { 0 };
@@ -370,6 +376,9 @@ fn changed_every_way(label: &str, nodes: &[OverseerNode], seed: u64, rounds: usi
             change_at(&mut after, &place, kind);
             what.push((place, kind));
         }
+        if round < rounds.start {
+            continue;
+        }
         the_same(&format!("{} round {} {:?}", label, round, what), nodes, &after);
         // And the other way, so whatever was added is what is taken away.
         the_same(&format!("{} round {} {:?} undone", label, round, what), &after, nodes);
@@ -378,26 +387,95 @@ fn changed_every_way(label: &str, nodes: &[OverseerNode], seed: u64, rounds: usi
 
 fn opened(relative: &str) -> Vec<OverseerNode> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(relative);
-    DocumentManager::set_current_document(Some(p.to_string_lossy().as_ref()));
     let text = std::fs::read_to_string(&p).unwrap();
-    let nodes = app_api::load_document(text).unwrap();
-    DocumentManager::set_current_document(None);
-    nodes
+    DocumentManager::with_document_file(Some(p), || app_api::load_document(text).unwrap())
+}
+
+/// Every round of the changes made to one document.
+const ROUNDS: usize = 120;
+
+fn a_change_anywhere_in(document: &str, seed: u64) {
+    let _shared = shared();
+    let nodes = opened(document);
+    roots_changed_every_way(document, &nodes);
+    places_changed_at_random(document, &nodes, seed, 0..ROUNDS);
+}
+
+// Matching by address is slow on this one and the next, so each is in parts that can run side by
+// side.
+mod the_projects_example {
+    use super::*;
+
+    const DOCUMENT: &str = "examples/projects/project.os";
+
+    #[test]
+    fn a_changed_root_is_described_as_matching_by_address_described_it() {
+        let _shared = shared();
+        roots_changed_every_way(DOCUMENT, &opened(DOCUMENT));
+    }
+
+    #[test]
+    fn the_first_changes_anywhere_are_described_as_matching_by_address_described_them() {
+        let _shared = shared();
+        places_changed_at_random(DOCUMENT, &opened(DOCUMENT), 1, 0..ROUNDS / 3);
+    }
+
+    #[test]
+    fn the_next_changes_anywhere_are_described_as_matching_by_address_described_them() {
+        let _shared = shared();
+        places_changed_at_random(DOCUMENT, &opened(DOCUMENT), 1, ROUNDS / 3..ROUNDS * 2 / 3);
+    }
+
+    #[test]
+    fn the_last_changes_anywhere_are_described_as_matching_by_address_described_them() {
+        let _shared = shared();
+        places_changed_at_random(DOCUMENT, &opened(DOCUMENT), 1, ROUNDS * 2 / 3..ROUNDS);
+    }
+}
+
+mod the_project_template {
+    use super::*;
+
+    const DOCUMENT: &str = "library/projects/project_template.os";
+
+    #[test]
+    fn a_changed_root_is_described_as_matching_by_address_described_it() {
+        let _shared = shared();
+        roots_changed_every_way(DOCUMENT, &opened(DOCUMENT));
+    }
+
+    #[test]
+    fn the_first_changes_anywhere_are_described_as_matching_by_address_described_them() {
+        let _shared = shared();
+        places_changed_at_random(DOCUMENT, &opened(DOCUMENT), 5, 0..ROUNDS / 3);
+    }
+
+    #[test]
+    fn the_next_changes_anywhere_are_described_as_matching_by_address_described_them() {
+        let _shared = shared();
+        places_changed_at_random(DOCUMENT, &opened(DOCUMENT), 5, ROUNDS / 3..ROUNDS * 2 / 3);
+    }
+
+    #[test]
+    fn the_last_changes_anywhere_are_described_as_matching_by_address_described_them() {
+        let _shared = shared();
+        places_changed_at_random(DOCUMENT, &opened(DOCUMENT), 5, ROUNDS * 2 / 3..ROUNDS);
+    }
 }
 
 #[test]
-fn a_change_anywhere_in_a_real_document_is_described_as_matching_by_address_described_it() {
-    let _serial = serial();
-    for (doc, seed) in [
-        ("examples/projects/project.os", 1),
-        ("examples/tasks/tasks.os", 2),
-        ("examples/weight_tracker/tracker_v2.os", 3),
-        ("examples/exercise_tracker/exercise.os", 4),
-        ("library/projects/project_template.os", 5),
-    ] {
-        let nodes = opened(doc);
-        changed_every_way(doc, &nodes, seed, 120);
-    }
+fn a_change_anywhere_in_the_tasks_example_is_described_as_matching_by_address_described_it() {
+    a_change_anywhere_in("examples/tasks/tasks.os", 2);
+}
+
+#[test]
+fn a_change_anywhere_in_the_weight_tracker_is_described_as_matching_by_address_described_it() {
+    a_change_anywhere_in("examples/weight_tracker/tracker_v2.os", 3);
+}
+
+#[test]
+fn a_change_anywhere_in_the_exercise_tracker_is_described_as_matching_by_address_described_it() {
+    a_change_anywhere_in("examples/exercise_tracker/exercise.os", 4);
 }
 
 #[test]

@@ -3689,6 +3689,15 @@ fn forget_a_step(at: &std::path::Path, step: Option<String>) {
 /// away and asks for LFS, which is where a folder of documents synced there would stop backing up.
 pub const DOCUMENT_MOST_BYTES: u64 = 95 * 1024 * 1024;
 
+/// What a write is held to: `DOCUMENT_MOST_BYTES`, but for a test.
+static MOST_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(DOCUMENT_MOST_BYTES);
+
+/// Another figure for the duration of a test, so that it need not write documents of 95 MB. `None`
+/// puts `DOCUMENT_MOST_BYTES` back.
+pub fn set_document_most_bytes(most: Option<u64>) {
+    MOST_BYTES.store(most.unwrap_or(DOCUMENT_MOST_BYTES), std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Refuse text that would take a file past `DOCUMENT_MOST_BYTES`.
 ///
 /// No real document comes near the figure, so this is a stop for a fault, not a quota: an append
@@ -3698,7 +3707,8 @@ pub const DOCUMENT_MOST_BYTES: u64 = 95 * 1024 * 1024;
 /// it smaller. Undo is not asked for the same reason: it only puts back what was there.
 pub fn refuse_oversized(name: &str, file: &std::path::Path, text: &str) -> std::result::Result<(), String> {
     let size = text.len() as u64;
-    if size <= DOCUMENT_MOST_BYTES {
+    let most = MOST_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+    if size <= most {
         return Ok(());
     }
     if std::fs::metadata(file).is_ok_and(|now| size <= now.len()) {
@@ -3709,7 +3719,7 @@ pub fn refuse_oversized(name: &str, file: &std::path::Path, text: &str) -> std::
         "'{}' would be {} MB, and a document may be at most {} MB, so nothing has been written.",
         name,
         size.div_ceil(MIB),
-        DOCUMENT_MOST_BYTES / MIB
+        most / MIB
     ))
 }
 

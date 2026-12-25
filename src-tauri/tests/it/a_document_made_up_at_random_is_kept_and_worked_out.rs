@@ -246,13 +246,22 @@ impl MadeUp<'_> {
 
 #[test]
 fn a_made_up_document_written_to_shows_what_a_fresh_open_does_and_loses_no_line() {
+    made_up_documents_written_to(SEED);
+}
+
+#[test]
+fn another_made_up_document_written_to_shows_what_a_fresh_open_does_and_loses_no_line() {
+    made_up_documents_written_to(!SEED);
+}
+
+fn made_up_documents_written_to(seed: u64) {
     let _serial = serial();
-    let folder = std::env::temp_dir().join(format!("overseer_made_up_{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("overseer_made_up_{:x}_{}", seed, std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    let mut dice = Dice(SEED);
+    let mut dice = Dice(seed);
     let mut tried = Tried::default();
-    for i in 0..times(40) {
+    for i in 0..times(20) {
         let (text, marks) = MadeUp { dice: &mut dice, text: String::new(), indent: 0, marks: 0 }.document();
         let text = if dice.one_in(3) { text.replace('\n', "\r\n") } else { text };
         let file = folder.join(format!("made_up_{i}.os"));
@@ -274,5 +283,5 @@ fn a_made_up_document_written_to_shows_what_a_fresh_open_does_and_loses_no_line(
     let _ = std::fs::remove_dir_all(&folder);
     let shown = tried.wrong.iter().take(4).cloned().collect::<Vec<_>>().join("\n\n");
     assert!(tried.wrong.is_empty(), "{} wrong of {}:\n{}", tried.wrong.len(), tried.done, shown);
-    assert!(tried.done > 100, "only {} writes were made", tried.done);
+    assert!(tried.done > 50, "only {} writes were made", tried.done);
 }

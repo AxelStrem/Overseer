@@ -76,14 +76,25 @@ const SET_K: Do = Set("t/c/k", "a");
 
 #[test]
 fn a_comment_beside_an_instance_stays_beside_its_new_block() {
-    for (before, comment) in [
+    stays_beside_the_new_block(&[
         ("    <Item> c { }  // kept\n", "  // kept"),
         ("    <Item> c  // kept\n", "  // kept"),
         ("    <Item> c // kept\n", " // kept"),
+    ]);
+}
+
+#[test]
+fn a_block_comment_beside_an_instance_stays_beside_its_new_block() {
+    stays_beside_the_new_block(&[
         ("    <Item> c /* kept */\n", " /* kept */"),
         ("    <Item> c { } /* one */ // two\n", " /* one */ // two"),
         ("    <Item> c { } /* over\n       two lines */\n", " /* over\n       two lines */"),
-    ] {
+    ]);
+}
+
+/// Each instance, before a write gives it a block, and the comment beside it.
+fn stays_beside_the_new_block(instances: &[(&str, &str)]) {
+    for (before, comment) in instances {
         for next in ["", "    int y = 1\n", "\n    int y = 1\n", "    // about y\n    int y = 1\n", "\n    // about y\n\n    int y = 1\n"] {
             becomes(
                 &format!("{before}{next}"),

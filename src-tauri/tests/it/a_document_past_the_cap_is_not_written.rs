@@ -5,6 +5,9 @@
 //! like that one: whatever makes a write grow the text, it ends in a refusal in a sentence, with
 //! every file as it was and no step to undo. A document already past the figure can still be made
 //! smaller, and an undo is never refused.
+//!
+//! A save and the desktop's writer are held to the figure itself. The others are held to one small
+//! enough to be written and worked out quickly.
 
 use crate::common::serial;
 use overseer::app_api::{self, DOCUMENT_MOST_BYTES};
@@ -12,6 +15,9 @@ use overseer::server::{DocumentRoot, RequestError};
 use overseer::types::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+/// What a document may hold in the tests that lower the figure.
+const MOST: u64 = 1024 * 1024;
 
 const SIDE: &str = r#"tab s (mutable=true) {
     div (hidden=true) {
@@ -83,19 +89,24 @@ fn document_of(size: u64) -> String {
 
 /// Within the figure as it stands, and past it once either write below is made.
 fn just_within() -> String {
-    document_of(DOCUMENT_MOST_BYTES - 100)
+    document_of(MOST - 100)
 }
-
 
 struct Sandbox(PathBuf);
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
+        app_api::set_document_most_bytes(None);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
 fn sandbox(tag: &str, text: &str) -> (Sandbox, DocumentRoot) {
+    sandbox_held_to(MOST, tag, text)
+}
+
+fn sandbox_held_to(most: u64, tag: &str, text: &str) -> (Sandbox, DocumentRoot) {
+    app_api::set_document_most_bytes(Some(most));
     let root = std::env::temp_dir().join(format!("overseer_cap_{}_{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -110,10 +121,10 @@ fn sandbox(tag: &str, text: &str) -> (Sandbox, DocumentRoot) {
 
 /// That the write was refused for its size, that the sentence names no folder, and that nothing
 /// it touched changed.
-fn nothing_was_written(sandbox: &Sandbox, documents: &DocumentRoot, was: &str, refused: RequestError) {
+fn nothing_was_written(most: &str, sandbox: &Sandbox, documents: &DocumentRoot, was: &str, refused: RequestError) {
     match &refused {
         RequestError::Refused(said) => {
-            assert!(said.contains("at most 95 MB"), "{}", said);
+            assert!(said.contains(&format!("at most {}", most)), "{}", said);
             assert!(!said.contains(&*sandbox.0.to_string_lossy()), "{}", said);
         }
         other => panic!("refused as something else: {:?}", other),
@@ -130,7 +141,7 @@ fn on_disk(root: &Path, name: &str) -> String {
 #[test]
 fn a_save_past_the_figure_is_refused() {
     let _serial = serial();
-    let (sandbox, documents) = sandbox("save", SIDE);
+    let (sandbox, documents) = sandbox_held_to(DOCUMENT_MOST_BYTES, "save", SIDE);
     let refused = documents
         .command(
             None,
@@ -138,7 +149,7 @@ fn a_save_past_the_figure_is_refused() {
             &serde_json::json!({ "path": "big.os", "content": document_of(DOCUMENT_MOST_BYTES + 1024) }),
         )
         .expect_err("refused");
-    nothing_was_written(&sandbox, &documents, SIDE, refused);
+    nothing_was_written("95 MB", &sandbox, &documents, SIDE, refused);
 }
 
 #[test]
@@ -149,7 +160,7 @@ fn an_append_that_crosses_the_figure_is_refused() {
     let row: HashMap<String, OverseerValue> =
         [("word".to_string(), OverseerValue::String("w".repeat(1000)))].into_iter().collect();
     let refused = documents.append_at("big.os", "t/Rows", &row).err().expect("refused");
-    nothing_was_written(&sandbox, &documents, &was, refused);
+    nothing_was_written("1 MB", &sandbox, &documents, &was, refused);
 }
 
 /// A press writes its mounts first, so what it wrote there would stay if the refusal came from
@@ -160,7 +171,7 @@ fn a_press_too_large_for_the_document_leaves_what_it_mounts_alone() {
     let was = just_within();
     let (sandbox, documents) = sandbox("press", &was);
     let refused = documents.run_event("big.os", "t/grow", "click").err().expect("refused");
-    nothing_was_written(&sandbox, &documents, &was, refused);
+    nothing_was_written("1 MB", &sandbox, &documents, &was, refused);
 }
 
 #[test]
@@ -175,7 +186,7 @@ fn a_page_press_too_large_for_the_document_leaves_what_it_mounts_alone() {
             &serde_json::json!({ "node_path": ["t", "grow"], "event_name": "click" }),
         )
         .expect_err("refused");
-    nothing_was_written(&sandbox, &documents, &was, refused);
+    nothing_was_written("1 MB", &sandbox, &documents, &was, refused);
 }
 
 #[test]
@@ -186,7 +197,7 @@ fn a_mounted_file_is_held_to_the_figure_too() {
     std::fs::write(sandbox.0.join("host.os"), host).unwrap();
     let padded = SIDE.replace(
         "    list Things",
-        &format!("    string filler = \"{}\"\n    list Things", "x".repeat(DOCUMENT_MOST_BYTES as usize - SIDE.len() - 30)),
+        &format!("    string filler = \"{}\"\n    list Things", "x".repeat(MOST as usize - SIDE.len() - 30)),
     );
     std::fs::write(sandbox.0.join("side.os"), &padded).unwrap();
     let thing: HashMap<String, OverseerValue> =
@@ -200,20 +211,20 @@ fn a_mounted_file_is_held_to_the_figure_too() {
 #[test]
 fn a_document_already_past_the_figure_may_shrink_but_not_grow() {
     let _serial = serial();
-    let huge = document_of(DOCUMENT_MOST_BYTES + 4096);
-    assert!(huge.len() as u64 > DOCUMENT_MOST_BYTES);
+    let huge = document_of(MOST + 4096);
+    assert!(huge.len() as u64 > MOST);
     let (sandbox, documents) = sandbox("past", &huge);
 
     let refused = documents
         .command(
             None,
             "save_overseer_file_from_text",
-            &serde_json::json!({ "path": "big.os", "content": document_of(DOCUMENT_MOST_BYTES + 8192) }),
+            &serde_json::json!({ "path": "big.os", "content": document_of(MOST + 8192) }),
         )
         .expect_err("growing refused");
-    nothing_was_written(&sandbox, &documents, &huge, refused);
+    nothing_was_written("1 MB", &sandbox, &documents, &huge, refused);
 
-    let smaller = document_of(DOCUMENT_MOST_BYTES + 2048);
+    let smaller = document_of(MOST + 2048);
     documents
         .command(
             None,
@@ -227,7 +238,7 @@ fn a_document_already_past_the_figure_may_shrink_but_not_grow() {
 #[test]
 fn an_undo_is_not_held_to_the_figure() {
     let _serial = serial();
-    let huge = document_of(DOCUMENT_MOST_BYTES + 4096);
+    let huge = document_of(MOST + 4096);
     let (sandbox, documents) = sandbox("undo", &huge);
     documents
         .command(None, "save_overseer_file_from_text", &serde_json::json!({ "path": "big.os", "content": SIDE }))
@@ -240,7 +251,7 @@ fn an_undo_is_not_held_to_the_figure() {
 #[test]
 fn the_desktops_writer_is_held_to_the_figure_too() {
     let _serial = serial();
-    let (sandbox, _documents) = sandbox("desktop", SIDE);
+    let (sandbox, _documents) = sandbox_held_to(DOCUMENT_MOST_BYTES, "desktop", SIDE);
     let file = sandbox.0.join("big.os");
     let too_large = "x".repeat(DOCUMENT_MOST_BYTES as usize + 1);
     let refused = app_api::write_file_keeping_a_step_back(file.to_str().unwrap(), &too_large)

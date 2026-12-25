@@ -120,7 +120,7 @@ fn a_pair_of_fallbacks_that_name_each_other_settles() {
     // Worth saying what this does not do: it passes against the broken resolver too. Several
     // attempts at a small document that oscillates the way the real one did came out stable, so
     // whatever tips it over needs more of the tracker than is reproduced here. It stands as a
-    // check that the ordinary case keeps working, and `the_documents_in_use_settle` below is the
+    // check that the ordinary case keeps working, and `the_examples_settle` below is the
     // test that actually fails without the fix.
     if let Err(what) = settles(MUTUAL_FALLBACKS) {
         panic!("{what}");
@@ -171,7 +171,16 @@ fn a_stated_amount_is_read_and_the_other_one_follows() {
 }
 
 #[test]
-fn the_documents_in_use_settle() {
+fn the_examples_settle() {
+    the_documents_in_use_settle("examples");
+}
+
+#[test]
+fn the_library_settles() {
+    the_documents_in_use_settle("library");
+}
+
+fn the_documents_in_use_settle(folder: &str) {
     let _shared = shared();
     // The ones this is really about, and the test that catches the fault: run against the
     // resolver as it was, this fails on the food tracker and the exercise log. A document that
@@ -204,8 +213,7 @@ fn the_documents_in_use_settle() {
     }
 
     let mut files = Vec::new();
-    collect(&repo.join("examples"), &mut files);
-    collect(&repo.join("library"), &mut files);
+    collect(&repo.join(folder), &mut files);
     files.sort();
 
     for file in files {
