@@ -8,6 +8,7 @@
 
 use crate::common::shared;
 use overseer::app_api;
+use overseer::document_cache;
 use overseer::formula_evaluator::FormulaEvaluator;
 use overseer::types::{OverseerNode, OverseerValue};
 
@@ -32,13 +33,75 @@ fn out(nodes: &[OverseerNode]) -> Option<i64> {
     None
 }
 
+/// Opened by the test of the cache alone, so that no other test puts anything in its entry.
+const HELD: &str = "tab held (label=\"Held\") {
+    int out = $(millis_since_epoch(now()))
+}
+";
+
+const THREADS: i64 = 8;
+const ROUNDS: usize = 100;
+
+/// The race itself, with nothing worked out between one visit to the cache and the next: the
+/// threads are in it together all the time, where opens are mostly busy parsing and resolving.
+#[test]
+fn a_tree_never_comes_out_with_a_minute_it_was_not_put_in_with() {
+    let _shared = shared();
+    let trees: Vec<_> = (0..THREADS)
+        .map(|t| {
+            let when = chrono::DateTime::from_timestamp(1_786_000_000 + t * 60, 0).unwrap();
+            FormulaEvaluator::set_time_override(Some(when));
+            let nodes = app_api::load_document(HELD.to_string()).expect("load");
+            FormulaEvaluator::set_time_override(None);
+            assert_eq!(out(&nodes), Some(when.timestamp_millis()));
+            (when.timestamp().div_euclid(60), nodes)
+        })
+        .collect();
+    let start = std::sync::Arc::new(std::sync::Barrier::new(trees.len()));
+    let threads: Vec<_> = trees
+        .into_iter()
+        .map(|(minute, nodes)| {
+            let start = start.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                let mut marked = 0;
+                for round in 0..ROUNDS {
+                    if round % 2 == 0 {
+                        document_cache::own_nodes(HELD, nodes.clone(), Some(minute));
+                    } else {
+                        document_cache::put_nodes(HELD, &nodes, Some(minute));
+                    }
+                    let held = if round % 4 >= 2 {
+                        document_cache::take_nodes(HELD)
+                    } else {
+                        document_cache::copy_nodes(HELD)
+                    };
+                    // Nothing held, or no minute said, is no fault: another thread may have taken
+                    // the tree, or another test let go of all that is held.
+                    if let Some((tree, Some(said))) = held {
+                        let worked_out_in = out(&tree).expect("a tree without its value").div_euclid(60_000);
+                        assert_eq!(worked_out_in, said, "at round {round} a tree came out with another's minute");
+                        marked += 1;
+                    }
+                }
+                marked
+            })
+        })
+        .collect();
+    let marked: usize = threads.into_iter().map(|thread| thread.join().expect("a thread failed")).sum();
+    let reads = THREADS as usize * ROUNDS;
+    assert!(marked > reads / 10, "only {marked} of {reads} reads came out with a minute to check");
+}
+
+/// An open says the right minute of what it puts in the cache, and works out again what is held
+/// from another. Two threads crossing inside the cache is the test above's to catch.
 #[test]
 fn every_thread_reads_its_own_minute() {
     let _shared = shared();
     let threads: Vec<_> = (0..8)
         .map(|t| {
             std::thread::spawn(move || {
-                for round in 0..500 {
+                for round in 0..50 {
                     let minutes = (t * 7 + round / 10 % 3) as i64 * 60;
                     let when = chrono::DateTime::from_timestamp(1_786_000_000 + minutes, 0).unwrap();
                     FormulaEvaluator::set_time_override(Some(when));
