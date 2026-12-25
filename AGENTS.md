@@ -146,3 +146,17 @@ what the file gained and lost. [scripts/preview_example.mjs](scripts/preview_exa
 
 Check a document you wrote this way before calling it done: that it draws, that its formulas
 work (`problems: none`), and that its buttons write what you meant.
+
+## Searching this repository
+
+For work on Overseer's own code, from the top of the repository:
+
+```bash
+git grep -n <text>                             # everything git tracks; --untracked adds new files
+git grep -n <text> -- src-tauri/src src        # the code, without the test folders
+git grep -n <text> -- src-tauri/tests tests    # what is tested
+```
+
+It never looks at the builds, `node_modules` or `dist`, and Claude's Grep tool skips them too.
+`grep -r`, `find` and `du` walk all of them, so do not start those at the top or in `src-tauri`.
+The specification and `API.md` turn up twice, as the skill keeps copies: edit the ones at the top.
