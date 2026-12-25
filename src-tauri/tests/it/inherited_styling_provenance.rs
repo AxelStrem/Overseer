@@ -13,16 +13,13 @@
 use crate::common::serial;
 use overseer::app_api;
 use overseer::file_ops::FileOperations;
-use overseer::types::OverseerNode;
 
 
 fn load_and_save(text: &str) -> String {
     let _guard = serial();
     overseer::source_registry::SourceRegistry::reset();
     let nodes = app_api::load_document(text.to_string()).expect("load");
-    let across: Vec<OverseerNode> =
-        serde_json::from_str(&serde_json::to_string(&nodes).expect("json")).expect("json");
-    app_api::canonicalize_document(&FileOperations::serialize_nodes(&across).expect("save"))
+    app_api::canonicalize_document(&FileOperations::serialize_nodes(&nodes).expect("save"))
 }
 
 /// The shape that failed: a coloured template holding a layout group, the group holding an

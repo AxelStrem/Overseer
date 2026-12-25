@@ -27,12 +27,12 @@ fn load_os_file(path: &std::path::Path) -> String {
         .unwrap_or_else(|err| panic!("failed to read {:?}: {}", path, err))
 }
 
-fn strip_snapshots(nodes: &mut [OverseerNode]) {
+/// Take every node for changed, so that each is written from itself rather than replayed.
+fn take_for_changed(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
-        node.source_snapshot = None;
         node.set_source_fingerprint(None);
         if !node.children.is_empty() {
-            strip_snapshots(&mut node.children);
+            take_for_changed(&mut node.children);
         }
     }
 }
@@ -211,7 +211,7 @@ fn exercise_round_trip_preserves_text() {
     let (_rest, mut nodes) = parser::parse_document(&original).expect("document should parse");
     resolver::resolve_document(&mut nodes);
 
-    strip_snapshots(&mut nodes);
+    take_for_changed(&mut nodes);
 
     let regenerated = FileOperations::serialize_nodes(&nodes).expect("serialize nodes");
 

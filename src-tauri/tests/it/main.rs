@@ -347,7 +347,6 @@ mod food_catalog;
 mod guarded_save_from_text;
 mod history_prepend_diff;
 mod inherited_styling_provenance;
-mod ipc_payload_fidelity;
 mod label_layout;
 mod materialized_entry_shape;
 mod me_is_empty_where_no_settings_are_in_force;

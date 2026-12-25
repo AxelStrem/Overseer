@@ -218,8 +218,8 @@ pub fn summary_read(file: &Path) -> Option<Arc<SummaryRead>> {
     PARSED_TO_SUMMARISE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (text, mut nodes) = parse(file)?;
     nodes.iter_mut().for_each(without_what_a_save_reads);
-    // The registry holds the snapshots too, and the page can name none of a part it never drew -
-    // unless the part was drawn meanwhile.
+    // The registry holds the snapshots too, and nothing needs those of a part never drawn - unless
+    // the part was drawn meanwhile.
     let drawn = READ_PARTS.lock().values().any(|(_, drawn, _)| *drawn == text);
     if !drawn {
         crate::source_registry::SourceRegistry::forget_text(&text);

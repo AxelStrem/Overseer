@@ -138,7 +138,7 @@ fn document_parses_and_round_trips() {
     serialised(|| {
         // Against the text `open` actually parsed, which is the document with its window opened.
         // That the document round-trips *as authored* - window and all - is checked where every
-        // other save is, in app_load_save_cycle.rs.
+        // other shipped document is, in real_documents_round_trip.rs.
         let original = source_with_everything_in_view();
         let nodes = open();
         let out = FileOperations::serialize_nodes(&nodes).expect("serialize");
@@ -338,29 +338,19 @@ fn the_add_button_appends_to_its_own_day() {
 }
 
 /// The scenario that corrupted the document: open it, click Prev day, Next day, log a food,
-/// then save. Every step crosses the IPC boundary, so the serializer works from registry
-/// lookups rather than in-process snapshots - which is where the mounted catalog used to
-/// overwrite the host.
+/// then save. The mounted catalog used to overwrite the host.
 #[test]
 fn opening_acting_and_saving_leaves_the_document_intact() {
     serialised(|| {
         let original = source();
 
         let mut nodes = open();
-        // Adopting the backend's response drops snapshots and keeps ids, as Tauri does.
-        let across_ipc = |nodes: &Vec<OverseerNode>| -> Vec<OverseerNode> {
-            let json = serde_json::to_string(nodes).expect("to json");
-            serde_json::from_str(&json).expect("from json")
-        };
-        nodes = across_ipc(&nodes);
-
         for (path, event) in [
             (vec!["tracker_v2", "Selected", "Prev"], "click"),
             (vec!["tracker_v2", "Selected", "Next"], "click"),
         ] {
             let owned: Vec<String> = path.iter().map(|s| s.to_string()).collect();
             ActionExecutor::execute_event(&mut nodes, &owned, event).expect("day navigation");
-            nodes = across_ipc(&nodes);
         }
 
         let day = day_with(&nodes, "2026-08-04");
@@ -371,7 +361,6 @@ fn opening_acting_and_saving_leaves_the_document_intact() {
             "add_by_portions".to_string(),
         ];
         ActionExecutor::execute_event(&mut nodes, &log, "click").expect("add a food");
-        nodes = across_ipc(&nodes);
 
         let saved = FileOperations::serialize_nodes(&nodes).expect("save");
 

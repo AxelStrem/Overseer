@@ -99,6 +99,13 @@ fn the_documents_in_use_survive_a_round_trip() {
 /// has somewhere to show up.
 const ALREADY_BROKEN: &[&str] = &[];
 
+/// Every document that ships comes back as it was written.
+///
+/// A saved entry has its fields written in the order its template declares them, whatever order
+/// they were authored in, so a document whose entries are in any other order reformats itself the
+/// first time something saves it. The food catalogue was once given a tags field in the wrong
+/// place in every one of its entries, and nothing showed it. The example project stands for the
+/// real project trackers too, which this suite cannot reach.
 #[test]
 fn the_examples_survive_a_round_trip() {
     let _shared = shared();

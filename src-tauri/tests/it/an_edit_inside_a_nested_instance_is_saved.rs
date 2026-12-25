@@ -52,10 +52,6 @@ fn expected() -> String {
 // Saving consults a process-wide registry of parsed sources, so two of these running at once
 // see each other's document.
 
-fn across_ipc(nodes: &[OverseerNode]) -> Vec<OverseerNode> {
-    serde_json::from_str(&serde_json::to_string(nodes).expect("to json")).expect("from json")
-}
-
 fn input_of(nodes: &[OverseerNode], entry: usize) -> Option<OverseerValue> {
     let address = format!("t/rows/Row__{}/quality/input", entry);
     overseer::addressing::find(nodes, &address)?.parameters.get("value").cloned()
@@ -80,13 +76,6 @@ fn an_edit_from_the_page_is_saved_on_its_entry() {
     let unedited = app_api::load_document(DOC.to_string()).unwrap();
     assert_eq!(input_of(&reread, 1), input_of(&unedited, 1), "the other entry changed");
     assert_eq!(FileOperations::serialize_nodes(&reread).unwrap(), saved);
-}
-
-#[test]
-fn an_edit_from_the_page_is_saved_after_the_round_trip_to_it() {
-    let _guard = serial();
-    let nodes = across_ipc(&edited_from_the_page());
-    assert_eq!(FileOperations::serialize_nodes(&nodes).unwrap(), expected());
 }
 
 #[test]

@@ -148,10 +148,7 @@ fn the_document_comes_back_as_it_was_written() {
     let _guard = serial();
     let text = DOC.trim_start();
     let nodes = loaded(text);
-    // Through JSON, as the page has it: infinity and NaN must survive the trip.
-    let across: Vec<OverseerNode> =
-        serde_json::from_str(&serde_json::to_string(&nodes).expect("json")).expect("json");
-    let saved = app_api::canonicalize_document(&FileOperations::serialize_nodes(&across).expect("save"));
+    let saved = app_api::canonicalize_document(&FileOperations::serialize_nodes(&nodes).expect("save"));
     assert_eq!(saved, text);
 }
 

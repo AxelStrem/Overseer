@@ -1086,29 +1086,7 @@ impl FileOperations {
     }
 
     fn snapshot_for(node: &OverseerNode) -> Option<std::sync::Arc<NodeSourceSnapshot>> {
-        if let Some(snapshot) = node.source_snapshot.clone() {
-            return Some(snapshot);
-        }
-        let found = node.source_id().and_then(|id| SourceRegistry::get(&id));
-
-        // A node that carries an id but whose snapshot has gone is about to be reformatted:
-        // it loses its braces, comments, indentation and parameter order. That is invisible
-        // in the output - the document simply comes back slightly different - so make it
-        // observable on demand. Set OVERSEER_DEBUG_SNAPSHOTS=1 to report each miss.
-        if found.is_none() {
-            if let Some(id) = node.source_id() {
-                if std::env::var("OVERSEER_DEBUG_SNAPSHOTS").is_ok() {
-                    eprintln!(
-                        "[SNAPSHOT MISS] id={} node={} type={} children={} - will be reformatted",
-                        id,
-                        if node.name.is_empty() { "(unnamed)" } else { &node.name },
-                        node.node_type,
-                        node.children.len()
-                    );
-                }
-            }
-        }
-        found
+        node.source_snapshot.clone()
     }
 
     fn detect_formatting(nodes: &[OverseerNode], trailing: Option<&str>) -> FormattingPreferences {
@@ -3539,17 +3517,8 @@ list L(entry=<A>) {
 mod tests_serialization_formatting {
     use super::*;
 
-    fn strip_snapshots(nodes: &mut [OverseerNode]) {
-        for node in nodes {
-            node.source_snapshot = None;
-            if !node.children.is_empty() {
-                strip_snapshots(&mut node.children);
-            }
-        }
-    }
-
     #[test]
-    fn serializer_preserves_indent_and_newlines_via_registry() {
+    fn serializer_preserves_indent_and_newlines() {
         let _registry_guard = crate::source_registry::REGISTRY_TEST_MUTEX.lock();
         let original = "tab Root {\r\n  string title = \"Hi\"\r\n\r\n  div Group {\r\n    int value = 1\r\n  }\r\n}\r\n";
 
@@ -3573,14 +3542,12 @@ mod tests_serialization_formatting {
             "nested child records only the structural newline"
         );
 
-        strip_snapshots(&mut nodes);
-
         let serialized = FileOperations::serialize_nodes(&nodes).expect("serialize");
 
         assert_eq!(
             serialized,
             original,
-            "Serializer should retain CRLF newlines and two-space indentation fetched from SourceRegistry"
+            "Serializer should retain CRLF newlines and two-space indentation"
         );
 
         crate::source_registry::SourceRegistry::reset();

@@ -338,5 +338,4 @@ A flag wins over its variable.
 
 For diagnosis only: `OVERSEER_PROFILE` prints what formulas cost, how long each phase of an open
 or a write took, and how many parts of lists it parsed and summaries it read from `sums/` or
-made; and `OVERSEER_DEBUG_SNAPSHOTS`
-reports each node that a save is about to reformat.
+made.

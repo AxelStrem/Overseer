@@ -386,7 +386,8 @@ knowing about because each has a cost:
 ## The invariant
 
 Loading a document and saving it without touching anything gives back the same bytes, however
-many times it is repeated. Several real documents are checked that way in
+many times it is repeated. Every document in `examples/` and `library/` is checked that way in
+`src-tauri/tests/it/real_documents_round_trip.rs`, the cycle the app goes through in
 `src-tauri/tests/it/app_load_save_cycle.rs`, and the serializer's own fixtures in
 `tests/fixtures/serializer/` are checked against golden files.
 

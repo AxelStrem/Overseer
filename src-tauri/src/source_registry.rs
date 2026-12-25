@@ -49,9 +49,7 @@ impl ScopeData {
 /// Scope reused for a given source text, keyed by its hash.
 ///
 /// Without this, every parse takes a fresh scope, and a mounted document is re-parsed on
-/// every preload - which is once per edit. Scopes then churn fast enough to evict the host
-/// document's own snapshots while it is still open, and the next save reformats every node
-/// whose snapshot has gone: braces, comments, indentation and parameter order all lost.
+/// every preload - which is once per edit, so the scopes kept would soon all be its own.
 /// Identical text yields identical snapshots, so it can share one scope no matter how often
 /// it is parsed.
 static SCOPE_BY_TEXT: LazyLock<RwLock<HashMap<u64, u64>>> =
@@ -105,9 +103,9 @@ pub static REGISTRY_TEST_MUTEX: LazyLock<ReentrantMutex<()>> =
 
 /// Registry of source snapshots, partitioned by document.
 ///
-/// Nodes only carry snapshots in-process (they are skipped during serde), so a snapshot is
-/// registered here and the node keeps an opaque id that can travel over the wire. Later
-/// stages - the serializer above all - fetch the snapshot by id to replay original trivia.
+/// A node holds its own snapshot, and the writer replays it from there. What only the registry
+/// has is how a document ends after its last node, which the writer asks for by a node's id; and
+/// it is where a second parse of one text finds the snapshots of the first, to share them.
 ///
 /// Ids are scoped per parse. They have to be: a document that mounts another one has both
 /// live simultaneously, and when the registry was a single flat map keyed by a global
@@ -206,10 +204,9 @@ impl SourceRegistry {
     /// Forget the snapshots of the last parse of `source`, unless a parse is using them now or a
     /// tree of it is still held.
     ///
-    /// The registry holds snapshots strongly, as a node that comes back from the page carries
-    /// only its id: so a tree let go of leaves its snapshots here until 32 newer parses push them
-    /// out. For a parse nothing was ever drawn from - a part read only to be summarised - the
-    /// page can name none of its ids, and they can go with the tree.
+    /// The registry holds snapshots strongly, so a tree let go of leaves its snapshots here until
+    /// 32 newer parses push them out. Those of a parse nothing was ever drawn from - a part read
+    /// only to be summarised - can go with the tree.
     pub fn forget_text(source: &str) {
         let hash = text_hash(source);
         let Some(id) = SCOPE_BY_TEXT.read().get(&hash).copied() else {

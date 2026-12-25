@@ -9,9 +9,8 @@
 //!
 //! The damage was invisible for as long as nothing rebuilt the document. The snapshot path
 //! replays each node from the text it was read from, so a malformed block was replayed malformed
-//! and the file looked stable. The desktop app hands its nodes across the IPC boundary, which
-//! drops those snapshots, so the first save from the app reflowed every entry the bot had ever
-//! written - turning a one-line edit into a diff of dozens.
+//! and the file looked stable. The first save that wrote the entries from themselves reflowed every
+//! one the bot had ever written - turning a one-line edit into a diff of dozens.
 
 use crate::common::shared;
 use overseer::server::DocumentRoot;
@@ -70,13 +69,18 @@ fn indents_of(text: &str, needle: &str) -> Vec<usize> {
         .collect()
 }
 
-/// What the desktop app does on the way to writing: the nodes cross the IPC boundary, which
-/// drops the snapshots, so every node is written from itself rather than replayed.
+/// The document saved with every node taken for changed, so that each is written from itself
+/// rather than replayed.
 fn rebuilt(text: &str) -> String {
-    let nodes = overseer::app_api::load_document(text.to_string()).expect("resolve");
-    let across: Vec<OverseerNode> =
-        serde_json::from_str(&serde_json::to_string(&nodes).expect("to json")).expect("from json");
-    overseer::file_ops::FileOperations::serialize_nodes(&across).expect("serialize")
+    fn take_for_changed(nodes: &mut [OverseerNode]) {
+        for node in nodes {
+            node.set_source_fingerprint(None);
+            take_for_changed(&mut node.children);
+        }
+    }
+    let mut nodes = overseer::app_api::load_document(text.to_string()).expect("resolve");
+    take_for_changed(&mut nodes);
+    overseer::file_ops::FileOperations::serialize_nodes(&nodes).expect("serialize")
 }
 
 #[test]
@@ -123,10 +127,10 @@ fn a_second_entry_lines_up_with_the_first() {
 }
 
 #[test]
-fn what_was_appended_survives_the_desktops_own_save() {
+fn what_was_appended_survives_a_save_that_writes_it_again() {
     let _shared = shared();
-    // The fault as it was actually met: nothing had gone wrong until the app saved, and then a
-    // document nobody had edited came back different.
+    // The fault as it was actually met: nothing had gone wrong until a save wrote the entries
+    // again, and then a document nobody had edited came back different.
     let root = a_root("rebuild");
     let service = DocumentRoot::new(&root).expect("open the root");
     note(&service, "2026-08-17T15:40:00Z", "first");

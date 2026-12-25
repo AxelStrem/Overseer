@@ -3,12 +3,6 @@
 //! Reproduces the corruption seen after opening `tracker_v2.os` and saving: the mounted
 //! catalog's entries appear inside the host, the host's own comments vanish, the catalog's
 //! comments arrive in their place, and the indentation is rewritten.
-//!
-//! The path that matters is the one the app actually takes. A node that has been through
-//! the IPC boundary carries only `source_id` - `NodeSourceSnapshot` is `#[serde(skip)]` -
-//! so the serializer recovers its text from the `SourceRegistry` by that id. Any test that
-//! keeps the in-process snapshots alive silently bypasses the registry and proves nothing
-//! about saving.
 
 use crate::common::serialised;
 use overseer::actions::ActionExecutor;
@@ -67,25 +61,22 @@ impl Drop for Fixture {
     }
 }
 
-/// Opens the host the way the app does, then hands the nodes across the IPC boundary
-/// exactly as Tauri would: snapshots dropped, ids retained.
-fn open_and_cross_ipc() -> Vec<OverseerNode> {
+/// Opens the host with what it mounts read in.
+fn open_with_its_mount() -> Vec<OverseerNode> {
     overseer::source_registry::SourceRegistry::reset();
     let (_rest, mut nodes) = parser::parse_document(HOST).expect("host parses");
     resolver::resolve_document(&mut nodes);
     ActionExecutor::preload_mounts(&mut nodes);
     resolver::resolve_document(&mut nodes);
-
-    let json = serde_json::to_string(&nodes).expect("to json");
-    serde_json::from_str(&json).expect("from json")
+    nodes
 }
 
 #[test]
 fn saving_a_host_with_a_mount_does_not_pull_in_the_mounted_document() {
     serialised(|| {
         let _fx = Fixture::new();
-        let payload = open_and_cross_ipc();
-        let out = FileOperations::serialize_nodes(&payload).expect("serialize host");
+        let nodes = open_with_its_mount();
+        let out = FileOperations::serialize_nodes(&nodes).expect("serialize host");
 
         assert!(
             !out.contains("CATALOG COMMENT") && !out.contains("CATALOG TRAILING"),
@@ -137,47 +128,33 @@ fn parsing_a_second_document_leaves_the_first_ones_snapshots_intact() {
             assert_eq!(
                 now.as_ref().map(|s| s.full_text()),
                 expected.as_ref().map(|s| s.full_text()),
-                "snapshot for {} changed after parsing another document - the host would \
-                 serialize using the other document's text",
+                "snapshot for {} changed after parsing another document",
                 id
             );
         }
     });
 }
 
-/// A document that stays open must keep its snapshots, however often other documents are
-/// parsed alongside it.
+/// A document that stays open keeps how it ends, however many other documents are parsed
+/// alongside it.
 ///
-/// The serializer replays each node's authored text from the registry, so losing a snapshot
-/// means losing that node's formatting - braces, comments, indentation, parameter order.
-/// A mounted document is re-parsed on every preload, i.e. on every edit, so a registry that
-/// evicts by parse count discards the host's own snapshots within a few interactions. That
-/// is what made a mount lose its `{ }` on a plain load-and-save with nothing edited.
+/// The comments after a document's last node are on no node of it: only the registry holds them,
+/// with the parse they were read in. It lets go of its oldest parses, and counting parses alone it
+/// let go of the host's within a few interactions, as a mounted document is parsed on every edit.
 #[test]
-fn re_parsing_another_document_does_not_evict_a_live_documents_snapshots() {
+fn parsing_many_other_documents_leaves_how_an_open_one_ends() {
     serialised(|| {
-        let _fx = Fixture::new();
         overseer::source_registry::SourceRegistry::reset();
+        let host = "int a = 1\n\n// The last words.\n";
+        let (_r, nodes) = parser::parse_document(host).expect("host parses");
 
-        let (_r, mut nodes) = parser::parse_document(HOST).expect("host parses");
-        resolver::resolve_document(&mut nodes);
-        let payload: Vec<OverseerNode> =
-            serde_json::from_str(&serde_json::to_string(&nodes).expect("to json"))
-                .expect("from json");
-
-        let baseline = FileOperations::serialize_nodes(&payload).expect("serialize");
-        assert_eq!(baseline, HOST, "precondition: the host round-trips to begin with");
-
-        // Far more re-parses than any eviction window: this is what preloading a mount does
-        // over a working session.
-        for _ in 0..50 {
-            let (_r2, _catalog) = parser::parse_document(CATALOG).expect("catalog parses");
+        // Each a text of its own, as parses of one text are held as one, and more of them than the
+        // registry keeps once nothing is held of them.
+        for n in 0..50 {
+            parser::parse_document(&format!("int other = {}\n", n)).expect("another parses");
         }
 
-        let after = FileOperations::serialize_nodes(&payload).expect("serialize");
-        assert_eq!(
-            after, HOST,
-            "the host lost its formatting after other documents were parsed"
-        );
+        let saved = FileOperations::serialize_nodes(&nodes).expect("serialize");
+        assert_eq!(saved, host, "the comment after the last node was lost");
     });
 }

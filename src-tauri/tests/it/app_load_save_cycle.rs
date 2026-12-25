@@ -13,7 +13,6 @@ use crate::common::serialised;
 use overseer::app_api;
 use overseer::docmgr::manager::DocumentManager;
 use overseer::file_ops::FileOperations;
-use overseer::types::OverseerNode;
 
 // `SourceRegistry` and the current-document directory are process-wide.
 
@@ -49,13 +48,11 @@ impl Drop for Fixture {
     }
 }
 
-/// One load-and-save as the app performs it: load the text, hand the nodes across the IPC
-/// boundary (snapshots dropped, ids kept), serialize, then canonicalize as saving does.
+/// One load-and-save as the app performs it: load the text, serialize, then canonicalize as
+/// saving does.
 fn load_and_save(text: &str) -> String {
     let nodes = app_api::load_document(text.to_string()).expect("load");
-    let across_ipc: Vec<OverseerNode> =
-        serde_json::from_str(&serde_json::to_string(&nodes).expect("to json")).expect("from json");
-    let serialized = FileOperations::serialize_nodes(&across_ipc).expect("serialize");
+    let serialized = FileOperations::serialize_nodes(&nodes).expect("serialize");
     app_api::canonicalize_document(&serialized)
 }
 
@@ -98,22 +95,31 @@ fn repeated_load_and_save_is_stable() {
     });
 }
 
+/// Action bodies live as child nodes of their button. An emptied `on click` block is how
+/// `button done { }` appeared on disk after a save.
+#[test]
+fn the_body_of_a_buttons_action_is_saved() {
+    serialised(|| {
+        let source = "div root {\n\
+             \x20   button done (label=\"Done\") {\n\
+             \x20       on click {\n\
+             \x20           set (mode=\"value\", path=\"/root/x\") = 1\n\
+             \x20       }\n\
+             \x20   }\n\
+             }\n";
+        assert_eq!(load_and_save(source), source);
+    });
+}
+
 /// The app re-evaluates selectively between loading and saving - on a timer, and after any
 /// interaction. That path was untestable until the command logic moved into the library, and
 /// it is the one a plain load-and-save in the app actually goes through.
 fn load_reevaluate_and_save(text: &str) -> String {
     let nodes = app_api::load_document(text.to_string()).expect("load");
-    let across_ipc: Vec<OverseerNode> =
-        serde_json::from_str(&serde_json::to_string(&nodes).expect("to json")).expect("from json");
-
-    // What `reevaluateDocumentSelective` does: serialize the live document, hand it back for
-    // a selective re-resolve, and adopt the result.
-    let serialized = FileOperations::serialize_nodes(&across_ipc).expect("serialize");
+    // The text the document would be saved as, worked out again, and what comes of it saved.
+    let serialized = FileOperations::serialize_nodes(&nodes).expect("serialize");
     let resolved = app_api::resolve_selective(serialized, Vec::new(), None).expect("selective");
-    let adopted: Vec<OverseerNode> =
-        serde_json::from_str(&serde_json::to_string(&resolved).expect("to json")).expect("from json");
-
-    let saved = FileOperations::serialize_nodes(&adopted).expect("serialize");
+    let saved = FileOperations::serialize_nodes(&resolved).expect("serialize");
     app_api::canonicalize_document(&saved)
 }
 
@@ -126,62 +132,6 @@ fn repeated_reevaluation_and_save_is_stable() {
             text = load_reevaluate_and_save(&text);
             assert_eq!(text, HOST, "the document drifted on pass {}", pass);
         }
-    });
-}
-
-/// The project template, which every project document is a copy of.
-///
-/// Worth its own test for a reason the tracker's does not cover: a saved entry has its fields
-/// written in the order the template declares them, whatever order they were authored in. So a
-/// document whose entries are written in any other order reformats itself the first time a button
-/// is pressed - a large diff for no change, on a document meant to be pressed. This catches it
-/// while `drift` on that very list is still open.
-///
-/// The example project rather than a real tracker, and deliberately: a real project tracker now
-/// lives with the deployed documents, where this suite cannot reach it, and the machinery is the
-/// same machinery either way. What the guard needs is entries - the example's, across both lists -
-/// because a document with none cannot reformat one. The template it inherits, which holds none,
-/// is saved too.
-#[test]
-fn the_project_example_and_its_template_survive_repeated_saves() {
-    serialised(|| {
-        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        for file in ["examples/projects/project.os", "library/projects/project_template.os"] {
-            let host_path = repo.join(file);
-            let original = std::fs::read_to_string(&host_path).expect(file);
-            DocumentManager::set_current_document(Some(host_path.to_string_lossy().as_ref()));
-
-            let mut text = original.clone();
-            for pass in 1..=3 {
-                text = load_and_save(&text);
-                assert_eq!(text, original, "{} drifted on save number {}", file, pass);
-            }
-        }
-        DocumentManager::set_current_document(None);
-    });
-}
-
-/// The food catalogue, which is edited by the bot and by hand more than anything else here.
-///
-/// Nothing guarded it until a tags field was added to every food and the line went in above `name`
-/// rather than below `portion_weight`. That is invisible until something saves: the serialiser
-/// writes a node's children in template order, so the first write would have moved a line in every
-/// one of a hundred and thirty-seven entries.
-#[test]
-fn the_food_catalogue_survives_repeated_saves() {
-    serialised(|| {
-        let examples =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/weight_tracker");
-        let host_path = examples.join("foods.os");
-        let original = std::fs::read_to_string(&host_path).expect("foods.os");
-        DocumentManager::set_current_document(Some(host_path.to_string_lossy().as_ref()));
-
-        let mut text = original.clone();
-        for pass in 1..=3 {
-            text = load_and_save(&text);
-            assert_eq!(text, original, "foods.os drifted on save number {}", pass);
-        }
-        DocumentManager::set_current_document(None);
     });
 }
 

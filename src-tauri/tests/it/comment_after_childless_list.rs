@@ -9,13 +9,11 @@
 use crate::common::serial;
 use overseer::app_api;
 use overseer::file_ops::FileOperations;
-use overseer::types::OverseerNode;
 
 // Both tests here parse the same text, and two things that outlive a parse are keyed by it: the
 // registry holding each node's source snapshot, and the cache of documents already worked out.
-// Run together they hand each other their nodes - and since `load_and_save` sends the nodes
-// through the IPC boundary, which drops the snapshots and leaves the registry to supply them,
-// whichever test got there first decides the answer. It failed seven runs in ten.
+// Run together they hand each other their nodes, and whichever got there first decided the answer:
+// they once failed seven runs in ten.
 //
 // Serialised and started from nothing, rather than given different documents to read: these are
 // about one particular document, and both of them reading it is the point.
@@ -31,9 +29,7 @@ fn from_a_clean_slate<T>(body: impl FnOnce() -> T) -> T {
 
 fn load_and_save(text: &str) -> String {
     let nodes = app_api::load_document(text.to_string()).expect("load");
-    let across_ipc: Vec<OverseerNode> =
-        serde_json::from_str(&serde_json::to_string(&nodes).expect("to json")).expect("from json");
-    let serialized = FileOperations::serialize_nodes(&across_ipc).expect("serialize");
+    let serialized = FileOperations::serialize_nodes(&nodes).expect("serialize");
     app_api::canonicalize_document(&serialized)
 }
 

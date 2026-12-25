@@ -28,12 +28,12 @@ fn fixture_lf() -> String {
     text.replace("\r\n", "\n")
 }
 
-fn strip_snapshots(nodes: &mut [OverseerNode]) {
+/// Take every node for changed, so that each is written from itself rather than replayed.
+fn take_for_changed(nodes: &mut [OverseerNode]) {
     for node in nodes.iter_mut() {
-        node.source_snapshot = None;
         node.set_source_fingerprint(None);
         if !node.children.is_empty() {
-            strip_snapshots(&mut node.children);
+            take_for_changed(&mut node.children);
         }
     }
 }
@@ -46,12 +46,12 @@ fn round_trip(source: &str) -> String {
     FileOperations::serialize_nodes(&nodes).expect("serialize nodes")
 }
 
-/// Round-trip mirroring a runtime save, where snapshots have been dropped.
-fn round_trip_without_snapshots(source: &str) -> String {
+/// Round-trip with every node written from itself, as an edited one is.
+fn round_trip_written_afresh(source: &str) -> String {
     overseer::source_registry::SourceRegistry::reset();
     let (_rest, mut nodes) = parser::parse_document(source).expect("document should parse");
     resolver::resolve_document(&mut nodes);
-    strip_snapshots(&mut nodes);
+    take_for_changed(&mut nodes);
     FileOperations::serialize_nodes(&nodes).expect("serialize nodes")
 }
 
@@ -62,6 +62,8 @@ fn describe(text: &str) -> String {
     format!("CRLF={} bare-LF={} doubled-CR={}", crlf, lf, doubled)
 }
 
+/// The fixture gives its fields explicit types. A save once lost those, turning `int p1 = 1` into
+/// `- p1 = 1`.
 #[test]
 fn lf_document_round_trips_byte_for_byte() {
     serialised(|| {
@@ -92,8 +94,8 @@ fn repeated_saves_are_idempotent() {
     serialised(|| {
         type Save = fn(&str) -> String;
         let variants: [(&str, Save); 2] = [
-            ("with snapshots", round_trip),
-            ("runtime save", round_trip_without_snapshots),
+            ("replayed", round_trip),
+            ("written afresh", round_trip_written_afresh),
         ];
         for (label, save) in variants {
             for source in [fixture_lf(), fixture_lf().replace('\n', "\r\n")] {

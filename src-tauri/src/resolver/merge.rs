@@ -95,10 +95,7 @@ fn named_by_its_value(
     if is_unnamed(node_at_indices(&template.children, &found)?) {
         return None;
     }
-    let read_from = element
-        .source_snapshot
-        .clone()
-        .or_else(|| element.source_id().and_then(|id| crate::source_registry::SourceRegistry::get(&id)))?;
+    let read_from = element.source_snapshot.as_ref()?;
     let mut named = element.clone();
     named.source_snapshot = Some(std::sync::Arc::new(read_from.with_its_value_for_a_name()?));
     named.name = word.as_str().into();
