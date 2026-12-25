@@ -17,7 +17,9 @@ there because the desktop binary is gated behind a feature `cargo test` does not
 so the suite once stayed green while the app would not link.
 
 ```bash
-npm test              # both suites
+npm run check         # what the change needs, the slow Rust tests left out
+npm run check:full    # the same with the slow ones
+npm test              # both suites, and the desktop build
 npm run test:js       # Vitest only
 npm run test:rust     # the Rust suite, with cargo-nextest
 npm run test:rust:watch
@@ -34,6 +36,31 @@ leaves in the process reaches another, and the tests that need the process alone
 side. `cargo test` still runs the same tests, a binary at a time.
 
 VS Code: Command Palette → "Tasks: Run Task" → "Test: Run All Tests".
+
+### Which tests a change needs
+
+`npm run check` while working, `npm run check:full` once when the change is done. Both read from git
+which files changed - the uncommitted work, new files included, or the last commit when there is
+none - and run the suite of each side that reads them, one after the other: Rust, the page's, both,
+or neither for a change to a document such as `README.md`. They differ in the Rust tests:
+
+- `check` runs the quick set, which leaves out the tests that take over 2 s. The set is the `quick`
+  profile in `src-tauri/.config/nextest.toml`; a test that has grown slow is added there.
+- `check:full` runs every one. After a change to `src/` alone it runs the few Rust tests that read
+  the page's sources, which `check` only mentions.
+
+```bash
+npm run check -- --since master    # everything changed since the branch left master
+npm run check -- --rust            # the Rust suite, whatever changed; --page for the page's
+```
+
+With the tests built, a side takes about a minute; building Rust after an edit comes on top. Before
+the build it runs `npm run prune` (see "Old builds" in [DEVELOPMENT.md](DEVELOPMENT.md)), so now and
+then that build is a long one. It stops and says `npm ci` when `node_modules` is not what
+`package-lock.json` says. Without cargo-nextest it falls back to `cargo test`, which has no quick set.
+
+Which paths each suite reads is listed in `scripts/check.mjs`. A test that begins to read a file from
+the other side needs that file there. CI runs everything on every push, whatever changed.
 
 Under `cargo test` the modules of `it` run on threads of one process, and share what the crate keeps for the
 whole process: the snapshots of every parse, the documents it holds worked out, the view state,

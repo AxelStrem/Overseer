@@ -8,6 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node scripts/run-all-tests.js",
+    "check": "node scripts/check.mjs",
+    "check:full": "node scripts/check.mjs --full",
     "test:js": "vitest run -c tests/vitest.config.mjs",
     "test:rust": "cd src-tauri && cargo nextest run --features server --no-fail-fast",
     "test:rust:watch": "cd src-tauri && cargo watch -x \"nextest run --features server\"",

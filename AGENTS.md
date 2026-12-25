@@ -147,6 +147,18 @@ what the file gained and lost. [scripts/preview_example.mjs](scripts/preview_exa
 Check a document you wrote this way before calling it done: that it draws, that its formulas
 work (`problems: none`), and that its buttons write what you meant.
 
+## Testing a change
+
+For work on Overseer's own code. Both commands read from git what changed, and run only the suites
+that need it, Rust or the page's:
+
+```bash
+npm run check         # while working: the slow Rust tests are left out
+npm run check:full    # once, when the change is done
+```
+
+[TESTING.md](TESTING.md) says how to run a single test, and what else the commands take.
+
 ## Searching this repository
 
 For work on Overseer's own code, from the top of the repository:

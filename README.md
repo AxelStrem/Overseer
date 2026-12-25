@@ -92,6 +92,7 @@ Four ideas carry most of the weight:
 ## Testing
 
 ```bash
+npm run check     # the tests your change needs
 npm test          # both suites, and a desktop build that must link
 npm run test:js   # the renderer, under jsdom
 npm run test:rust # the language core

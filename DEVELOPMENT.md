@@ -149,7 +149,8 @@ npm run prune -- --dry-run     # only say what would be done
 
 It removes Overseer's own development builds, and the dependencies' too only if those alone are over
 the limit. The next build then compiles what was removed. While any cargo runs, or a program from
-that folder, it says so and removes nothing. The release build is never touched.
+that folder, it says so and removes nothing. The release build is never touched. `npm run check` runs
+it before it builds the Rust tests.
 
 ## WebView2 on Windows
 
@@ -173,4 +174,4 @@ the `prebuild:check` script. Development builds do not need any of this.
 
 ## Tests
 
-`npm test`. See [TESTING.md](TESTING.md).
+`npm run check` for what a change needs, `npm test` for everything. See [TESTING.md](TESTING.md).
