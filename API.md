@@ -472,7 +472,10 @@ curl -H "$A" -H "$J" $B/v1/node --url-query document=$D \
      -d '{"value": {"String": "the mint one"}}'
 ```
 
-Answers with the node it set. Without `value`: `400 {"error":"'value' is required"}`. So is a value
+Answers with the node it set, and in `address` where that node is afterwards: setting an entry's key,
+or a field its key is worked out from, changes the address of everything in the entry.
+
+Without `value`: `400 {"error":"'value' is required"}`. So is a value
 that does not read as the field's type - text in an `int` - and, for the field a list is keyed by, a
 key another entry holds or an empty one. One that does read as it, `"12"` in an `int`, is written as
 the number.

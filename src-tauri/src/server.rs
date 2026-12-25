@@ -2527,13 +2527,20 @@ impl DocumentRoot {
     }
 
     /// Set the value at an address.
+    ///
+    /// Answers with where the node is afterwards, which is not where it was asked for when what
+    /// was set is its entry's key, or something the key is worked out from. Only the settled
+    /// document says what that key is now, so the node is followed there - see `pressed`. It used
+    /// to be looked for at the address asked for, and a write that had landed answered 500.
     pub fn set_at(
         &self,
         name: &str,
         address: &str,
         value: OverseerValue,
     ) -> std::result::Result<WriteOutcome, RequestError> {
-        let (_, node) = self.edit(name, address, |nodes| {
+        // Noted anew by each run of the work, which can run more than once - see `edit_for`.
+        let way = std::cell::RefCell::new(None);
+        let (_, found) = self.edit(name, address, |nodes| {
             // A context an entry took unchanged from its template is held by the template alone
             // until something writes into it - see `contexts`.
             if crate::addressing::name_path(nodes, address).is_none() {
@@ -2543,8 +2550,16 @@ impl DocumentRoot {
                 RequestError::NotFound(format!("nothing at '{}' in '{}'", address, name))
             })?;
             ActionExecutor::assign_value(nodes, &format!("/{}", path.join("/")), value.clone())
-                .map_err(|e| RequestError::of_a_value("could not set the value", e))
-        }, |nodes| crate::addressing::find(nodes, address).map(answered))?;
+                .map_err(|e| RequestError::of_a_value("could not set the value", e))?;
+            *way.borrow_mut() = ActionExecutor::find_indices_by_name_path(nodes, &path)
+                .and_then(|at| crate::pressed::way_to(nodes, &at));
+            Ok(())
+        }, |nodes| {
+            way.borrow()
+                .as_ref()
+                .and_then(|way| way.follow(nodes))
+                .map(|(now, node)| (now, answered(node)))
+        })?;
 
         self.journal(serde_json::json!({
             "at": chrono::Utc::now().to_rfc3339(),
@@ -2554,11 +2569,12 @@ impl DocumentRoot {
             "value": value,
         }));
 
-        let node = node
-            .ok_or_else(|| RequestError::Failed("the node vanished while being written".into()))?;
+        let (now, node) = found.ok_or_else(|| {
+            RequestError::Failed("the value was written, but its node could not be found again to answer with".into())
+        })?;
         Ok(WriteOutcome {
-            child_addresses: child_addresses(address, &node),
-            address: address.to_string(),
+            child_addresses: child_addresses(&now, &node),
+            address: now,
             node,
         })
     }

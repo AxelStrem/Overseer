@@ -5,6 +5,9 @@
 //! address nor the path of names says which happened: the entries of a list without a key are
 //! named by their places. So the node itself carries a mark while the actions run, and so does
 //! what surrounds it.
+//!
+//! A value set at an address needs no mark, for it neither moves nor removes an entry. But it can
+//! change the key in that address, so its node is followed through the settle the same way.
 
 use crate::addressing::{effective_children, effective_roots, segments_for};
 use crate::marks::PRESSED;
@@ -101,7 +104,8 @@ fn indices_of(nodes: &[OverseerNode], address: &str) -> Option<Vec<usize>> {
     }
 }
 
-fn way_to(nodes: &[OverseerNode], at: &[usize]) -> Option<Way> {
+/// The way to the node these child indices reach.
+pub(crate) fn way_to(nodes: &[OverseerNode], at: &[usize]) -> Option<Way> {
     let mut steps = Vec::new();
     let mut parent: Option<&OverseerNode> = None;
     let mut rest = at;

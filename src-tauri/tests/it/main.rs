@@ -220,6 +220,7 @@ mod a_secret_textbox_is_never_sent_to_the_server;
 #[cfg(feature = "server")]
 mod a_server_with_no_token_answers_only_to_its_own_names;
 mod a_selective_pass_visits_only_the_targets_paths;
+mod a_set_answers_with_where_the_node_is_now;
 mod a_sorted_list_keeps_its_order_after_an_edit;
 mod a_square_day_is_sent_without_what_is_under_it;
 mod an_entry_out_of_view_is_sent_cut_to_its_fields;
