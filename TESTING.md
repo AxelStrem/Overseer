@@ -65,6 +65,31 @@ Import `invoke` from `@tauri-apps/api/core`. The Tauri v1 path
 (`@tauri-apps/api/tauri`) no longer resolves, and a spec that mocks it silently
 fails to intercept anything.
 
+## The JS specs share their workers
+
+Starting jsdom takes far longer than most specs do, so spec files run one after another in the same
+few workers, each worker with one window. Before each file `tests/setup-tauri-internals.js` puts
+the page back as the worker first had it (`tests/helpers/page_as_new.js`):
+
+- mocks, spies, stubbed globals and fake timers are undone, and the modules in `src/` are loaded
+  anew, so that a file's `vi.mock` is the one they get;
+- properties put on the window, `document`, `navigator` and the common DOM prototypes are taken
+  off, or given their old value;
+- listeners on the window and `document`, and timers, are removed;
+- storage, the address, the head, the body and their attributes are cleared.
+
+Two things it cannot undo: work a file started and did not wait for, which may finish during the
+next one, and a change to a prototype it does not name - add that one to its list. A property a
+spec defines on the window needs `configurable: true`, or the next file stops with its name.
+
+A test that fails only now and then may depend on which files ran before it. Shuffle them to find
+out, and give the seed it prints to see the same order again:
+
+```bash
+npx vitest run -c tests/vitest.config.mjs --sequence.shuffle.files --sequence.seed=7
+npx vitest run -c tests/vitest.config.mjs --isolate   # each file alone: does it pass then?
+```
+
 ## Fixtures
 
 Serializer and round-trip tests read `.os` documents from two places, and the
