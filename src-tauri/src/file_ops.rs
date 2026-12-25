@@ -1546,6 +1546,10 @@ impl FileOperations {
         let Writing { node, snapshot, at, .. } = writing;
         let Some((snap, block)) = snapshot.and_then(|snap| Some((snap, Self::snapshot_block_verbatim(snap)?)))
         else {
+            // `- intake` alone reads back as a plain value rather than the list's name.
+            if Self::is_a_list_override(node) && Self::render_params(node).is_none() {
+                output.push_str(" { }");
+            }
             return;
         };
         if Self::holds_only_trivia(&block) {
@@ -2491,6 +2495,12 @@ impl FileOperations {
                 }
             }
         }
+        // One set on a line that named the node and gave it no value, `- count`.
+        if let (None, Some(value), true) = (snap.value(), node.parameters.get("value"), Self::value_set_since(node)) {
+            let after = snap.parameters().or(snap.name())?;
+            let at = rel(after.span.1)?;
+            replacements.push((at, at, format!(" = {}", Self::serialize_value_with_node(node, value))));
+        }
         Some(replacements)
     }
 
@@ -2752,6 +2762,10 @@ impl FileOperations {
             output.push_str(&format!(" = {}", Self::serialize_value_with_node(node, value)));
         }
         if inner.is_empty() {
+            // A dash and a name alone would read back as a plain value.
+            if output.ends_with(&format!("- {}", node.name)) {
+                output.push_str(" { }");
+            }
             output.push('\n');
             return Ok(());
         }

@@ -268,6 +268,26 @@ impl NodeSourceSnapshot {
         self.slice(CLOSE)
     }
 
+    /// The snapshot of a line read as a dash and a plain value, `- intake`, were it read as a dash
+    /// and a name. None for any other node, and for a value in quotes, which is only ever a value.
+    pub fn with_its_value_for_a_name(&self) -> Option<Self> {
+        let value = self.value()?;
+        let reads_as_a_value = self.type_token().is_some_and(|slice| slice.text == "-")
+            && self.name().is_none()
+            && self.assignment_operator().is_none()
+            && self.open().is_none();
+        if !reads_as_a_value || value.text.starts_with('"') {
+            return None;
+        }
+        let mut named = self.clone();
+        named.slices[NAME] = self.slices[VALUE];
+        named.slices[VALUE] = Piece::NONE;
+        named.header_span.end = self.slices[VALUE].end;
+        named.body_span = Piece::NONE;
+        named.header_trailing = Piece::NONE;
+        Some(named)
+    }
+
     pub fn indent_unit(&self) -> Option<&str> {
         self.text_of(self.indent)
     }

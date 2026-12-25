@@ -60,12 +60,50 @@ pub(super) fn is_unnamed(node: &OverseerNode) -> bool {
 /// Whether an unnamed override can stand for an unnamed template node: the same type, or `-`,
 /// which stands for any. An instance in the template answers to its template's type as well.
 fn unnamed_types_match(wanted: &OverseerNode, candidate: &OverseerNode) -> bool {
+    // A dash with a plain value, `- "a"`, can only be a field's: put on an unnamed div, the value
+    // was written back as `div = "a" { ... }`, with the rest of the block inside it.
+    if wanted.node_type == "-" && wanted.parameters.contains_key("value") && wanted.children.is_empty() {
+        return crate::file_ops::FileOperations::is_a_field_type(&candidate.node_type);
+    }
     wanted.node_type == "-"
         || wanted.node_type == candidate.node_type
         || matches!(
             candidate.parameters.get(marks::ORIGINAL_TYPE),
             Some(OverseerValue::String(t)) if *t == wanted.node_type
         )
+}
+
+/// An element written as a dash and a word alone, `- intake`, as the override it is when the
+/// template has a node of that name: one that names the node and says nothing about it.
+///
+/// The parser cannot tell it from an entry of a list of plain values, `- milk`, and reads it as
+/// that. Left so, it named nothing, and an append into the list went beside it. A word in quotes
+/// is always a value, and so is one naming what another element of the block names.
+fn named_by_its_value(
+    template: &OverseerNode,
+    element: &OverseerNode,
+    overrides: &[OverseerNode],
+) -> Option<OverseerNode> {
+    if element.node_type != "-" || !is_unnamed(element) || !element.children.is_empty() {
+        return None;
+    }
+    let Some(OverseerValue::String(word)) = element.parameters.get("value") else { return None };
+    if overrides.iter().any(|other| other.name == word.as_str()) {
+        return None;
+    }
+    let found = find_accessible_child_path(template, word)?;
+    if is_unnamed(node_at_indices(&template.children, &found)?) {
+        return None;
+    }
+    let read_from = element
+        .source_snapshot
+        .clone()
+        .or_else(|| element.source_id().and_then(|id| crate::source_registry::SourceRegistry::get(&id)))?;
+    let mut named = element.clone();
+    named.source_snapshot = Some(std::sync::Arc::new(read_from.with_its_value_for_a_name()?));
+    named.name = word.as_str().into();
+    named.parameters.remove("value");
+    Some(named)
 }
 
 /// Every node of `node` an override can reach by walking it, in document order: the children, and
@@ -158,6 +196,8 @@ pub(crate) fn merge_node(template: &mut OverseerNode, overrides: &[OverseerNode]
     let mut unmatched: Vec<OverseerNode> = Vec::new();
 
     for (position, override_field) in overrides.iter().enumerate() {
+        let named = named_by_its_value(template, override_field, overrides);
+        let override_field = named.as_ref().unwrap_or(override_field);
         if override_field.authored_plus {
             let (index, parent_path) = cursor.split_last().expect("the cursor is never empty");
             let parent = if parent_path.is_empty() {

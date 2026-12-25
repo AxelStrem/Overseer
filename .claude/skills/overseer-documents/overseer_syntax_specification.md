@@ -172,6 +172,10 @@ int effort (label="Effort", view="icons", icon="bolt-filled", limit=3, color=#dc
 
   Entries of either kind can share a line: `list Names (entry=string) { - "Eve" - "Mallory" }` holds
   two. The dash of the next entry has a space on both sides, so `- well-known` is one value.
+
+  A word alone after a dash is a value only where there is no field to name: in the block of an
+  entry or an instance whose template has a node of that name, `- Comments` names the node and says
+  nothing about it, as `- Comments { }` does.
 - `grid`: A fixed number of cells in rows and columns, each made from one template or type - see
   "Grids"
 - `array`: A grid of one row: a fixed number of elements, each made from one template or type -
