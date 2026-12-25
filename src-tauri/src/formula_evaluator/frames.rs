@@ -102,7 +102,7 @@ static SHARING: parking_lot::Mutex<Vec<std::sync::Weak<FrameRoots>>> = parking_l
 
 // Several threads' passes read the same frame at once, through references the lock does not
 // cover - which is sound only while a node has no interior mutability.
-pub(super) const _: fn() = || {
+const _: fn() = || {
     fn shared_between_threads<T: Sync>() {}
     shared_between_threads::<OverseerNode>();
 };

@@ -781,11 +781,11 @@ mod tests {
     }
 
     fn in_memory(folder: &Path) -> bool {
-        const TMPFS_MAGIC: i64 = 0x0102_1994;
         let name = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()).unwrap();
         let mut about: libc::statfs = unsafe { std::mem::zeroed() };
+        // The number is tmpfs's. It is written bare because the field's type differs between systems.
         // SAFETY: `name` is a C string and `about` a statfs to fill.
-        unsafe { libc::statfs(name.as_ptr(), &mut about) == 0 && about.f_type as i64 == TMPFS_MAGIC }
+        unsafe { libc::statfs(name.as_ptr(), &mut about) == 0 && about.f_type == 0x0102_1994 }
     }
 
     #[test]
