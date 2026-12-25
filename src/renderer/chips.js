@@ -624,7 +624,8 @@ export class ChipMethods {
         // Outermost first, and asked again after each: an inner fold is not drawn, and has no
         // place to open, until the outer one is open.
         for (let folds = this.foldsAround(entry), left = 32; folds.length > 0 && left > 0; folds = this.foldsAround(entry), left--) {
-            this.setFolded(folds[0], folds[0].__overseer_path, false)
+            if (kindOf(folds[0]) === 'list') this.showEarlier(folds[0].__overseer_path, true)
+            else this.setFolded(folds[0], folds[0].__overseer_path, false)
         }
         const drawn = this.drawnElementOf(entry)
         if (!drawn) return 'not shown on this page'
@@ -661,17 +662,19 @@ export class ChipMethods {
         return this.contentDisplay.querySelector(`[data-uid="${String(node.__uid).replace(/["\\]/g, '\\$&')}"]`)
     }
 
-    /// The folded divs around a node, outermost first, when they are all that hide it: each
-    /// drawn, or inside one that is, and nothing around it hidden.
+    /// The folded divs around a node, and the lists that keep it among their earlier entries,
+    /// outermost first, when they are all that hide it: each drawn, or inside one that is, and
+    /// nothing around it hidden.
     foldsAround(node) {
         const holders = []
         for (let at = this.parentOf(node); at; at = this.parentOf(at)) holders.unshift(at)
         const folds = []
-        for (const holder of holders) {
+        for (const [i, holder] of holders.entries()) {
             const hidden = this.getParameterValue(holder, 'hidden')
             if (hidden === true || String(hidden).toLowerCase() === 'true') return []
             if (this.isFoldable(holder) && Array.isArray(holder.__overseer_path)
                 && this.isFolded(holder, holder.__overseer_path)) folds.push(holder)
+            else if (this.isStashed(holder, holders[i + 1] || node)) folds.push(holder)
         }
         return folds
     }

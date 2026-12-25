@@ -899,6 +899,7 @@ export class RenderMethods {
             this.setUpTree(element, node)
             this.setUpTable(element, node)
             this.drawEntriesLeftOut(element, node, path)
+            this.drawEarlierLine(element, node, path)
             this.setUpBoard(element, node)
             this.setUpCanvas(element, node)
             this.setUpTimeline(element, node)
@@ -942,7 +943,9 @@ export class RenderMethods {
         }
         // A folded div draws its header and nothing under it.
         const foldedAway = this.isFoldable(node) && this.isFolded(node, path)
-        const filteredChildren = foldedAway ? [] : children.filter(ch => this.shouldRenderChild(node, ch))
+        const stashed = nodeTypeLower === 'list' ? new Set(this.stashedEntries(node, path)) : null
+        const filteredChildren = foldedAway ? []
+            : children.filter(ch => this.shouldRenderChild(node, ch) && !stashed?.has(ch))
         if (DEBUG_MODE) console.log('Rendering', filteredChildren.length, 'children for node:', node)
         for (const child of filteredChildren) {
             const childPath = view ? [...view.path, child.name] : this.childPathFor(node, child, path)

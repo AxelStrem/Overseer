@@ -42,6 +42,10 @@ export class EditingMethods {
         }
         if (!this._openForEditing) this._openForEditing = new WeakSet()
         this._openForEditing.add(node)
+        // One in an entry a list keeps among its earlier ones is shown with the rest of them.
+        chain.forEach((list, i) => {
+            if (chain[i + 1] && this.isStashed(list, chain[i + 1])) this.keepEarlierShown(list.__overseer_path, true)
+        })
         drawAgain()
 
         const drawn = node.__uid ? this.scopedOne(`[data-uid="${node.__uid}"]`) : null

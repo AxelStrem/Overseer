@@ -167,6 +167,13 @@ export class RepaintMethods {
             const uid = el.getAttribute('data-uid')
             if (uid) drawnFor.set(uid, el)
         }
+        // Sorted anew, a list that shows its last few may show others.
+        const stashed = this.stashedEntries(list, path)
+        if (stashed.length > 0) {
+            const shown = this.inDisplayOrder(list)
+                .filter((node) => this.shouldRenderChild(list, node) && !stashed.includes(node))
+            if (shown.some((node) => !drawnFor.has(String(node.__uid)))) return false
+        }
         const ordered = this.inDisplayOrder(list)
             .map((node) => (node && node.__uid && drawnFor.get(node.__uid)) || null)
             .filter(Boolean)
@@ -239,7 +246,7 @@ export class RepaintMethods {
             const n = links[i]
             if (typeof n?.name === 'string' && n.name.startsWith('_')) return true
             if (i > 0) {
-                if (!this.shouldRenderChild(links[i - 1], n)) return true
+                if (!this.shouldRenderChild(links[i - 1], n) || this.isStashed(links[i - 1], n)) return true
                 continue
             }
             const hidden = this.getParameterValue(n, 'hidden')
@@ -285,9 +292,10 @@ export class RepaintMethods {
         }
 
         const ordered = this.inDisplayOrder(list)
+        const stashed = new Set(this.stashedEntries(list, path))
         const inherited = { backgroundColor: this.colourHandedAt(element) }
         for (const node of change.added || []) {
-            if (!this.shouldRenderChild(list, node)) continue
+            if (!this.shouldRenderChild(list, node) || stashed.has(node)) continue
             const at = ordered.indexOf(node)
             const next = ordered.slice(at + 1).map(entryElement).find(Boolean) || null
             const last = next ? null : ordered.slice(0, at).map(entryElement).filter(Boolean).pop() || null
@@ -307,6 +315,13 @@ export class RepaintMethods {
         const entries = new Set(sorted)
         const onScreen = Array.from(element.children).filter((el) => entries.has(el))
         if (onScreen.length !== sorted.length || onScreen.some((el, i) => el !== sorted[i])) return false
+        // An entry the list now shows among its last, with one after it gone, is not drawn yet. One
+        // that a new entry has pushed past them stays where it is until the list is drawn again:
+        // it may be the comment being answered.
+        if (this.showLastOf(list)) {
+            if (ordered.some((node) => this.shouldRenderChild(list, node) && !stashed.has(node) && !entryElement(node))) return false
+            this.drawEarlierLine(element, list, path)
+        }
         try { this.applyFilters() } catch (_) { /* never break a repaint over a view */ }
         return true
     }

@@ -144,6 +144,8 @@ export class FilterMethods {
             narrowed.get(key).boxes.push(narrowing)
         }
 
+        this.followNarrowings(doc, [...narrowed.values()].map(({ target }) => target))
+
         // Every element that carries a path, gathered once. Asking the document for each entry
         // in turn instead - `querySelectorAll` per row - cost 338ms for one keystroke over 120
         // rows, which is what the document-side filter would have cost and the reason this one

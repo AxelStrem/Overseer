@@ -1,4 +1,4 @@
-import { anchorSides, nodeFitsAddress } from './shared.js'
+import { anchorSides, kindOf, nodeFitsAddress } from './shared.js'
 
 // Folds and floats.
 // These are methods of OverseerRenderer: renderer.js installs them on its prototype.
@@ -112,6 +112,121 @@ export class FoldMethods {
         // A button that opens this div may be outside what was drawn again.
         this.scopedAll('.overseer-fold-button').forEach((button) => this.showFoldPressed(button))
         if (floating) this.placeFloats()
+    }
+
+    /// How many of its last entries a list shows until asked for the rest - `show-last` - or 0
+    /// when it shows them all. A list laid out by more than the order of its entries - a table, a
+    /// board, a tree - is drawn whole.
+    showLastOf(list) {
+        if (kindOf(list) !== 'list') return 0
+        const said = Math.floor(Number(this.getParameterValue(list, 'show-last')))
+        if (!(said > 0)) return 0
+        if (this.getParameterValue(list, 'view') || this.treeOf(list) || this.entriesAreTabs(list)) return 0
+        return said
+    }
+
+    /// The entries a list could draw, in the order it shows them, that stand before its last
+    /// `show-last` - whether or not the viewer has asked to see them.
+    earlierEntries(list) {
+        const last = this.showLastOf(list)
+        if (!last) return []
+        return this.inDisplayOrder(list).filter((entry) => this.shouldRenderChild(list, entry)).slice(0, -last)
+    }
+
+    /// The entries a list keeps out of sight now: the earlier ones, until the viewer asks for them
+    /// or a box narrowing the list searches it.
+    stashedEntries(list, path) {
+        if (!this.showLastOf(list) || !Array.isArray(path)) return []
+        return this.showsEarlier(path) || this.isNarrowed(path) ? [] : this.earlierEntries(list)
+    }
+
+    /// Kept with the folds, since it is one more way of looking: in this tab, across a reload, by
+    /// the entry's key inside a keyed list. Under a name no div's fold can have.
+    earlierKeyFor(path) {
+        return `earlier:${this.foldKeyFor(path)}`
+    }
+
+    showsEarlier(path) {
+        return this.foldsHere().has(this.earlierKeyFor(path))
+    }
+
+    /// Keep whether a list shows its earlier entries, without drawing it.
+    keepEarlierShown(path, shown) {
+        if (shown) this.foldsHere().set(this.earlierKeyFor(path), { folded: false, said: true })
+        else this.foldsHere().delete(this.earlierKeyFor(path))
+        this.keepFolds()
+    }
+
+    showEarlier(path, shown) {
+        this.keepEarlierShown(path, shown)
+        const doc = this.app && this.app.currentDocument
+        if (!this.rerenderSubtree(doc, path)) this.renderDocument(doc)
+    }
+
+    /// Whether a box that narrows this list holds something.
+    isNarrowed(path) {
+        const at = path.join('/')
+        return [...(this._narrowings?.values() || [])]
+            .some((box) => String(box.text || '').trim() !== '' && box.target.join('/') === at)
+    }
+
+    /// Draw again the lists that a narrowing box has begun to search, or has let go of: a list
+    /// being searched is searched whole, its earlier entries too.
+    followNarrowings(doc, targets) {
+        for (const target of targets) {
+            const list = this.findNodeByPath(doc, target)
+            if (!list || !this.showLastOf(list)) continue
+            const element = this.drawnElementAt(target, 'overseer-list')
+            if (element && (element.dataset.searchedWhole === '1') !== this.isNarrowed(target)) {
+                this.rerenderSubtree(doc, target)
+            }
+        }
+    }
+
+    /// The line over the entries of a list that says how many earlier ones there are, and shows
+    /// them or puts them away.
+    ///
+    /// Counted from what is drawn rather than from `show-last`: an entry that a new one has pushed
+    /// past the last few stays until the list is drawn again - see `repaintEntries`.
+    drawEarlierLine(element, node, path) {
+        element.querySelector(':scope > .overseer-entries-earlier')?.remove()
+        if (!this.showLastOf(node) || !Array.isArray(path)) return
+        const narrowed = this.isNarrowed(path)
+        element.dataset.searchedWhole = narrowed ? '1' : ''
+        if (narrowed) return
+        const shown = this.showsEarlier(path)
+        const earlier = this.earlierEntries(node)
+        const count = shown ? earlier.length : earlier.filter((entry) => !this.entryElementIn(element, entry)).length
+        if (count === 0) return
+        const line = document.createElement('div')
+        line.className = 'overseer-entries-earlier'
+        const said = document.createElement('span')
+        said.className = 'overseer-entries-left-out-count'
+        said.textContent = count === 1 ? '1 earlier entry' : `${count} earlier entries`
+        const ask = document.createElement('button')
+        ask.type = 'button'
+        ask.className = 'overseer-show-more'
+        ask.textContent = shown ? 'hide earlier' : 'show all'
+        ask.setAttribute('aria-expanded', shown ? 'true' : 'false')
+        ask.addEventListener('click', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            this.showEarlier(path, !shown)
+        })
+        line.append(said, ask)
+        element.insertBefore(line, element.firstChild)
+    }
+
+    /// The element of an entry among those a list has drawn, if it has.
+    entryElementIn(element, entry) {
+        if (!entry?.__uid) return null
+        return Array.from(element.children).find((el) => el.getAttribute('data-uid') === String(entry.__uid)) || null
+    }
+
+    /// Whether a list drawn on the page leaves this entry out as an earlier one.
+    isStashed(list, entry) {
+        return !!this.showLastOf(list) && !this.drawnElementOf(entry)
+            && this.stashedEntries(list, list.__overseer_path).includes(entry)
     }
 
     /// Whether a foldable div is drawn over the page while it is open - `float=true`.

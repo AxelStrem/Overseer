@@ -4770,6 +4770,7 @@ body.ov-backdrop-moving {
  * `flex-basis` forces the wrap in a flex row and is harmless in a column; `grid-column` does the
  * same for a list drawn as a table or as flow. All three together mean it never has to know which
  * it is in. */
+.overseer-entries-earlier,
 .overseer-entries-left-out {
     flex-basis: 100%;
     width: 100%;

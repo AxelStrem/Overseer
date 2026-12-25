@@ -565,6 +565,26 @@ page and the bot still see the window the document states, and nothing is writte
 A chip naming an entry the list does not draw asks for that entry alone, kept in view for the
 reader the same way.
 
+#### Showing the last few entries
+
+A list read from its end - the comments on a task, a log - can keep what came earlier out of the
+way. `show-last` says how many of its last entries to show:
+
+```overseer
+list Comments (entry=<Comment>, show-last=2) { }
+```
+
+The entries keep their order. A line over them says how many earlier ones there are, with a
+button that shows them all and puts them away again. That is how somebody is looking, as a fold
+is: the page keeps it for that tab and nothing is written. An entry just added is shown beside
+those already on the page, so the one being answered stays in sight until the list is next drawn.
+What leads to an earlier entry - a chip naming it, `start_editing` - shows them all, and a box
+that narrows the list searches them too.
+
+Only the page leaves anything out: the list is worked out whole, and formulas and the server's
+answers have every entry. For a history too long to work out, there is `window`. A list with a `view` or
+a `tree`, or whose entries are tabs, is always shown whole.
+
 #### Keeping a list in parts
 
 A history that grows without end can keep its entries in files of their own. `parts` says, as a
@@ -4158,7 +4178,7 @@ Only what the text writes is looked at: a formula that works out to an old value
 - **Actions**: `path`, `list`, `to`, `from`, `template`, `value`, `with`, `key-field`, `key-value`, `field`, `by`, `order`, `stable`, `at`, `position`, `mode`, `cond`, `in`, `as`, `name`, `into`, `from-list`, `from-path`
 - **Calendars**: `of`, `from`, `to`, `period`, `at`, `view` (`agenda`, `year`), `events` (a list whose entries are drawn over the days), `start` and `end` (their date fields)
 - **Charts**: `kind` (`line`, `pie`, `doughnut`, `bar`), `aspect-ratio`, `curve`, `smoothing`, `x-scale`, `hover`, `domain-x-min`, `domain-x-max`, `domain-y-min`, `domain-y-max`; on a `plot`: `source`, `x`, `y`, `amount`, `limit`, `suffix`, `label`, `color`
-- **Lists**: `entry`, `key`, `key-precision`, `window`, `parts`, `sort-by`, `view` (`table`, `board`, `canvas`, `timeline`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `start` and `end` (a timeline's date fields), `from`, `to`, `period` and `at` (the days a timeline shows), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
+- **Lists**: `entry`, `key`, `key-precision`, `window`, `show-last`, `parts`, `sort-by`, `view` (`table`, `board`, `canvas`, `timeline`), `by`, `x` and `y` (a canvas's position fields), `w` and `h` (its size fields), `under` (the lists a canvas draws behind its cards), `lines` (the fields a canvas joins cards by; `line-color`, `line-style` and `line-arrow` on each of them), `start` and `end` (a timeline's date fields), `from`, `to`, `period` and `at` (the days a timeline shows), `tree`, `indent`, `header`, `sticky`, `movable`, `sortable` (`movable=false` on an entry: it stays where it is), `span` (`row`, on a node of a table's entry)
 - **Grids**: `entry`, `columns`, `rows`, `header`
 - **Arrays**: `entry`, `length`, `header`, `layout`
 - **Mounts**: `source`, `lazy`, `mutable`, `hidden`
