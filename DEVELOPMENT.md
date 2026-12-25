@@ -128,6 +128,14 @@ npm run tauri:dev:debug-evaluator   # every formula and what it worked out
 Expect a lot of output. The resolver's is per node per pass, which on a real document is
 thousands of lines — useful when a value is wrong, unreadable otherwise. Redirect it to a file.
 
+## Using a debugger
+
+A development build carries files and lines for Overseer's own code, enough for a backtrace, and no
+debugger data for its dependencies: the rest took about half the build's disk space. To look at
+variables in a debugger, build with `CARGO_PROFILE_DEV_DEBUG=2` set. That brings them back for
+Overseer's own code only; for a dependency, change `debug` under `[profile.dev.package."*"]` in
+`src-tauri/Cargo.toml`.
+
 ## WebView2 on Windows
 
 Release builds bundle a fixed version of the WebView2 runtime rather than using whatever is
