@@ -70,6 +70,61 @@ fn two_images_pasted_in_the_same_second_keep_both() {
     assert_eq!(std::fs::read(root.join("projects").join(&third)).unwrap(), vec![4, 5, 6]);
 }
 
+#[cfg(feature = "server")]
+/// A PNG of `width` by `height`, noisy enough to weigh what a screenshot does.
+fn a_picture(width: u32, height: u32, colour: png::ColorType) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(colour);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut seed = 7u32;
+    let pixels: Vec<u8> = (0..width as usize * height as usize * colour.samples())
+        .map(|at| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (at / 1000 % 200) as u8 + (seed >> 28) as u8
+        })
+        .collect();
+    encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+    out
+}
+
+#[cfg(feature = "server")]
+#[test]
+fn a_large_png_is_kept_as_a_smaller_webp() {
+    let _shared = shared();
+    let root = a_root("lighter");
+    let service = DocumentRoot::new(&root).expect("open the root");
+    use png::ColorType::{Grayscale, GrayscaleAlpha, Rgb, Rgba};
+    for colour in [Rgb, Rgba, Grayscale, GrayscaleAlpha] {
+        let sent = a_picture(400, 300, colour);
+        assert!(sent.len() > 50 * 1024, "{:?} weighs {}", colour, sent.len());
+        let path = save(&service, "image/png", &encoded(&sent)).expect("saved");
+        let path = path.as_str().unwrap();
+        assert!(path.ends_with(".webp"), "{:?}: {}", colour, path);
+        let kept = std::fs::read(root.join("projects").join(path)).unwrap();
+        assert!(kept.starts_with(b"RIFF") && kept.len() < sent.len());
+        let shown = webp::Decoder::new(&kept).decode().expect("a WebP that reads");
+        assert_eq!((shown.width(), shown.height()), (400, 300));
+    }
+}
+
+#[cfg(feature = "server")]
+#[test]
+fn a_small_or_unreadable_png_is_kept_as_it_was_sent() {
+    let _shared = shared();
+    let root = a_root("as_sent");
+    let service = DocumentRoot::new(&root).expect("open the root");
+    let small = a_picture(40, 30, png::ColorType::Rgb);
+    let mut broken = PNG.to_vec();
+    broken.resize(60 * 1024, 7);
+    for sent in [small, broken] {
+        let path = save(&service, "image/png", &encoded(&sent)).expect("saved");
+        let path = path.as_str().unwrap();
+        assert!(path.ends_with(".png"), "{}", path);
+        assert_eq!(std::fs::read(root.join("projects").join(path)).unwrap(), sent);
+    }
+}
+
 #[test]
 fn only_an_image_that_could_be_shown_is_kept() {
     let _shared = shared();

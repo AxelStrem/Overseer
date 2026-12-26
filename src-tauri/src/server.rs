@@ -963,7 +963,15 @@ impl DocumentRoot {
                 let data = arg_str(args, &["data"])
                     .ok_or_else(|| RequestError::Rejected("'data' is required".into()))?;
                 let file = self.resolve_for(&path, crate::access::Need::Edit)?;
-                app_api::save_image_beside(&file, &mime, &data)
+                #[cfg(feature = "server")]
+                let lighter = crate::lighter_picture::of(&mime, &data);
+                #[cfg(not(feature = "server"))]
+                let lighter: Option<String> = None;
+                let (mime, data) = match &lighter {
+                    Some(webp) => ("image/webp", webp.as_str()),
+                    None => (mime.as_str(), data.as_str()),
+                };
+                app_api::save_image_beside(&file, mime, data)
                     .map(serde_json::Value::String)
                     .map_err(|refused| match refused {
                         app_api::IconRefused::NotAName(m) => RequestError::Rejected(m),
