@@ -391,7 +391,7 @@ Anyone signed in may read a library's document, whether or not any document of t
 from it; it is never written. A name that climbs out of the library, or leads out of it, is
 answered as one that is not there. The project template says which of its versions it is in
 `/project/template_version`, an `int` raised whenever its stages, complexities, flags or the
-fields of an item change, so that a program reading projects can tell its template from the one
+fields of an item change in a way a program must know of, so that a program reading projects can tell its template from the one
 it was written against.
 
 The version comes as the answer's `ETag` too. A program that reads the same document again names

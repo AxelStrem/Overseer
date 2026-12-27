@@ -92,3 +92,24 @@ fn a_claim_records_the_account_that_pressed_it() {
         assert_eq!(claimed.matches("- worker_by = \"bot\"").count(), 1, "{}", claimed);
     });
 }
+
+/// A loop that stopped before its work was finished keeps the item, marked `halted`; a person frees
+/// it for any loop with one press.
+#[test]
+fn a_halted_item_is_freed_with_one_press() {
+    serialised(|| {
+        let file = written("halted");
+        press_claim(&file, "brace").expect("the claim");
+        let halted = std::fs::read_to_string(&file).unwrap()
+            .replace("- working = true", "- working = true\n            - loop = \"one\"\n            - halted = \"2026-09-14T10:00:00+00:00\"");
+        std::fs::write(&file, halted).unwrap();
+        assert!(press_claim(&file, "brace").is_err(), "a halted item is still its loop's");
+
+        let nodes = app_api::load_document(std::fs::read_to_string(&file).unwrap()).expect("open");
+        let button = overseer::addressing::name_path(&nodes, "project/Items/[brace]/let_go").expect("the button");
+        app_api::run_event_at(&file, "p.os", button, "click".into(), "s", Vec::new(), Vec::new()).expect("the press");
+        let freed = std::fs::read_to_string(&file).unwrap();
+        assert!(!freed.contains("- working = true") && !freed.contains("\"one\"") && !freed.contains("2026-09-14T10"), "{}", freed);
+        press_claim(&file, "brace").expect("a claim once it is free");
+    });
+}
