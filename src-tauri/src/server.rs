@@ -758,6 +758,29 @@ fn reaches_unread_parts(nodes: &[OverseerNode], address: &str) -> bool {
     })
 }
 
+/// Whether a list holds only the newest of its parts and knows its entries by their place alone:
+/// the places it gives them are then not those a read of it gives, which counts every part.
+fn counts_only_what_it_holds(node: &OverseerNode) -> bool {
+    crate::parts::leaves_parts_unread(node) && crate::addressing::key_field(node).is_none()
+}
+
+/// Whether an address names an entry by its place in a list holding only the newest of its parts,
+/// or something in such an entry. Another entry stands at that place among those held, so what is
+/// found there is not what the address means until every part is read.
+fn placed_among_unread_parts(nodes: &[OverseerNode], address: &str) -> bool {
+    let parts: Vec<&str> = address.split('/').collect();
+    (1..parts.len()).any(|reach| {
+        crate::addressing::find(nodes, &parts[..reach].join("/")).is_some_and(counts_only_what_it_holds)
+    })
+}
+
+/// Whether a write to an address can start from this tree: what it names is worked out there, or
+/// is nowhere, and the write is then refused.
+fn can_be_written_from(nodes: &[OverseerNode], address: &str) -> bool {
+    !placed_among_unread_parts(nodes, address)
+        && (wholly_in_view(nodes, address) || !could_be_brought_into_view(nodes, address))
+}
+
 /// A file beside a document that was refused, as a request answers it.
 fn refused_file(refused: app_api::IconRefused) -> RequestError {
     match refused {
@@ -1948,9 +1971,7 @@ impl DocumentRoot {
             // is taken the quick way too: the long way would work the document out whole only to
             // have the work refuse it, as it does here.
             let held_in_view = || {
-                crate::document_cache::with_nodes(&held_as, |nodes| {
-                    wholly_in_view(nodes, touching) || !could_be_brought_into_view(nodes, touching)
-                })
+                crate::document_cache::with_nodes(&held_as, |nodes| can_be_written_from(nodes, touching))
             };
             let mut in_view = (looking_at.is_empty() || viewers_text.is_some()) && held_in_view() == Some(true);
             // Nothing held for this text - an undo has just put it back, say, and what was held
@@ -1972,7 +1993,7 @@ impl DocumentRoot {
             if !in_view && looking_at.is_empty() && app_api::recording_is_on() && held_in_view().is_none() {
                 worked_out_here = app_api::work_out_to_hold(&text)
                     .map_err(|e| RequestError::Failed(format!("could not resolve '{}': {}", name, e)))?
-                    .filter(|nodes| wholly_in_view(nodes, touching) || !could_be_brought_into_view(nodes, touching));
+                    .filter(|nodes| can_be_written_from(nodes, touching));
                 in_view = held_in_view() == Some(true);
             }
             let _reporting = crate::actions::reporting_ends_here();
@@ -2043,6 +2064,11 @@ impl DocumentRoot {
                 // Read again from its text when a template changed, so that what was made from
                 // it is in the answer - see `app_api::read_again_from_its_text`.
                 if app_api::read_again_from_its_text(&mut nodes, report.as_ref()).is_none() {
+                    // Named as the text now names them, as the quick way does - see
+                    // `resolver::name_entries_as_parsed`.
+                    if report.as_ref().is_some_and(|changed| changed.structural) {
+                        crate::resolver::name_entries_as_parsed(&mut nodes);
+                    }
                     crate::resolver::resolve_document(&mut nodes);
                 }
                 None
@@ -2527,6 +2553,16 @@ impl DocumentRoot {
 
         let node = node
             .ok_or_else(|| RequestError::Failed("the list vanished while being written".into()))?;
+        // An append reads no more of a list's parts than its window. That is the whole answer for a
+        // list with a key; without one, its entries would be numbered as if the parts left unread
+        // held none, and each address would name another entry when it is read.
+        if counts_only_what_it_holds(&node) {
+            return self.read_at(name, address).map(|read| WriteOutcome {
+                address: read.address,
+                child_addresses: read.child_addresses,
+                node: read.node,
+            });
+        }
         Ok(WriteOutcome {
             child_addresses: child_addresses(address, &node),
             address: address.to_string(),

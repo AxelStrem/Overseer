@@ -385,3 +385,96 @@ fn a_list_whose_left_part_cannot_be_read_says_no_entry_count() {
         assert_eq!(entries_unread(&nodes, "log/History"), None, "but not a count missing one of them");
     });
 }
+
+/// The list without a key, so its entries are known by their place alone, and with a button in
+/// each to press.
+fn host_by_place() -> String {
+    host("").replace("key=\"handle\", ", "").replace(
+        "            int twice = $(points * 2)\n",
+        "            int twice = $(points * 2)\n            button nine (label=\"Nine\") {\n                on click {\n                    set (path=\"../points\") = 9\n                }\n            }\n",
+    )
+}
+
+/// The list as a server just started holds it: only its newest part read.
+fn just_opened(documents: &DocumentRoot) {
+    overseer::document_cache::forget_nodes();
+    overseer::document_cache::forget_graphs();
+    let nodes = documents.open("log.os").expect("open");
+    assert!(unread(&nodes, "log/History") > 0, "the older parts are left unread");
+}
+
+/// What a list answers with: each entry's address and its handle.
+fn told(addresses: &[String], list: &OverseerNode) -> Vec<(String, String)> {
+    let handles = held(std::slice::from_ref(list), "History");
+    assert_eq!(addresses.len(), handles.len());
+    addresses.iter().cloned().zip(handles).collect()
+}
+
+fn read_afresh(documents: &DocumentRoot) -> Vec<(String, String)> {
+    just_opened(documents);
+    let view = documents.read_at("log.os", "log/History").expect("the list");
+    told(&view.child_addresses, &view.node)
+}
+
+#[test]
+fn an_append_to_a_list_without_a_key_answers_with_the_addresses_a_read_gives() {
+    serialised(|| {
+        for (tag, at, order) in [
+            ("place_new", "2026-11-04T12:00:00Z", ["a", "c", "b", "d"]),
+            ("place_old", "2026-10-21T12:00:00Z", ["a", "d", "c", "b"]),
+        ] {
+            let (_sandbox, documents) = sandbox(tag, &host_by_place());
+            just_opened(&documents);
+            let answer = documents.append_at("log.os", "log/History", &done("d", at, 2)).expect("the append");
+            let told = told(&answer.child_addresses, &answer.node);
+            assert_eq!(told.iter().map(|(_, handle)| handle.as_str()).collect::<Vec<_>>(), order);
+            assert_eq!(told, read_afresh(&documents));
+        }
+    });
+}
+
+#[test]
+fn a_set_by_place_reaches_the_entry_a_read_names() {
+    serialised(|| {
+        let (sandbox, documents) = sandbox("place_set", &host_by_place());
+        just_opened(&documents);
+        documents.set_at("log.os", "log/History/Done__1/points", OverseerValue::Integer(7)).expect("the set");
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W43.os"), OLDEST.replace("= 3", "= 7"));
+        // And the next, from the document as the first left it.
+        documents.set_at("log.os", "log/History/Done__2/points", OverseerValue::Integer(8)).expect("a second set");
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W43.os"), OLDEST.replace("= 3", "= 7"));
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W44.os"), OLDER.replace("= 4", "= 8"));
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W45.os"), THIS_WEEK);
+    });
+}
+
+#[test]
+fn a_press_by_place_reaches_the_entry_a_read_names() {
+    serialised(|| {
+        let (sandbox, documents) = sandbox("place_press", &host_by_place());
+        just_opened(&documents);
+        documents.run_event("log.os", "log/History/Done__1/nine", "click").expect("the press");
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W43.os"), OLDEST.replace("= 3", "= 9"));
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W44.os"), OLDER);
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W45.os"), THIS_WEEK);
+    });
+}
+
+#[test]
+fn a_remove_by_place_takes_out_the_entry_a_read_names() {
+    serialised(|| {
+        let (sandbox, documents) = sandbox("place_remove", &host_by_place());
+        just_opened(&documents);
+        let handle = |h: &str| HashMap::from([("handle".to_string(), OverseerValue::String(h.to_string()))]);
+        assert!(
+            documents.remove_at("log.os", "log/History/Done__1", &handle("b")).is_err(),
+            "the entry checked is the one a read names"
+        );
+        let answer = documents.remove_at("log.os", "log/History/Done__1", &handle("a")).expect("the remove");
+        let told = told(&answer.child_addresses, &answer.node);
+        assert!(!on_disk(&sandbox.0, "log.parts/History/2026-W43.os").contains("\"a\""));
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W44.os"), OLDER);
+        assert_eq!(on_disk(&sandbox.0, "log.parts/History/2026-W45.os"), THIS_WEEK);
+        assert_eq!(told, read_afresh(&documents));
+    });
+}

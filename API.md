@@ -300,7 +300,9 @@ A list that keeps its entries in parts ([the specification](overseer_syntax_spec
 is addressed and written as any other: the server reads its parts with the document and writes an
 entry to its part, so `project/History/[stages]` means the same wherever the entry is kept. Such a
 list with a `window` holds only its newest parts in the document as a whole; a read of the list, or
-of anything in it, and a write to an entry, are answered with every part read.
+of anything in it, and a write to an entry, are answered with every part read. An append to it is
+answered with the parts it holds when the list has a `key`, and with every part when it has none,
+as its entries are then named by their place in the whole list.
 
 A calendar's day is named by its date, `tracker/Days/2026-10-20/intake`, whether or not it is in
 view or was ever written: a day nobody wrote reads as the calendar's template has it, and a write
@@ -491,8 +493,9 @@ curl -H "$A" -H "$J" $B/v1/append --url-query document=$D --url-query address=sh
 
 The entry is made from the list's `entry=` template, so a field left out takes the template's
 value and is not written. A nested field is named with a slash: `"per_100g/calories"`. Answers with
-the list. A field the template does not have, a value that does not read as its field's type, or a
-key already in the list, is a 400 that says which.
+the list - of one with a `key`, a `window` and its entries in parts, only the parts it holds. A
+field the template does not have, a value that does not read as its field's type, or a key already
+in the list, is a 400 that says which.
 
 `"with"` beside `"fields"` stacks more on the template for this entry, as a document writes it
 after the dash (`- <FOODS/Catalog/[apple]> { }`, see "Stacking templates" in the specification):
