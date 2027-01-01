@@ -1,6 +1,7 @@
 //! A rule of a project tracker is what new items are made from. A press copies it, with all its
 //! comments, on top of the open items, and leaves the rule its first comment. An agent loop
-//! presses `spawn_due`, which is refused until the rule's interval has passed.
+//! presses `spawn_due`, which is refused until the rule's interval has passed, or the rule is
+//! marked as wanted and no item is being worked.
 
 use crate::common::serial;
 use overseer::app_api;
@@ -237,6 +238,94 @@ fn a_rule_with_no_interval_is_never_due_but_is_spawned_by_hand() {
         assert!(press(file, "project/Rules/[weekly]/spawn_due").is_err());
         press(file, "project/Rules/[weekly]/spawn").expect("the spawn was refused");
         assert!(!on_disk(file).contains("next_at"), "a rule never spawned by itself has a date");
+    });
+}
+
+const WANTED: &str = "            - wanted = true";
+const LATER: &str = "            - every = 7\n            - next_at = \"2026-10-09T12:00:00Z\"";
+
+/// The tracker of `a_rule`, its open item with these fields too.
+fn beside_an_item(item: &str, rule: &str) -> String {
+    a_rule(rule, &["every time", "asked for"])
+        .replace("- handle = \"editor\"", &format!("- handle = \"editor\"\n            {}", item))
+}
+
+#[test]
+fn a_wanted_rule_is_spawned_once_when_nothing_is_worked() {
+    with_project("wanted", &a_rule(WANTED, &["every time", "asked for"]), |file| {
+        let before = on_disk(file);
+        press(file, "project/Rules/[weekly]/spawn_due").expect("a wanted rule was refused");
+        assert_eq!(handles(file, "project/Items"), ["weekly-1", "editor"]);
+        assert_eq!(bodies(file, "project/Items/[weekly-1]"), ["every time", "asked for"]);
+        assert_eq!(bodies(file, "project/Rules/[weekly]"), ["every time"]);
+        let after = on_disk(file);
+        assert!(!after.contains("wanted = true"), "{}", after);
+        assert!(!after.contains("next_at"), "a rule with no interval was given a date");
+        let refused = press(file, "project/Rules/[weekly]/spawn_due").expect_err("spawned twice");
+        assert!(refused.contains("not due yet"), "{}", refused);
+        assert_eq!(on_disk(file), after, "a refused press wrote something");
+        app_api::undo_document(file).expect("no undo");
+        assert_eq!(on_disk(file), before);
+    });
+}
+
+#[test]
+fn a_wanted_rule_waits_while_an_item_is_worked() {
+    with_project("worked", &beside_an_item("- working = true", WANTED), |file| {
+        let before = on_disk(file);
+        let refused = press(file, "project/Rules/[weekly]/spawn_due").expect_err("spawned beside a worked item");
+        assert!(refused.contains("not due yet"), "{}", refused);
+        assert_eq!(on_disk(file), before, "a refused press wrote something");
+    });
+}
+
+#[test]
+fn a_halted_item_does_not_hold_a_wanted_rule_back() {
+    let halted = "- working = true\n            - halted = \"2026-10-04T12:00:00Z\"";
+    with_project("halted", &beside_an_item(halted, WANTED), |file| {
+        press(file, "project/Rules/[weekly]/spawn_due").expect("a halted item held the rule back");
+        assert_eq!(handles(file, "project/Items"), ["weekly-1", "editor"]);
+    });
+}
+
+#[test]
+fn a_wanted_rule_is_spawned_before_its_date_which_then_moves_on() {
+    with_project("early", &a_rule(&format!("{}\n{}", LATER, WANTED), &[]), |file| {
+        press(file, "project/Rules/[weekly]/spawn_due").expect("a wanted rule was refused");
+        assert!(read(file, "project/Rules/[weekly]/next_at").unwrap().starts_with("2026-10-12T12:00"));
+    });
+}
+
+#[test]
+fn a_rule_due_by_its_date_does_not_wait_for_items_being_worked() {
+    let due = LATER.replace("10-09", "10-04");
+    with_project("dated", &beside_an_item("- working = true", &format!("{}\n{}", due, WANTED)), |file| {
+        press(file, "project/Rules/[weekly]/spawn_due").expect("a due rule was refused");
+        assert!(!on_disk(file).contains("wanted = true"));
+    });
+}
+
+#[test]
+fn a_spawn_by_hand_answers_the_mark_and_leaves_no_trace_without_one() {
+    with_project("by_hand", &a_rule(WANTED, &[]), |file| {
+        press(file, "project/Rules/[weekly]/spawn").expect("the spawn was refused");
+        assert!(!on_disk(file).contains("wanted = true"));
+        assert!(press(file, "project/Rules/[weekly]/spawn_due").is_err());
+    });
+    with_project("unmarked", &a_rule("", &[]), |file| {
+        press(file, "project/Rules/[weekly]/spawn").expect("the spawn was refused");
+        assert!(!on_disk(file).contains("wanted"));
+    });
+}
+
+#[test]
+fn the_button_marks_a_rule_and_takes_the_mark_back() {
+    with_project("button", &a_rule("", &[]), |file| {
+        press(file, "project/Rules/[weekly]/want").expect("the press was refused");
+        assert!(on_disk(file).contains("- wanted = true"));
+        assert!(read(file, "project/Rules/[weekly]/touched_at").unwrap().starts_with("2026-10-05T12:00"));
+        press(file, "project/Rules/[weekly]/want").expect("the press was refused");
+        assert!(!on_disk(file).contains("wanted = true"));
     });
 }
 
